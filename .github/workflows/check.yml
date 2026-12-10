@@ -23,13 +23,19 @@ jobs:
           # changes of the HEAD commit instead of the whole tree.
           fetch-depth: 2
 
+      - name: Check Markdown links and anchors
+        run: python3 -B tests/scripts/check_markdown_links.py --repo-root .
+
+      - name: Check Markdown and Rust comment line width
+        run: python3 -B tests/scripts/check_line_width.py --repo-root .
+
       - name: Check whitespace
         run: git show --format= --check HEAD
 
       - name: Check that the MSRV is declared consistently
         run: python3 -B scripts/ci/check_msrv.py --repo-root .
 
-      - name: Test the release scripts
+      - name: Test the repository check and release scripts
         run: python3 -B -m unittest discover -s tests/scripts -p 'test_*.py'
 
       - name: Install verified actionlint
@@ -47,6 +53,23 @@ jobs:
           printf '%s  %s\n' "${ACTIONLINT_SHA256}" "${tool_dir}/${archive}" | sha256sum --check --strict
           tar -xzf "${tool_dir}/${archive}" -C "${tool_dir}" actionlint
           "${tool_dir}/actionlint" -shellcheck= -pyflakes=
+
+  # A job of its own, so the limit shows up as a separate check that branch
+  # protection can require.
+  rust-line-limit:
+    name: Rust file line limit
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check Rust file line counts
+        run: python3 -B tests/scripts/check_rust_line_count.py --repo-root .
 
   # The development tree keeps version 0.0.0-dev and publishes nothing; only
   # the release tooling stages a version (docs/Maintenance.md#releases). The
