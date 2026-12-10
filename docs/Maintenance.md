@@ -19,6 +19,19 @@ commit and note it in the release notes.
 
 `Cargo.lock` is committed and every check runs with `--locked`.
 
+## CI and automation
+
+The workflows are described in the
+[contributor guide](../CONTRIBUTING.md#continuous-integration). Pin
+third-party Actions to full commit SHAs with release comments, and
+downloaded tools to explicit versions with SHA-256 checksums from the
+official upstream release. Jobs get `contents: read` unless they need more,
+and checkouts do not persist credentials.
+
+Dependabot proposes weekly updates of the GitHub Actions and Cargo
+dependencies. Review the generated changes before merging; there is no
+automatic merge.
+
 ## Dependencies
 
 The workspace has no external dependencies yet. `deny.toml` holds the policy

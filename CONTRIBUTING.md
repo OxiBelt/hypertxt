@@ -9,10 +9,10 @@ document is the source of truth for contributor workflow;
 ## Repository layout
 
 Root documents describe the project and its policies. Rust crates live in
-`crates/`, technical documentation in `docs/`, and GitHub automation in
-`.github/`. Do not create empty runtime directories or modules to imply an
-architecture: [Architecture](docs/Architecture.md) records the intended
-structure until code lands.
+`crates/`, technical documentation in `docs/`, CI helpers in `scripts/ci/`,
+and GitHub automation in `.github/`. Do not create empty runtime directories
+or modules to imply an architecture: [Architecture](docs/Architecture.md)
+records the intended structure until code lands.
 
 Use repository-relative paths in documentation and contribution
 descriptions.
@@ -53,6 +53,34 @@ cargo clippy -p hypertxt --no-default-features --locked -- -D warnings
 cargo clippy -p hypertxt --no-default-features --features h1 --locked -- -D warnings
 cargo clippy -p hypertxt --no-default-features --features h2 --locked -- -D warnings
 ```
+
+Repository checks (Python 3.11 or newer, and
+[actionlint](https://github.com/rhysd/actionlint) 1.7.12):
+
+```sh
+python3 -B scripts/ci/check_msrv.py --repo-root .
+actionlint -shellcheck= -pyflakes=
+```
+
+## Continuous integration
+
+The [Rust workflow](.github/workflows/rust.yml) runs on every push and pull
+request and weekly:
+
+- formatting, Clippy (workspace and each `hypertxt` feature set) and
+  documentation on the pinned toolchain;
+- the MSRV job, which checks that `rust-version` and `rust-toolchain.toml`
+  agree and builds and tests with exactly that version;
+- the unit test matrix: the MSRV and stable on Linux x86-64, Linux aarch64,
+  macOS and Windows, plus beta and nightly on Linux x86-64 (nightly failures
+  do not fail the run);
+- packaging of every crate (`cargo package --workspace`);
+- `cargo deny` with a checksum-pinned binary.
+
+The [repository checks](.github/workflows/check.yml) run actionlint and the
+MSRV consistency check and look for whitespace errors. Third-party Actions
+are pinned to full commit SHAs and downloaded tools to verified SHA-256
+checksums ([maintenance](docs/Maintenance.md#ci-and-automation)).
 
 ## Commit messages and signatures
 
