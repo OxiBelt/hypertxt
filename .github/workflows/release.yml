@@ -1,0 +1,100 @@
+name: Release
+
+# Publishes the workspace crates to crates.io with Trusted Publishing: the
+# publish job exchanges a GitHub OIDC token for a short-lived crates.io
+# token (rust-lang/crates-io-auth-action), so no long-lived registry secret
+# is stored in the repository. docs/Maintenance.md#releases describes the
+# one-time setup and the release steps.
+#
+# A pushed `v*` tag verifies the tagged revision and, after approval of the
+# `crates-io` environment, publishes. A manual run verifies only (dry run).
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  verify:
+    name: Verify the release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Only an annotated tag on a commit of `main` is released, and its
+      # name must be the workspace version.
+      - name: Check the tag
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "$(git cat-file -t "refs/tags/${TAG}")" = tag \
+            || { echo "${TAG} is not an annotated tag" >&2; exit 1; }
+          git merge-base --is-ancestor "${GITHUB_SHA}" origin/main \
+            || { echo "${TAG} does not point to a commit of main" >&2; exit 1; }
+          python3 -B scripts/ci/check_release.py --repo-root . --tag "${TAG}"
+
+      - name: Check the MSRV declaration
+        run: python3 -B scripts/ci/check_msrv.py --repo-root .
+
+      - name: Install Rust
+        run: scripts/ci/install-rust.sh
+
+      - name: Test
+        run: cargo test --workspace --all-features --locked
+
+      - name: Package and verify the crates
+        run: |
+          cargo package --workspace --locked --list
+          cargo publish --workspace --locked --dry-run
+
+  publish:
+    name: Publish to crates.io
+    needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    # Configure required reviewers and a `v*` tag rule on this environment;
+    # each crate's Trusted Publishing configuration on crates.io names it.
+    environment: crates-io
+    permissions:
+      contents: read
+      # The OIDC token that crates.io exchanges for a publish token.
+      id-token: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: scripts/ci/install-rust.sh
+
+      - name: Authenticate with crates.io
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      # Publishes in dependency order and skips crates with
+      # `publish = false`. The token is revoked when the job ends.
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --workspace --locked

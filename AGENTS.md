@@ -27,7 +27,8 @@ Current layout:
 - `crates/hypertxt-e2e/`: HTTP peer of the Docker end-to-end tests (test
   tooling, not published).
 - `docs/`: technical and maintenance documentation.
-- `scripts/ci/`: CI helpers (toolchain installation, MSRV check).
+- `scripts/ci/`: CI helpers (toolchain installation, MSRV and release
+  checks).
 - `tests/e2e/`: Docker end-to-end matrix and its harness tests.
 - `.github/`: workflows, contribution templates, and update automation.
 

@@ -54,10 +54,51 @@ The publication order follows the dependency graph: `hypertxt-core`, then
 `hypertxt-h1` and `hypertxt-h2`, then `hypertxt`. `cargo publish --workspace`
 publishes in that order and skips unpublished crates.
 
-Before a release:
+### Trusted Publishing
 
-1. Record API, protocol, feature and MSRV changes in the release notes.
-2. Validate the exact candidate revision with all applicable checks.
-3. Create a signed annotated SemVer tag at that revision. Tags become
-   immutable once pushed; fix mistakes with a new version, never a retag.
-4. Review the package contents (`cargo package --workspace --list`).
+The [release workflow](../.github/workflows/release.yml) publishes with
+crates.io Trusted Publishing: the publish job requests a GitHub OIDC token
+(`id-token: write`) and `rust-lang/crates-io-auth-action` exchanges it for a
+short-lived crates.io token, which is revoked when the job ends. The
+repository stores no crates.io token.
+
+One-time setup, by a crates.io owner and a repository administrator:
+
+1. crates.io accepts Trusted Publishing only for crates that already exist,
+   so publish the first version of each published crate manually, from a
+   clean checkout of the tagged revision, with a short-lived API token
+   limited to `publish-new` (`cargo publish --workspace --locked`). Revoke
+   the token afterwards.
+2. On crates.io, add a GitHub Trusted Publisher to each published crate
+   (`hypertxt-core`, `hypertxt-h1`, `hypertxt-h2`, `hypertxt`): owner
+   `OxiBelt`, repository `hypertxt`, workflow `release.yml`, environment
+   `crates-io`.
+3. In the repository settings, create the `crates-io` environment with
+   required reviewers and a deployment rule that allows only `v*` tags.
+4. Once a release has gone through the workflow, enable the crates.io
+   setting that accepts Trusted Publishing only, so that API tokens can no
+   longer publish the crates.
+
+A crate that becomes published later (such as `hypertxt-h3`) repeats steps
+1, 2 and 4.
+
+### Release steps
+
+1. Record API, protocol, feature and MSRV changes in the release notes, and
+   set the new version in `[workspace.package]` and in the exact pins of
+   `[workspace.dependencies]`.
+2. Validate the exact candidate revision on `main` with all applicable
+   checks, and review the package contents
+   (`cargo package --workspace --list`).
+3. Create a signed annotated SemVer tag `vX.Y.Z` at that revision and push
+   it. Tags become immutable once pushed; fix mistakes with a new version,
+   never a retag.
+4. The release workflow checks that the tag is annotated, points to a
+   commit of `main` and names the workspace version
+   (`scripts/ci/check_release.py`), runs the tests and a publish dry run,
+   and waits for approval of the `crates-io` environment before it
+   publishes.
+5. Verify the published versions on crates.io and docs.rs.
+
+A manual run of the workflow (`workflow_dispatch`) runs the checks and the
+dry run without publishing.

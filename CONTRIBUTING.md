@@ -92,7 +92,10 @@ request and weekly:
 
 The [Docker E2E workflow](.github/workflows/e2e.yml) runs the
 [end-to-end matrix](tests/e2e/README.md) (nginx and Apache httpd with curl,
-on x86-64 and aarch64 runners).
+on x86-64 and aarch64 runners). The
+[release workflow](.github/workflows/release.yml) publishes a tagged
+version to crates.io with Trusted Publishing
+([releases](docs/Maintenance.md#releases)).
 
 The [repository checks](.github/workflows/check.yml) run actionlint and the
 MSRV consistency check and look for whitespace errors. Third-party Actions
