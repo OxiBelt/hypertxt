@@ -20,7 +20,8 @@ library functionality:
   packaging and dependency policy;
 - the Docker end-to-end matrix, whose hypertxt scenarios are pending until
   the protocols are implemented;
-- the crates.io release workflow with Trusted Publishing (OIDC);
+- the crates.io release workflows with Trusted Publishing (OIDC) and a
+  checksum-verified bootstrap of the first release;
 - repository policies (contribution, security, maintenance).
 
 ## HTTP/3

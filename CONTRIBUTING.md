@@ -60,6 +60,8 @@ Repository checks (Python 3.11 or newer, and
 
 ```sh
 python3 -B scripts/ci/check_msrv.py --repo-root .
+python3 -B scripts/release/release_contract.py check-dev "$(git rev-parse HEAD)"
+python3 -B -m unittest discover -s tests/scripts -p 'test_*.py'
 python3 -B -m unittest discover -s tests/e2e -p 'test_*.py'
 actionlint -shellcheck= -pyflakes=
 ```
@@ -87,18 +89,20 @@ request and weekly:
 - the unit test matrix: the MSRV and stable on Linux x86-64, Linux aarch64,
   macOS and Windows, plus beta and nightly on Linux x86-64 (nightly failures
   do not fail the run);
-- packaging of every crate (`cargo package --workspace`);
+- packaging of the released crates, staged as a release would be
+  (`release_contract.py package-check`);
 - `cargo deny` with a checksum-pinned binary.
 
 The [Docker E2E workflow](.github/workflows/e2e.yml) runs the
 [end-to-end matrix](tests/e2e/README.md) (nginx and Apache httpd with curl,
-on x86-64 and aarch64 runners). The
-[release workflow](.github/workflows/release.yml) publishes a tagged
-version to crates.io with Trusted Publishing
+on x86-64 and aarch64 runners). A
+version tag creates a draft GitHub release, and publishing it uploads the
+crates to crates.io with Trusted Publishing
 ([releases](docs/Maintenance.md#releases)).
 
-The [repository checks](.github/workflows/check.yml) run actionlint and the
-MSRV consistency check and look for whitespace errors. Third-party Actions
+The [repository checks](.github/workflows/check.yml) run actionlint, the
+MSRV consistency check, the release script tests and the development
+version check, and look for whitespace errors. Third-party Actions
 are pinned to full commit SHAs and downloaded tools to verified SHA-256
 checksums ([maintenance](docs/Maintenance.md#ci-and-automation)).
 

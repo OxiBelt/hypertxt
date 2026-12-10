@@ -29,6 +29,9 @@ jobs:
       - name: Check that the MSRV is declared consistently
         run: python3 -B scripts/ci/check_msrv.py --repo-root .
 
+      - name: Test the release scripts
+        run: python3 -B -m unittest discover -s tests/scripts -p 'test_*.py'
+
       - name: Install verified actionlint
         env:
           ACTIONLINT_VERSION: '1.7.12'
@@ -44,3 +47,21 @@ jobs:
           printf '%s  %s\n' "${ACTIONLINT_SHA256}" "${tool_dir}/${archive}" | sha256sum --check --strict
           tar -xzf "${tool_dir}/${archive}" -C "${tool_dir}" actionlint
           "${tool_dir}/actionlint" -shellcheck= -pyflakes=
+
+  # The development tree keeps version 0.0.0-dev and publishes nothing; only
+  # the release tooling stages a version (docs/Maintenance.md#releases). The
+  # release preflight checks the tagged commit the same way.
+  development-version:
+    name: Development version
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the development version
+        run: python3 -B scripts/release/release_contract.py check-dev "$(git rev-parse HEAD)"

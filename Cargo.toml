@@ -10,20 +10,23 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+# Development version: releases stage the tag version in a disposable
+# worktree (docs/Maintenance.md#releases).
+version = "0.0.0-dev"
 edition = "2024"
 # The MSRV. rust-toolchain.toml pins the same version.
 rust-version = "1.100.0"
 license = "Apache-2.0"
 repository = "https://github.com/OxiBelt/hypertxt"
-# Crates opt in to publication one by one (docs/Maintenance.md).
+# Nothing is published from the development tree; the release tooling sets
+# `publish = ["crates-io"]` on the released crates when it stages a release.
 publish = false
 
 [workspace.dependencies]
 # Exact pins between the workspace crates: they are released together with
-# one version (docs/Maintenance.md#releases).
-hypertxt-h1 = { path = "crates/hypertxt-h1", version = "=0.1.0" }
-hypertxt-h2 = { path = "crates/hypertxt-h2", version = "=0.1.0" }
+# one version, which the release tooling stages in place of `0.0.0-dev`.
+hypertxt-h1 = { path = "crates/hypertxt-h1", version = "=0.0.0-dev" }
+hypertxt-h2 = { path = "crates/hypertxt-h2", version = "=0.0.0-dev" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

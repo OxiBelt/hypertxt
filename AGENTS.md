@@ -16,7 +16,8 @@ reporting and disclosure.
 
 Current layout:
 
-- Root Markdown files: project and contributor guidance.
+- Root Markdown files: project and contributor guidance; `CHANGELOG.md`
+  holds the release notes.
 - `crates/hypertxt/`: the crate applications depend on; the high-level API
   and, by feature, the low-level crates as `hypertxt::h1` and
   `hypertxt::h2`.
@@ -27,8 +28,9 @@ Current layout:
 - `crates/hypertxt-e2e/`: HTTP peer of the Docker end-to-end tests (test
   tooling, not published).
 - `docs/`: technical and maintenance documentation.
-- `scripts/ci/`: CI helpers (toolchain installation, MSRV and release
-  checks).
+- `scripts/ci/`: CI helpers (toolchain installation, MSRV check).
+- `scripts/release/`: release staging and crates.io index checks.
+- `tests/scripts/`: tests of the release scripts.
 - `tests/e2e/`: Docker end-to-end matrix and its harness tests.
 - `.github/`: workflows, contribution templates, and update automation.
 
@@ -39,6 +41,10 @@ preserve documented behavior, and update tests and documentation together.
 Report evidence separately from inference, including skipped checks and
 limits. Deliver source changes as a chain of small pull requests, each based
 on the previous one, rather than one large pull request.
+
+The workspace version stays `0.0.0-dev` and nothing is published from the
+development tree; releases are staged from tags
+([releases](docs/Maintenance.md#releases)).
 
 Do not add functionality to the scaffold crates outside the milestone that
 owns it ([Roadmap](docs/Roadmap.md)), and do not implement HTTP/3 before the
