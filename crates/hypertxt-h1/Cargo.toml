@@ -1,0 +1,17 @@
+[package]
+name = "hypertxt-h1"
+description = "The HTTP/1.1 low-level connection layer of hypertxt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+documentation = "https://docs.rs/hypertxt-h1"
+readme = "README.md"
+keywords = ["http", "http1"]
+categories = ["network-programming", "web-programming::http-client", "web-programming::http-server"]
+include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
+
+[lints]
+workspace = true

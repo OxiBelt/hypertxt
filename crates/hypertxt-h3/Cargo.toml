@@ -1,0 +1,18 @@
+[package]
+name = "hypertxt-h3"
+description = "Placeholder for the HTTP/3 layer of hypertxt (not implemented)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Unpublished until the QUIC library it builds on exists (docs/Roadmap.md).
+publish.workspace = true
+documentation = "https://docs.rs/hypertxt-h3"
+readme = "README.md"
+keywords = ["http", "http3", "quic"]
+categories = ["network-programming", "web-programming::http-client", "web-programming::http-server"]
+include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
+
+[lints]
+workspace = true
