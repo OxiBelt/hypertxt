@@ -3,8 +3,9 @@
 ## Current baseline
 
 hypertxt has a Cargo workspace (`hypertxt-core`, `hypertxt-h1`,
-`hypertxt-h2`, the unpublished placeholder `hypertxt-h3`, and the crate
-applications depend on, `hypertxt`) described in
+`hypertxt-h2`, the unpublished placeholder `hypertxt-h3`, the crate
+applications depend on, `hypertxt`, and the unpublished end-to-end peer
+`hypertxt-e2e`) described in
 [Architecture](Architecture.md), with no published releases. The
 [contributor guide](../CONTRIBUTING.md) owns workflow and commit rules; the
 [security policy](../SECURITY.md) owns disclosure and support.
@@ -29,8 +30,9 @@ official upstream release. Jobs get `contents: read` unless they need more,
 and checkouts do not persist credentials.
 
 Dependabot proposes weekly updates of the GitHub Actions and Cargo
-dependencies. Review the generated changes before merging; there is no
-automatic merge.
+dependencies and of the digest-pinned images of the
+[end-to-end peers](../tests/e2e/README.md). Review the generated changes
+before merging; there is no automatic merge.
 
 ## Dependencies
 

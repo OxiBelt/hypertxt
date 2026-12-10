@@ -15,6 +15,10 @@ name = "hypertxt-core"
 version = "0.1.0"
 
 [[package]]
+name = "hypertxt-e2e"
+version = "0.1.0"
+
+[[package]]
 name = "hypertxt-h1"
 version = "0.1.0"
 

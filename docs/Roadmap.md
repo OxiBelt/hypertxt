@@ -18,6 +18,8 @@ library functionality:
 - Rust 1.100.0 as the MSRV, pinned in `rust-toolchain.toml`;
 - CI: lint, MSRV check, a unit test matrix over toolchains and hosts,
   packaging and dependency policy;
+- the Docker end-to-end matrix, whose hypertxt scenarios are pending until
+  the protocols are implemented;
 - repository policies (contribution, security, maintenance).
 
 ## HTTP/3

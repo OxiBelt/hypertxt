@@ -22,6 +22,7 @@ the [roadmap](Roadmap.md) tracks progress.
 | `hypertxt-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
 | `hypertxt-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
 | `hypertxt` | high | Client and server API; re-exports the low-level crates by feature | yes |
+| `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
 The dependency graph points one way: `hypertxt` depends on the protocol
 crates, and the protocol crates will depend on `hypertxt-core` once it has

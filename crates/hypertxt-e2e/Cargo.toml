@@ -1,0 +1,17 @@
+[package]
+name = "hypertxt-e2e"
+description = "HTTP peer used by the Docker end-to-end test matrix"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Test tooling, never published.
+publish.workspace = true
+
+[[bin]]
+name = "hypertxt-e2e"
+path = "src/main.rs"
+
+[lints]
+workspace = true

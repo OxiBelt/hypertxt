@@ -24,8 +24,11 @@ Current layout:
 - `crates/hypertxt-h1/`: HTTP/1.1 low-level connection layer.
 - `crates/hypertxt-h2/`: HTTP/2 low-level connection layer (`h2`, `h2c`).
 - `crates/hypertxt-h3/`: HTTP/3 placeholder (unpublished, no items).
+- `crates/hypertxt-e2e/`: HTTP peer of the Docker end-to-end tests (test
+  tooling, not published).
 - `docs/`: technical and maintenance documentation.
 - `scripts/ci/`: CI helpers (toolchain installation, MSRV check).
+- `tests/e2e/`: Docker end-to-end matrix and its harness tests.
 - `.github/`: workflows, contribution templates, and update automation.
 
 ## Working principles

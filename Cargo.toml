@@ -6,6 +6,7 @@ members = [
   "crates/hypertxt-h2",
   "crates/hypertxt-h3",
   "crates/hypertxt",
+  "crates/hypertxt-e2e",
 ]
 
 [workspace.package]
