@@ -143,9 +143,13 @@ impl Inner {
         };
         if let Some(aside) = aside {
             if tokio::fs::symlink_metadata(&to_file).await.is_ok() {
+                // A hidden name nothing can reach; a failure only costs
+                // space.
                 let _ = remove(&aside, target).await;
-            } else {
-                let _ = tokio::fs::rename(&aside, &to_file).await;
+            } else if tokio::fs::rename(&aside, &to_file).await.is_err() {
+                // The destination is gone from its name, which the
+                // answer must not hide.
+                return Err(status(StatusCode::INTERNAL_SERVER_ERROR));
             }
         }
         moved
@@ -210,6 +214,11 @@ impl Inner {
             failures: Vec::new(),
             skipped: false,
         };
+        // The collections created, so that one reached again through a
+        // mount of the source below the destination is not copied into
+        // itself without end.
+        #[cfg(unix)]
+        let mut created = std::collections::HashSet::new();
         let mut pending = vec![(from.clone(), to.clone())];
         while let Some((source, target)) = pending.pop() {
             let found = match self.find(&source).await {
@@ -219,6 +228,14 @@ impl Inner {
                     continue;
                 }
             };
+            #[cfg(unix)]
+            if let Found::Collection(metadata) = &found {
+                use std::os::unix::fs::MetadataExt;
+                if created.contains(&(metadata.dev(), metadata.ino())) {
+                    copied.failures.push((target, StatusCode::LOOP_DETECTED));
+                    continue;
+                }
+            }
             let to_file = target.file(&self.root);
             let result = match &found {
                 Found::File(_) => tokio::fs::copy(source.file(&self.root), &to_file)
@@ -230,6 +247,13 @@ impl Inner {
             if let Err(error) = result {
                 copied.failures.push((target, io_error(error).status()));
                 continue;
+            }
+            #[cfg(unix)]
+            if matches!(found, Found::Collection(_)) {
+                use std::os::unix::fs::MetadataExt;
+                if let Ok(new) = tokio::fs::symlink_metadata(&to_file).await {
+                    created.insert((new.dev(), new.ino()));
+                }
             }
             if matches!(found, Found::Collection(_)) && deep {
                 match self.members(&source, false).await {
@@ -251,8 +275,8 @@ impl Inner {
     /// below it under another name, so that deleting the destination
     /// would delete the source: a name that differs in case or Unicode
     /// normalization where the file system ignores them, a short name on
-    /// Windows, or another mount of the same directory. Hard links to a
-    /// file are separate names and allowed.
+    /// Windows, or another mount of the same directory on the request's
+    /// paths. Hard links to a file are separate names and allowed.
     #[cfg(unix)]
     async fn aliases(
         &self,
@@ -261,30 +285,73 @@ impl Inner {
         source: &Found,
         target: &Found,
     ) -> Result<bool, Response<Body>> {
-        use std::os::unix::fs::MetadataExt;
-        let same =
-            |a: &std::fs::Metadata, b: &std::fs::Metadata| a.dev() == b.dev() && a.ino() == b.ino();
         let Some(source) = source.metadata() else {
             return Ok(false);
         };
-        // The destination at or below the source.
-        let chain = self.chain(to).await?;
-        for (i, metadata) in chain.iter().enumerate() {
-            if same(source, metadata)
-                && (source.is_dir() || i + 1 < to.segments().len() || !self.listed(to).await?)
+        let from_chain = self.chain(from).await?;
+        let to_chain = self.chain(to).await?;
+        // The destination at or below the source; the chain starts with
+        // the root, so `to` itself is at the index of its length.
+        for (i, metadata) in to_chain.iter().enumerate() {
+            if same_file(source, metadata)
+                && (source.is_dir()
+                    || i < to.segments().len()
+                    || self.same_entry(from, to, &from_chain, &to_chain).await?)
             {
                 return Ok(true);
             }
         }
-        // The source below the destination.
+        // The source at or below the destination.
         if let Some(target) = target.metadata() {
-            for metadata in self.chain(from).await? {
-                if same(target, &metadata) && (target.is_dir() || !self.listed(to).await?) {
+            for (i, metadata) in from_chain.iter().enumerate() {
+                if same_file(target, metadata)
+                    && (target.is_dir()
+                        || i < from.segments().len()
+                        || self.same_entry(from, to, &from_chain, &to_chain).await?)
+                {
                     return Ok(true);
                 }
             }
         }
         Ok(false)
+    }
+
+    /// Whether the files `from` and `to`, known to be the same file, are
+    /// one directory entry rather than hard links: the same parent
+    /// directory with the same name, or a name the parent of `to` does not
+    /// list as it is.
+    #[cfg(unix)]
+    async fn same_entry(
+        &self,
+        from: &DavPath,
+        to: &DavPath,
+        from_chain: &[std::fs::Metadata],
+        to_chain: &[std::fs::Metadata],
+    ) -> Result<bool, Response<Body>> {
+        let (Some(to_parent), Some(name)) = (to.parent(), to.segments().last()) else {
+            return Ok(true);
+        };
+        // Neither is the root; each chain starts with it.
+        let parents = (
+            from_chain.get(from.segments().len() - 1),
+            to_chain.get(to.segments().len() - 1),
+        );
+        let same_parent = match parents {
+            (Some(a), Some(b)) => same_file(a, b),
+            _ => true,
+        };
+        if same_parent && from.segments().last() == Some(name) {
+            return Ok(true);
+        }
+        let mut entries = tokio::fs::read_dir(to_parent.file(&self.root))
+            .await
+            .map_err(io_error)?;
+        while let Some(entry) = entries.next_entry().await.map_err(io_error)? {
+            if entry.file_name().to_str() == Some(name.as_str()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// See the Unix version: Windows resolves case and short names into
@@ -326,12 +393,12 @@ impl Inner {
         Ok(false)
     }
 
-    /// The metadata of each resource from the root's first member to
-    /// `path` that exists, without following links.
+    /// The metadata of the root and of each resource on the way to
+    /// `path` that exists, without following links below the root.
     #[cfg(unix)]
     async fn chain(&self, path: &DavPath) -> Result<Vec<std::fs::Metadata>, Response<Body>> {
         let mut file = self.root.clone();
-        let mut chain = Vec::new();
+        let mut chain = vec![tokio::fs::metadata(&file).await.map_err(io_error)?];
         for segment in path.segments() {
             file.push(segment);
             match tokio::fs::symlink_metadata(&file).await {
@@ -342,17 +409,13 @@ impl Inner {
         }
         Ok(chain)
     }
+}
 
-    /// Whether the parent collection of `path` lists its name as it is,
-    /// rather than a name the file system takes for the same.
-    #[cfg(unix)]
-    async fn listed(&self, path: &DavPath) -> Result<bool, Response<Body>> {
-        let (Some(parent), Some(name)) = (path.parent(), path.segments().last()) else {
-            return Ok(true);
-        };
-        let members = self.members(&parent, false).await?;
-        Ok(members.members.iter().any(|member| member.name == *name))
-    }
+/// Whether `a` and `b` are the same file.
+#[cfg(unix)]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
 }
 
 /// `Err` with the status of the destination itself if it failed: then

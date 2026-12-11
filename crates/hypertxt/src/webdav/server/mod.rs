@@ -56,7 +56,15 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// The server checks for symbolic links before it opens, renames or
 /// removes a file, by path; a local user who can write in the tree could
 /// swap a directory for a link in between. Serve a tree that only the
-/// server and trusted users can change.
+/// server and trusted users can change. Another mount of one of the
+/// tree's own directories inside it (a bind mount) is another name the
+/// server recognizes only along a request's paths: `COPY` or `MOVE` onto
+/// a destination that holds such a mount of the source can delete part
+/// of the source, so do not serve a tree with such mounts.
+///
+/// A `MOVE` across file systems that fails for some members answers 207
+/// and leaves the source and a partial copy, which replaced the
+/// destination (RFC 4918 §9.9.4).
 ///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
