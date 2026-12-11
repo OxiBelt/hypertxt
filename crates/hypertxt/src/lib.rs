@@ -24,6 +24,9 @@
 //! | `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
 //! | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
 //!
+//! Extensions are features as well: `webdav` adds `hypertxt::webdav`,
+//! WebDAV (RFC 4918, RFC 5842), with a client on `client::Client`.
+//!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {
@@ -50,6 +53,8 @@ mod error;
 mod http2;
 #[cfg(feature = "h1")]
 pub mod server;
+#[cfg(feature = "webdav")]
+pub mod webdav;
 
 pub use body::{Body, BodySender, Frame};
 pub use error::{Error, ErrorKind};
