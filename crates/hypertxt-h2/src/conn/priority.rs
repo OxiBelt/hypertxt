@@ -68,17 +68,17 @@ impl Connection {
             // Closed.
             return Ok(());
         }
-        if self.priorities.idle.len() >= MAX_IDLE_UPDATES && !self.priorities.idle.contains_key(&id)
-        {
-            return Ok(());
-        }
-        self.priorities.idle.insert(id, priority);
+        let known = self.priorities.idle.contains_key(&id);
+        let idle = self.priorities.idle.len() + usize::from(!known);
         let active = self.open_streams(Role::Client) as usize;
-        if self.priorities.idle.len() + active > self.config.max_concurrent_streams as usize {
+        if idle + active > self.config.max_concurrent_streams as usize {
             return Err(self.fail(
                 ErrorCode::PROTOCOL_ERROR,
                 "PRIORITY_UPDATE for more streams than the concurrency limit",
             ));
+        }
+        if known || idle <= MAX_IDLE_UPDATES {
+            self.priorities.idle.insert(id, priority);
         }
         Ok(())
     }
@@ -126,12 +126,14 @@ impl Connection {
     }
 
     /// Completes a polled `Event::PriorityUpdate` with the stream's latest
-    /// priority.
-    pub(super) fn polled_priority(&mut self, id: StreamId, priority: &mut Priority) {
-        if let Some(s) = self.streams.get_mut(&id) {
-            s.priority_queued = false;
-            *priority = s.priority;
-        }
+    /// priority; false when the stream is gone, which makes it moot.
+    pub(super) fn polled_priority(&mut self, id: StreamId, priority: &mut Priority) -> bool {
+        let Some(s) = self.streams.get_mut(&id) else {
+            return false;
+        };
+        s.priority_queued = false;
+        *priority = s.priority;
+        true
     }
 
     /// Records the peer's `SETTINGS_NO_RFC7540_PRIORITIES`, which must keep

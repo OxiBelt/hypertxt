@@ -228,3 +228,38 @@ fn updates_for_streams_not_open_are_kept_up_to_a_bound() {
     p.flush().unwrap();
     assert_eq!(p.conn.stream_priority(sid(257)), Some(Priority::DEFAULT));
 }
+
+#[test]
+fn the_stream_limit_holds_beyond_the_local_bound() {
+    let config = Config {
+        max_concurrent_streams: 200,
+        ..Config::default()
+    };
+    let mut p = Peer::server(config);
+    for id in (1001..=1255).step_by(2) {
+        raw_update(&mut p.out, 0, id, b"u=0");
+    }
+    for id in (1..=143).step_by(2) {
+        p.request(id, false);
+    }
+    p.flush().unwrap();
+    // 128 buffered and 72 open: one more stream is over the limit, even
+    // though its update would not be kept.
+    raw_update(&mut p.out, 0, 1301, b"u=0");
+    p.expect_goaway(ErrorCode::PROTOCOL_ERROR);
+}
+
+#[test]
+fn an_update_queued_for_a_finished_stream_is_dropped() {
+    let mut p = Peer::server(Config::default());
+    p.request(1, true);
+    p.flush().unwrap();
+    events(&mut p.conn);
+    raw_update(&mut p.out, 0, 1, b"u=1");
+    raw_update(&mut p.out, 0, 1, b"u=6");
+    p.flush().unwrap();
+    p.conn
+        .send_response(sid(1), &ResponseHead::new(StatusCode::OK), true)
+        .unwrap();
+    assert!(events(&mut p.conn).is_empty());
+}

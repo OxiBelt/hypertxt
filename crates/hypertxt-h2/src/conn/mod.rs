@@ -271,7 +271,10 @@ pub enum Event {
     /// A server received a `PRIORITY_UPDATE` for a request (RFC 9218
     /// §7.1), possibly before the request itself, then reported after it:
     /// the client now asks for `priority`, which replaces the request's
-    /// `Priority` field. See [`Connection::stream_priority`].
+    /// `Priority` field. Updates are coalesced: a stream has at most one
+    /// such event queued, which carries its latest priority when polled,
+    /// and none once its response is sent. See
+    /// [`Connection::stream_priority`].
     #[cfg(feature = "priority")]
     PriorityUpdate {
         /// The stream of the request.
@@ -613,8 +616,10 @@ impl Connection {
             #[cfg(feature = "priority")]
             let mut event = event;
             #[cfg(feature = "priority")]
-            if let Event::PriorityUpdate { priority, .. } = &mut event {
-                self.polled_priority(id, priority);
+            if let Event::PriorityUpdate { priority, .. } = &mut event
+                && !self.polled_priority(id, priority)
+            {
+                continue;
             }
             return Some(event);
         }
