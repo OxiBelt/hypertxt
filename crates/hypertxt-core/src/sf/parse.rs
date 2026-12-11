@@ -1,5 +1,6 @@
 //! Parsing Structured Fields (RFC 9651 §4.2).
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -48,9 +49,11 @@ impl Item {
         parse_field(input, Parser::item)
     }
 
-    /// Parses an Item field sent as several field lines, combined as
-    /// RFC 9110 §5.3 does. More than one line makes a value that is not an
-    /// Item, so this fails unless there is exactly one line.
+    /// Parses an Item field sent as several field lines, combined with
+    /// `", "` as RFC 9110 §5.3 and RFC 9651 §4.2 require. The combination of
+    /// several lines is rarely an Item; it parses only when a String or
+    /// Display String was split across lines, whose value then holds the
+    /// comma (§4.2).
     pub fn parse_lines<I>(lines: I) -> Result<Self, ParseError>
     where
         I: IntoIterator,
@@ -235,6 +238,7 @@ impl Parser<'_> {
     /// Parsing a Dictionary (§4.2.2).
     fn dictionary(&mut self) -> Result<Dictionary, ParseError> {
         let mut dictionary = Dictionary::new();
+        let mut index = BTreeMap::new();
         while !self.is_empty() {
             let key = self.key()?;
             let member = if self.eat(b'=') {
@@ -246,7 +250,7 @@ impl Parser<'_> {
                     params,
                 })
             };
-            dictionary.insert(key, member);
+            insert(&mut dictionary.0, &mut index, key, member);
             if self.member_separator()? {
                 break;
             }
@@ -278,6 +282,7 @@ impl Parser<'_> {
     /// Parsing Parameters (§4.2.3.2).
     fn parameters(&mut self) -> Result<Parameters, ParseError> {
         let mut params = Parameters::new();
+        let mut index = BTreeMap::new();
         while self.eat(b';') {
             self.skip_sp();
             let key = self.key()?;
@@ -286,7 +291,7 @@ impl Parser<'_> {
             } else {
                 BareItem::Boolean(true)
             };
-            params.insert(key, value);
+            insert(&mut params.0, &mut index, key, value);
         }
         Ok(params)
     }
@@ -481,6 +486,20 @@ impl Parser<'_> {
             }
         }
         Err(self.error("unterminated display string"))
+    }
+}
+
+/// Adds a parsed member to an ordered map: a duplicate key overwrites the
+/// value in the position of the first one (RFC 9651 §4.2.2 step 2.4,
+/// §4.2.3.2 step 2.7). `index` maps the keys to their positions, so that a
+/// field of many keys parses in O(n log n) rather than O(n²).
+fn insert<V>(members: &mut Vec<(Key, V)>, index: &mut BTreeMap<String, usize>, key: Key, value: V) {
+    match index.get(key.as_str()) {
+        Some(&i) => members[i].1 = value,
+        None => {
+            index.insert(key.0.clone(), members.len());
+            members.push((key, value));
+        }
     }
 }
 
