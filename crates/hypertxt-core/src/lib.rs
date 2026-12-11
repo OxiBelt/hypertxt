@@ -18,6 +18,7 @@
 //! |---|---|---|
 //! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
 //! | `iri` | `iri` | Internationalized Resource Identifiers (RFC 3987) |
+//! | `origin` | `origin` | The Web origin concept and the `Origin` field (RFC 6454) |
 //!
 //! The protocol crates (`hypertxt-h1`, `hypertxt-h2` and later
 //! `hypertxt-h3`) map their wire formats onto these types, so code written
@@ -79,6 +80,8 @@ pub mod iri;
 pub mod media_type;
 mod message;
 mod method;
+#[cfg(feature = "origin")]
+pub mod origin;
 mod status;
 mod token;
 pub mod uri;

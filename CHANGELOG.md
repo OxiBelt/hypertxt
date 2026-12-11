@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the Web origin concept of RFC 6454 (`origin`, feature
+  `origin`): origins of URI references, same-origin comparison, the ASCII
+  serialization and the `Origin` field (`HeaderName::ORIGIN`). The
+  `hypertxt` feature `origin` passes it through. A fuzz target
+  (`iri_origin`) covers IRIs and origins.
 - `hypertxt-core`: Internationalized Resource Identifiers of RFC 3987
   (`iri`, feature `iri`): IRI references with the `ucschar` and
   `iprivate` rules and without bidirectional formatting characters, their
