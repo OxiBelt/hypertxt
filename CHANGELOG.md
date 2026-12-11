@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt`: QUERY (RFC 10008) in the high-level API. `Client::query`
+  sends a QUERY request with its required `Content-Type`, and, when the
+  content is held in memory, retries it on a stale pooled connection like
+  any idempotent request; with the
+  `query` feature, `server::query::check` and `server::query::refusal`
+  answer a QUERY request that fails the checks of RFC 10008 §2.1 with 400
+  or 415 and `Accept-Query`. The Docker end-to-end matrix sends QUERY from
+  curl and from hypertxt to the hypertxt server over HTTP/1.1 and h2c.
 - `hypertxt-core`: the QUERY method (RFC 10008). `Method::QUERY`, safe
   and idempotent, in every build; the `query` module and feature (needs
   `sf`; on by default in `hypertxt`, re-exported as `hypertxt::query`)

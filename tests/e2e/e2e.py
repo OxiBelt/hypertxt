@@ -125,6 +125,12 @@ CLIENT_DOCKERFILE = "curl.Dockerfile"
 CLIENT_IMAGE = "hypertxt-e2e-peer:curl"
 
 
+# The request methods of the scenarios: `GET` of the suite's body, and the
+# QUERY method of RFC 10008, whose `text/plain` content is `BODY` and which
+# the hypertxt server answers with the content it received.
+METHODS = ("GET", "QUERY")
+
+
 @dataclass(frozen=True)
 class Scenario:
     name: str
@@ -133,6 +139,9 @@ class Scenario:
     client: str
     # "peer" or "hypertxt".
     server: str
+    # One of METHODS; QUERY scenarios run between hypertxt and curl or
+    # hypertxt only, since the suites' servers serve static files.
+    method: str = "GET"
 
     @property
     def needs_hypertxt(self) -> bool:
@@ -150,6 +159,13 @@ def scenarios(suite: str) -> list[Scenario]:
             continue
         result.append(Scenario(f"hypertxt -> {suite} ({name})", name, "hypertxt", "peer"))
         result.append(Scenario(f"curl -> hypertxt ({name})", name, "curl", "hypertxt"))
+    for name in SUITES[suite].ports:
+        if PROTOCOLS[name].capability is None:
+            continue
+        for client in ("curl", "hypertxt"):
+            result.append(Scenario(
+                f"{client} -> hypertxt ({name}, QUERY)", name, client, "hypertxt", "QUERY"
+            ))
     return result
 
 
@@ -274,37 +290,46 @@ class Run:
         return name
 
     def curl(
-        self, protocol: str, port: int, path: str, host: str = "server"
+        self, protocol: str, port: int, path: str, host: str = "server",
+        method: str = "GET",
     ) -> tuple[int, str, str]:
         """Run the reference client; return its exit status, output and errors."""
         spec = PROTOCOLS[protocol]
         url = f"{spec.scheme}://{host}:{port}{path}"
+        request: tuple[str, ...] = ()
+        if method == "QUERY":
+            request = (
+                "--request", "QUERY", "--header", "Content-Type: text/plain",
+                "--data-binary", BODY,
+            )
         result = docker(
             "run", "--rm", "--network", self.network,
             "--volume", f"{self.volume}:/pki:ro",
             CLIENT_IMAGE,
             "--silent", "--show-error", "--fail", "--max-time", "10",
-            "--cacert", "/pki/ca.crt", *spec.curl_flags,
+            "--cacert", "/pki/ca.crt", *spec.curl_flags, *request,
             "--write-out", "\n%{http_version}", url,
             check=False, capture=True,
         )
         return result.returncode, result.stdout, result.stderr
 
     def hypertxt_client(
-        self, protocol: str, port: int, path: str
+        self, protocol: str, port: int, path: str, host: str = "server",
+        method: str = "GET",
     ) -> tuple[int, str, str]:
-        """Run the `hypertxt-e2e` client against the suite's server.
+        """Run the `hypertxt-e2e` client against a server.
 
         Its output has the shape of `curl()`'s: the body, a newline and
-        the HTTP version.
+        the HTTP version. `QUERY` sends `BODY` as `text/plain` content.
         """
         spec = PROTOCOLS[protocol]
         assert spec.capability is not None
-        url = f"{spec.scheme}://server:{port}{path}"
+        url = f"{spec.scheme}://{host}:{port}{path}"
+        command = "query" if method == "QUERY" else "client"
         result = docker(
             "run", "--rm", "--network", self.network,
             "--volume", f"{self.volume}:/pki:ro",
-            hypertxt_image(self.arch), "client", spec.capability, url,
+            hypertxt_image(self.arch), command, spec.capability, url,
             check=False, capture=True,
         )
         return result.returncode, result.stdout, result.stderr
@@ -381,8 +406,6 @@ def run_scenario(
     call starts. Raises RuntimeError when the server is not running.
     """
     protocol = scenario.protocol
-    if scenario.client == "hypertxt":
-        return current.hypertxt_client(protocol, suite.ports[protocol], suite.path)
     if scenario.server == "hypertxt":
         if protocol not in servers:
             servers[protocol] = None
@@ -393,7 +416,13 @@ def run_scenario(
         host = servers[protocol]
         if host is None:
             raise RuntimeError(f"the hypertxt server of {protocol} did not start")
-        return current.curl(protocol, HYPERTXT_PORT, HYPERTXT_PATH, host)
+        if scenario.client == "hypertxt":
+            return current.hypertxt_client(
+                protocol, HYPERTXT_PORT, HYPERTXT_PATH, host, scenario.method
+            )
+        return current.curl(protocol, HYPERTXT_PORT, HYPERTXT_PATH, host, scenario.method)
+    if scenario.client == "hypertxt":
+        return current.hypertxt_client(protocol, suite.ports[protocol], suite.path)
     return current.curl(protocol, suite.ports[protocol], suite.path)
 
 

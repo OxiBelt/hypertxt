@@ -15,6 +15,9 @@
 //! are not the preface are served as HTTP/1.1, so a malformed preface
 //! gets an HTTP/1.1 answer rather than `GOAWAY`.
 //!
+//! With the `query` feature, [`query`] checks QUERY requests (RFC 10008)
+//! and builds the responses that refuse them.
+//!
 //! A request that expects `100-continue` gets the 100 response only when
 //! the service starts reading its body; a service that answers without
 //! reading it refuses the body, and the connection then closes.
@@ -44,6 +47,8 @@
 mod conn;
 #[cfg(feature = "h2")]
 mod h2;
+#[cfg(feature = "query")]
+pub mod query;
 
 use std::future::Future;
 use std::io;

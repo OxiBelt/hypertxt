@@ -41,6 +41,13 @@ every suite. The peer images are the official images, pinned by digest in
   `hypertxt-e2e capabilities` reports and are pending for the others; the
   run fails if the binary reports a name no protocol of the harness has.
 
+- **QUERY** (RFC 10008): for each protocol hypertxt runs, curl and the
+  `hypertxt-e2e` client send `QUERY` with `BODY` as `text/plain` content
+  to the `hypertxt-e2e` server, which answers with that content
+  (`curl -> hypertxt (http1, QUERY)`, `hypertxt -> hypertxt (http1,
+  QUERY)`). The check is the same as for `GET`. The suites' servers serve
+  static files and are not sent `QUERY`.
+
 The capability names are `http/1.1` (`http1`), `h2c` (`h2c`),
 `http/1.1-tls` (`http1-tls`) and `h2` (`h2`); `h2c-upgrade` is a peer
 baseline only. hypertxt reports `http/1.1` and `h2c`, both ways: the
@@ -49,13 +56,15 @@ baseline only. hypertxt reports `http/1.1` and `h2c`, both ways: the
 the TLS integration.
 
 The peer's commands are `client <capability> <url>`, which prints the body,
-a newline and the HTTP version as the harness runs curl, and
+a newline and the HTTP version as the harness runs curl,
+`query <capability> <url>`, which does the same for a `QUERY` request, and
 `server <capability> <port>`, which answers `GET` and `HEAD` for any path
-with the same body as the suites' servers. The harness starts one
-`hypertxt-e2e` server per protocol, reachable as `hypertxt-<protocol>` on
-port 8080, when the first scenario needs it. When a protocol lands, add it
-to `CAPABILITIES` and to both commands in the same change; the harness unit
-tests check that every capability runs both ways in some suite.
+with the same body as the suites' servers, and `QUERY` with its content.
+The harness starts one `hypertxt-e2e` server per protocol, reachable as
+`hypertxt-<protocol>` on port 8080, when the first scenario needs it. When
+a protocol lands, add it to `CAPABILITIES` and to the commands in the same
+change; the harness unit tests check that every capability runs both ways
+in some suite, and QUERY from curl and from hypertxt.
 
 Every run builds and starts the `hypertxt-e2e` image (a static musl binary in
 a `scratch` image) and checks its version, so the image pipeline is tested on
