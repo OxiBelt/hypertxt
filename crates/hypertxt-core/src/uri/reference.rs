@@ -171,16 +171,21 @@ impl Reference {
     /// `Location` field: spaces, controls, non-ASCII bytes and the other
     /// bytes that RFC 3986 never allows (`"`, `<`, `>`, `\`, `^`, `` ` ``,
     /// `{`, `|`, `}`) are percent-encoded, as are a `%` that does not start
-    /// a valid encoding and every `#` after the first; the result is then
+    /// a valid encoding, every `#` after the first and `[` or `]` outside
+    /// the authority (as in `?a[]=1`); the result is then
     /// parsed strictly. A non-ASCII host is percent-encoded too (no IDNA
     /// mapping), and `\` is data, not a path separator.
     pub fn parse_lenient(bytes: &[u8]) -> Result<Self, InvalidUri> {
+        // Brackets are kept only in the authority, for an IP literal; it
+        // ends at the first `/`, `?` or `#` after `//`.
+        let authority = lenient_authority(bytes);
         let mut text = String::with_capacity(bytes.len());
         let mut seen_hash = false;
         for (i, &b) in bytes.iter().enumerate() {
             let keep = match b {
                 b'%' => percent::pct_at(bytes, i).is_some(),
                 b'#' => !core::mem::replace(&mut seen_hash, true),
+                b'[' | b']' => authority.contains(&i),
                 _ => !percent::CONTROLS_AND_SPACE.contains(b),
             };
             if keep {
@@ -375,11 +380,9 @@ impl Reference {
         };
         if let Some(auth) = &mut self.authority {
             // An empty port is omitted (§3.2.3), and so is the default one.
-            if auth
-                .port
-                .as_deref()
-                .is_some_and(|p| p.is_empty() || p.parse::<u16>().ok() == default)
-            {
+            if auth.port.as_deref().is_some_and(|p| {
+                p.is_empty() || default.is_some_and(|d| p.parse::<u16>().ok() == Some(d))
+            }) {
                 auth.port = None;
             }
             if default.is_some() && self.path.is_empty() {
@@ -460,6 +463,29 @@ impl Reference {
         }
         Ok(())
     }
+}
+
+/// The byte range of the authority of `bytes` as the Appendix B split
+/// finds it (empty if there is none).
+fn lenient_authority(bytes: &[u8]) -> core::ops::Range<usize> {
+    let end = bytes
+        .iter()
+        .position(|&b| matches!(b, b'/' | b'?' | b'#'))
+        .unwrap_or(bytes.len());
+    let start = match bytes[..end].iter().position(|&b| b == b':') {
+        Some(colon) => colon + 1,
+        None if end == 0 => 0,
+        None => return 0..0,
+    };
+    if bytes.get(start..start + 2) != Some(b"//") {
+        return 0..0;
+    }
+    let start = start + 2;
+    let len = bytes[start..]
+        .iter()
+        .position(|&b| matches!(b, b'/' | b'?' | b'#'))
+        .unwrap_or(bytes.len() - start);
+    start..start + len
 }
 
 /// Merges a relative path with the path of `base` (§5.2.3).
