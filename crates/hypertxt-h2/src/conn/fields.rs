@@ -6,6 +6,8 @@ use hypertxt_core::{
     Scheme, StatusCode, Version,
 };
 
+use std::collections::BTreeSet;
+
 use crate::hpack::{FieldRef, HeaderField};
 
 /// Why a received field section is malformed (RFC 9113 §8.1.1). A
@@ -292,6 +294,48 @@ pub(super) fn trailer_fields(trailers: &HeaderMap) -> Result<Vec<FieldRef<'_>>, 
     Ok(out)
 }
 
+/// Whether a comma-separated list field of `headers` has `token`, case
+/// insensitively.
+fn has_token(headers: &HeaderMap, name: &str, token: &str) -> bool {
+    headers.get_all(name).any(|value| {
+        value
+            .as_bytes()
+            .split(|&b| b == b',')
+            .any(|item| item.trim_ascii().eq_ignore_ascii_case(token.as_bytes()))
+    })
+}
+
+/// Checks that an HTTP/1.1 request asks for an upgrade to `h2c` that can
+/// be taken (RFC 7540 §3.2, RFC 9110 §7.8) and returns its
+/// `HTTP2-Settings` value: `None` when the request has none or several.
+pub(super) fn upgrade_request(head: &RequestHead) -> Result<Option<&[u8]>, Invalid> {
+    if head.version != Version::Http11 {
+        return Err("upgrade outside HTTP/1.1");
+    }
+    if !has_token(&head.headers, "upgrade", "h2c") {
+        return Err("no upgrade to h2c");
+    }
+    if !has_token(&head.headers, "connection", "upgrade")
+        || !has_token(&head.headers, "connection", "http2-settings")
+    {
+        return Err("connection does not list upgrade and http2-settings");
+    }
+    // The content would be read in HTTP/1.1 while the HTTP/2 stream says
+    // it has none: such requests stay in HTTP/1.1.
+    if head.headers.contains(HeaderName::TRANSFER_ENCODING)
+        || content_length(&head.headers)
+            .map_err(|_| "invalid content-length")?
+            .is_some_and(|n| n > 0)
+    {
+        return Err("request with content");
+    }
+    let mut values = head.headers.get_all("http2-settings");
+    match (values.next(), values.next()) {
+        (Some(value), None) => Ok(Some(value.as_bytes())),
+        _ => Ok(None),
+    }
+}
+
 /// Converts the head of an HTTP/1.1 request that was upgraded to HTTP/2
 /// into the head of an HTTP/2 request (RFC 7540 §3.2): the authority comes
 /// from `host` when the target had none, the scheme is `http` when absent,
@@ -316,20 +360,22 @@ pub(super) fn upgraded_request_head(mut head: RequestHead) -> Result<RequestHead
     head.scheme.get_or_insert(Scheme::HTTP);
     // The options of `connection` name more connection-specific fields
     // (RFC 9110 §7.6.1).
-    let mut drop: Vec<String> = vec!["host".into(), "http2-settings".into()];
+    let mut drop: BTreeSet<Vec<u8>> = [&b"host"[..], b"http2-settings"]
+        .into_iter()
+        .map(<[u8]>::to_vec)
+        .collect();
     for value in head.headers.get_all("connection") {
-        let Ok(text) = core::str::from_utf8(value.as_bytes()) else {
-            continue;
-        };
         drop.extend(
-            text.split(',')
-                .map(|option| option.trim().to_ascii_lowercase())
+            value
+                .as_bytes()
+                .split(|&b| b == b',')
+                .map(|option| option.trim_ascii().to_ascii_lowercase())
                 .filter(|option| !option.is_empty()),
         );
     }
     let mut headers = HeaderMap::with_capacity(head.headers.len());
     for (name, value) in head.headers.iter() {
-        if drop.iter().any(|d| d == name.as_str()) || !check_outgoing(name, value)? {
+        if drop.contains(name.as_str().as_bytes()) || !check_outgoing(name, value)? {
             continue;
         }
         headers.append(name.clone(), value.clone());

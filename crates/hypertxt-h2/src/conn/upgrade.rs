@@ -78,27 +78,31 @@ impl Connection {
         conn
     }
 
-    /// A server connection taking over an HTTP/1.1 upgrade request
-    /// before answering it with 101 (Switching Protocols).
+    /// A server connection taking over an HTTP/1.1 request that asks for
+    /// an upgrade to `h2c`, before answering it with 101 (Switching
+    /// Protocols).
     ///
-    /// `http2_settings` is the value of the request's single
-    /// `HTTP2-Settings` field; its settings apply at once, without an
-    /// acknowledgement. `request` is the request head as received over
-    /// HTTP/1.1, whose content, if it had any, was read over HTTP/1.1 and
-    /// is not part of the HTTP/2 stream. It comes out of
-    /// [`poll_event`](Self::poll_event) as an [`Event::Request`] of stream
-    /// 1 that ends the stream, converted to HTTP/2: the authority comes from
-    /// `host` when the target has none, the scheme is `http` when absent,
-    /// and connection-specific fields are dropped.
+    /// The request must be HTTP/1.1, have `h2c` in `upgrade`, `upgrade`
+    /// and `http2-settings` in `connection`, exactly one `HTTP2-Settings`
+    /// field, and no content (a `content-length` above 0 or any
+    /// `transfer-encoding`): RFC 7540 §3.2 would have the content read in
+    /// HTTP/1.1 first, which this crate does not do. Otherwise, the error
+    /// tells the server to answer in HTTP/1.1, ignoring the upgrade.
+    ///
+    /// The client's settings apply at once, without an acknowledgement.
+    /// The request comes out of [`poll_event`](Self::poll_event) as an
+    /// [`Event::Request`] of stream 1 that ends the stream, converted to
+    /// HTTP/2: the authority comes from `host` when the target has none,
+    /// the scheme is `http` when absent, and connection-specific fields,
+    /// those that `connection` names and `HTTP2-Settings` are dropped.
     ///
     /// The connection then expects the client preface, which follows the
-    /// 101 response; its own settings are queued to follow the 101
-    /// response, as the server preface.
-    pub fn server_upgraded(
-        config: Config,
-        http2_settings: &[u8],
-        request: RequestHead,
-    ) -> Result<Self, UpgradeError> {
+    /// 101 response; its own settings are queued, to be sent after the
+    /// 101 response as the server preface.
+    pub fn server_upgraded(config: Config, request: RequestHead) -> Result<Self, UpgradeError> {
+        let http2_settings = fields::upgrade_request(&request)
+            .map_err(UpgradeError::InvalidRequest)?
+            .ok_or(UpgradeError::InvalidSettings)?;
         if http2_settings.len() > MAX_SETTINGS_FIELD {
             return Err(UpgradeError::InvalidSettings);
         }
@@ -144,7 +148,12 @@ fn base64url_encode(data: &[u8]) -> String {
 /// omits the padding; padding is accepted too.
 fn base64url_decode(text: &[u8]) -> Option<Vec<u8>> {
     let text = match text.iter().position(|&c| c == b'=') {
-        Some(at) if text[at..].iter().all(|&c| c == b'=') && text.len().is_multiple_of(4) => {
+        // Padding completes the last group of four, with one or two `=`.
+        Some(at)
+            if text[at..].iter().all(|&c| c == b'=')
+                && text.len().is_multiple_of(4)
+                && text.len() - at <= 2 =>
+        {
             &text[..at]
         }
         Some(_) => return None,
@@ -177,6 +186,10 @@ pub(super) mod tests_support {
     pub(in crate::conn) fn encode(data: &[u8]) -> String {
         super::base64url_encode(data)
     }
+
+    pub(in crate::conn) fn decode(text: &[u8]) -> Option<Vec<u8>> {
+        super::base64url_decode(text)
+    }
 }
 
 #[cfg(test)]
@@ -197,5 +210,8 @@ mod tests {
         assert_eq!(base64url_decode(b"Zm+v"), None);
         assert_eq!(base64url_decode(b"Zh"), None, "non-zero trailing bits");
         assert_eq!(base64url_decode(b"Zg=a"), None);
+        assert_eq!(base64url_decode(b"===="), None);
+        assert_eq!(base64url_decode(b"AAMAAABk===="), None);
+        assert_eq!(base64url_decode(b"Zm8=").as_deref(), Some(&b"fo"[..]));
     }
 }

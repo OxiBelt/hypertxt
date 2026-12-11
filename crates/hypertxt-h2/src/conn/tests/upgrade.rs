@@ -40,9 +40,7 @@ fn upgraded_exchange() {
     };
     let settings = client_config.upgrade_settings();
     let request = h1_request(Method::GET, &settings);
-    let mut s =
-        Connection::server_upgraded(Config::default(), settings.as_bytes(), request.clone())
-            .unwrap();
+    let mut s = Connection::server_upgraded(Config::default(), request.clone()).unwrap();
     let mut c = Connection::client_upgraded(client_config, &request);
 
     let ev = events(&mut s);
@@ -119,9 +117,7 @@ fn upgraded_head_request_has_no_content() {
     let config = Config::default();
     let settings = config.upgrade_settings();
     let request = h1_request(Method::HEAD, &settings);
-    let mut s =
-        Connection::server_upgraded(Config::default(), settings.as_bytes(), request.clone())
-            .unwrap();
+    let mut s = Connection::server_upgraded(Config::default(), request.clone()).unwrap();
     let mut c = Connection::client_upgraded(config, &request);
     events(&mut s);
     let mut head = ResponseHead::new(StatusCode::OK);
@@ -139,12 +135,7 @@ fn upgraded_head_request_has_no_content() {
 #[test]
 fn settings_field_is_checked() {
     let server = |value: &str| {
-        Connection::server_upgraded(
-            Config::default(),
-            value.as_bytes(),
-            h1_request(Method::GET, value),
-        )
-        .map(|_| ())
+        Connection::server_upgraded(Config::default(), h1_request(Method::GET, value)).map(|_| ())
     };
     assert_eq!(server(""), Ok(()));
     assert_eq!(server("AAMAAABkAAQAAP__"), Ok(()));
@@ -165,13 +156,13 @@ fn settings_field_is_checked() {
     let mut connect = h1_request(Method::CONNECT, "");
     connect.path = None;
     assert!(matches!(
-        Connection::server_upgraded(Config::default(), b"", connect),
+        Connection::server_upgraded(Config::default(), connect),
         Err(UpgradeError::InvalidRequest(_))
     ));
     let mut two_hosts = h1_request(Method::GET, "");
     field(&mut two_hosts.headers, "host", "other.example");
     assert!(matches!(
-        Connection::server_upgraded(Config::default(), b"", two_hosts),
+        Connection::server_upgraded(Config::default(), two_hosts),
         Err(UpgradeError::InvalidRequest(_))
     ));
 }
@@ -179,7 +170,7 @@ fn settings_field_is_checked() {
 #[test]
 fn upgraded_server_expects_the_preface() {
     let mut s =
-        Connection::server_upgraded(Config::default(), b"", h1_request(Method::GET, "")).unwrap();
+        Connection::server_upgraded(Config::default(), h1_request(Method::GET, "")).unwrap();
     let err = s.recv(b"GET / HTTP/1.1\r\n\r\n").unwrap_err();
     assert_eq!(err.code, ErrorCode::PROTOCOL_ERROR);
 }
@@ -187,8 +178,7 @@ fn upgraded_server_expects_the_preface() {
 #[test]
 fn upgraded_stream_is_half_closed() {
     let mut p = Peer {
-        conn: Connection::server_upgraded(Config::default(), b"", h1_request(Method::GET, ""))
-            .unwrap(),
+        conn: Connection::server_upgraded(Config::default(), h1_request(Method::GET, "")).unwrap(),
         encoder: Encoder::default(),
         out: frame::PREFACE.to_vec(),
     };
@@ -207,4 +197,113 @@ fn upgraded_stream_is_half_closed() {
     // Data on the half-closed stream is a stream error.
     p.data(1, b"late", false);
     p.expect_reset(1, ErrorCode::STREAM_CLOSED);
+}
+
+#[test]
+fn upgrade_request_is_checked() {
+    let server = |edit: &dyn Fn(&mut RequestHead)| {
+        let mut head = h1_request(Method::POST, "");
+        edit(&mut head);
+        Connection::server_upgraded(Config::default(), head).map(|_| ())
+    };
+    assert_eq!(server(&|_| {}), Ok(()));
+    assert_eq!(
+        server(&|h| field(&mut h.headers, "content-length", "0")),
+        Ok(())
+    );
+    // Content would be read in HTTP/1.1 while stream 1 says it has none.
+    for (name, value) in [("content-length", "5"), ("transfer-encoding", "chunked")] {
+        assert!(matches!(
+            server(&|h| field(&mut h.headers, name, value)),
+            Err(UpgradeError::InvalidRequest(_))
+        ));
+    }
+    assert!(matches!(
+        server(&|h| h.version = Version::Http10),
+        Err(UpgradeError::InvalidRequest(_))
+    ));
+    assert!(matches!(
+        server(&|h| {
+            h.headers.remove("upgrade");
+            field(&mut h.headers, "upgrade", "websocket");
+        }),
+        Err(UpgradeError::InvalidRequest(_))
+    ));
+    assert!(matches!(
+        server(&|h| {
+            h.headers.remove("connection");
+            field(&mut h.headers, "connection", "upgrade");
+        }),
+        Err(UpgradeError::InvalidRequest(_))
+    ));
+    // Exactly one HTTP2-Settings field (RFC 7540 §3.2.1).
+    assert_eq!(
+        server(&|h| {
+            h.headers.remove("http2-settings");
+        }),
+        Err(UpgradeError::InvalidSettings)
+    );
+    assert_eq!(
+        server(&|h| field(&mut h.headers, "http2-settings", "")),
+        Err(UpgradeError::InvalidSettings)
+    );
+    // Tokens are matched case-insensitively, across fields.
+    assert_eq!(
+        server(&|h| {
+            h.headers.remove("connection");
+            h.headers.remove("upgrade");
+            field(&mut h.headers, "connection", "keep-alive, UPGRADE");
+            field(&mut h.headers, "connection", "Http2-Settings");
+            field(&mut h.headers, "upgrade", "foo/1, H2C");
+        }),
+        Ok(())
+    );
+}
+
+#[test]
+fn upgrade_settings_match_the_preface() {
+    let config = Config {
+        header_table_size: 0,
+        max_frame_size: 1 << 20,
+        initial_window_size: 1000,
+        ..Config::default()
+    };
+    let request = h1_request(Method::GET, &config.upgrade_settings());
+    let mut s = Connection::server_upgraded(Config::default(), request.clone()).unwrap();
+    let mut c = Connection::client_upgraded(config, &request);
+    let preface = c.pending_transmit().to_vec();
+    let after = &preface[frame::PREFACE.len()..];
+    let Frame::Settings(sent) = frames(after)[0] else {
+        panic!("no SETTINGS")
+    };
+    let field = request.headers.get("http2-settings").unwrap().as_bytes();
+    let decoded = super::super::upgrade::tests_support::decode(field).unwrap();
+    let from_field = frame::SettingsFrame::from_payload(&decoded).unwrap();
+    assert_eq!(
+        sent.iter().collect::<Vec<_>>(),
+        from_field.iter().collect::<Vec<_>>()
+    );
+
+    // Several exchanges with the client's small window and table.
+    events(&mut s);
+    s.send_response(sid(1), &ResponseHead::new(StatusCode::OK), false)
+        .unwrap();
+    assert_eq!(s.send_capacity(sid(1)), 1000);
+    assert_eq!(s.send_data(sid(1), &[1; 1000], true), Ok(1000));
+    pump(&mut c, &mut s);
+    events(&mut c);
+    c.release_capacity(sid(1), 1000);
+    for n in [3, 5, 7] {
+        assert_eq!(c.send_request(&get("/again"), true), Ok(sid(n)));
+        pump(&mut c, &mut s);
+        events(&mut s);
+        s.send_response(sid(n), &ResponseHead::new(StatusCode::OK), true)
+            .unwrap();
+        pump(&mut c, &mut s);
+        assert!(matches!(
+            &events(&mut c)[..],
+            [Event::Response { stream_id, end_stream: true, .. }] if *stream_id == sid(n)
+        ));
+    }
+    assert!(c.error().is_none() && s.error().is_none());
 }

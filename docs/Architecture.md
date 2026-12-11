@@ -226,17 +226,20 @@ stream 1, sent and half closed:
   its settings in base64url, and `Connection::client_upgraded` the
   connection that sends the preface after the 101 response and receives
   the response on stream 1;
-- `Connection::server_upgraded` checks the `HTTP2-Settings` value (at
-  most 1,024 octets, a valid `SETTINGS` payload), applies the client's
-  settings at once without an acknowledgement, and turns the HTTP/1.1
-  head into an `Event::Request` of stream 1: the authority from `host`,
-  the scheme `http`, and the connection-specific fields, those that
-  `connection` names and `HTTP2-Settings` dropped. It then expects the
-  client preface. A server that gets `UpgradeError` answers the request
-  in HTTP/1.1 instead.
+- `Connection::server_upgraded` checks the request: HTTP/1.1, `h2c` in
+  `Upgrade`, `upgrade` and `http2-settings` in `Connection`, exactly one
+  `HTTP2-Settings` field of at most 1,024 octets holding a valid
+  `SETTINGS` payload, and no content. It applies the client's settings at
+  once without an acknowledgement, and turns the HTTP/1.1 head into an
+  `Event::Request` of stream 1: the authority from `host`, the scheme
+  `http`, and the connection-specific fields, those that `connection`
+  names and `HTTP2-Settings` dropped. It then expects the client
+  preface. A server that gets `UpgradeError` answers the request in
+  HTTP/1.1 instead.
 
-The request's content, if any, is sent in HTTP/1.1 before the switch; the
-state machine leaves it to the caller.
+A request with content is not upgraded: RFC 7540 would have its content
+read in HTTP/1.1 before the switch while stream 1 is reported without
+content, an inconsistency that a proxy could forward.
 
 ## Open design questions
 
