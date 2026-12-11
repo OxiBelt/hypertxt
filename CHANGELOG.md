@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core` (`webdav`): the WebDAV request and response bodies of
+  RFC 4918 and RFC 5842 (`PropFind`, `PropPatch`, `MultiStatus`,
+  `LockInfo`, `LockDiscovery`, `SupportedLock`, `Condition`, `Bind` and
+  the binding properties) and the `Depth`, `Timeout` and `Overwrite`
+  values.
 - `hypertxt-core`: the `webdav` feature (passed on by `hypertxt`) and
   `webdav::xml`, the XML reader and writer of WebDAV bodies: namespaces
   resolved to expanded names, no document type declarations or entities
