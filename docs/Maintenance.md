@@ -20,6 +20,28 @@ commit and note it in the release notes.
 
 `Cargo.lock` is committed and every check runs with `--locked`.
 
+## CPU baseline
+
+x86-64 builds of the repository target the x86-64-v3 microarchitecture
+level as their minimum CPU: x86-64-v2 plus AVX, AVX2, BMI1, BMI2, F16C, FMA,
+LZCNT, MOVBE and XSAVE (Intel Haswell, AMD Excavator and later).
+`.cargo/config.toml` passes `-C target-cpu=x86-64-v3` to rustc for every
+target whose `target_arch` is `x86_64`, so tests, CI on Linux and Windows
+x86-64, and the amd64 image of the
+[Docker end-to-end tests](../tests/e2e/README.md) are compiled for it and
+do not run on older x86-64 CPUs. aarch64 and other architectures keep the
+default CPU of their target.
+
+The baseline holds for builds run inside this repository. Cargo reads
+`.cargo/config.toml` from the directory it runs in and its parents, not
+from dependencies, so crates that depend on hypertxt from crates.io build
+with the flags of their own project. A `RUSTFLAGS` or
+`CARGO_ENCODED_RUSTFLAGS` environment variable replaces the flags of the
+configuration file instead of adding to them: include
+`-C target-cpu=x86-64-v3` when setting one for an x86-64 build here.
+Changing the baseline is a deliberate change: update the configuration
+file and this section in the same commit and note it in the release notes.
+
 ## CI and automation
 
 The workflows are described in the

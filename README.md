@@ -30,6 +30,8 @@ See [Architecture](docs/Architecture.md) for the design and
 releases or production-readiness claims.
 
 Rust 1.100.0 is required (the MSRV, pinned in `rust-toolchain.toml`).
+x86-64 builds of this repository target x86-64-v3 (AVX2 and BMI2, among
+others) as their minimum CPU ([CPU baseline](docs/Maintenance.md#cpu-baseline)).
 
 ## Contributing
 

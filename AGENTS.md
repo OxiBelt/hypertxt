@@ -35,6 +35,8 @@ Current layout:
 - `tests/scripts/`: portable repository checks and their regression tests.
 - `tests/e2e/`: Docker end-to-end matrix and its harness tests.
 - `.agents/` (linked from `.claude/`): agent skills.
+- `.cargo/config.toml`: Cargo build configuration (the x86-64-v3 CPU
+  baseline, [CPU baseline](docs/Maintenance.md#cpu-baseline)).
 - `.github/`: workflows, contribution templates, and update automation.
 
 The workspace version stays `0.0.0-dev` and nothing is published from the
