@@ -31,17 +31,29 @@ every suite. The peer images are the official images, pinned by digest in
   check the matrix itself (images, network, test PKI, ports) and that the
   expected protocol version was negotiated.
 - **hypertxt**: the `hypertxt-e2e` peer (`crates/hypertxt-e2e`) as the client
-  against the suite's server, and as the server for curl. They are pending
-  until `hypertxt-e2e capabilities` reports their protocol (`http/1.1`,
-  `h2c`, `h2`). hypertxt implements no protocol yet, so every hypertxt
-  scenario is pending, and the run fails if the binary reports a protocol
-  before the harness can run its scenarios. When a protocol lands, add its
-  client and server commands to `hypertxt-e2e` and the runner of its
-  scenarios to `e2e.py` in the same change.
+  against the suite's server (`hypertxt -> nginx`), and as the server for
+  curl (`curl -> hypertxt`). Both check the body and the HTTP version, as
+  the baseline does. They run for the protocols that
+  `hypertxt-e2e capabilities` reports and are pending for the others; the
+  run fails if the binary reports a name no protocol of the harness has.
+
+The capability names are `http/1.1` (`http1`), `h2c` (`h2c`),
+`http/1.1-tls` (`http1-tls`) and `h2` (`h2`); `h2c-upgrade` is a peer
+baseline only. hypertxt reports `http/1.1`: HTTP/1.1 over TCP, both ways.
+TLS waits for the TLS integration.
+
+The peer's commands are `client <capability> <url>`, which prints the body,
+a newline and the HTTP version as the harness runs curl, and
+`server <capability> <port>`, which answers `GET` and `HEAD` for any path
+with the same body as the suites' servers. The harness starts one
+`hypertxt-e2e` server per protocol, reachable as `hypertxt-<protocol>` on
+port 8080, when the first scenario needs it. When a protocol lands, add it
+to `CAPABILITIES` and to both commands in the same change; the harness unit
+tests check that every capability runs both ways in some suite.
 
 Every run builds and starts the `hypertxt-e2e` image (a static musl binary in
 a `scratch` image) and checks its version, so the image pipeline is tested on
-each architecture even while the scenarios are pending.
+each architecture even for protocols whose scenarios are pending.
 
 ## Test PKI
 
