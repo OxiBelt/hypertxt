@@ -19,6 +19,10 @@
 //! secure transport (§3.1), binds the opt-in to the response's origin and
 //! replaces any earlier opt-in of that origin with it; this module only
 //! parses and builds the field.
+//!
+//! RFC 8942 refers to RFC 8941; the field is parsed with RFC 9651, which
+//! obsoletes it, so a parameter with a Date or Display String is accepted
+//! (RFC 9651 §2.4). Parameters carry no meaning here and are ignored.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
@@ -33,12 +37,13 @@ use crate::sf::{self, BareItem, Item, List, Token};
 pub struct AcceptCh(Vec<HeaderName>);
 
 impl AcceptCh {
-    /// Asks for `hints`. Each name must be a Structured Field Token, that
-    /// is start with a letter, as every Client Hint name does.
+    /// Asks for `hints`. Each name must also be a Structured Field Token
+    /// (RFC 9651 §3.3.4), that is start with a letter or `*`; every
+    /// Client Hint name starts with a letter.
     pub fn new(hints: impl IntoIterator<Item = HeaderName>) -> Result<Self, InvalidHint> {
         let mut out = Builder::default();
         for hint in hints {
-            if !hint.as_str().starts_with(|c: char| c.is_ascii_alphabetic()) {
+            if !is_token_start(hint.as_str()) {
                 return Err(InvalidHint);
             }
             out.push(hint);
@@ -47,9 +52,11 @@ impl AcceptCh {
     }
 
     /// Parses an `Accept-CH` field from its field lines. Its value must be
-    /// a Structured Field List of Tokens (§3.1) that are field names; any
-    /// other value is an error, after which the field is ignored
-    /// (RFC 9651 §2.2). Parameters are ignored.
+    /// a Structured Field List of Tokens (§3.1); any other value is an
+    /// error, after which the field is ignored (RFC 9651 §2.2). A Token
+    /// that is not a field name, such as `a/b`, cannot name a hint and is
+    /// skipped. Parameters are ignored. An absent field parses as no
+    /// hints.
     pub fn parse_lines<I>(lines: I) -> Result<Self, ParseError>
     where
         I: IntoIterator,
@@ -62,9 +69,9 @@ impl AcceptCh {
                 .as_item()
                 .and_then(|item| item.bare_item.as_token())
                 .ok_or(ParseError::Constraint("member is not a token"))?;
-            let name = HeaderName::from_bytes(token.as_str().as_bytes())
-                .map_err(|_| ParseError::Constraint("token is not a field name"))?;
-            out.push(name);
+            if let Ok(name) = HeaderName::from_bytes(token.as_str().as_bytes()) {
+                out.push(name);
+            }
         }
         Ok(Self(out.hints))
     }
@@ -87,14 +94,22 @@ impl AcceptCh {
     /// The field value, or `None` without hints, since the field is then
     /// omitted (RFC 9651 §4.1).
     pub fn to_header_value(&self) -> Option<HeaderValue> {
-        let list: List = self
-            .0
-            .iter()
-            .filter_map(|h| Token::new(h.as_str()).ok())
-            .map(|t| Item::new(BareItem::Token(t)))
-            .collect();
+        // Every hint starts with a letter or `*` and the rest of a field
+        // name is `tchar`, so each one is a Token.
+        let mut list = List::new();
+        for hint in &self.0 {
+            let token = Token::new(hint.as_str());
+            debug_assert!(token.is_ok(), "hint {hint:?} is not a token");
+            if let Ok(token) = token {
+                list.0.push(Item::new(BareItem::Token(token)).into());
+            }
+        }
         list.to_header_value().ok()
     }
+}
+
+fn is_token_start(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '*')
 }
 
 /// Collects hints in order, dropping duplicates in O(log n) each.
@@ -113,7 +128,7 @@ impl Builder {
 }
 
 /// A field name that cannot be sent in `Accept-CH`: it does not start with
-/// a letter.
+/// a letter or `*`, so it is not a Structured Field Token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidHint;
 
@@ -160,9 +175,11 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        for bad in ["\"Sec-CH-UA\"", "(a b)", "a/b", "a:b", "?1", "a,"] {
+        for bad in ["\"Sec-CH-UA\"", "(a b)", "?1", "a,", "1a"] {
             assert!(AcceptCh::parse_lines([bad]).is_err(), "{bad}");
         }
+        let skipped = AcceptCh::parse_lines(["Sec-CH-UA, foo/bar, a:b"]).unwrap();
+        assert_eq!(skipped.hints(), [HeaderName::from_static("sec-ch-ua")]);
     }
 
     #[test]
@@ -178,6 +195,9 @@ mod tests {
         assert_eq!(AcceptCh::parse_lines([v.as_bytes()]).unwrap(), a);
         assert_eq!(AcceptCh::default().to_header_value(), None);
         assert!(AcceptCh::new([HeaderName::from_static("1x")]).is_err());
+        let star = AcceptCh::parse_lines(["*foo"]).unwrap();
+        assert_eq!(AcceptCh::new(star.hints().iter().cloned()).unwrap(), star);
+        assert_eq!(star.to_header_value().unwrap(), "*foo");
     }
 
     #[test]
