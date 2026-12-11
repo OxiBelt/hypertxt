@@ -327,7 +327,7 @@ from the newest RFC where two disagree:
 | `precis` | PRECIS username and password profiles (RFC 8265, obsoleting RFC 7613; RFC 8264) | Done |
 | `basic` | `Basic` authentication (RFC 7617), with the PRECIS profiles of RFC 8265 for `charset="UTF-8"` and a bound on decoded credentials | Done |
 | `bearer` | `Bearer` tokens (RFC 6750 as updated by RFC 9700): `Authorization`, the form body, the URI query by server opt-in only (RFC 9700 §4.3.2 forbids clients to send it), and `WWW-Authenticate` challenges with error codes | Done |
-| `digest` | `Digest` access authentication (RFC 7616) with `Authentication-Info` (RFC 9110 §11.6.3, obsoleting RFC 7615) | Planned |
+| `digest_auth` | `Digest` access authentication (RFC 7616) with `Authentication-Info` (RFC 9110 §11.6.3, obsoleting RFC 7615): `MD5`, `SHA-256`, `SHA-512-256` and `-sess`, `auth` and `auth-int`, `userhash`, `username*`, client sessions with `rspauth` checks, server verification against a password or `H(A1)`, and stateless HMAC nonces | Done |
 | `scram` | SCRAM authentication (RFC 7804) | Planned |
 | `hoba` | HTTP Origin-Bound Authentication (RFC 7486) | Planned |
 | `mutual` | Mutual authentication (RFC 8120, RFC 8121) | Planned |

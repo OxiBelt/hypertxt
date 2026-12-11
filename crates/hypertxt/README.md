@@ -29,7 +29,7 @@ The `security` feature adds the HTTP security mechanisms of
 `hypertxt-security` as `hypertxt::security`, with the cryptography provider
 of the `rustcrypto` feature (on by default). Each mechanism is a feature
 of the same name that turns `security` on: `basic`, `bearer`,
-`digest-fields`, `ece`, `precis` and `signatures`.
+`digest-auth`, `digest-fields`, `ece`, `precis` and `signatures`.
 
 See the [project README](https://github.com/OxiBelt/hypertxt#readme).
 
