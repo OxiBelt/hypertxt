@@ -123,11 +123,11 @@ licences, bans, sources) with a checksum-pinned binary.
 
 The Docker end-to-end matrix runs HTTP clients and servers in separate
 containers: nginx and Apache httpd with curl as the reference client, over
-HTTP/1.1, h2c and h2, on x86-64 and aarch64 runners. Its hypertxt scenarios
-run for the protocols hypertxt implements (HTTP/1.1 over TCP so far) and are
-pending for the others. It needs Docker,
-OpenSSL and the musl target of the host; see
-[Docker end-to-end tests](tests/e2e/README.md):
+HTTP/1.1, h2c and h2, on Linux x86-64 and Linux aarch64 runners only; it does
+not run on Windows or macOS. Its hypertxt scenarios run for the protocols
+hypertxt implements (HTTP/1.1 over TCP so far) and are pending for the others.
+It needs a Linux host with Docker, OpenSSL and the musl target of the host;
+see [Docker end-to-end tests](tests/e2e/README.md):
 
 ```sh
 python3 -B -m unittest discover -s tests/e2e -p 'test_*.py'
