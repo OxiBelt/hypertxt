@@ -484,3 +484,27 @@ async fn cancelled_requests_drop_their_handler() {
     let dropped = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await;
     assert!(matches!(dropped, Ok(Some(()))), "{dropped:?}");
 }
+
+#[tokio::test]
+async fn bodies_dropped_elsewhere_stop_the_request() {
+    let addr = start(|request: Request<Body>| async move {
+        let (_, body) = request.into_parts();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            drop(body);
+        });
+        Response::new(ResponseHead::new(StatusCode::OK), Body::from("early"))
+    })
+    .await;
+    let mut peer = Peer::connect(&addr).await;
+    let id = peer
+        .conn
+        .send_request(&head(Method::POST, "/"), false)
+        .unwrap();
+    peer.conn.send_data(id, b"some", false).unwrap();
+    // The response ends, then the request is reset once its body is gone.
+    while !peer.streams.get(&id).is_some_and(|r| r.reset) {
+        assert!(peer.turn().await, "connection closed early");
+    }
+    assert_eq!(peer.streams[&id].body, b"early");
+}

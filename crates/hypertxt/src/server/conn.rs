@@ -46,16 +46,17 @@ where
                 super::h2::serve(io, service, config, conn, &input).await?;
                 return Ok(None);
             }
-            Sniffed::Http1(input) => input,
+            Sniffed::Http1(input, deadline) => (input, deadline),
             Sniffed::Closed => {
                 let _ = io.shutdown().await;
                 return Ok(None);
             }
         },
-        None => Vec::new(),
+        None => (Vec::new(), None),
     };
     #[cfg(not(feature = "h2"))]
-    let prefix = Vec::new();
+    let prefix: (Vec<u8>, Option<Instant>) = (Vec::new(), None);
+    let (prefix, head_deadline) = prefix;
     let mut driver = Driver {
         io,
         conn: ServerConnection::with_limits(config.limits),
@@ -74,6 +75,8 @@ where
         h2_upgrade: None,
     };
     if !prefix.is_empty() {
+        // The head timeout started with the first byte.
+        driver.deadline = head_deadline;
         driver.conn.receive(&prefix);
     }
     driver.run(service).await
@@ -84,8 +87,9 @@ enum Sniffed {
     /// The connection starts with the HTTP/2 preface (prior knowledge);
     /// the input read so far, preface included.
     Http2(Vec<u8>),
-    /// HTTP/1.1, and the input read so far.
-    Http1(Vec<u8>),
+    /// HTTP/1.1, the input read so far, and when the head that it starts
+    /// must be complete.
+    Http1(Vec<u8>, Option<Instant>),
     /// The peer sent nothing in time, or closed.
     Closed,
 }
@@ -116,7 +120,7 @@ async fn sniff<T: AsyncRead + Unpin>(io: &mut T, config: &Config) -> Result<Snif
         input.extend_from_slice(&chunk[..n]);
         let m = input.len().min(preface.len());
         if input[..m] != preface[..m] {
-            return Ok(Sniffed::Http1(input));
+            return Ok(Sniffed::Http1(input, deadline));
         }
         if m == preface.len() {
             return Ok(Sniffed::Http2(input));

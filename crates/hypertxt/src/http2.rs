@@ -10,6 +10,7 @@ use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use hypertxt_core::HeaderMap;
 use hypertxt_h2::Connection;
@@ -26,6 +27,11 @@ const READ_BUF: usize = 16 * 1024;
 /// Body data moves into the connection only while less than this waits to
 /// be written, so a peer that stops reading holds back bodies, not memory.
 pub(crate) const WRITE_HIGH_WATER: usize = 64 * 1024;
+/// Input is read only while less than this waits to be written.
+const READ_HIGH_WATER: usize = 4 * WRITE_HIGH_WATER;
+/// How long a closing connection may take to send what is left, such as
+/// `GOAWAY`, to a peer that does not read.
+const CLOSE_LINGER: Duration = Duration::from_secs(5);
 
 type Item = Result<Frame, Error>;
 type Room = Pin<
@@ -87,7 +93,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Transport<T> {
                 Poll::Pending => {}
             }
         }
-        if self.read_open {
+        // A peer that does not read its answers is not read either, so it
+        // cannot make the output grow without bound.
+        if self.read_open && conn.pending_transmit().len() < READ_HIGH_WATER {
             let mut buf = ReadBuf::new(&mut self.buf);
             match Pin::new(&mut self.io).poll_read(cx, &mut buf) {
                 Poll::Ready(Ok(())) => {
@@ -111,19 +119,27 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Transport<T> {
         }
     }
 
-    /// Writes what is left for the peer, then shuts the transport down.
+    /// Writes what is left for the peer, for at most a few seconds, then
+    /// shuts the transport down.
     pub(crate) async fn close(&mut self, conn: &mut Connection) -> Result<(), Error> {
         use tokio::io::AsyncWriteExt;
-        while conn.wants_transmit() {
-            let n = self.io.write(conn.pending_transmit()).await?;
-            if n == 0 {
-                return Err(io::Error::from(io::ErrorKind::WriteZero).into());
+        let io = &mut self.io;
+        let send = async {
+            while conn.wants_transmit() {
+                let n = io.write(conn.pending_transmit()).await?;
+                if n == 0 {
+                    return Err(io::Error::from(io::ErrorKind::WriteZero));
+                }
+                conn.consume_transmit(n);
             }
-            conn.consume_transmit(n);
-        }
-        self.io.flush().await?;
+            io.flush().await
+        };
+        let sent = tokio::time::timeout(CLOSE_LINGER, send).await;
         let _ = self.io.shutdown().await;
-        Ok(())
+        match sent {
+            Ok(result) => Ok(result?),
+            Err(_) => Err(Error::new(ErrorKind::Timeout)),
+        }
     }
 }
 
@@ -143,6 +159,10 @@ pub(crate) struct Inbox {
     room: Option<Room>,
     /// Whether the end of the body arrived.
     ended: bool,
+    /// Waits for the reader to drop the body, while nothing else would
+    /// tell. It holds a clone of the channel, so it is dropped before the
+    /// body is finished.
+    watch: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
 }
 
 impl Inbox {
@@ -152,12 +172,18 @@ impl Inbox {
             queue: VecDeque::new(),
             room: None,
             ended: false,
+            watch: None,
         }
     }
 
     /// Queues received data, which ends the body with `end`.
     pub(crate) fn push(&mut self, data: Vec<u8>, end: bool) {
-        if !data.is_empty() {
+        // Data waiting for the reader joins the piece before it, so that
+        // tiny frames cost memory in proportion to their bytes, which the
+        // flow-control window bounds, and not to their number.
+        if let Some(Piece::Data(last)) = self.queue.back_mut() {
+            last.extend_from_slice(&data);
+        } else if !data.is_empty() {
             self.queue.push_back(Piece::Data(data));
         }
         if end {
@@ -168,6 +194,7 @@ impl Inbox {
     /// Queues the end of the body, with its trailers.
     pub(crate) fn push_end(&mut self, trailers: HeaderMap) {
         self.ended = true;
+        self.watch = None;
         self.queue.push_back(Piece::End(trailers));
     }
 
@@ -191,6 +218,9 @@ impl Inbox {
     /// whether anything moved.
     pub(crate) fn deliver(&mut self, conn: &mut Connection, id: StreamId) -> bool {
         let mut moved = false;
+        if !self.queue.is_empty() {
+            self.watch = None;
+        }
         while self.room.is_none() && !self.queue.is_empty() {
             let Some(sender) = &self.sender else {
                 // No reader: the data is released and dropped.
@@ -272,10 +302,34 @@ impl Inbox {
         }
     }
 
+    /// Polls for the reader dropping the body before its end, when nothing
+    /// waits to be delivered; whether it did.
+    pub(crate) fn poll_abandoned(&mut self, cx: &mut Context<'_>) -> bool {
+        if self.ended || self.room.is_some() || !self.queue.is_empty() {
+            self.watch = None;
+            return false;
+        }
+        let Some(sender) = &self.sender else {
+            self.watch = None;
+            return false;
+        };
+        let watch = self.watch.get_or_insert_with(|| {
+            let tx = sender.channel_sender().clone();
+            Box::pin(async move { tx.closed().await })
+        });
+        if watch.as_mut().poll(cx).is_pending() {
+            return false;
+        }
+        self.watch = None;
+        self.sender = None;
+        true
+    }
+
     /// Ends the body with `error`, unless it already ended.
     pub(crate) fn fail(&mut self, error: Error) {
         self.queue.clear();
         self.room = None;
+        self.watch = None;
         if let Some(sender) = self.sender.take() {
             sender.fail(error);
         }
@@ -389,4 +443,21 @@ pub(crate) async fn forward(mut body: Body, tx: mpsc::Sender<Item>) {
 /// The error for a stream reset with `code`.
 pub(crate) fn reset_error(code: hypertxt_h2::frame::ErrorCode) -> Error {
     Error::new(ErrorKind::Http2Stream(code))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiny_frames_are_queued_as_one_piece() {
+        let (sender, _body) = Body::channel_with_length(1, None);
+        let mut inbox = Inbox::new(sender);
+        for _ in 0..1000 {
+            inbox.push(vec![1], false);
+        }
+        inbox.push(Vec::new(), true);
+        assert_eq!(inbox.queue.len(), 2);
+        assert!(matches!(&inbox.queue[0], Piece::Data(d) if d.len() == 1000));
+    }
 }

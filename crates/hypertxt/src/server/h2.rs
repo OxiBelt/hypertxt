@@ -2,8 +2,9 @@
 //!
 //! Each request runs its service call, then streams its response body,
 //! in a future of its own that the connection task polls together with
-//! the transport; the connection moves what became ready. Request bodies
-//! are released to the peer's flow control as the service reads them.
+//! the transport; the connection moves what became ready. Request data is
+//! released to the peer's flow control as it enters the body's channel of
+//! a few frames, so the peer sends about as fast as the service reads.
 
 use std::collections::BTreeMap;
 use std::future::{Future, poll_fn};
@@ -110,7 +111,8 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 .fail(Error::new(ErrorKind::ConnectionClosed));
         }
         if !self.conn.is_closed() {
-            // The peer ended its input: nothing more can be answered.
+            // The peer ended its input. HTTP/2 has no half-closed
+            // connections, so the responses in progress are given up.
             self.conn.abort(ErrorCode::NO_ERROR, "peer closed");
         }
         let closed = self.transport.close(&mut self.conn).await;
@@ -236,7 +238,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                     let _ = self.conn.reset_stream(id, ErrorCode::INTERNAL_ERROR);
                     exchange
                         .request
-                        .fail(Error::new(ErrorKind::ConnectionClosed));
+                        .fail(http2::reset_error(ErrorCode::INTERNAL_ERROR));
                     over.push(id);
                 }
                 Answer::Done if exchange.request.is_done() || exchange.request.is_abandoned() => {
@@ -298,6 +300,11 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 }
             }
             progress |= exchange.request.poll_room(&mut self.conn, id, cx);
+            if let Answer::Done = exchange.response {
+                // The reader may drop the body anywhere, such as in a task
+                // of its own, and the rest of the request is then stopped.
+                progress |= exchange.request.poll_abandoned(cx);
+            }
         }
         if let Some(idle) = &mut self.idle
             && idle.as_mut().poll(cx).is_ready()
