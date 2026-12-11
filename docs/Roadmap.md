@@ -63,7 +63,7 @@ then in the high-level API
 | PRECIS | RFC 8265 profiles | Done |
 | Basic, Bearer | RFC 7617, RFC 6750 | Planned |
 | Digest | RFC 7616, `Authentication-Info` | Planned |
-| SCRAM, HOBA, Mutual | RFC 7804, RFC 7486, RFC 8120 | Planned |
+| SCRAM, HOBA, Mutual | RFC 7804, RFC 7486, RFC 8120 | In progress |
 | Encrypted content coding | RFC 8188 | Done |
 | Digest Fields | RFC 9530 | Done |
 | Message Signatures | RFC 9421 | Done |

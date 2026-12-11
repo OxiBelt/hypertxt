@@ -6,6 +6,7 @@ HTTP authentication schemes, HTTP Message Signatures, Digest Fields and the
 interface they share, the PRECIS username and password profiles
 (`precis`), the `aes128gcm` content coding (`ece`), Digest Fields
 (`digest_fields`) and HTTP Message Signatures (`signatures`).
+The authentication schemes in place: SCRAM (`scram`).
 Applications normally use it as `hypertxt::security` through the
 [`hypertxt`](https://crates.io/crates/hypertxt) crate.
 
