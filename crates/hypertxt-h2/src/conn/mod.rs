@@ -491,7 +491,9 @@ impl Connection {
     }
 
     /// The next event, if any. Poll until `None` after each
-    /// [`recv`](Self::recv).
+    /// [`recv`](Self::recv): queued events hold data whose window may
+    /// already be returned to the peer, so an endpoint that does not poll
+    /// lets its memory grow.
     pub fn poll_event(&mut self) -> Option<Event> {
         loop {
             let event = self.events.pop_front()?;
@@ -646,8 +648,11 @@ impl Connection {
         let before = self.send_buf.len();
         let _ = frame::encode_rst_stream(&mut self.send_buf, id, code);
         let n = self.send_buf.len() - before;
+        // A server says nothing of a request the application never took.
+        let seen =
+            self.role == Role::Client || self.streams.get(&id).is_some_and(|s| s.request_taken);
         let known = self.close_reset(id);
-        if known {
+        if known && seen {
             self.push_event(Event::Reset {
                 stream_id: id,
                 error_code: code,

@@ -723,11 +723,57 @@ fn no_content_responses_have_no_data() {
     p.headers(3, &[(":status", "200"), ("content-length", "8")], false);
     p.data(3, b"smuggled", true);
     p.expect_reset(3, ErrorCode::PROTOCOL_ERROR);
-    // An empty DATA frame that ends it is fine.
+    // An empty DATA frame that ends it is fine, whatever content-length
+    // says.
+    for status in ["204", "304"] {
+        let mut p = Peer::client(Config::default());
+        p.headers(1, &[(":status", status), ("content-length", "5")], false);
+        p.data(1, b"", true);
+        p.flush().unwrap();
+        let ev = events(&mut p.conn);
+        assert!(
+            matches!(
+                ev.last(),
+                Some(Event::Data {
+                    end_stream: true,
+                    ..
+                })
+            ),
+            "{ev:?}"
+        );
+    }
     let mut p = Peer::client(Config::default());
-    p.headers(1, &[(":status", "204")], false);
-    p.data(1, b"", true);
+    p.conn.send_request(&head, true).unwrap();
+    p.answer();
+    p.headers(3, &[(":status", "200"), ("content-length", "8")], false);
+    p.data(3, b"", true);
     p.flush().unwrap();
+    assert!(
+        events(&mut p.conn)
+            .iter()
+            .all(|e| !matches!(e, Event::Reset { .. }))
+    );
+}
+
+#[test]
+fn no_reset_event_for_requests_never_taken() {
+    let mut with_length = REQUEST.to_vec();
+    with_length.push(("content-length", "3"));
+    let mut p = Peer::server(Config::default());
+    p.headers(1, &with_length, false);
+    p.data(1, b"abcd", true);
+    p.expect_reset(1, ErrorCode::PROTOCOL_ERROR);
+    assert!(events(&mut p.conn).is_empty());
+    // Once taken, the application hears of the reset.
+    p.headers(3, &with_length, false);
+    p.flush().unwrap();
+    assert!(matches!(events(&mut p.conn)[0], Event::Request { .. }));
+    p.data(3, b"abcd", true);
+    p.expect_reset(3, ErrorCode::PROTOCOL_ERROR);
+    assert!(matches!(
+        events(&mut p.conn)[..],
+        [Event::Reset { remote: false, .. }]
+    ));
 }
 
 #[test]

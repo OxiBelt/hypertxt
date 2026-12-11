@@ -219,14 +219,17 @@ impl Connection {
             .saturating_add(u32::try_from(padding).unwrap_or(u32::MAX));
         // A response that cannot have content must not get any (RFC 9110
         // §9.3.2, §15.3.5, §15.4.5).
-        let content_ok = !s.no_content || d.data.is_empty();
+        // Its content-length describes the content it would have had.
         s.received_len = s.received_len.saturating_add(d.data.len() as u64);
-        let length_ok = content_ok
-            && match s.expected_len {
+        let length_ok = if s.no_content {
+            d.data.is_empty()
+        } else {
+            match s.expected_len {
                 Some(expected) if d.end_stream => s.received_len == expected,
                 Some(expected) => s.received_len <= expected,
                 None => true,
-            };
+            }
+        };
         s.unreleased += d.data.len() as u64;
         if d.end_stream {
             s.recv = Half::Closed;
