@@ -81,9 +81,9 @@ invalid promised stream.
 The encoders write no padding and no priority fields, split a field block
 that does not fit one frame into `CONTINUATION` frames, and refuse
 (`EncodeError`) a frame the peer would have to reject: a stream frame on
-stream 0, a push promise on a server-initiated stream or of a stream that is
-not server-initiated, a window increment
-out of range, a setting value out of range or an oversized payload.
+stream 0, a push promise on a server-initiated stream or of a stream that
+is not server-initiated, a window increment out of range, a setting value
+out of range or an oversized payload.
 
 ### HPACK
 
@@ -103,11 +103,20 @@ arrive. The decoder bounds what a peer controls:
   them, within the advertised size; after the advertised size is lowered,
   the next block must start with one (§4.2);
 - the decoded list is bounded by a maximum field list size counted as
-  `SETTINGS_MAX_HEADER_LIST_SIZE` counts it. A block over it is still
-  decoded to the end, so that the dynamic table stays in step, but fields
-  past the limit are dropped without being copied and the error is a stream
-  error (`DecodeError::HeaderListTooLarge`). Every other decoding error is a
+  `SETTINGS_MAX_HEADER_LIST_SIZE` counts it, which callers set even when
+  they advertise none. A block over it is still decoded to the end, so that
+  the dynamic table stays in step, but fields past the limit are dropped,
+  and table entries they refer to are not copied unless an indexed literal
+  needs them for the table. That error is a stream error
+  (`DecodeError::HeaderListTooLarge`); every other decoding error is a
   connection error (`COMPRESSION_ERROR`).
+- A decoder starts at the initial table size of 4,096 octets, which the
+  peer's encoder uses until it acknowledges another
+  `SETTINGS_HEADER_TABLE_SIZE`; the connection layer applies the new size
+  on the acknowledgement (RFC 9113 §4.3.1). Since an indexed literal copies
+  up to a table entry per few input octets, the table size also bounds the
+  decoding work per octet, and the connection layer bounds the size of a
+  buffered field block.
 
 The encoder signals table size changes the peer's settings call for at the
 start of the next block (the smallest size since the last block, then the
@@ -120,7 +129,10 @@ are sent as never-indexed literals (§7.1.3), and the decoder reports which
 fields arrived that way so that an intermediary can keep them so. Strings
 are Huffman-coded when that is shorter. The Huffman table is generated from
 the RFC 7541 text and the decoder relies on the code being canonical, which
-the generator checked.
+the generator checked. Every block an encoder produces must be sent, in
+order, so the connection layer checks that a block can be sent before
+encoding it. The encoder's own limit bounds its table whatever size the
+peer allows.
 
 ## Open design questions
 

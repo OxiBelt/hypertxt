@@ -15,6 +15,25 @@ fn fields(list: &[(&str, &str)]) -> Vec<HeaderField> {
 
 const NO_LIMIT: usize = usize::MAX;
 
+/// A decoder whose table size `size` was advertised and acknowledged; the
+/// examples and tests below start with the matching size update when it
+/// is smaller than 4,096, except the RFC 7541 examples, which assume the
+/// size from the start.
+fn decoder_with(size: usize) -> Decoder {
+    let mut d = Decoder::new();
+    if size < 4096 {
+        d.decode(&size_update(size), NO_LIMIT).unwrap();
+    }
+    d.set_max_table_size(size);
+    d
+}
+
+fn size_update(size: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    encode_int(&mut out, 0x20, 5, size);
+    out
+}
+
 #[test]
 fn integer_examples() {
     // RFC 7541 C.1.1, C.1.2 and C.1.3.
@@ -106,7 +125,7 @@ fn field_representation_examples() {
 }
 
 fn run_examples(examples: &[Example], table_max: usize) {
-    let mut d = Decoder::new(table_max);
+    let mut d = decoder_with(table_max);
     // The examples assume an encoder table of `table_max` octets; the
     // decoder side is set the same way.
     for (i, ex) in examples.iter().enumerate() {
@@ -392,12 +411,81 @@ fn random_blocks_do_not_panic() {
         state ^= state << 17;
         state
     };
-    let mut d = Decoder::new(256);
+    let mut d = decoder_with(256);
     for _ in 0..50_000 {
         let len = (next() % 40) as usize;
         let block: Vec<u8> = (0..len).map(|_| next() as u8).collect();
         if d.decode(&block, 4096).is_err() {
-            d = Decoder::new(256);
+            d = decoder_with(256);
         }
     }
+}
+
+#[test]
+fn initial_table_size_until_acknowledged() {
+    // The peer's encoder uses 4,096 octets until it acknowledges a smaller
+    // setting, so a large entry it adds must still be found.
+    let mut d = Decoder::new();
+    let mut e = Encoder::default();
+    let mut block = Vec::new();
+    e.encode([FieldRef::new(b"big", &[b'v'; 1500])], &mut block);
+    d.decode(&block, NO_LIMIT).unwrap();
+    assert_eq!(d.decode(&[0xbe], NO_LIMIT).unwrap()[0].name, b"big");
+    // The acknowledgement then requires an update before the next field.
+    d.set_max_table_size(1024);
+    e.set_peer_max_table_size(1024);
+    block.clear();
+    e.encode([FieldRef::new(b"big", b"x")], &mut block);
+    assert_eq!(d.decode(&block, NO_LIMIT).unwrap()[0].value, b"x");
+    assert_eq!(e.table().size(), d.table().size());
+}
+
+#[test]
+fn literal_name_references_are_cheap_once_over_the_limit() {
+    let mut d = Decoder::new();
+    let mut block = Vec::new();
+    let mut e = Encoder::default();
+    e.encode([FieldRef::new(&[b'n'; 3000], b"v")], &mut block);
+    // 10,000 literals without indexing that reuse the 3 kB name.
+    for _ in 0..10_000 {
+        block.extend_from_slice(&[0x0f, 0x2f, 0x00]);
+    }
+    assert_eq!(
+        d.decode(&block, 16_384),
+        Err(DecodeError::HeaderListTooLarge)
+    );
+    // The context survives: the entry is still there.
+    assert_eq!(d.decode(&[0xbe], NO_LIMIT).unwrap()[0].value, b"v");
+}
+
+#[test]
+fn integer_prefix_boundaries() {
+    for n in [4, 6] {
+        let max = (1usize << n) - 1;
+        for value in [max - 1, max, max + 1, max + 127, max + 128] {
+            let mut out = Vec::new();
+            encode_int(&mut out, 0, n, value);
+            assert_eq!(
+                out.len(),
+                1 + usize::from(value >= max) + usize::from(value >= max + 128)
+            );
+            assert_eq!(decode_int(&out, n), Ok((value, out.len())));
+        }
+    }
+}
+
+#[test]
+fn never_indexed_name_reference_is_reported() {
+    // Never indexed, name from static index 23 (authorization).
+    let mut d = Decoder::new();
+    let block = [0x1f, 0x08, 0x03, b'a', b'b', b'c'];
+    let f = d.decode(&block, NO_LIMIT).unwrap();
+    assert_eq!(f[0].name, b"authorization");
+    assert!(f[0].sensitive);
+    // The encoder keeps credentials out of the table whatever their case.
+    let mut e = Encoder::default();
+    let mut out = Vec::new();
+    e.encode([FieldRef::new(b"Authorization", b"Basic xyz")], &mut out);
+    assert_eq!(e.table().len(), 0);
+    assert_eq!(out[0] & 0xf0, 0x10);
 }

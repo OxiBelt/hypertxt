@@ -30,15 +30,18 @@ pub struct Decoder {
 
 impl Default for Decoder {
     fn default() -> Self {
-        Self::new(crate::frame::DEFAULT_HEADER_TABLE_SIZE as usize)
+        Self::new()
     }
 }
 
 impl Decoder {
-    /// A decoder whose peer may use a dynamic table of up to `max_size`
-    /// octets (the `SETTINGS_HEADER_TABLE_SIZE` this endpoint advertises,
-    /// 4,096 by default).
-    pub fn new(max_size: usize) -> Self {
+    /// A decoder at the protocol's initial table size (4,096 octets),
+    /// which the peer's encoder uses until it acknowledges another
+    /// `SETTINGS_HEADER_TABLE_SIZE`; apply that one with
+    /// [`set_max_table_size`](Self::set_max_table_size) when the
+    /// acknowledgement arrives.
+    pub fn new() -> Self {
+        let max_size = crate::frame::DEFAULT_HEADER_TABLE_SIZE as usize;
         Self {
             table: DynamicTable::new(max_size),
             max_allowed: max_size,
@@ -47,7 +50,9 @@ impl Decoder {
     }
 
     /// Applies a new `SETTINGS_HEADER_TABLE_SIZE` of this endpoint, once
-    /// the peer has acknowledged it. If it is smaller than the current
+    /// the peer has acknowledged it (RFC 9113 §4.3.1). Each octet of a
+    /// block can make the decoder copy up to a table entry, so the size
+    /// also bounds the work per octet. If it is smaller than the current
     /// table maximum, the next field block must start with a dynamic table
     /// size update that brings the table within it (RFC 7541 §4.2).
     pub fn set_max_table_size(&mut self, max_size: usize) {
@@ -70,7 +75,14 @@ impl Decoder {
     /// end, keeping the context in step, but its fields are dropped as they
     /// pass the limit and the call returns
     /// [`DecodeError::HeaderListTooLarge`], after which the connection can
-    /// go on.
+    /// go on. Pass a finite limit even if none was advertised to the peer:
+    /// one-octet references to a large entry would otherwise expand a block
+    /// about a hundredfold.
+    ///
+    /// The caller also bounds the size of `block` (the fragments of one
+    /// `HEADERS` or `PUSH_PROMISE` and its `CONTINUATION` frames), since
+    /// literals that are indexed must be copied into the table whatever
+    /// the limit.
     pub fn decode(
         &mut self,
         block: &[u8],
@@ -139,26 +151,45 @@ impl Decoder {
             };
             let sensitive = !indexing && first & 0x10 != 0;
             let (index, mut n) = decode_int(rest, prefix)?;
-            if index == 0 {
+            let name_len = if index == 0 {
                 n += decode_string(&rest[n..], &mut name)?;
+                name.len()
             } else {
                 let (n_ref, _) = table::get(&self.table, index).ok_or(DecodeError::InvalidIndex)?;
-                name.clear();
-                name.extend_from_slice(n_ref);
-            }
+                // Past the limit, a name that is neither kept nor indexed
+                // is not copied.
+                if indexing || !too_large {
+                    name.clear();
+                    name.extend_from_slice(n_ref);
+                }
+                n_ref.len()
+            };
             n += decode_string(&rest[n..], &mut value)?;
             pos += n;
-            if indexing {
-                self.table.insert(name.clone(), value.clone());
-            }
-            list_size = list_size.saturating_add(entry_size(&name, &value));
+            let size = name_len
+                .saturating_add(value.len())
+                .saturating_add(table::ENTRY_OVERHEAD);
+            list_size = list_size.saturating_add(size);
             too_large |= list_size > max_header_list_size;
             if !too_large {
-                fields.push(HeaderField {
-                    name: core::mem::take(&mut name),
-                    value: core::mem::take(&mut value),
-                    sensitive,
-                });
+                let field = if indexing {
+                    HeaderField {
+                        name: name.clone(),
+                        value: value.clone(),
+                        sensitive,
+                    }
+                } else {
+                    HeaderField {
+                        name: core::mem::take(&mut name),
+                        value: core::mem::take(&mut value),
+                        sensitive,
+                    }
+                };
+                fields.push(field);
+            }
+            if indexing {
+                self.table
+                    .insert(core::mem::take(&mut name), core::mem::take(&mut value));
             }
         }
         if self.update_required {

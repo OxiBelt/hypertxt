@@ -33,7 +33,9 @@ const SHORT_COOKIE: usize = 20;
 /// Encodes field blocks with one encoding context, the sending side of one
 /// direction of a connection (RFC 7541 §2.2).
 ///
-/// Field blocks must be sent in the order they are encoded.
+/// Every block encoded must be sent, in the order it was encoded: the
+/// peer's decoder replays the same table changes. Check that a block can be
+/// sent (stream state, frame encoding) before encoding it.
 #[derive(Debug)]
 pub struct Encoder {
     table: DynamicTable,
@@ -53,6 +55,9 @@ impl Default for Encoder {
 impl Encoder {
     /// An encoder whose dynamic table uses at most `limit` octets, and
     /// starts at the protocol's initial size (4,096) or `limit` if smaller.
+    /// The peer chooses the table size up to `limit`, so `limit` bounds the
+    /// memory the table keeps and the cost of looking a field up in it; a
+    /// few tens of kilobytes at most is reasonable.
     pub fn new(limit: usize) -> Self {
         let initial = crate::frame::DEFAULT_HEADER_TABLE_SIZE as usize;
         let mut encoder = Self {
@@ -106,8 +111,8 @@ impl Encoder {
     fn encode_field(&mut self, field: FieldRef<'_>, out: &mut Vec<u8>) {
         let FieldRef { name, value, .. } = field;
         let never = field.sensitive
-            || NEVER_INDEXED.contains(&name)
-            || (name == b"cookie" && value.len() < SHORT_COOKIE);
+            || NEVER_INDEXED.iter().any(|n| n.eq_ignore_ascii_case(name))
+            || (name.eq_ignore_ascii_case(b"cookie") && value.len() < SHORT_COOKIE);
         let found = table::lookup(&self.table, name, value);
         if let (Match::Full(index), false) = (found, never) {
             encode_int(out, 0x80, 7, index);
