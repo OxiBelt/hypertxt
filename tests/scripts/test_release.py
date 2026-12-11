@@ -82,7 +82,11 @@ class MetadataTest(unittest.TestCase):
             self.assertEqual(workspace["package"]["version"], "1.2.3")
             self.assertIs(workspace["package"]["publish"], False)
             for dependency in workspace["dependencies"].values():
-                self.assertEqual(dependency["version"], "=1.2.3")
+                # Only the workspace crates are pinned to the release.
+                if "path" in dependency:
+                    self.assertEqual(dependency["version"], "=1.2.3")
+                else:
+                    self.assertNotIn("0.0.0-dev", dependency["version"])
             for path in contract.members(tomllib.loads((stage / "Cargo.toml").read_text())):
                 package = tomllib.loads((stage / path).read_text())["package"]
                 if package["name"] in contract.RELEASE_CRATES:

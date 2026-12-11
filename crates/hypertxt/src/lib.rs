@@ -23,6 +23,7 @@
 //! | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
 //!
 //! ```no_run
+//! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {
 //! let client = hypertxt::client::Client::new();
 //! let response = client.get("http://example.com/").await?;
