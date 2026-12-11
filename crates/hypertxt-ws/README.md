@@ -6,8 +6,10 @@ normally use it through the
 
 The crate does no I/O. It builds and checks the opening handshake, over
 HTTP/1.1 `Upgrade` and over an HTTP/2 extended `CONNECT` (RFC 8441), on
-the request and response heads of `hypertxt-core` (`handshake`), and codes
-frame headers, masking and close frames (`frame`). `wss` waits for TLS
+the request and response heads of `hypertxt-core` (`handshake`), codes
+frame headers, masking and close frames (`frame`), and runs a connection
+after the handshake (`conn`): messages, fragments, control frames, UTF-8
+checks, limits and the closing handshake. `wss` waits for TLS
 support, and no extension (such as compression) is negotiated. See the
 [project README](https://github.com/OxiBelt/hypertxt#readme).
 

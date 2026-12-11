@@ -99,7 +99,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - The WebSocket Protocol (RFC 6455) in the new crate `hypertxt-ws`, without
   I/O: the opening handshake over HTTP/1.1 and over an HTTP/2 extended
   `CONNECT` (`handshake::ClientHandshake`, `handshake::ServerHandshake`),
-  and frame headers, masking and close payloads (`frame`).
+  frame headers, masking and close payloads (`frame`), and the connection
+  state machine (`conn::Connection`): messages, fragments, control
+  frames, UTF-8 checks, a message size limit and the closing handshake.
 - The `ORIGIN` frame (RFC 8336), feature `origin-frame` of `hypertxt-h2`
   and `hypertxt`: `frame::OriginFrame`, `frame::encode_origin`, the
   bounded `origin::OriginSet`, `Config::initial_origin`,

@@ -5,7 +5,7 @@ untrusted-input surfaces of hypertxt: the shared types of `hypertxt-core`,
 the HTTP/1.1 head parsers, writers, body framing, chunked coding and
 connection state machines of `hypertxt-h1`, the HTTP/2 framing layer,
 HPACK and connection state machine of `hypertxt-h2`, and the WebSocket
-framing and opening handshake of `hypertxt-ws`. The high-level
+framing, opening handshake and connection of `hypertxt-ws`. The high-level
 `hypertxt` crate is not fuzzed yet; it adds I/O around these layers.
 
 The project is not a member of the workspace (the root `Cargo.toml`
@@ -40,6 +40,7 @@ returns without panicking.
 | `h2_server_conn` | h2 | configuration, start mode, then operations | `Connection::server` (or `server_upgraded` from a fuzzed or generated `HTTP2-Settings` field) after the client preface: only valid frames sent, requests on new client streams in increasing order, data delivered and not released within the connection window, answers to the peer within the control backlog |
 | `h2_client_conn` | h2 | configuration, then operations | `Connection::client` after the server's `SETTINGS`: likewise, with responses only on streams it opened |
 | `ws_frame` | ws | frames | `hypertxt-ws` framing: a frame header takes exactly the octets it reports, no prefix of it decodes, and written again in the fewest octets it decodes the same; masking whole and in pieces agrees and masking twice restores the payload; a close payload that reads writes back to the same octets |
+| `ws_conn` | ws | role, limit, then operations | `hypertxt-ws` `Connection`: peer octets received whole and byte by byte give the same events, errors and output; everything sent decodes as frames the role may send (masked by a client only, control frames final and short, one close frame and nothing after it); messages stay within the limit; a failed connection keeps failing |
 | `ws_handshake` | ws | mode, then an HTTP/1.1 request or response | `hypertxt-ws` opening handshake on heads from `hypertxt-h1`: a request a server accepts gets a response for each offered subprotocol and for none, which a client with the same key and offer accepts with the same choice; refused requests map to 400 or 426; a response passes a client's check only as a 101 with the matching `Sec-WebSocket-Accept` and an offered subprotocol |
 
 `src/lib.rs` holds the shared helpers: `input::Input` reads a fuzz input as
