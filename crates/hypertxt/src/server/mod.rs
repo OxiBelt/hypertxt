@@ -188,6 +188,23 @@ impl Builder {
         self
     }
 
+    /// Whether `h2c` connections accept extended `CONNECT` requests (RFC
+    /// 8441, default off), and turns HTTP/2 on: the server sends
+    /// `SETTINGS_ENABLE_CONNECT_PROTOCOL`, and a request with a `:protocol`
+    /// such as `websocket` reaches the service with
+    /// [`RequestHead::protocol`] set. A 2xx answer opens a tunnel: the
+    /// request body carries what the client sends, the response body what
+    /// the server sends, and the end of either body closes that direction.
+    /// `Content-Length` and `Transfer-Encoding` are not sent in a 2xx
+    /// answer to `CONNECT` (RFC 9110 §9.3.6).
+    #[cfg(feature = "extended-connect")]
+    pub fn extended_connect(mut self, enabled: bool) -> Self {
+        let mut config = self.config.http2.take().unwrap_or_default();
+        config.enable_connect_protocol = enabled;
+        self.config.http2 = Some(config);
+        self
+    }
+
     /// Takes over connections that switched protocols. Without a hook,
     /// they are closed.
     pub fn on_upgrade(

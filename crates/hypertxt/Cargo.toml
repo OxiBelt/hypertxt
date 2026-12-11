@@ -25,6 +25,10 @@ default = ["h1", "h2"]
 h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
 h2 = ["dep:hypertxt-h2"]
+# Extended CONNECT (RFC 8441) over `h2c`: `server::Builder::extended_connect`
+# and requests with `RequestHead::protocol` in the client, which carry a
+# tunnel such as a WebSocket in the bodies.
+extended-connect = ["h2", "hypertxt-h2/extended-connect"]
 
 [dependencies]
 hypertxt-core = { workspace = true }

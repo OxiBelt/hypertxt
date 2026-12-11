@@ -17,6 +17,15 @@
 //! stream. The connection closes after the idle timeout, or when the
 //! server sends `GOAWAY`. The HTTP/1.1 `Upgrade` to `h2c` is not used.
 //!
+//! With the `extended-connect` feature and HTTP/2, a `CONNECT` request
+//! with a [`RequestHead::protocol`], such as `websocket`, is an extended
+//! `CONNECT` (RFC 8441): it waits for the server's settings and fails with
+//! `SendError::ExtendedConnectDisabled` if the server does not accept it.
+//! After a 2xx response, the request body carries the tunnel's data to
+//! the server and the response body the data from it; finishing the
+//! request body closes the client's direction. HTTP/1.1 cannot carry a
+//! protocol, so the request fails there.
+//!
 //! ```no_run
 //! use hypertxt::client::Client;
 //! use hypertxt::{Body, Method, Request, RequestHead, Uri};

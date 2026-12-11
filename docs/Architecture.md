@@ -274,7 +274,7 @@ as RFC 9113 alone says.
 
 | Extension | Feature | Sans-I/O | Tokio | Status |
 |---|---|---|---|---|
-| Extended `CONNECT` (RFC 8441) | `extended-connect` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Sans-I/O done |
+| Extended `CONNECT` (RFC 8441) | `extended-connect` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
 | Extensible priorities (RFC 9218) | `priority` | `hypertxt-h2` | `hypertxt` | Planned, on structured fields (RFC 9651) |
 | Alternative services (RFC 7838) | `alt-svc` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Planned |
 | `ORIGIN` frame (RFC 8336) | `origin-frame` | `hypertxt-h2` | waits for `h2` | Planned |
@@ -300,6 +300,14 @@ a head that has one. With the `extended-connect` feature of `hypertxt-h2`:
 - after a 2xx response, the `DATA` of the stream both ways is the tunnel,
   and `END_STREAM` closes it; the WebSocket Protocol (RFC 6455) that runs
   in it is not part of hypertxt.
+
+In the `hypertxt` crate, `server::Builder::extended_connect` turns the
+setting on, and the service gets the tunnel as the request body and answers
+with the response body; a 2xx answer loses `Content-Length` and
+`Transfer-Encoding`. The `h2c` client holds an extended `CONNECT` request
+until the server's first `SETTINGS`, then sends it or fails it with
+`SendError::ExtendedConnectDisabled`; the response body of a 2xx answer has
+no length.
 
 For every `CONNECT` stream, plain or extended (RFC 9110 §9.3.6, RFC 9113
 §8.5): a request with a `content-length` above 0 is malformed, a 2xx

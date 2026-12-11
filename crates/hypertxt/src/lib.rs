@@ -24,6 +24,13 @@
 //! | `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
 //! | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
 //!
+//! HTTP extensions are features too, off by default; each enables the
+//! sans-I/O part in the low-level crates and the high-level API on top:
+//!
+//! | Feature | RFC | High-level API |
+//! |---|---|---|
+//! | `extended-connect` | RFC 8441 | `server::Builder::extended_connect`, [`RequestHead::protocol`] in the `h2c` client |
+//!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {
