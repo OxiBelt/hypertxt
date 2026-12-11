@@ -133,3 +133,28 @@ pub(crate) fn is_entity_tag(bytes: &[u8]) -> bool {
             .iter()
             .all(|&b| b == 0x21 || (0x23..=0x7e).contains(&b))
 }
+
+/// Splits a list of entity tags at the commas outside them; an entity
+/// tag has no escapes, so a `\\` in one is an ordinary character (RFC
+/// 9110 §8.8.3). `None` for an unterminated tag.
+#[cfg(feature = "delta")]
+pub(crate) fn split_entity_tags(value: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < value.len() {
+        match value[i] {
+            b',' => {
+                items.push(&value[start..i]);
+                start = i + 1;
+            }
+            b'"' => {
+                i += 1 + value[i + 1..].iter().position(|&b| b == b'"')?;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    items.push(&value[start..]);
+    Some(items)
+}

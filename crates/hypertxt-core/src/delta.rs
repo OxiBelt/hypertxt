@@ -26,7 +26,7 @@
 //! let request = DeltaRequest::from_headers(&headers).unwrap().unwrap();
 //! assert_eq!(request.accept.preferred_delta(&["diffe", "vcdiff"]), Some("vcdiff"));
 //! let im = Im::parse(b"vcdiff").unwrap();
-//! let head = delta::im_used(&im, Some(b"\"v1\"")).unwrap();
+//! let head = delta::im_used(&im, b"\"v2\"", Some(b"\"v1\"")).unwrap();
 //! assert_eq!(head.status.as_u16(), 226);
 //! ```
 
@@ -34,7 +34,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::syntax::{is_entity_tag, quoted_end, qvalue, split_list, trim_ows, write_qvalue};
+use crate::syntax::{
+    is_entity_tag, quoted_end, qvalue, split_entity_tags, split_list, trim_ows, write_qvalue,
+};
 use crate::token::{is_tchar, is_token};
 use crate::{HeaderMap, HeaderName, HeaderValue, ResponseHead, StatusCode};
 
@@ -55,6 +57,8 @@ pub const IDENTITY: &str = "identity";
 
 /// The `If-None-Match` field (RFC 9110 §13.1.2).
 const IF_NONE_MATCH: HeaderName = HeaderName::from_static("if-none-match");
+/// The `ETag` field (RFC 9110 §8.8.3).
+const ETAG: HeaderName = HeaderName::from_static("etag");
 
 /// A field value of RFC 3229 that is not valid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,7 +100,25 @@ impl InstanceManipulation {
         &self.name
     }
 
-    /// The parameters: names in lowercase, values as written.
+    /// `self` with the parameter `name`, a token, and its `value`, a
+    /// token or a quoted-string as written (`imparams`, RFC 3229 §10.1);
+    /// `q` is not a parameter name.
+    pub fn with_param(mut self, name: &str, value: Option<&str>) -> Result<Self, InvalidDelta> {
+        let valid_value = value.is_none_or(|value| {
+            let bytes = value.as_bytes();
+            is_token(bytes)
+                || (bytes.first() == Some(&b'"') && quoted_end(bytes) == Some(bytes.len()))
+        });
+        if !is_token(name.as_bytes()) || name.eq_ignore_ascii_case("q") || !valid_value {
+            return Err(InvalidDelta);
+        }
+        self.params
+            .push((name.to_ascii_lowercase(), value.map(String::from)));
+        Ok(self)
+    }
+
+    /// The parameters: names in lowercase, values raw as written (a
+    /// quoted-string keeps its quotes and escapes).
     pub fn params(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
         self.params
             .iter()
@@ -104,8 +126,9 @@ impl InstanceManipulation {
     }
 
     /// Whether this is a delta coding, which takes a base instance: any
-    /// manipulation but the compressions, `range` and `identity` (RFC
-    /// 3229 §10.1).
+    /// manipulation but the compressions, `range` and `identity`, since
+    /// RFC 3229 §10.1 counts any other token (`vcdiff`, `diffe`, `gdiff`,
+    /// and unknown ones such as `*`) as one.
     pub fn is_delta_coding(&self) -> bool {
         !matches!(self.name.as_str(), GZIP | DEFLATE | RANGE | IDENTITY)
     }
@@ -175,9 +198,9 @@ impl<'a> Params<'a> {
         self.token()
     }
 
-    /// The next `;name[=value]`, or `None` at the end.
-    #[allow(clippy::type_complexity)]
-    fn next_param(&mut self) -> Result<Option<(String, Option<&'a str>)>, InvalidDelta> {
+    /// The next `;name[=value]`, or `None` at the end. No whitespace may
+    /// surround the `=` (RFC 9110 §5.6.6).
+    fn next_param(&mut self) -> Result<Option<Param<'a>>, InvalidDelta> {
         let Some(rest) = self.rest.strip_prefix(b";") else {
             return if self.rest.is_empty() {
                 Ok(None)
@@ -186,11 +209,21 @@ impl<'a> Params<'a> {
             };
         };
         self.rest = trim_ows(rest);
-        let name = self.token().ok_or(InvalidDelta)?.to_ascii_lowercase();
-        let Some(rest) = self.rest.strip_prefix(b"=") else {
+        let end = self
+            .rest
+            .iter()
+            .position(|&b| !is_tchar(b))
+            .unwrap_or(self.rest.len());
+        let (name, rest) = self.rest.split_at(end);
+        let name = core::str::from_utf8(name)
+            .ok()
+            .filter(|name| !name.is_empty())
+            .ok_or(InvalidDelta)?
+            .to_ascii_lowercase();
+        let Some(rest) = rest.strip_prefix(b"=") else {
+            self.rest = trim_ows(rest);
             return Ok(Some((name, None)));
         };
-        let rest = trim_ows(rest);
         let end = if rest.first() == Some(&b'"') {
             quoted_end(rest).ok_or(InvalidDelta)?
         } else {
@@ -206,6 +239,9 @@ impl<'a> Params<'a> {
         Ok(Some((name, Some(value))))
     }
 }
+
+/// A parameter: its name in lowercase and its raw value.
+type Param<'a> = (String, Option<&'a str>);
 
 /// The `A-IM` field (RFC 3229 §10.5.3): the instance manipulations a
 /// client accepts, with weights in thousandths.
@@ -244,7 +280,10 @@ impl AcceptIm {
     pub fn from_headers(headers: &HeaderMap) -> Result<Option<Self>, InvalidDelta> {
         let mut entries = Vec::new();
         for value in headers.get_all(HeaderName::A_IM) {
-            entries.extend(Self::parse(value.as_bytes())?.entries);
+            // A line of empty elements adds nothing (RFC 9110 §5.6.1).
+            if !is_empty_list(value.as_bytes()) {
+                entries.extend(Self::parse(value.as_bytes())?.entries);
+            }
         }
         Ok((!entries.is_empty()).then_some(Self { entries }))
     }
@@ -352,7 +391,9 @@ impl Im {
     pub fn from_headers(headers: &HeaderMap) -> Result<Option<Self>, InvalidDelta> {
         let mut manipulations = Vec::new();
         for value in headers.get_all(HeaderName::IM) {
-            manipulations.extend(Self::parse(value.as_bytes())?.manipulations);
+            if !is_empty_list(value.as_bytes()) {
+                manipulations.extend(Self::parse(value.as_bytes())?.manipulations);
+            }
         }
         Ok((!manipulations.is_empty()).then_some(Self { manipulations }))
     }
@@ -387,30 +428,44 @@ impl Im {
 pub struct DeltaRequest {
     /// The manipulations the client accepts.
     pub accept: AcceptIm,
-    /// The entity tags of the client's instances, as written.
+    /// The strong entity tags of the client's instances, as written.
+    /// Weak ones are left out: a delta needs the exact bytes of its base.
     pub bases: Vec<Vec<u8>>,
 }
 
 impl DeltaRequest {
     /// Reads the request fields: `Ok(None)` when they do not ask for a
-    /// delta (no `A-IM` with a delta coding, or no entity tag in
-    /// `If-None-Match`), `Err` for an invalid `A-IM` or `If-None-Match`.
+    /// delta (no `A-IM` with a delta coding, or no strong entity tag in
+    /// `If-None-Match`), `Err` for an invalid `A-IM`, or an invalid
+    /// `If-None-Match` with an `A-IM` that asks for a delta.
     pub fn from_headers(headers: &HeaderMap) -> Result<Option<Self>, InvalidDelta> {
         let Some(accept) = AcceptIm::from_headers(headers)? else {
             return Ok(None);
         };
+        if !accept.wants_delta() {
+            return Ok(None);
+        }
         let mut bases = Vec::new();
+        let mut any = false;
         for value in headers.get_all(IF_NONE_MATCH) {
-            for item in split_list(value.as_bytes()).ok_or(InvalidDelta)? {
-                let item = trim_ows(item);
-                match item {
-                    b"" | b"*" => {}
-                    tag if is_entity_tag(tag) => bases.push(tag.to_vec()),
+            for item in split_entity_tags(value.as_bytes()).ok_or(InvalidDelta)? {
+                match trim_ows(item) {
+                    b"" => {}
+                    // `*` stands alone (RFC 9110 §13.1.2).
+                    b"*" if !any => any = true,
+                    tag if is_entity_tag(tag) && !any => {
+                        if !tag.starts_with(b"W/") {
+                            bases.push(tag.to_vec());
+                        }
+                    }
                     _ => return Err(InvalidDelta),
                 }
             }
         }
-        if !accept.wants_delta() || bases.is_empty() {
+        if any && !bases.is_empty() {
+            return Err(InvalidDelta);
+        }
+        if bases.is_empty() {
             return Ok(None);
         }
         Ok(Some(Self { accept, bases }))
@@ -418,7 +473,7 @@ impl DeltaRequest {
 }
 
 /// Adds to a request's `headers` the fields that ask for a delta from
-/// the instances whose entity tags are `bases`: `A-IM` and
+/// the instances whose strong entity tags are `bases`: `A-IM` and
 /// `If-None-Match` (RFC 3229 §10.5.3 requires the latter with a delta
 /// coding). Replaces any such fields.
 pub fn ask(
@@ -426,7 +481,7 @@ pub fn ask(
     accept: &AcceptIm,
     bases: &[&[u8]],
 ) -> Result<(), InvalidDelta> {
-    if bases.is_empty() || !bases.iter().all(|tag| is_entity_tag(tag)) {
+    if bases.is_empty() || !bases.iter().all(|tag| is_strong(tag)) {
         return Err(InvalidDelta);
     }
     headers.insert(HeaderName::A_IM, accept.to_header_value());
@@ -434,15 +489,21 @@ pub fn ask(
     Ok(())
 }
 
-/// The head of a 226 (IM Used) answer (RFC 3229 §10.4.1) with `IM` and,
-/// if given, `Delta-Base`, the entity tag of the base instance, which is
-/// required when the request listed more than one (§10.5.1). The
-/// application adds the encoded body and the instance's `ETag`.
-pub fn im_used(im: &Im, base: Option<&[u8]>) -> Result<ResponseHead, InvalidDelta> {
+/// The head of a 226 (IM Used) answer to a `GET` (RFC 3229 §10.4.1):
+/// `ETag` with `etag`, the entity tag of the current instance, which a
+/// 226 must carry; `IM`; and, exactly when `im` holds a delta coding,
+/// `Delta-Base` with `base`, the strong entity tag of the base instance
+/// (§10.5.1 requires it when the request listed more than one; this
+/// always sends it, as the RFC advises). The application adds the body.
+pub fn im_used(im: &Im, etag: &[u8], base: Option<&[u8]>) -> Result<ResponseHead, InvalidDelta> {
+    if !is_entity_tag(etag) || base.is_some() != im.delta_coding().is_some() {
+        return Err(InvalidDelta);
+    }
     let mut head = ResponseHead::new(StatusCode::IM_USED);
+    head.headers.insert(ETAG, header_value(join(&[etag])));
     head.headers.insert(HeaderName::IM, im.to_header_value());
     if let Some(base) = base {
-        if !is_entity_tag(base) {
+        if !is_strong(base) {
             return Err(InvalidDelta);
         }
         head.headers
@@ -451,7 +512,8 @@ pub fn im_used(im: &Im, base: Option<&[u8]>) -> Result<ResponseHead, InvalidDelt
     Ok(head)
 }
 
-/// The `Delta-Base` of a response, if any: an entity tag.
+/// The `Delta-Base` of a response, if any: an entity tag (one field
+/// line, with optional whitespace around it).
 pub fn delta_base(headers: &HeaderMap) -> Result<Option<&[u8]>, InvalidDelta> {
     let mut values = headers.get_all(HeaderName::DELTA_BASE);
     let Some(value) = values.next() else {
@@ -468,6 +530,16 @@ pub fn delta_base(headers: &HeaderMap) -> Result<Option<&[u8]>, InvalidDelta> {
 /// every manipulation the server could apply, `identity` included.
 pub fn not_acceptable() -> ResponseHead {
     ResponseHead::new(StatusCode::NOT_ACCEPTABLE)
+}
+
+/// Whether `tag` is a strong entity tag.
+fn is_strong(tag: &[u8]) -> bool {
+    is_entity_tag(tag) && !tag.starts_with(b"W/")
+}
+
+/// Whether a list field value has no elements.
+fn is_empty_list(value: &[u8]) -> bool {
+    split_list(value).is_some_and(|items| items.iter().all(|item| trim_ows(item).is_empty()))
 }
 
 fn join(tags: &[&[u8]]) -> String {
