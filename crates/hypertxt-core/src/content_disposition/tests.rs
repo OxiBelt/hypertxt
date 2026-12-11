@@ -9,17 +9,17 @@ fn filename(input: &str) -> Option<String> {
     ContentDisposition::parse(input.as_bytes())
         .unwrap()
         .filename()
-        .map(Cow::into_owned)
+        .map(String::from)
 }
 
 #[test]
 fn rfc_6266_examples() {
     let cd = ContentDisposition::parse(b"Attachment; filename=example.html").unwrap();
     assert_eq!(cd.disposition(), &DispositionType::Attachment);
-    assert_eq!(cd.filename().as_deref(), Some("example.html"));
+    assert_eq!(cd.filename(), Some("example.html"));
     let cd = ContentDisposition::parse(b"INLINE; FILENAME= \"an example.html\"").unwrap();
     assert!(!cd.is_attachment());
-    assert_eq!(cd.filename().as_deref(), Some("an example.html"));
+    assert_eq!(cd.filename(), Some("an example.html"));
     assert_eq!(
         filename("attachment;\tfilename*= UTF-8''%e2%82%ac%20rates").as_deref(),
         Some("\u{20ac} rates")
@@ -103,9 +103,13 @@ fn tc2231_valid() {
     }
     // ISO-8859-1 octets in a quoted string.
     let cd = ContentDisposition::parse(b"attachment; filename=\"foo-\xe4.html\"").unwrap();
-    assert_eq!(cd.filename().as_deref(), Some("foo-\u{e4}.html"));
+    assert_eq!(cd.filename(), Some("foo-\u{e4}.html"));
     let cd = ContentDisposition::parse(b"xmixed; filename=foo.html").unwrap();
-    assert_eq!(cd.disposition(), &DispositionType::Other("xmixed".into()));
+    assert_eq!(
+        cd.disposition(),
+        &DispositionType::from_token("XMixed").unwrap()
+    );
+    assert_eq!(cd.disposition().as_str(), "xmixed");
     assert!(cd.is_attachment());
 }
 
@@ -165,7 +169,38 @@ fn safe_filename_strips_paths_controls_and_special_names() {
         safe("attachment; filename*=UTF-8''%20a%00b%7F%C2%85c%09%20").as_deref(),
         Some("abc")
     );
-    for special in ["\"\"", "\"..\"", "\"a/..\"", "\"~\"", "\" \"", "\"dir/\""] {
+    assert_eq!(
+        safe("attachment; filename=\"C:foo\"").as_deref(),
+        Some("C_foo")
+    );
+    assert_eq!(
+        safe("attachment; filename=\"a.txt:stream|x\"").as_deref(),
+        Some("a.txt_stream_x")
+    );
+    assert_eq!(
+        safe("attachment; filename*=UTF-8''x%EF%BC%8F..%E2%88%95y").as_deref(),
+        Some("x_.._y")
+    );
+    assert_eq!(
+        safe("attachment; filename*=UTF-8''%E2%80%AEgpj.exe").as_deref(),
+        Some("gpj.exe")
+    );
+    assert_eq!(
+        safe("attachment; filename*=UTF-8''%EF%BB%BF..%E2%80%8B").as_deref(),
+        None
+    );
+    assert_eq!(safe("attachment; filename*=UTF-8''..%00").as_deref(), None);
+    assert_eq!(
+        safe("attachment; filename=\"report.txt. . \"").as_deref(),
+        Some("report.txt")
+    );
+    assert_eq!(
+        safe("attachment; filename=\".hidden\"").as_deref(),
+        Some(".hidden")
+    );
+    for special in [
+        "\"\"", "\"..\"", "\"...\"", "\". .\"", "\"a/..\"", "\"~\"", "\" \"", "\"dir/\"",
+    ] {
         assert_eq!(
             safe(&["attachment; filename=", special].concat()),
             None,

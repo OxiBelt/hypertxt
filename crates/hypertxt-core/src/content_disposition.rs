@@ -10,7 +10,7 @@
 //!     b"attachment; filename=\"EURO rates\"; filename*=utf-8''%e2%82%ac%20rates",
 //! )?;
 //! assert!(cd.is_attachment());
-//! assert_eq!(cd.filename().as_deref(), Some("\u{20ac} rates"));
+//! assert_eq!(cd.filename(), Some("\u{20ac} rates"));
 //!
 //! let header = ContentDisposition::attachment().with_filename("r\u{e9}sum\u{e9}.pdf");
 //! assert_eq!(
@@ -28,7 +28,7 @@
 //! extension against the media type and handles names that are special on
 //! its platform (such as Windows device names).
 
-use alloc::borrow::Cow;
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -44,9 +44,21 @@ pub enum DispositionType {
     Inline,
     /// `attachment`: offer to save the content.
     Attachment,
-    /// Another type, in lowercase. Recipients should handle unknown types as
-    /// `attachment` (§4.2).
-    Other(String),
+    /// Another type. Recipients should handle unknown types as `attachment`
+    /// (§4.2).
+    Other(ExtensionType),
+}
+
+/// A disposition type other than `inline` and `attachment`: a token, in
+/// lowercase (`disp-ext-type`, RFC 6266 §4.1).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ExtensionType(String);
+
+impl ExtensionType {
+    /// The type, in lowercase.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl DispositionType {
@@ -55,8 +67,22 @@ impl DispositionType {
         match self {
             Self::Inline => "inline",
             Self::Attachment => "attachment",
-            Self::Other(s) => s,
+            Self::Other(t) => &t.0,
         }
+    }
+
+    /// The type named `token`, compared case-insensitively: `inline`,
+    /// `attachment` or another token.
+    pub fn from_token(token: &str) -> Result<Self, InvalidParam> {
+        if !is_token(token.as_bytes()) {
+            return Err(InvalidParam);
+        }
+        let lower = token.to_ascii_lowercase();
+        Ok(match lower.as_str() {
+            "inline" => Self::Inline,
+            "attachment" => Self::Attachment,
+            _ => Self::Other(ExtensionType(lower)),
+        })
     }
 }
 
@@ -120,12 +146,9 @@ impl ContentDisposition {
         let mut p = Cursor { input, pos: 0 };
         p.skip_ows();
         let ty = p.token().ok_or(ParseError("expected a disposition type"))?;
-        let disposition = match ty.to_ascii_lowercase().as_str() {
-            "inline" => DispositionType::Inline,
-            "attachment" => DispositionType::Attachment,
-            other => DispositionType::Other(String::from(other)),
-        };
-        let mut names: Vec<String> = Vec::new();
+        let disposition =
+            DispositionType::from_token(&ty).map_err(|_| ParseError("invalid disposition type"))?;
+        let mut names = BTreeSet::new();
         let mut params = Vec::new();
         loop {
             p.skip_ows();
@@ -163,7 +186,7 @@ impl ContentDisposition {
                 };
                 params.push((name.clone(), ParamValue::Plain(value)));
             }
-            names.push(name);
+            names.insert(name);
         }
         Ok(Self {
             disposition,
@@ -198,22 +221,40 @@ impl ContentDisposition {
     /// The file name as sent: `filename*` when it is present and decodes,
     /// `filename` otherwise (§4.3). It is unsanitized; see
     /// [`ContentDisposition::safe_filename`].
-    pub fn filename(&self) -> Option<Cow<'_, str>> {
+    pub fn filename(&self) -> Option<&str> {
         self.param("filename*")
             .or_else(|| self.param("filename"))
-            .map(|v| Cow::Borrowed(v.as_str()))
+            .map(ParamValue::as_str)
     }
 
-    /// The file name reduced as RFC 6266 §4.3 recommends: its last path
-    /// segment (after the last `/` or `\`), without control characters and
-    /// without leading and trailing whitespace, or `None` if nothing is
-    /// left or the result is `.`, `..` or `~`.
+    /// The file name reduced as RFC 6266 §4.3 recommends, the same way on
+    /// every platform:
+    ///
+    /// - only the last path segment, after the last `/` or `\`;
+    /// - `:` (Windows drive prefixes and alternate data streams), `|` and
+    ///   the Unicode look-alikes of `/` and `\` become `_`;
+    /// - control characters and invisible format characters (bidirectional
+    ///   controls, zero-width characters, byte order marks) are removed;
+    /// - leading whitespace and trailing whitespace and dots (which Windows
+    ///   drops) are removed;
+    ///
+    /// and `None` if nothing is left or the result is `~`.
     pub fn safe_filename(&self) -> Option<String> {
         let name = self.filename()?;
         let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-        let cleaned: String = last.chars().filter(|c| !c.is_control()).collect();
-        let trimmed = cleaned.trim();
-        if trimmed.is_empty() || matches!(trimmed, "." | ".." | "~") {
+        let cleaned: String = last
+            .chars()
+            .filter(|&c| !c.is_control() && !is_invisible_format(c))
+            .map(|c| match c {
+                ':' | '|' | '\u{2215}' | '\u{2044}' | '\u{29f8}' | '\u{ff0f}' | '\u{29f5}'
+                | '\u{29f9}' | '\u{ff3c}' | '\u{fe68}' => '_',
+                c => c,
+            })
+            .collect();
+        let trimmed = cleaned
+            .trim_start()
+            .trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+        if trimmed.is_empty() || trimmed == "~" {
             return None;
         }
         Some(String::from(trimmed))
@@ -244,7 +285,10 @@ impl ContentDisposition {
 
     /// Sets parameter `name`, a token, replacing any parameter of that name.
     /// A name ending in `*` takes an extended value, encoded in UTF-8;
-    /// another name a plain value, which must be printable ASCII.
+    /// another name a plain value, which must be printable ASCII. Setting
+    /// `filename` or `filename*` removes both first, as
+    /// [`ContentDisposition::with_filename`] does, so that a stale
+    /// `filename*` cannot take precedence.
     pub fn with_param(mut self, name: &str, value: &str) -> Result<Self, InvalidParam> {
         if !is_token(name.as_bytes()) {
             return Err(InvalidParam);
@@ -256,8 +300,14 @@ impl ContentDisposition {
         } else {
             return Err(InvalidParam);
         };
-        self.remove(name);
-        self.params.push((name.to_ascii_lowercase(), value));
+        let name = name.to_ascii_lowercase();
+        if name == "filename" || name == "filename*" {
+            self.remove("filename");
+            self.remove("filename*");
+        } else {
+            self.remove(&name);
+        }
+        self.params.push((name, value));
         Ok(self)
     }
 
@@ -269,8 +319,17 @@ impl ContentDisposition {
     pub fn to_header_value(&self) -> HeaderValue {
         let mut out = String::new();
         self.write(&mut out);
-        // Printable ASCII and tabs only, never NUL, CR or LF.
-        HeaderValue::from_vec(out.into_bytes()).unwrap_or_else(|_| HeaderValue::from_static(""))
+        // The disposition type is a token, names are tokens, extended values
+        // are percent-encoded, and plain values are either parsed (no NUL,
+        // CR or LF) or built from printable ASCII and tabs, so this holds
+        // no byte a field value forbids.
+        HeaderValue::from_vec(out.into_bytes()).unwrap_or_else(|_| {
+            debug_assert!(
+                false,
+                "content-disposition serialized to an invalid field value"
+            );
+            HeaderValue::from_static("")
+        })
     }
 
     fn write(&self, out: &mut String) {
@@ -377,6 +436,24 @@ impl Cursor<'_> {
             Err(e) => e.into_bytes().into_iter().map(char::from).collect(),
         })
     }
+}
+
+/// Invisible format characters (Unicode category Cf) that can disguise a
+/// file name: bidirectional controls, zero-width characters and joiners,
+/// word joiners and invisible operators, and the byte order mark.
+fn is_invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{61c}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+    )
 }
 
 /// `qdtext`: HTAB, SP, `!`, `#`-`[`, `]`-`~` and `obs-text`.
