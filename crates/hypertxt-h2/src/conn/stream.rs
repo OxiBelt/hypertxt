@@ -56,6 +56,9 @@ pub(super) struct Stream {
     /// Whether a 2xx response to `CONNECT` was sent or received: from
     /// then on the stream carries the tunnel's data only.
     pub(super) tunnel: bool,
+    /// On a server stream, the priority of the response (RFC 9218).
+    #[cfg(feature = "priority")]
+    pub(super) priority: hypertxt_core::priority::Priority,
 }
 
 impl Stream {
@@ -77,6 +80,8 @@ impl Stream {
             final_response: false,
             connect: false,
             tunnel: false,
+            #[cfg(feature = "priority")]
+            priority: hypertxt_core::priority::Priority::DEFAULT,
         }
     }
 

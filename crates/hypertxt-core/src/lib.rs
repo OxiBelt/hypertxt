@@ -62,6 +62,8 @@ compile_error!(
 pub mod header;
 mod message;
 mod method;
+#[cfg(feature = "priority")]
+pub mod priority;
 mod protocol;
 #[cfg(feature = "sf")]
 pub mod sf;

@@ -117,6 +117,8 @@ impl Connection {
         stream.recv = Half::Closed;
         conn.streams.insert(UPGRADE_STREAM, stream);
         conn.last_peer_id = UPGRADE_STREAM;
+        #[cfg(feature = "priority")]
+        conn.init_priority(UPGRADE_STREAM, &head, None);
         conn.push_event(Event::Request {
             stream_id: UPGRADE_STREAM,
             head,

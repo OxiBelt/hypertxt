@@ -143,7 +143,11 @@ impl Connection {
             Frame::Data(d) => self.on_data(d),
             Frame::Headers(h) => self.on_headers(h),
             // Priority signals are ignored (RFC 9113 §5.3.2).
-            Frame::Priority(_) | Frame::Unknown(_) => Ok(()),
+            Frame::Priority(_) => Ok(()),
+            #[cfg(feature = "priority")]
+            Frame::Unknown(u) => self.on_extension_frame(u),
+            #[cfg(not(feature = "priority"))]
+            Frame::Unknown(_) => Ok(()),
             Frame::RstStream(r) => self.on_rst_stream(r),
             Frame::Settings(s) => self.on_settings(s),
             Frame::PushPromise(_) => Err(self.fail(
@@ -367,6 +371,8 @@ impl Connection {
             return Err(self.fail(ErrorCode::PROTOCOL_ERROR, "server opened a stream"));
         }
         self.last_peer_id = id;
+        #[cfg(feature = "priority")]
+        let update = self.take_idle_priority(id);
         // After GOAWAY, newer streams are ignored (RFC 9113 §6.8).
         if self.goaway_sent.is_some() {
             return Ok(());
@@ -409,11 +415,15 @@ impl Connection {
         stream.expected_len = if tunnel { None } else { expected };
         stream.connect = tunnel;
         self.streams.insert(id, stream);
+        #[cfg(feature = "priority")]
+        let request_fields = head.clone();
         self.push_event(Event::Request {
             stream_id: id,
             head,
             end_stream: p.end_stream,
         });
+        #[cfg(feature = "priority")]
+        self.init_priority(id, &request_fields, update);
         Ok(())
     }
 
@@ -577,6 +587,8 @@ impl Connection {
             return Ok(());
         }
         self.apply_peer_settings(s)?;
+        #[cfg(feature = "priority")]
+        self.settle_no_rfc7540_priorities();
         self.peer_settings_seen = true;
         frame::encode_settings_ack(&mut self.send_buf);
         if self.state == State::AwaitingSettings {
@@ -617,6 +629,8 @@ impl Connection {
                     }
                 }
                 SettingId::MAX_FRAME_SIZE => self.peer.max_frame_size = setting.value,
+                #[cfg(feature = "priority")]
+                SettingId::NO_RFC7540_PRIORITIES => self.on_no_rfc7540_priorities(setting.value)?,
                 #[cfg(feature = "extended-connect")]
                 SettingId::ENABLE_CONNECT_PROTOCOL => {
                     // RFC 8441 §3: once 1, the setting must stay 1.

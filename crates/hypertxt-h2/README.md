@@ -11,7 +11,8 @@ The crate is sans-I/O: the caller moves the bytes between the network and
 its types. It has the framing layer (`frame`), HPACK (`hpack`) and the
 connection state machine (`conn`) for clients and servers. HTTP/2
 extensions are cargo features, off by default: `extended-connect`
-(RFC 8441, extended `CONNECT` and the `:protocol` pseudo-header field).
+(RFC 8441, extended `CONNECT` and the `:protocol` pseudo-header field) and
+`priority` (RFC 9218, `PRIORITY_UPDATE` and stream priorities).
 See the
 [project README](https://github.com/OxiBelt/hypertxt#readme).
 

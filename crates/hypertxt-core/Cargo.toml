@@ -22,6 +22,9 @@ all-features = true
 [features]
 # Structured Field Values for HTTP (RFC 9651): `hypertxt_core::sf`.
 sf = []
+# Extensible priorities (RFC 9218): `hypertxt_core::priority`, the
+# `Priority` field on Structured Fields.
+priority = ["sf"]
 
 [[test]]
 name = "sf_suite"

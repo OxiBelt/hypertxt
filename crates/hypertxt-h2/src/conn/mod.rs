@@ -20,6 +20,8 @@
 //! with `ENHANCE_YOUR_CALM`.
 
 mod fields;
+#[cfg(feature = "priority")]
+mod priority;
 mod recv;
 mod send;
 mod stream;
@@ -165,6 +167,10 @@ impl Config {
         if role == Role::Client {
             settings.push(Setting::new(SettingId::ENABLE_PUSH, 0));
         }
+        // This endpoint ignores the priority signals of RFC 7540, which
+        // RFC 9113 §5.3.2 deprecates, and uses those of RFC 9218.
+        #[cfg(feature = "priority")]
+        settings.push(Setting::new(SettingId::NO_RFC7540_PRIORITIES, 1));
         #[cfg(feature = "extended-connect")]
         if role == Role::Server && self.enable_connect_protocol {
             settings.push(Setting::new(SettingId::ENABLE_CONNECT_PROTOCOL, 1));
@@ -262,6 +268,17 @@ pub enum Event {
     /// The peer's settings arrived or changed; see
     /// [`Connection::peer_max_concurrent_streams`].
     SettingsChanged,
+    /// A server received a `PRIORITY_UPDATE` for a request (RFC 9218
+    /// §7.1), possibly before the request itself, then reported after it:
+    /// the client now asks for `priority`, which replaces the request's
+    /// `Priority` field. See [`Connection::stream_priority`].
+    #[cfg(feature = "priority")]
+    PriorityUpdate {
+        /// The stream of the request.
+        stream_id: StreamId,
+        /// The priority now asked for.
+        priority: hypertxt_core::priority::Priority,
+    },
 }
 
 /// An error that ends the connection.
@@ -439,6 +456,8 @@ pub struct Connection {
     goaway_sent: Option<StreamId>,
     /// The last of our streams the peer processes, once it sent `GOAWAY`.
     goaway_received: Option<StreamId>,
+    #[cfg(feature = "priority")]
+    priorities: priority::Priorities,
     cancelled_streams: u32,
     completed_streams: u32,
     error_resets: u32,
@@ -514,6 +533,8 @@ impl Connection {
             dropped: BTreeSet::new(),
             goaway_sent: None,
             goaway_received: None,
+            #[cfg(feature = "priority")]
+            priorities: priority::Priorities::default(),
             cancelled_streams: 0,
             completed_streams: 0,
             error_resets: 0,
@@ -846,6 +867,8 @@ fn event_stream(e: &Event) -> Option<StreamId> {
         | Event::Response { stream_id, .. }
         | Event::Data { stream_id, .. }
         | Event::Trailers { stream_id, .. } => Some(*stream_id),
+        #[cfg(feature = "priority")]
+        Event::PriorityUpdate { stream_id, .. } => Some(*stream_id),
         _ => None,
     }
 }

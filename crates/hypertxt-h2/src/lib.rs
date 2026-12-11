@@ -23,6 +23,7 @@
 //! | Feature | RFC | Adds |
 //! |---|---|---|
 //! | `extended-connect` | RFC 8441 | `Config::enable_connect_protocol`, `:protocol` in requests |
+//! | `priority` | RFC 9218 | `PRIORITY_UPDATE`, stream priorities, the `priority` scheduler |
 //!
 //! See the
 //! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md).
@@ -31,5 +32,7 @@
 pub mod conn;
 pub mod frame;
 pub mod hpack;
+#[cfg(feature = "priority")]
+pub mod priority;
 
 pub use conn::{Config, Connection, ConnectionError, Event, Role, SendError, UpgradeError};

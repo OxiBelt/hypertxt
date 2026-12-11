@@ -76,7 +76,7 @@ followed: RFC 9113 for RFC 7540, and RFC 9110 for RFC 7230 and RFC 7231.
 | Extension | Scope | Status |
 |---|---|---|
 | Extended `CONNECT` (RFC 8441) | `SETTINGS_ENABLE_CONNECT_PROTOCOL`, `:protocol`, tunnels over `h2c` streams | Done (sans-I/O and Tokio); Docker E2E pending |
-| Priorities (RFC 9218) | `Priority` field, `PRIORITY_UPDATE`, `SETTINGS_NO_RFC7540_PRIORITIES`, server scheduling | Planned, after structured fields (RFC 9651) |
+| Priorities (RFC 9218) | `Priority` field, `PRIORITY_UPDATE`, `SETTINGS_NO_RFC7540_PRIORITIES`, server scheduling | Sans-I/O done; Tokio scheduling next |
 | Alternative services (RFC 7838) | `Alt-Svc` and `Alt-Used` fields, `ALTSVC` frame, client cache | Planned; using an alternative needs TLS (§2.1) |
 | `ORIGIN` frame (RFC 8336) | Frame and origin set | Planned; only meaningful over `h2` (§2.2) |
 
