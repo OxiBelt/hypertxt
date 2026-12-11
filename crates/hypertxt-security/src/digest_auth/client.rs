@@ -131,9 +131,20 @@ impl DigestClient {
     /// user name and password are kept. A challenge without `stale=true`
     /// says that they are wrong; the caller then asks the user again and
     /// builds a new session.
+    ///
+    /// Fails with [`Error::AlgorithmDowngrade`] if the new challenge's
+    /// algorithm is weaker than the session's (`SHA-512-256`, then
+    /// `SHA-256`, then `MD5`, as [`DigestChallenge::choose`] ranks them),
+    /// so that a forged `stale=true` cannot move a session that chose
+    /// `SHA-256` to `MD5`: `MD5` is taken only by a session that was
+    /// already `MD5`. A `-sess` variant of the same hash, or a stronger
+    /// hash, is taken.
     pub fn update_challenge(&mut self, challenge: DigestChallenge) -> Result<(), Error> {
         if challenge.realm() != self.challenge.realm() {
             return Err(Error::RealmMismatch);
+        }
+        if challenge.algorithm().rank() < self.challenge.algorithm().rank() {
+            return Err(Error::AlgorithmDowngrade);
         }
         challenge.algorithm().hash(self.provider)?;
         let (username, password) =
@@ -310,7 +321,11 @@ impl DigestClient {
     /// not then hold a `qop`.
     ///
     /// A `nextnonce` for the session's current nonce replaces it, and the
-    /// nonce count restarts, unless the check fails.
+    /// nonce count restarts, unless the check fails. It is taken from a
+    /// field without `rspauth` too, which RFC 7616 §3.5 allows: such a
+    /// field is not authenticated, so an on-path attacker can change the
+    /// nonce, but without TLS it can do more than that anyway (§5.8),
+    /// and a wrong nonce only costs a `stale` round trip.
     pub fn verify_authentication_info(
         &mut self,
         check: &ResponseCheck,

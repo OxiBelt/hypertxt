@@ -26,6 +26,11 @@ const LABEL: &[u8] = b"hypertxt digest nonce v1\0";
 /// The shortest key [`NonceKey::new`] takes, in octets.
 const MIN_KEY_LEN: usize = 16;
 
+/// How far in the future, in the unit of `now`, the timestamp of a
+/// [`NonceKey`] nonce may be by default: 5, for 5 seconds when the
+/// caller counts in seconds. See [`NonceKey::with_clock_skew`].
+pub const DEFAULT_NONCE_CLOCK_SKEW: u64 = 5;
+
 /// A random nonce for a server that keeps its nonces (and their counts)
 /// itself: 24 octets of the provider's random source, in base64.
 pub fn random_nonce(provider: &CryptoProvider) -> Result<String, Error> {
@@ -80,6 +85,7 @@ pub struct NonceUse<'a> {
 pub struct NonceKey {
     provider: &'static CryptoProvider,
     key: HmacKey,
+    clock_skew: u64,
 }
 
 impl NonceKey {
@@ -93,7 +99,21 @@ impl NonceKey {
         Ok(Self {
             provider,
             key: HmacKey::new(hash, secret),
+            clock_skew: DEFAULT_NONCE_CLOCK_SKEW,
         })
+    }
+
+    /// The key with another tolerance for timestamps in the future, in
+    /// the unit of `now` ([`DEFAULT_NONCE_CLOCK_SKEW`] by default).
+    ///
+    /// Servers that share a key may issue a nonce on a host whose clock
+    /// is ahead of the host that checks it; [`check`](Self::check)
+    /// accepts a nonce up to `skew` in the future, as one of age zero.
+    /// Keep it small, a few seconds: it extends the life of a nonce by
+    /// as much. `0` refuses any nonce from the future.
+    pub fn with_clock_skew(mut self, skew: u64) -> Self {
+        self.clock_skew = skew;
+        self
     }
 
     /// A nonce for time `now`, bound to `context`, with a salt from the
@@ -119,7 +139,9 @@ impl NonceKey {
     /// Checks a nonce at time `now` against `context`.
     ///
     /// [`NonceCheck::Invalid`] if it is not one of this key's nonces for
-    /// `context`, or is from the future; [`NonceCheck::Stale`] if it is
+    /// `context`, or is from further in the future than the clock skew
+    /// ([`with_clock_skew`](Self::with_clock_skew)); a nonce from the
+    /// future within it is of age zero. [`NonceCheck::Stale`] if it is
     /// older than `max_age` (in the unit of `now`); [`NonceCheck::Valid`]
     /// otherwise. Nonce counts are not checked: see the type's
     /// documentation.
@@ -145,9 +167,11 @@ impl NonceKey {
         be.copy_from_slice(timestamp);
         let issued = u64::from_be_bytes(be);
         match now.checked_sub(issued) {
-            None => NonceCheck::Invalid,
             Some(age) if age > max_age => NonceCheck::Stale,
             Some(_) => NonceCheck::Valid,
+            // From the future: within the skew, of age zero.
+            None if issued - now <= self.clock_skew => NonceCheck::Valid,
+            None => NonceCheck::Invalid,
         }
     }
 

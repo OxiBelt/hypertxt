@@ -12,12 +12,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `qop` `auth` and `auth-int` (with an incremental entity digest),
   `userhash`, `username*` (RFC 8187), the PRECIS profiles under
   `charset=UTF-8`, `stale`, `opaque` and `domain`. The client picks the
-  strongest challenge, keeps the nonce count and checks `rspauth` and
-  `nextnonce` of `Authentication-Info` in constant time; the server
-  builds challenges, verifies credentials against a password or a stored
-  `H(A1)` with a caller hook for nonce freshness and replays, builds
-  `Authentication-Info`, and offers stateless HMAC-SHA-256 nonces with a
-  timestamp. Parameter counts and sizes are bounded.
+  strongest challenge, refuses a new challenge with a weaker algorithm,
+  keeps the nonce count, checks the `rspauth` of `Authentication-Info` in
+  constant time, and takes its `nextnonce` only after a successful check;
+  the server builds challenges, verifies credentials against a password
+  or a stored `H(A1)` with the same work for unknown users and a caller
+  hook for nonce freshness and replays, builds `Authentication-Info`, and
+  offers stateless HMAC-SHA-256 nonces with a timestamp and a small
+  clock-skew allowance. Parameter counts and sizes are bounded.
 - `hypertxt-security`: the `Basic` authentication scheme (RFC 7617) in
   the `basic` module (feature `basic`): challenges with `realm` and
   `charset="UTF-8"`, client credentials with the PRECIS
