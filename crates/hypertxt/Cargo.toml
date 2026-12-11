@@ -27,6 +27,7 @@ h1 = ["dep:hypertxt-h1"]
 h2 = ["dep:hypertxt-h2"]
 
 [dependencies]
+hypertxt-core = { workspace = true }
 hypertxt-h1 = { workspace = true, optional = true }
 hypertxt-h2 = { workspace = true, optional = true }
 
