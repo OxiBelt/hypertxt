@@ -1,21 +1,18 @@
 //! The methods that read and change files: `GET`, `HEAD`, `PUT`,
-//! `DELETE`, `MKCOL`, `COPY` and `MOVE` (RFC 9110 §9.3, RFC 4918 §9).
+//! `DELETE` and `MKCOL` (RFC 9110 §9.3, RFC 4918 §9).
 
 use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hypertxt_core::webdav::{
-    Depth, MultiStatus, Response as DavResponse, parse_destination, parse_overwrite,
-};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::path::{self, DavPath, TEMPORARY};
 use super::{
-    CONTENT_RANGE, ETAG_FIELD, Exchange, Found, Inner, LAST_MODIFIED, etag, io_error, status, xml,
+    CONTENT_RANGE, ETAG_FIELD, Exchange, Found, Inner, LAST_MODIFIED, etag, io_error, status,
 };
-use crate::{Body, HeaderName, HeaderValue, Method, Response, ResponseHead, StatusCode};
+use crate::{Body, HeaderName, HeaderValue, Response, ResponseHead, StatusCode};
 
 impl Inner {
     /// `GET` and `HEAD`: a file's content, or a collection's member names
@@ -109,10 +106,17 @@ impl Inner {
         }
         self.check_if(&exchange).await?;
         let target = exchange.path.file(&self.root);
+        let file = temporary_name(&target);
+        // A new file only, so that nothing planted at the name is followed.
+        let out = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&file)
+            .await
+            .map_err(io_error)?;
         // Removed if the request fails or is dropped before the rename.
-        let mut temporary = Temporary(Some(temporary_name(&target)));
-        let file = temporary.path().to_path_buf();
-        let written = match self.write(&file, exchange.body).await {
+        let mut temporary = Temporary(Some(file.clone()));
+        let written = match self.write(out, exchange.body).await {
             Ok(()) => tokio::fs::rename(&file, &target).await.map_err(io_error),
             Err(response) => Err(response),
         };
@@ -139,14 +143,7 @@ impl Inner {
         Ok(response)
     }
 
-    async fn write(&self, file: &Path, mut body: Body) -> Result<(), Response<Body>> {
-        // A new file only, so that nothing planted at the name is followed.
-        let mut out = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(file)
-            .await
-            .map_err(io_error)?;
+    async fn write(&self, mut out: tokio::fs::File, mut body: Body) -> Result<(), Response<Body>> {
         let mut written: u64 = 0;
         while let Some(data) = body.data().await {
             let data = data.map_err(|_| status(StatusCode::BAD_REQUEST))?;
@@ -211,190 +208,6 @@ impl Inner {
         Ok(status(StatusCode::CREATED))
     }
 
-    /// `COPY` and `MOVE` (RFC 4918 §9.8, §9.9).
-    pub(super) async fn transfer(
-        &self,
-        exchange: Exchange,
-    ) -> Result<Response<Body>, Response<Body>> {
-        let moving = exchange.method == Method::MOVE;
-        let destination = exchange
-            .single(HeaderName::DESTINATION)?
-            .and_then(|value| parse_destination(value.as_bytes()).ok())
-            .ok_or_else(|| status(StatusCode::BAD_REQUEST))?;
-        // A resource of another server, or a path this one refuses.
-        let to = path::local(&destination, exchange.authority().as_deref())
-            .ok_or_else(|| status(StatusCode::BAD_GATEWAY))?;
-        let overwrite = match exchange.single(HeaderName::OVERWRITE)? {
-            Some(value) => {
-                parse_overwrite(value.as_bytes()).map_err(|_| status(StatusCode::BAD_REQUEST))?
-            }
-            None => true,
-        };
-        let depth = match exchange.single(HeaderName::DEPTH)? {
-            Some(value) => {
-                Depth::parse(value.as_bytes()).map_err(|_| status(StatusCode::BAD_REQUEST))?
-            }
-            None => Depth::Infinity,
-        };
-        // MOVE takes all members; COPY all or none (§9.8.3, §9.9.2).
-        if depth == Depth::One || (moving && depth != Depth::Infinity) {
-            return Err(status(StatusCode::BAD_REQUEST));
-        }
-        let from = exchange.path.clone();
-        let source = self.find(&from).await?;
-        if !source.exists() {
-            return Err(status(StatusCode::NOT_FOUND));
-        }
-        // Onto itself, into itself or onto one of its collections: the
-        // destination would be deleted with the source in it.
-        if from.is_root() || to.is_root() || from.overlaps(&to) {
-            return Err(status(StatusCode::FORBIDDEN));
-        }
-        let target = self.find(&to).await?;
-        let replaced = match &target {
-            Found::Orphan => return Err(status(StatusCode::CONFLICT)),
-            Found::Missing => false,
-            _ if !overwrite => return Err(status(StatusCode::PRECONDITION_FAILED)),
-            _ => true,
-        };
-        // Another name of the same file, on a file system that ignores
-        // case or through a hard link.
-        if let (Some(a), Some(b)) = (source.metadata(), target.metadata())
-            && same_file(a, b)
-        {
-            return Err(status(StatusCode::FORBIDDEN));
-        }
-        self.check_if(&exchange).await?;
-        let deep = depth == Depth::Infinity;
-        if !moving && !self.dead().copy_fits(&from, &to, deep) {
-            return Err(status(StatusCode::INSUFFICIENT_STORAGE));
-        }
-        let to_file = to.file(&self.root);
-        if replaced {
-            // The destination is deleted first (§9.8.4, §9.9.3).
-            remove(&to_file, &target).await.map_err(io_error)?;
-            self.dead().remove_tree(&to);
-        }
-        let from_file = from.file(&self.root);
-        let failures = if moving {
-            match tokio::fs::rename(&from_file, &to_file).await {
-                Ok(()) => {
-                    self.dead().move_tree(&from, &to);
-                    Vec::new()
-                }
-                Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
-                    self.move_across(&from, &to, &source).await?
-                }
-                Err(error) => return Err(io_error(error)),
-            }
-        } else {
-            let copied = self.copy_tree(&from, &to, deep).await;
-            self.dead().copy_tree(&from, &to, deep);
-            copied.failures
-        };
-        // The destination itself failed: nothing was copied (§9.8.5).
-        if let Some((_, code)) = failures.iter().find(|(path, _)| *path == to) {
-            return Err(status(*code));
-        }
-        if !failures.is_empty() {
-            let responses = failures
-                .into_iter()
-                .map(|(path, code)| DavResponse::status(vec![path.href(false)], code))
-                .collect();
-            let answer = MultiStatus {
-                responses,
-                description: None,
-            };
-            return match answer.to_element() {
-                Ok(element) => Ok(xml(StatusCode::MULTI_STATUS, &element)),
-                Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
-            };
-        }
-        Ok(status(if replaced {
-            StatusCode::NO_CONTENT
-        } else {
-            StatusCode::CREATED
-        }))
-    }
-
-    /// `MOVE` to another file system: copies, then deletes the source if
-    /// every member was copied. A source with members the server does not
-    /// serve, which a copy would leave out, is refused with 403
-    /// (Forbidden) and the partial copy deleted.
-    async fn move_across(
-        &self,
-        from: &DavPath,
-        to: &DavPath,
-        source: &Found,
-    ) -> Result<Vec<(DavPath, StatusCode)>, Response<Body>> {
-        let copied = self.copy_tree(from, to, true).await;
-        if !copied.failures.is_empty() {
-            self.dead().copy_tree(from, to, true);
-            return Ok(copied.failures);
-        }
-        let to_file = to.file(&self.root);
-        if copied.skipped {
-            if let Ok(found) = self.find(to).await {
-                let _ = remove(&to_file, &found).await;
-            }
-            return Err(status(StatusCode::FORBIDDEN));
-        }
-        let removed = remove(&from.file(&self.root), source).await;
-        let mut dead = self.dead();
-        if let Err(error) = removed {
-            // Both stay, each with the properties.
-            dead.copy_tree(from, to, true);
-            return Err(io_error(error));
-        }
-        dead.move_tree(from, to);
-        Ok(Vec::new())
-    }
-
-    /// Copies `from` to `to`, which does not exist, with the members of
-    /// a collection if `deep`.
-    async fn copy_tree(&self, from: &DavPath, to: &DavPath, deep: bool) -> Copied {
-        let mut copied = Copied {
-            failures: Vec::new(),
-            skipped: false,
-        };
-        let failures = &mut copied.failures;
-        let mut pending = vec![(from.clone(), to.clone())];
-        while let Some((source, target)) = pending.pop() {
-            let found = match self.find(&source).await {
-                Ok(found) => found,
-                Err(response) => {
-                    failures.push((target, response.status()));
-                    continue;
-                }
-            };
-            let to_file = target.file(&self.root);
-            let result = match &found {
-                Found::File(_) => tokio::fs::copy(source.file(&self.root), &to_file)
-                    .await
-                    .map(drop),
-                Found::Collection(_) => tokio::fs::create_dir(&to_file).await,
-                _ => Err(io::Error::from(io::ErrorKind::NotFound)),
-            };
-            if let Err(error) = result {
-                failures.push((target, io_error(error).status()));
-                continue;
-            }
-            if matches!(found, Found::Collection(_)) && deep {
-                match self.members(&source, false).await {
-                    Ok(members) => {
-                        copied.skipped |= members.skipped;
-                        for member in members.members {
-                            let name = &member.name;
-                            pending.push((source.join(name), target.join(name)));
-                        }
-                    }
-                    Err(response) => failures.push((target, response.status())),
-                }
-            }
-        }
-        copied
-    }
-
     /// The members of the collection `path` that the server serves: names
     /// that are valid and not symbolic links, sorted by name. With
     /// `limited`, more than the member limit gets 507 (Insufficient
@@ -441,7 +254,7 @@ impl Inner {
 pub(super) struct Members {
     pub(super) members: Vec<Member>,
     /// Whether entries the server does not serve were left out.
-    skipped: bool,
+    pub(super) skipped: bool,
 }
 
 /// A member of a collection.
@@ -450,22 +263,8 @@ pub(super) struct Member {
     pub(super) metadata: Metadata,
 }
 
-/// What [`Inner::copy_tree`] did.
-struct Copied {
-    /// The resources that failed.
-    failures: Vec<(DavPath, StatusCode)>,
-    /// Whether members the server does not serve were left out.
-    skipped: bool,
-}
-
 /// A temporary file, removed when dropped unless taken.
 struct Temporary(Option<PathBuf>);
-
-impl Temporary {
-    fn path(&self) -> &Path {
-        self.0.as_deref().unwrap_or_else(|| Path::new(""))
-    }
-}
 
 impl Drop for Temporary {
     fn drop(&mut self) {
@@ -477,20 +276,6 @@ impl Drop for Temporary {
             Err(_) => drop(std::fs::remove_file(file)),
         }
     }
-}
-
-/// Whether `a` and `b` are the same file.
-#[cfg(unix)]
-fn same_file(a: &Metadata, b: &Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    a.dev() == b.dev() && a.ino() == b.ino()
-}
-
-/// Whether `a` and `b` are the same file; not known here, where
-/// [`DavPath::overlaps`] compares names without case instead.
-#[cfg(not(unix))]
-fn same_file(_: &Metadata, _: &Metadata) -> bool {
-    false
 }
 
 /// A body that reads `file` in pieces as the peer takes them. A read
@@ -518,7 +303,7 @@ fn stream(mut file: tokio::fs::File) -> Body {
 }
 
 /// Removes a file or a collection with its members.
-async fn remove(file: &Path, found: &Found) -> io::Result<()> {
+pub(super) async fn remove(file: &Path, found: &Found) -> io::Result<()> {
     match found {
         Found::Collection(_) => tokio::fs::remove_dir_all(file).await,
         _ => tokio::fs::remove_file(file).await,
@@ -526,7 +311,7 @@ async fn remove(file: &Path, found: &Found) -> io::Result<()> {
 }
 
 /// A name for a temporary file next to `target`.
-fn temporary_name(target: &Path) -> PathBuf {
+pub(super) fn temporary_name(target: &Path) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());

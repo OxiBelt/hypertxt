@@ -4,6 +4,7 @@ mod dead;
 mod files;
 mod path;
 mod props;
+mod transfer;
 
 use std::fs::Metadata;
 use std::io;
@@ -40,11 +41,14 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 ///
 /// Paths are percent-decoded once into names that must be valid file
 /// names on every platform; `.` and `..` segments, separators, control
-/// characters, the device names of Windows and symbolic links below the
-/// root are refused, so a request never reaches outside the root.
-/// Listings leave out names the server cannot serve. Dead properties are
-/// kept in memory, within a size limit, and are lost when the server
-/// stops. Entity tags come from the file length and modification time.
+/// characters, symbolic links below the root and, on Windows, its device
+/// names are refused, so a request never reaches outside the root.
+/// Listings and copies leave out files the server does not serve (links,
+/// names it refuses); they go with their collection when it is deleted,
+/// and a `MOVE` across file systems that would leave them behind is
+/// refused. Dead properties are kept in memory, within a size limit, and
+/// are lost when the server stops. Entity tags come from the file length
+/// and modification time.
 ///
 /// The server does not authenticate: an application that needs it wraps
 /// the service and checks requests before passing them on.

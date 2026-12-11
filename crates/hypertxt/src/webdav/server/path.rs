@@ -3,11 +3,12 @@
 //! A request path is percent-decoded once into segments, each of which
 //! must be a usable file name: not empty (except a trailing `/`), not `.`
 //! or `..`, and without `/`, `\`, NUL, other control characters or, on
-//! every platform so that a tree moves between them, the characters and
-//! device names Windows refuses. Names of the server's own temporary
-//! files are refused too, in any case. The file is the root joined with
-//! the segments, and no segment may be a symbolic link, so a request
-//! never leaves the root.
+//! every platform so that a tree moves between them, the characters
+//! Windows refuses; on Windows its device names too (`CON`, `nul.txt`),
+//! which elsewhere are common file names (`aux.c`). Names of the
+//! server's own temporary files are refused too, in any case. The file
+//! is the root joined with the segments, and no segment may be a
+//! symbolic link, so a request never leaves the root.
 
 use std::path::{Path, PathBuf};
 
@@ -65,7 +66,6 @@ impl DavPath {
     }
 
     /// The parent collection, unless this is the root.
-    #[cfg(test)]
     pub(super) fn parent(&self) -> Option<Self> {
         let (_, parent) = self.segments.split_last()?;
         Some(Self {
@@ -83,20 +83,6 @@ impl DavPath {
     /// Whether `self` is `other` or below it.
     pub(super) fn starts_with(&self, other: &Self) -> bool {
         self.segments.starts_with(&other.segments)
-    }
-
-    /// Whether one of `self` and `other` is the other or below it, also
-    /// on a platform whose file systems usually ignore case.
-    pub(super) fn overlaps(&self, other: &Self) -> bool {
-        if cfg!(any(windows, target_vendor = "apple")) {
-            let fold = |path: &Self| -> Vec<String> {
-                path.segments.iter().map(|s| s.to_lowercase()).collect()
-            };
-            let (a, b) = (fold(self), fold(other));
-            a.starts_with(&b) || b.starts_with(&a)
-        } else {
-            self.starts_with(other) || other.starts_with(self)
-        }
     }
 
     /// `self` with its prefix `from` replaced by `to`.
@@ -193,7 +179,7 @@ pub(super) fn is_name(name: &str) -> bool {
         && name != "."
         && name != ".."
         && !is_temporary(name)
-        && !is_device(name)
+        && !(cfg!(windows) && is_device(name))
         && !name.ends_with(['.', ' '])
         && name.chars().all(|c| {
             !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
@@ -296,19 +282,25 @@ mod tests {
             "/a ",
             "/.~hypertxt-x",
             "/.~HyperTxt-x",
-            "/CON",
-            "/con.txt",
-            "/Nul.tar.gz",
-            "/aux ",
-            "/COM1",
-            "/lpt9.log",
-            "/COM%C2%B9",
-            "/CONIN$",
         ] {
             assert_eq!(DavPath::parse(bad), None, "{bad}");
         }
-        for good in ["/CONSOLE", "/COM10", "/xcon", "/LPT", "/nul_"] {
-            assert!(DavPath::parse(good).is_some(), "{good}");
+        for device in [
+            "CON",
+            "con.txt",
+            "Nul.tar.gz",
+            "aux .c",
+            "COM1",
+            "lpt9.log",
+            "COM\u{b9}",
+            "CONIN$",
+        ] {
+            assert!(is_device(device), "{device}");
+            let path = format!("/{}", device.replace(' ', "%20"));
+            assert_eq!(DavPath::parse(&path).is_none(), cfg!(windows), "{device}");
+        }
+        for name in ["CONSOLE", "COM10", "xcon", "LPT", "nul_"] {
+            assert!(!is_device(name), "{name}");
         }
     }
 
@@ -318,8 +310,6 @@ mod tests {
         let ab = DavPath::parse("/a/b").unwrap();
         assert!(ab.starts_with(&a) && !a.starts_with(&ab));
         assert!(!DavPath::parse("/ab").unwrap().starts_with(&a));
-        assert!(a.overlaps(&ab) && ab.overlaps(&a) && a.overlaps(&a));
-        assert!(!ab.overlaps(&DavPath::parse("/a/c").unwrap()));
         assert_eq!(ab.parent().unwrap(), a);
         assert_eq!(DavPath::root().parent(), None);
         let moved = ab.rebase(&a, &DavPath::parse("/x/y").unwrap()).unwrap();

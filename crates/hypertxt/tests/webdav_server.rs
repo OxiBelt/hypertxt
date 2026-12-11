@@ -521,11 +521,68 @@ async fn absolute_destinations() {
 #[tokio::test]
 async fn names_windows_refuses() {
     let fx = start().await;
-    for path in ["/CON", "/nul.txt", "/com1", "/.~HYPERTXT-x"] {
-        let put = format!(
-            "PUT {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: 1\r\n\r\nx"
-        );
-        assert_eq!(fx.raw(&put).await, 400, "{path}");
+    let put = |path: &str| {
+        format!("PUT {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: 1\r\n\r\nx")
+    };
+    assert_eq!(fx.raw(&put("/.~HYPERTXT-x")).await, 400);
+    // Device names on Windows; common file names elsewhere.
+    for path in ["/CON", "/nul.txt", "/com1", "/aux.c"] {
+        let code = if cfg!(windows) { 400 } else { 201 };
+        assert_eq!(fx.raw(&put(path)).await, code, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn other_names_of_the_source() {
+    let fx = start().await;
+    fx.dav.mkcol(&fx.url("/a/"), None).await.unwrap();
+    fx.put("/a/f", b"f").await;
+    std::fs::write(fx.dir.0.join("probe"), b"").unwrap();
+    let ignores_case = fx.dir.0.join("PROBE").exists();
+    std::fs::remove_file(fx.dir.0.join("probe")).unwrap();
+    // `/A` is `/a` where the file system ignores case: copying `/a/f`
+    // onto it would delete the source first.
+    let copied = fx
+        .dav
+        .copy(&fx.url("/a/f"), &fx.url("/A"), Depth::Infinity, true, None)
+        .await;
+    let moved = fx
+        .dav
+        .move_to(&fx.url("/a/"), &fx.url("/A/x"), true, None)
+        .await;
+    if ignores_case {
+        assert_eq!(status_of(copied.unwrap_err()), 403);
+        assert_eq!(status_of(moved.unwrap_err()), 403);
+    } else {
+        assert_eq!(copied.unwrap(), Transfer::Created);
+        // `/A` is missing, so `/A/x` has no parent.
+        assert_eq!(status_of(moved.unwrap_err()), 409);
+    }
+    assert_eq!(fx.get("/a/f").await.1, b"f");
+
+    // A hard link is another file: replacing it leaves the source.
+    #[cfg(unix)]
+    {
+        std::fs::hard_link(fx.dir.0.join("a").join("f"), fx.dir.0.join("link")).unwrap();
+        let copied = fx
+            .dav
+            .copy(
+                &fx.url("/a/f"),
+                &fx.url("/link"),
+                Depth::Infinity,
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(copied, Transfer::Replaced);
+        let moved = fx
+            .dav
+            .move_to(&fx.url("/link"), &fx.url("/a/f"), true, None)
+            .await
+            .unwrap();
+        assert_eq!(moved, Transfer::Replaced);
+        assert_eq!(fx.get("/a/f").await.1, b"f");
     }
 }
 

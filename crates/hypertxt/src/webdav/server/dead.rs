@@ -92,9 +92,12 @@ impl DeadProperties {
     }
 
     /// Copies the properties of `from` and, with `deep`, below to `to`,
-    /// replacing what `to` and below had. Copies that would pass the size
-    /// limit are left out.
-    pub(super) fn copy_tree(&mut self, from: &DavPath, to: &DavPath, deep: bool) {
+    /// replacing what `to` and below had, all or none: `false`, and no
+    /// change, if they would pass the size limit.
+    pub(super) fn copy_tree(&mut self, from: &DavPath, to: &DavPath, deep: bool) -> bool {
+        if !self.copy_fits(from, to, deep) {
+            return false;
+        }
         self.remove_tree(to);
         let keys: Vec<DavPath> = if deep {
             self.keys_below(from)
@@ -106,14 +109,12 @@ impl DeadProperties {
                 continue;
             };
             let size: usize = properties.iter().map(|(_, size)| size).sum();
-            if self.size + size > self.max_size {
-                continue;
-            }
             if let Some(copied) = key.rebase(from, to) {
                 self.size += size;
                 self.by_path.insert(copied, properties);
             }
         }
+        true
     }
 
     /// Whether [`copy_tree`](Self::copy_tree) would copy every property,
@@ -182,9 +183,9 @@ mod tests {
         assert_eq!(names(&store, "/a"), ["4"]);
         assert_eq!(store.find(&a, &name).unwrap().text(), "4");
 
-        store.copy_tree(&a, &DavPath::parse("/c").unwrap(), true);
+        assert!(store.copy_tree(&a, &DavPath::parse("/c").unwrap(), true));
         assert_eq!(names(&store, "/c/b"), ["2"]);
-        store.copy_tree(&a, &DavPath::parse("/d").unwrap(), false);
+        assert!(store.copy_tree(&a, &DavPath::parse("/d").unwrap(), false));
         assert_eq!(names(&store, "/d"), ["4"]);
         assert!(names(&store, "/d/b").is_empty());
 
@@ -223,7 +224,7 @@ mod tests {
         let fits = 2 * size <= 100;
         assert_eq!(store.copy_fits(&a, &b, true), fits);
         if fits {
-            store.copy_tree(&a, &b, true);
+            assert!(store.copy_tree(&a, &b, true));
             // Copying onto `/b` again frees what it had.
             assert!(store.copy_fits(&a, &b, true));
             assert_eq!(store.copy_fits(&a, &c, false), 3 * size <= 100);
