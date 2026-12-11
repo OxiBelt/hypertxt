@@ -78,6 +78,46 @@ header_names! {
     VIA = "via";
 }
 
+// Fields of the extensions to HTTP methods, status codes and negotiation:
+// PATCH (RFC 5789), Early-Data (RFC 8470), WebDAV (RFC 4918), delta
+// encoding (RFC 3229) and transparent content negotiation (RFC 2295).
+header_names! {
+    /// `accept-patch` (RFC 5789 §3.1).
+    ACCEPT_PATCH = "accept-patch";
+    /// `early-data` (RFC 8470 §5.1).
+    EARLY_DATA = "early-data";
+    /// `dav` (RFC 4918 §10.1).
+    DAV = "dav";
+    /// `depth` (RFC 4918 §10.2).
+    DEPTH = "depth";
+    /// `destination` (RFC 4918 §10.3).
+    DESTINATION = "destination";
+    /// `if`, the WebDAV state and entity-tag conditions (RFC 4918 §10.4).
+    IF = "if";
+    /// `lock-token` (RFC 4918 §10.5).
+    LOCK_TOKEN = "lock-token";
+    /// `overwrite` (RFC 4918 §10.6).
+    OVERWRITE = "overwrite";
+    /// `timeout`, the WebDAV lock timeout (RFC 4918 §10.7).
+    TIMEOUT = "timeout";
+    /// `delta-base` (RFC 3229 §10.5.1).
+    DELTA_BASE = "delta-base";
+    /// `im` (RFC 3229 §10.5.2).
+    IM = "im";
+    /// `a-im` (RFC 3229 §10.5.3).
+    A_IM = "a-im";
+    /// `accept-features` (RFC 2295 §8.2).
+    ACCEPT_FEATURES = "accept-features";
+    /// `alternates` (RFC 2295 §8.3).
+    ALTERNATES = "alternates";
+    /// `negotiate` (RFC 2295 §8.4).
+    NEGOTIATE = "negotiate";
+    /// `tcn` (RFC 2295 §8.5).
+    TCN = "tcn";
+    /// `variant-vary` (RFC 2295 §8.6).
+    VARIANT_VARY = "variant-vary";
+}
+
 impl HeaderName {
     /// A name from a static string, for constants.
     ///
