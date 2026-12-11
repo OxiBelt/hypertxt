@@ -32,6 +32,7 @@
 //! | Feature | Module | Client and server |
 //! |---|---|---|
 //! | `auth` | `hypertxt::auth` (RFC 9110 §11) | `client::Authenticator` answers `401` challenges |
+//! | `iri` | `hypertxt::iri` (RFC 3987) | |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]

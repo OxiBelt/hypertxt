@@ -17,6 +17,7 @@
 //! | Feature | Module | Specification |
 //! |---|---|---|
 //! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
+//! | `iri` | `iri` | Internationalized Resource Identifiers (RFC 3987) |
 //!
 //! The protocol crates (`hypertxt-h1`, `hypertxt-h2` and later
 //! `hypertxt-h3`) map their wire formats onto these types, so code written
@@ -73,6 +74,8 @@ pub mod encoding;
 pub mod etag;
 pub mod field;
 pub mod header;
+#[cfg(feature = "iri")]
+pub mod iri;
 pub mod media_type;
 mod message;
 mod method;

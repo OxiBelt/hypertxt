@@ -20,7 +20,7 @@ all-features = true
 # Each protocol is a feature that adds its low-level crate as a module
 # (docs/Architecture.md).
 [features]
-default = ["h1", "h2"]
+default = ["h1", "h2", "iri"]
 # HTTP/1.1: `hypertxt::h1` (`hypertxt-h1`).
 h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
@@ -31,6 +31,8 @@ h2 = ["dep:hypertxt-h2"]
 # The authentication framework (RFC 9110 §11): `hypertxt::auth`, and
 # `client::Authenticator` for answering `401` challenges.
 auth = ["hypertxt-core/auth"]
+# Internationalized Resource Identifiers (RFC 3987): `hypertxt::iri`.
+iri = ["hypertxt-core/iri"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
