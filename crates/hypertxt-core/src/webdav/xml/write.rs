@@ -1,86 +1,106 @@
 //! The XML writer, without recursion.
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
-use super::chars::is_char;
-use super::{DAV_NAMESPACE, Element, Name, Node, XML_NAMESPACE};
+use super::chars::{is_char, is_ncname};
+use super::{DAV_NAMESPACE, Element, Name, Namespace, Node, XML_NAMESPACE};
+
+/// The namespace of namespace declarations, which names cannot be in.
+const XMLNS_NAMESPACE: &str = "http://www.w3.org/2000/xmlns/";
+
+/// A name that cannot be written: its local name is not an XML `NCName`,
+/// it is an attribute named `xmlns` in no namespace, or its namespace name
+/// is empty or the one of namespace declarations. Writing such a name
+/// would make markup that reads back as another document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvalidName(pub Name);
+
+impl fmt::Display for InvalidName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid XML name {}", self.0)
+    }
+}
+
+impl core::error::Error for InvalidName {}
 
 enum Step<'e> {
     Open(&'e Element),
     Text(&'e str),
-    /// The end tag, and how many declarations were in scope before the
-    /// element's.
-    Close(&'e Element, usize),
+    /// The end tag, and the namespaces the element declared.
+    Close(&'e Element, Vec<Namespace>),
 }
 
 /// The prefixes given to namespaces, and which are declared in scope.
 struct Prefixes {
-    assigned: Vec<(String, String)>,
-    /// Namespaces declared by the open elements, innermost last.
-    declared: Vec<String>,
+    assigned: BTreeMap<Namespace, String>,
+    /// Namespaces declared by the open elements.
+    declared: BTreeSet<Namespace>,
 }
 
 impl Prefixes {
-    /// The prefix of `namespace`, and whether it needs a declaration here.
-    fn prefix(&mut self, namespace: &str) -> (String, bool) {
-        if namespace == XML_NAMESPACE {
-            return (String::from("xml"), false);
+    /// `prefix:local` for `name`, noting a declaration it needs.
+    fn qualify(
+        &mut self,
+        name: &Name,
+        attribute: bool,
+        declare: &mut Vec<(String, Namespace)>,
+    ) -> Result<String, InvalidName> {
+        let invalid = || InvalidName(name.clone());
+        if !is_ncname(&name.local) {
+            return Err(invalid());
         }
-        let prefix = match self.assigned.iter().find(|(ns, _)| ns == namespace) {
-            Some((_, prefix)) => prefix.clone(),
-            None => {
-                let prefix = if namespace == DAV_NAMESPACE {
+        let Some(namespace) = &name.namespace else {
+            if attribute && name.local == "xmlns" {
+                return Err(invalid());
+            }
+            return Ok(String::from(&*name.local));
+        };
+        if namespace.is_empty() || namespace.as_str() == XMLNS_NAMESPACE {
+            return Err(invalid());
+        }
+        if namespace.as_str() == XML_NAMESPACE {
+            return Ok(format!("xml:{}", name.local));
+        }
+        let count = self.assigned.len();
+        let prefix = self
+            .assigned
+            .entry(namespace.clone())
+            .or_insert_with(|| {
+                if namespace.as_str() == DAV_NAMESPACE {
                     String::from("D")
                 } else {
-                    format!("ns{}", self.assigned.len())
-                };
-                self.assigned
-                    .push((String::from(namespace), prefix.clone()));
-                prefix
-            }
-        };
-        let declared = self.declared.iter().any(|ns| ns == namespace);
-        if !declared {
-            self.declared.push(String::from(namespace));
-        }
-        (prefix, !declared)
-    }
-
-    /// `prefix:local` for `name`, noting a declaration it needs.
-    fn qualify(&mut self, name: &Name, declare: &mut Vec<(String, String)>) -> String {
-        match &name.namespace {
-            None => String::from(&*name.local),
-            Some(namespace) => {
-                let (prefix, needed) = self.prefix(namespace);
-                if needed {
-                    declare.push((prefix.clone(), String::from(&**namespace)));
+                    format!("ns{count}")
                 }
-                format!("{prefix}:{}", name.local)
-            }
+            })
+            .clone();
+        if self.declared.insert(namespace.clone()) {
+            declare.push((prefix.clone(), namespace.clone()));
         }
+        Ok(format!("{prefix}:{}", name.local))
     }
 }
 
 /// Writes `root` to `out`.
-pub(super) fn write(root: &Element, out: &mut String) {
+pub(super) fn write(root: &Element, out: &mut String) -> Result<(), InvalidName> {
     let mut prefixes = Prefixes {
-        assigned: Vec::new(),
-        declared: Vec::new(),
+        assigned: BTreeMap::new(),
+        declared: BTreeSet::new(),
     };
     let mut steps = alloc::vec![Step::Open(root)];
     while let Some(step) = steps.pop() {
         match step {
             Step::Open(element) => {
-                let scope = prefixes.declared.len();
                 let mut declare = Vec::new();
-                let tag = prefixes.qualify(&element.name, &mut declare);
-                let attributes: Vec<(String, &str)> = element
-                    .attributes
-                    .iter()
-                    .map(|a| (prefixes.qualify(&a.name, &mut declare), a.value.as_str()))
-                    .collect();
+                let tag = prefixes.qualify(&element.name, false, &mut declare)?;
+                let mut attributes = Vec::with_capacity(element.attributes.len());
+                for attribute in &element.attributes {
+                    let name = prefixes.qualify(&attribute.name, true, &mut declare)?;
+                    attributes.push((name, attribute.value.as_str()));
+                }
                 out.push('<');
                 out.push_str(&tag);
                 for (prefix, namespace) in &declare {
@@ -97,13 +117,14 @@ pub(super) fn write(root: &Element, out: &mut String) {
                     escape(value, true, out);
                     out.push('"');
                 }
+                let declared = declare.into_iter().map(|(_, ns)| ns).collect();
                 if element.children.is_empty() {
                     out.push_str("/>");
-                    prefixes.declared.truncate(scope);
+                    end_scope(&mut prefixes, declared);
                     continue;
                 }
                 out.push('>');
-                steps.push(Step::Close(element, scope));
+                steps.push(Step::Close(element, declared));
                 for child in element.children.iter().rev() {
                     steps.push(match child {
                         Node::Element(child) => Step::Open(child),
@@ -112,17 +133,23 @@ pub(super) fn write(root: &Element, out: &mut String) {
                 }
             }
             Step::Text(text) => escape(text, false, out),
-            Step::Close(element, scope) => {
-                // The prefixes are still the element's: its declarations
-                // are in scope until here.
-                let mut none = Vec::new();
-                let tag = prefixes.qualify(&element.name, &mut none);
+            Step::Close(element, declared) => {
+                // The element's declarations are still in scope here, so
+                // its name needs none.
+                let tag = prefixes.qualify(&element.name, false, &mut Vec::new())?;
                 out.push_str("</");
                 out.push_str(&tag);
                 out.push('>');
-                prefixes.declared.truncate(scope);
+                end_scope(&mut prefixes, declared);
             }
         }
+    }
+    Ok(())
+}
+
+fn end_scope(prefixes: &mut Prefixes, declared: Vec<Namespace>) {
+    for namespace in declared {
+        prefixes.declared.remove(&namespace);
     }
 }
 

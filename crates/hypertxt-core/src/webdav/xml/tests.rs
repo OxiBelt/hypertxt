@@ -193,15 +193,15 @@ fn writes_and_reads_back() {
             )
             .with_child(Element::new(Name::new("urn:x", "again"))),
     );
-    let document = element.to_document();
+    let document = element.to_document().unwrap();
     assert!(document.starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:multistatus"));
     assert!(document.contains("xmlns:D=\"DAV:\""));
     assert_eq!(ok(&document), element);
     // Names in no namespace are written without a prefix, and the
     // characters XML cannot carry are replaced.
     let odd = Element::new(Name::local("a")).with_text("x\u{0}y");
-    assert_eq!(odd.to_xml(), "<a>x\u{FFFD}y</a>");
-    assert_eq!(ok(&odd.to_xml()).text(), "x\u{FFFD}y");
+    assert_eq!(odd.to_xml().unwrap(), "<a>x\u{FFFD}y</a>");
+    assert_eq!(ok(&odd.to_xml().unwrap()).text(), "x\u{FFFD}y");
 }
 
 #[test]
@@ -210,16 +210,96 @@ fn deep_trees_write_without_recursion() {
     for _ in 0..100_000 {
         element = Element::new(Name::dav("n")).with_child(element);
     }
-    let xml = element.to_xml();
+    let xml = element.to_xml().unwrap();
     assert!(xml.starts_with("<D:n xmlns:D=\"DAV:\"><D:n><D:n>"));
     assert!(xml.ends_with("</D:n></D:n>"));
-    // Dropping a deep tree recurses in the destructor; unwind it here.
-    let mut node = Some(element);
-    while let Some(mut e) = node {
-        node = match e.children.pop() {
-            Some(Node::Element(child)) => Some(child),
-            _ => None,
+    // Dropping it does not recurse either.
+    drop(element);
+}
+
+#[test]
+fn refuses_to_write_invalid_names() {
+    for (name, attribute) in [
+        (Name::local("a\"><x"), false),
+        (Name::local(""), false),
+        (Name::local("p:x"), false),
+        (Name::new("", "x"), false),
+        (Name::new("http://www.w3.org/2000/xmlns/", "x"), false),
+        (Name::local("xmlns"), true),
+    ] {
+        let element = if attribute {
+            Element::new(Name::local("a")).with_attribute(name.clone(), "urn:evil")
+        } else {
+            Element::new(Name::local("a")).with_child(Element::new(name.clone()))
         };
+        assert_eq!(element.to_xml(), Err(InvalidName(name)));
+    }
+    // An element may be named xmlns, and names may be in the xml namespace.
+    let fine = Element::new(Name::local("xmlns"))
+        .with_attribute(Name::new(XML_NAMESPACE, "space"), "preserve");
+    assert_eq!(fine.to_xml().unwrap(), "<xmlns xml:space=\"preserve\"/>");
+}
+
+#[test]
+fn namespace_names_are_shared() {
+    // A long namespace name used by many elements is stored once.
+    let uri = "u".repeat(100_000);
+    let doc = format!("<p:r xmlns:p='{uri}'>{}</p:r>", "<p:x/>".repeat(1000));
+    let root = ok(&doc);
+    let first = root
+        .elements()
+        .next()
+        .unwrap()
+        .name
+        .namespace
+        .as_ref()
+        .unwrap();
+    let root_ns = root.name.namespace.as_ref().unwrap();
+    assert_eq!(first.as_str().as_ptr(), root_ns.as_str().as_ptr());
+    assert_eq!(root.elements().count(), 1000);
+}
+
+#[test]
+fn many_namespaces_write_quickly() {
+    let mut root = Element::new(Name::local("r"));
+    for i in 0..20_000 {
+        root.children.push(Node::Element(Element::new(Name::new(
+            format!("urn:{i}"),
+            "x",
+        ))));
+    }
+    let xml = root.to_xml().unwrap();
+    assert!(xml.contains("<ns19999:x xmlns:ns19999=\"urn:19999\"/>"));
+    assert_eq!(ok(&xml), root);
+}
+
+#[test]
+fn xml_declaration_details() {
+    ok("<?xml version='1.10'?><a/>");
+    ok("<?xml version='1.0' standalone='no'?><a/>");
+    ok("<?xmlfoo bar?><a/>");
+    ok("<a>&#0000000065;&#x0000000041;</a>");
+    for (input, kind) in [
+        ("<?xml version='1.x<&'?><a/>", XmlErrorKind::Syntax),
+        ("<?xml version='1.'?><a/>", XmlErrorKind::Syntax),
+        (
+            "<?xml version='1.0' version='1.0'?><a/>",
+            XmlErrorKind::Syntax,
+        ),
+        (
+            "<?xml version='1.0' standalone='yes' encoding='utf-8'?><a/>",
+            XmlErrorKind::Syntax,
+        ),
+        (
+            "<?xml version='1.0' encoding='%'?><a/>",
+            XmlErrorKind::Syntax,
+        ),
+        ("<?xml", XmlErrorKind::UnexpectedEnd),
+        ("<?xml ", XmlErrorKind::UnexpectedEnd),
+        ("<?xml version='1.0'", XmlErrorKind::UnexpectedEnd),
+        ("<a/><?p", XmlErrorKind::UnexpectedEnd),
+    ] {
+        assert_eq!(err(input), kind, "{input:?}");
     }
 }
 

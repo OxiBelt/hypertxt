@@ -2,12 +2,14 @@
 //! open elements.
 
 use alloc::borrow::Cow;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::chars::{is_char, is_name_char, is_name_start_char, is_ncname, is_whitespace};
 use super::{
-    Attribute, Element, Limits, Name, Node, XML_NAMESPACE, XmlError, XmlErrorKind as Kind,
+    Attribute, Element, Limits, Name, Namespace, Node, XML_NAMESPACE, XmlError,
+    XmlErrorKind as Kind,
 };
 
 /// The namespace of namespace declarations, which no prefix may bind.
@@ -25,7 +27,7 @@ pub fn parse(input: &[u8], limits: &Limits) -> Result<Element> {
         pos: 0,
         limits: *limits,
         elements: 0,
-        scopes: Vec::new(),
+        bindings: BTreeMap::new(),
     };
     parser.document()
 }
@@ -35,10 +37,10 @@ struct Parser<'a> {
     pos: usize,
     limits: Limits,
     elements: usize,
-    /// The namespace declarations in scope, innermost last: a prefix (""
-    /// for the default namespace) and its namespace name ("" when the
+    /// The namespace declarations in scope: for each prefix ("" for the
+    /// default namespace), its bindings, innermost last (`None` when the
     /// default namespace is undeclared).
-    scopes: Vec<(&'a str, String)>,
+    bindings: BTreeMap<&'a str, Vec<Option<Namespace>>>,
 }
 
 /// An element whose end tag has not been read yet.
@@ -46,8 +48,8 @@ struct Open<'a> {
     element: Element,
     /// The name as written, which the end tag must repeat.
     qname: &'a str,
-    /// How many declarations were in scope before this element's.
-    scope_len: usize,
+    /// The prefixes the element declares, to unbind at its end.
+    declared: Vec<&'a str>,
 }
 
 type Result<T> = core::result::Result<T, XmlError>;
@@ -93,8 +95,13 @@ impl<'a> Parser<'a> {
         if self.starts_with("\u{FEFF}") {
             self.pos += 3;
         }
-        if self.starts_with("<?xml") && self.s[self.pos + 5..].starts_with(is_whitespace) {
-            self.xml_declaration()?;
+        if self.starts_with("<?xml") {
+            match self.s[self.pos + 5..].chars().next() {
+                Some(c) if is_whitespace(c) => self.xml_declaration()?,
+                None => return Err(XmlError::new(Kind::UnexpectedEnd, self.s.len())),
+                // A processing instruction whose target starts with "xml".
+                Some(_) => {}
+            }
         }
         // The prolog.
         loop {
@@ -129,29 +136,33 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `<?xml version="1.0" encoding="..." standalone="..."?>`: only the
-    /// encoding matters, and it must be UTF-8 (or its subset US-ASCII).
+    /// `<?xml version="1.0" encoding="..." standalone="..."?>`, in that
+    /// order, encoding and standalone optional: only the encoding matters,
+    /// and it must be UTF-8 (or its subset US-ASCII).
     fn xml_declaration(&mut self) -> Result<()> {
         self.pos += 5;
-        let mut seen_version = false;
+        let mut next = 0;
         loop {
             let spaced = self.skip_whitespace();
             if self.starts_with("?>") {
                 self.pos += 2;
-                return if seen_version {
+                return if next > 0 {
                     Ok(())
                 } else {
                     Err(self.error(Kind::Syntax))
                 };
             }
+            if self.pos == self.s.len() {
+                return Err(self.error(Kind::UnexpectedEnd));
+            }
             if !spaced {
                 return Err(self.error(Kind::Syntax));
             }
+            let start = self.pos;
             let name = self.name()?;
             self.skip_whitespace();
             self.expect("=")?;
             self.skip_whitespace();
-            let start = self.pos;
             let quote = match self.peek() {
                 Some(q @ ('"' | '\'')) => q,
                 None => return Err(self.error(Kind::UnexpectedEnd)),
@@ -159,22 +170,19 @@ impl<'a> Parser<'a> {
             };
             self.pos += 1;
             let Some(len) = self.rest().find(quote) else {
-                return Err(self.error(Kind::UnexpectedEnd));
+                return Err(XmlError::new(Kind::UnexpectedEnd, self.s.len()));
             };
             let value = &self.rest()[..len];
             self.pos += len + 1;
-            match name {
-                "version" if !seen_version && value.starts_with("1.") => seen_version = true,
-                "encoding"
-                    if seen_version
-                        && (value.eq_ignore_ascii_case("utf-8")
-                            || value.eq_ignore_ascii_case("us-ascii")) => {}
-                "encoding" if seen_version => {
+            next = match (next, name) {
+                (0, "version") if is_version(value) => 1,
+                (1, "encoding") if is_utf8(value) => 2,
+                (1, "encoding") if is_encoding_name(value) => {
                     return Err(XmlError::new(Kind::Encoding, start));
                 }
-                "standalone" if seen_version && matches!(value, "yes" | "no") => {}
+                (1 | 2, "standalone") if matches!(value, "yes" | "no") => 3,
                 _ => return Err(XmlError::new(Kind::Syntax, start)),
-            }
+            };
         }
     }
 
@@ -202,7 +210,11 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         if !self.skip_whitespace() {
-            return Err(self.error(Kind::Syntax));
+            return Err(self.error(if self.pos == self.s.len() {
+                Kind::UnexpectedEnd
+            } else {
+                Kind::Syntax
+            }));
         }
         let Some(end) = self.rest().find("?>") else {
             return Err(XmlError::new(Kind::UnexpectedEnd, self.s.len()));
@@ -269,7 +281,7 @@ impl<'a> Parser<'a> {
                 }
                 self.skip_whitespace();
                 self.expect(">")?;
-                self.scopes.truncate(open.scope_len);
+                self.unbind(&open.declared);
                 match stack.last_mut() {
                     Some(parent) => parent.element.children.push(Node::Element(open.element)),
                     None => return Ok(open.element),
@@ -378,6 +390,7 @@ impl<'a> Parser<'a> {
         self.pos += 1;
         let qname = self.qname()?;
         let mut raw: Vec<(&'a str, String, usize)> = Vec::new();
+        let mut seen = BTreeSet::new();
         let empty = loop {
             let spaced = self.skip_whitespace();
             if self.starts_with("/>") {
@@ -399,7 +412,7 @@ impl<'a> Parser<'a> {
             }
             let name_at = self.pos;
             let name = self.qname()?;
-            if raw.iter().any(|(n, _, _)| *n == name) {
+            if !seen.insert(name) {
                 return Err(XmlError::new(Kind::DuplicateAttribute, name_at));
             }
             self.skip_whitespace();
@@ -408,12 +421,12 @@ impl<'a> Parser<'a> {
             let value = self.attribute_value()?;
             raw.push((name, value, name_at));
         };
-        let scope_len = self.scopes.len();
-        self.declare_namespaces(&raw)?;
+        let declared = self.declare_namespaces(&raw)?;
         let name = self
             .resolve(qname, true)
             .ok_or(XmlError::new(Kind::Namespace, at))?;
         let mut element = Element::new(name);
+        let mut expanded = BTreeSet::new();
         for (qname, value, name_at) in raw {
             if qname == "xmlns" || qname.starts_with("xmlns:") {
                 continue;
@@ -422,25 +435,39 @@ impl<'a> Parser<'a> {
                 .resolve(qname, false)
                 .ok_or(XmlError::new(Kind::Namespace, name_at))?;
             // Two prefixes for one namespace still name one attribute.
-            if element.attributes.iter().any(|a| a.name == name) {
+            if !expanded.insert(name.clone()) {
                 return Err(XmlError::new(Kind::DuplicateAttribute, name_at));
             }
             element.attributes.push(Attribute { name, value });
         }
         if empty {
-            self.scopes.truncate(scope_len);
+            self.unbind(&declared);
             Ok(Tag::Empty(element))
         } else {
             Ok(Tag::Open(Open {
                 element,
                 qname,
-                scope_len,
+                declared,
             }))
         }
     }
 
-    /// Adds the namespace declarations among `raw` to the scope.
-    fn declare_namespaces(&mut self, raw: &[(&'a str, String, usize)]) -> Result<()> {
+    /// Ends the bindings of `prefixes`, declared by an element that ends.
+    fn unbind(&mut self, prefixes: &[&'a str]) {
+        for prefix in prefixes {
+            if let Some(stack) = self.bindings.get_mut(prefix) {
+                stack.pop();
+                if stack.is_empty() {
+                    self.bindings.remove(prefix);
+                }
+            }
+        }
+    }
+
+    /// Adds the namespace declarations among `raw` to the scope and
+    /// returns their prefixes.
+    fn declare_namespaces(&mut self, raw: &[(&'a str, String, usize)]) -> Result<Vec<&'a str>> {
+        let mut declared = Vec::new();
         for (qname, value, at) in raw {
             let prefix = if *qname == "xmlns" {
                 ""
@@ -454,15 +481,18 @@ impl<'a> Parser<'a> {
             match prefix {
                 "xmlns" => return Err(error),
                 "xml" if value != XML_NAMESPACE => return Err(error),
-                "xml" => {}
+                // Always bound; declaring it changes nothing.
+                "xml" => continue,
                 // Namespaces in XML 1.0 cannot undeclare a prefix.
                 _ if !prefix.is_empty() && value.is_empty() => return Err(error),
                 _ if reserved => return Err(error),
                 _ => {}
             }
-            self.scopes.push((prefix, value.clone()));
+            let namespace = (!value.is_empty()).then(|| Namespace::from(value.as_str()));
+            self.bindings.entry(prefix).or_default().push(namespace);
+            declared.push(prefix);
         }
-        Ok(())
+        Ok(declared)
     }
 
     /// The expanded name of `qname`; unprefixed attributes are in no
@@ -474,17 +504,16 @@ impl<'a> Parser<'a> {
             None => ("", qname),
         };
         let namespace = if prefix == "xml" {
-            Some(String::from(XML_NAMESPACE))
+            Some(Namespace::from_static(XML_NAMESPACE))
         } else {
-            match self.scopes.iter().rev().find(|(p, _)| *p == prefix) {
-                Some((_, uri)) if uri.is_empty() => None,
-                Some((_, uri)) => Some(uri.clone()),
+            match self.bindings.get(prefix).and_then(|stack| stack.last()) {
+                Some(namespace) => namespace.clone(),
                 None if prefix.is_empty() => None,
                 None => return None,
             }
         };
         Some(Name {
-            namespace: namespace.map(Cow::Owned),
+            namespace,
             local: Cow::Owned(String::from(local)),
         })
     }
@@ -529,6 +558,25 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// `VersionNum`: `1.` and digits.
+fn is_version(value: &str) -> bool {
+    value
+        .strip_prefix("1.")
+        .is_some_and(|minor| !minor.is_empty() && minor.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether an encoding name means UTF-8 or its subset US-ASCII.
+fn is_utf8(value: &str) -> bool {
+    value.eq_ignore_ascii_case("utf-8") || value.eq_ignore_ascii_case("us-ascii")
+}
+
+/// `EncName`: a letter, then letters, digits, `.`, `_` and `-`.
+fn is_encoding_name(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 enum Tag<'a> {
     Empty(Element),
     Open(Open<'a>),
@@ -556,7 +604,12 @@ fn normalize_line_ends(raw: &str) -> Cow<'_, str> {
 /// Digits of a character reference, without sign or leading `+`, and
 /// without overflowing.
 fn parse_digits(digits: &str, radix: u32) -> Option<u32> {
-    if digits.is_empty() || digits.len() > 8 {
+    if digits.is_empty() {
+        return None;
+    }
+    // Leading zeros do not change the value; what follows them must fit.
+    let digits = digits.trim_start_matches('0');
+    if digits.len() > 8 {
         return None;
     }
     let mut value: u32 = 0;

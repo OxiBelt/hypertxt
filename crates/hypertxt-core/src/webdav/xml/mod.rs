@@ -23,15 +23,17 @@
 //! values are normalized (§3.3.3).
 
 mod chars;
+mod name;
 mod parse;
 mod write;
 
-use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+pub use name::{Name, Namespace};
 pub use parse::parse;
+pub use write::InvalidName;
 
 /// The namespace of the WebDAV elements (RFC 4918 §21.1).
 pub const DAV_NAMESPACE: &str = "DAV:";
@@ -39,59 +41,6 @@ pub const DAV_NAMESPACE: &str = "DAV:";
 /// The namespace bound to the `xml` prefix (Namespaces in XML 1.0 §3),
 /// such as the one of `xml:lang`.
 pub const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
-
-/// An expanded name: a namespace name, if any, and a local name.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Name {
-    /// The namespace name, a URI reference; `None` for no namespace.
-    pub namespace: Option<Cow<'static, str>>,
-    /// The local name.
-    pub local: Cow<'static, str>,
-}
-
-impl Name {
-    /// A name in `namespace`.
-    pub fn new(
-        namespace: impl Into<Cow<'static, str>>,
-        local: impl Into<Cow<'static, str>>,
-    ) -> Self {
-        Self {
-            namespace: Some(namespace.into()),
-            local: local.into(),
-        }
-    }
-
-    /// A name in no namespace.
-    pub fn local(local: impl Into<Cow<'static, str>>) -> Self {
-        Self {
-            namespace: None,
-            local: local.into(),
-        }
-    }
-
-    /// A name in the `DAV:` namespace, for constants.
-    pub const fn dav(local: &'static str) -> Self {
-        Self {
-            namespace: Some(Cow::Borrowed(DAV_NAMESPACE)),
-            local: Cow::Borrowed(local),
-        }
-    }
-
-    /// Whether the name is `local` in the `DAV:` namespace.
-    pub fn is_dav(&self, local: &str) -> bool {
-        self.namespace.as_deref() == Some(DAV_NAMESPACE) && self.local == local
-    }
-}
-
-impl fmt::Display for Name {
-    /// Writes the name in Clark notation, `{namespace}local`.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.namespace {
-            Some(namespace) => write!(f, "{{{namespace}}}{}", self.local),
-            None => f.write_str(&self.local),
-        }
-    }
-}
 
 /// An attribute of an element. Namespace declarations are not attributes:
 /// they are resolved when parsing and generated when writing.
@@ -203,23 +152,53 @@ impl Element {
 
     /// Writes the element as a UTF-8 document with an XML declaration.
     /// The `DAV:` namespace gets the prefix `D`, other namespaces `ns0`,
-    /// `ns1` and so on, each declared where first needed.
-    pub fn to_document(&self) -> String {
+    /// `ns1` and so on, each declared where first needed. Characters that
+    /// XML cannot carry become U+FFFD.
+    ///
+    /// Fails on a name that cannot be written (see [`InvalidName`]); the
+    /// names of a parsed tree always can.
+    pub fn to_document(&self) -> Result<String, InvalidName> {
         let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
-        write::write(self, &mut out);
-        out
+        write::write(self, &mut out)?;
+        Ok(out)
     }
 
     /// Writes the element alone, as [`to_document`](Self::to_document)
     /// does but without the XML declaration.
-    pub fn to_xml(&self) -> String {
+    pub fn to_xml(&self) -> Result<String, InvalidName> {
         let mut out = String::new();
-        write::write(self, &mut out);
-        out
+        write::write(self, &mut out)?;
+        Ok(out)
+    }
+}
+
+impl Drop for Element {
+    /// Drops the descendants without recursion, so that dropping a deep
+    /// tree cannot exhaust the stack.
+    fn drop(&mut self) {
+        let mut pending: Vec<Element> = Vec::new();
+        let take = |children: &mut Vec<Node>, pending: &mut Vec<Element>| {
+            for node in children.drain(..) {
+                if let Node::Element(element) = node
+                    && !element.children.is_empty()
+                {
+                    pending.push(element);
+                }
+            }
+        };
+        take(&mut self.children, &mut pending);
+        while let Some(mut element) = pending.pop() {
+            take(&mut element.children, &mut pending);
+        }
     }
 }
 
 /// Bounds on what a parsed document may hold.
+///
+/// The parser and the writer do not recurse, and dropping an [`Element`]
+/// does not either, but the derived `Clone`, `PartialEq` and `Debug` do:
+/// `max_depth` also bounds their recursion on a parsed tree, so keep it
+/// small. The work per attribute is logarithmic in `max_attributes`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Limits {
