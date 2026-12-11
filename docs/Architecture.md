@@ -10,8 +10,8 @@ hypertxt is an HTTP library with two levels of API:
   negotiate the protocol version, manage connections and drive the low-level
   layers.
 
-This document records the intended structure. No layer is implemented yet;
-the [roadmap](Roadmap.md) tracks progress.
+This document records the structure; the [roadmap](Roadmap.md) tracks
+which layers are implemented.
 
 ## Crates
 
@@ -43,6 +43,33 @@ RFC 9113 deprecates the HTTP/1.1 `Upgrade: h2c` mechanism of RFC 7540, and
 `h2c` here means prior knowledge. Whether to also accept the upgrade from
 HTTP/1.1, for interoperability with older peers, is an open question of the
 HTTP/2 milestone.
+
+## HTTP/2 (`hypertxt-h2`)
+
+`hypertxt-h2` is sans-I/O: it never reads or writes a socket. The caller
+hands it the bytes it received and sends the bytes it produces, so the same
+code serves any transport, runtime or test harness. It is built in layers,
+each usable on its own:
+
+| Module | Contents | Status |
+|---|---|---|
+| `frame` | Frame header, the ten RFC 9113 frame types and unknown ones, decoding with the checks a frame needs on its own, encoding | Done |
+
+`frame::decode_frame` reads one frame from the front of a buffer and returns
+the frame, borrowing its payload, or the error RFC 9113 prescribes for it:
+a connection error (`GOAWAY`) or a stream error (`RST_STREAM`) after which
+decoding goes on. It checks the length against the advertised
+`SETTINGS_MAX_FRAME_SIZE` as soon as the header is there, the stream
+identifier each type allows, fixed payload sizes, padding (padding that is
+not shorter than the payload is a `PROTOCOL_ERROR`) and the ranges of the
+known settings. The reserved bits of stream identifiers and window
+increments are ignored. A `HEADERS` frame whose stream depends on itself is
+returned as is: its field block must still be decoded to keep the HPACK
+state in step, so the connection layer resets the stream. What depends on
+connection or stream state (which frames a stream may receive, field block
+continuation, flow control) belongs to the connection layer. The encoders
+write no padding and no priority fields, and split a field block that does
+not fit one frame into `CONTINUATION` frames.
 
 ## Open design questions
 

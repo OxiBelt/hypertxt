@@ -6,7 +6,9 @@ selected with ALPN) and `h2c` (over cleartext TCP with prior knowledge).
 Applications normally use it as `hypertxt::h2` through the
 [`hypertxt`](https://crates.io/crates/hypertxt) crate.
 
-The crate is a scaffold and has no items yet. See the
+The crate is sans-I/O: the caller moves the bytes between the network and
+its types. It has the framing layer (`frame`) so far; HPACK and the
+connection state machine follow. See the
 [project README](https://github.com/OxiBelt/hypertxt#readme).
 
 Rust 1.100.0 or newer is required. Licensed under

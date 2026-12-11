@@ -5,7 +5,7 @@
 | Foundation | Workspace and crate layout, MSRV, CI, Docker end-to-end matrix, release workflow | In progress |
 | Shared types | `hypertxt-core`: RFC 9110 semantics | Not started |
 | HTTP/1.1 | `hypertxt-h1`: RFC 9112 low-level layer | Not started |
-| HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | Not started |
+| HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | In progress |
 | High-level API | `hypertxt`: client and server over the low-level layers | Not started |
 | HTTP/3 | `hypertxt-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
@@ -23,6 +23,18 @@ library functionality:
 - the crates.io release workflows with Trusted Publishing (OIDC) and a
   checksum-verified bootstrap of the first release;
 - repository policies (contribution, security, maintenance).
+
+## HTTP/2
+
+The HTTP/2 milestone covers `h2c` first, over cleartext TCP; `h2` over TLS
+waits for the TLS integration. The low-level layers of
+[`hypertxt-h2`](Architecture.md#http2-hypertxt-h2) land in this order:
+
+| Step | Scope | Status |
+|---|---|---|
+| Framing | Frame types, decoding and encoding (RFC 9113 §4, §6) | Done |
+| HPACK | Header compression (RFC 7541) | Not started |
+| Connection | Streams, flow control, settings, field validation (RFC 9113 §5, §8) | Not started |
 
 ## HTTP/3
 
