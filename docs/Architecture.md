@@ -496,10 +496,11 @@ content, an inconsistency that a proxy could forward.
 heads of `hypertxt-core`; it does not depend on `hypertxt-h1` or
 `hypertxt-h2`, so the same code serves a connection opened with either.
 Its updates are followed: RFC 8441 carries the opening handshake in an
-HTTP/2 extended `CONNECT`, the close codes 1012 to 1014 registered under
-RFC 7936's procedure are accepted, and RFC 9110 replaces RFC 2616 for the
-HTTP semantics. `wss` needs TLS and waits for browntls; no extension (§9)
-is negotiated.
+HTTP/2 extended `CONNECT`, the close codes 1012 to 1014 registered with
+IANA after RFC 6455 are accepted, and RFC 9110 replaces RFC 2616 for the
+HTTP semantics (a 426 response carries `Upgrade`, and `Upgrade` in an
+HTTP/1.0 request is ignored). `wss` needs TLS and waits for browntls; no
+extension (§9) is negotiated.
 
 The opening handshake (`handshake`, §4):
 
@@ -507,18 +508,20 @@ The opening handshake (`handshake`, §4):
   `Connection: Upgrade`, a `Sec-WebSocket-Key` from 16 octets that the
   caller draws from a source the server cannot predict, and
   `Sec-WebSocket-Version: 13`; `ClientHandshake::http2` makes an extended
-  `CONNECT` with the `websocket` protocol and no key. Both offer
-  subprotocols. `check` fails the connection unless the response is 101
-  with `Upgrade: websocket`, `Connection: upgrade` and the matching
-  `Sec-WebSocket-Accept` (HTTP/1.1) or a 2xx (HTTP/2), names no
-  extension, and chooses at most one subprotocol among those offered.
-- `ServerHandshake::read` checks a request the same way (§4.2.1): an
-  HTTP/1.1 or later `GET` with the upgrade fields and a key that decodes to
+  `CONNECT` with the `websocket` protocol, a scheme (`http` unless set)
+  and no key. Both offer distinct subprotocols. `check` fails the
+  connection unless the response is 101 with `Upgrade: websocket`,
+  `Connection: upgrade` and the matching `Sec-WebSocket-Accept`
+  (HTTP/1.1) or a 2xx (HTTP/2), names no extension, and chooses at most
+  one subprotocol among those offered, in one field line.
+- `ServerHandshake::is_websocket` tells which requests to route to it;
+  `ServerHandshake::read` checks a request the same way (§4.2.1): an
+  HTTP/1.1 `GET` with the upgrade fields and a key that decodes to
   16 octets, or an HTTP/2 extended `CONNECT`; an authority; version 13; and
   subprotocols that are tokens. `response` accepts it with 101 or 200 and a
   subprotocol among those offered. A failed request gets
-  `HandshakeError::response`: 426 with `Sec-WebSocket-Version: 13` for
-  another version, 400 otherwise.
+  `HandshakeError::response`: 426 with `Sec-WebSocket-Version: 13`,
+  `Upgrade` and `Connection` for another version, 400 otherwise.
 - `accept_key` is the base64 of the SHA-1 digest of the key and the GUID;
   the crate's SHA-1 serves only this, which needs no collision resistance.
 

@@ -27,9 +27,13 @@ impl OpCode {
     /// A pong frame (0xA, §5.5.3).
     pub const PONG: Self = Self(0xa);
 
-    /// The opcode of 4 bits `value`; only the low 4 bits are kept.
-    pub const fn new(value: u8) -> Self {
-        Self(value & 0x0f)
+    /// The opcode `value`, or `None` above 0xF: an opcode has 4 bits.
+    pub const fn new(value: u8) -> Option<Self> {
+        if value > 0x0f {
+            None
+        } else {
+            Some(Self(value))
+        }
     }
 
     /// The 4-bit value.
@@ -139,7 +143,7 @@ impl FrameHeader {
         let header = Self {
             fin: first & 0x80 != 0,
             rsv: (first >> 4) & 0x7,
-            opcode: OpCode::new(*first),
+            opcode: OpCode(first & 0x0f),
             mask,
             payload_len,
         };
@@ -224,6 +228,13 @@ impl CloseCode {
     pub const MANDATORY_EXTENSION: Self = Self(1010);
     /// 1011: the server met an unexpected condition.
     pub const INTERNAL_ERROR: Self = Self(1011);
+    /// 1012: the service is restarting (registered with IANA).
+    pub const SERVICE_RESTART: Self = Self(1012);
+    /// 1013: try again later (registered with IANA).
+    pub const TRY_AGAIN_LATER: Self = Self(1013);
+    /// 1014: a gateway or proxy received an invalid response (registered
+    /// with IANA).
+    pub const BAD_GATEWAY: Self = Self(1014);
 
     /// The code `value`, whatever it is.
     pub const fn new(value: u16) -> Self {
@@ -256,6 +267,19 @@ impl fmt::Display for CloseCode {
         write!(f, "{}", self.0)
     }
 }
+
+/// A close payload that no endpoint may send: a status code that may not
+/// appear in a frame, or a payload longer than a control frame carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidClose;
+
+impl fmt::Display for InvalidClose {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("invalid WebSocket close payload")
+    }
+}
+
+impl core::error::Error for InvalidClose {}
 
 /// The payload of a close frame (§5.5.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,10 +315,10 @@ impl<'a> ClosePayload<'a> {
 
     /// Appends the payload. Fails for a code that may not be sent or a
     /// payload longer than a control frame carries.
-    pub fn encode(&self, out: &mut Vec<u8>) -> Result<(), InvalidHeader> {
+    pub fn encode(&self, out: &mut Vec<u8>) -> Result<(), InvalidClose> {
         if let Self::Status(code, reason) = *self {
             if !code.is_sendable() || 2 + reason.len() > MAX_CONTROL_PAYLOAD {
-                return Err(InvalidHeader);
+                return Err(InvalidClose);
             }
             out.extend_from_slice(&code.0.to_be_bytes());
             out.extend_from_slice(reason.as_bytes());

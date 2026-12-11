@@ -19,8 +19,8 @@ use core::fmt;
 use hypertxt_core::encoding::BASE64;
 use hypertxt_core::field;
 use hypertxt_core::{
-    HeaderMap, HeaderName, HeaderValue, Method, Protocol, RequestHead, ResponseHead, StatusCode,
-    Version,
+    HeaderMap, HeaderName, HeaderValue, Method, Protocol, RequestHead, ResponseHead, Scheme,
+    StatusCode, Version,
 };
 
 use crate::sha1;
@@ -55,8 +55,8 @@ pub fn accept_key(key: &[u8]) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HandshakeError {
-    /// The request is not an HTTP/1.1 (or later) `GET` with `Upgrade`, nor
-    /// an HTTP/2 extended `CONNECT` with the `websocket` protocol.
+    /// The request is not an HTTP/1.1 `GET` with `Upgrade`, nor an HTTP/2
+    /// extended `CONNECT` with the `websocket` protocol.
     NotWebSocket,
     /// The request has no authority (`Host` or `:authority`).
     MissingHost,
@@ -66,8 +66,9 @@ pub enum HandshakeError {
     /// `Sec-WebSocket-Version` is missing or not 13; a server answers 426
     /// with the version it speaks (§4.4).
     UnsupportedVersion,
-    /// `Sec-WebSocket-Protocol` is not a list of tokens, or a server chose
-    /// a subprotocol the client did not offer.
+    /// `Sec-WebSocket-Protocol` is not a list of distinct tokens, or a
+    /// server chose a subprotocol the client did not offer, or more than
+    /// one.
     InvalidProtocol,
     /// The server answered with this status instead of 101 (HTTP/1.1) or
     /// a 2xx (HTTP/2).
@@ -77,21 +78,27 @@ pub enum HandshakeError {
     InvalidUpgrade,
     /// `Sec-WebSocket-Accept` does not match the key.
     InvalidAccept,
-    /// The server named an extension, which the client did not offer.
+    /// The server named an extension, which the client did not offer, or
+    /// sent `Sec-WebSocket-Extensions` more than once.
     UnexpectedExtension,
 }
 
 impl HandshakeError {
     /// The response a server sends for a request that failed with this
-    /// error: 426 (Upgrade Required) with `Sec-WebSocket-Version: 13` for
-    /// [`UnsupportedVersion`](Self::UnsupportedVersion), 400 (Bad Request)
-    /// otherwise (§4.2.1, §4.4).
+    /// error: 426 (Upgrade Required) for
+    /// [`UnsupportedVersion`](Self::UnsupportedVersion), with
+    /// `Sec-WebSocket-Version: 13` (§4.4) and the `Upgrade: websocket` and
+    /// `Connection: upgrade` that RFC 9110 §15.5.22 and §7.8 require (an
+    /// HTTP/2 layer drops the last two); 400 (Bad Request) otherwise
+    /// (§4.2.1).
     pub fn response(&self) -> ResponseHead {
         let mut head = ResponseHead::new(StatusCode::BAD_REQUEST);
         if *self == Self::UnsupportedVersion {
             head.status = StatusCode::UPGRADE_REQUIRED;
-            head.headers
-                .append(SEC_WEBSOCKET_VERSION, HeaderValue::from_static(VERSION));
+            let headers = &mut head.headers;
+            headers.append(HeaderName::UPGRADE, HeaderValue::from_static("websocket"));
+            headers.append(HeaderName::CONNECTION, HeaderValue::from_static("upgrade"));
+            headers.append(SEC_WEBSOCKET_VERSION, HeaderValue::from_static(VERSION));
         }
         head
     }
@@ -155,13 +162,13 @@ impl ClientHandshake {
     }
 
     /// Offers `protocols`, subprotocols in order of preference (§1.9).
-    /// Fails if one is not a token.
+    /// Fails if one is not a token or appears twice (§4.1).
     pub fn with_protocols<'a>(
         mut self,
         protocols: impl IntoIterator<Item = &'a str>,
     ) -> Result<Self, HandshakeError> {
         for p in protocols {
-            if !is_token(p) {
+            if !is_token(p) || self.protocols.iter().any(|o| o == p) {
                 return Err(HandshakeError::InvalidProtocol);
             }
             self.protocols.push(p.into());
@@ -186,7 +193,9 @@ impl ClientHandshake {
     /// HTTP/1.1, from `ws://host/path` or `wss://host/path`), the opening
     /// handshake: `GET` with `Upgrade` in HTTP/1.1, or `CONNECT` with the
     /// `websocket` protocol in HTTP/2, and the `Sec-WebSocket-*` fields.
-    /// Other fields, such as `Origin` or cookies, are the caller's.
+    /// HTTP/2 also needs a scheme (RFC 8441 §5): `http` for `ws`, `https`
+    /// for `wss`; a head without one gets `http`. Other fields, such as
+    /// `Origin` or cookies, are the caller's.
     pub fn apply(&self, head: &mut RequestHead) {
         let headers = &mut head.headers;
         for name in [
@@ -210,6 +219,7 @@ impl ClientHandshake {
                 head.method = Method::CONNECT;
                 head.version = Version::Http2;
                 head.protocol = Some(Protocol::WEBSOCKET);
+                head.scheme.get_or_insert(Scheme::HTTP);
             }
         }
         headers.append(SEC_WEBSOCKET_VERSION, HeaderValue::from_static(VERSION));
@@ -245,8 +255,15 @@ impl ClientHandshake {
                 }
             }
         }
-        if members(headers, &SEC_WEBSOCKET_EXTENSIONS).next().is_some() {
+        // Neither field may appear more than once in a response (§11.3.2,
+        // §11.3.4).
+        if members(headers, &SEC_WEBSOCKET_EXTENSIONS).next().is_some()
+            || values(headers, &SEC_WEBSOCKET_EXTENSIONS).count() > 1
+        {
             return Err(HandshakeError::UnexpectedExtension);
+        }
+        if values(headers, &SEC_WEBSOCKET_PROTOCOL).count() > 1 {
+            return Err(HandshakeError::InvalidProtocol);
         }
         let chosen: Vec<&[u8]> = members(headers, &SEC_WEBSOCKET_PROTOCOL).collect();
         match chosen[..] {
@@ -271,19 +288,22 @@ pub struct ServerHandshake {
 }
 
 impl ServerHandshake {
-    /// Whether `head` asks for a WebSocket connection, valid or not: a
-    /// request with `Upgrade: websocket`, or an extended `CONNECT` with
-    /// the `websocket` protocol. A server routes such a request to
-    /// [`read`](Self::read).
+    /// Whether `head` asks for a WebSocket connection, valid or not: an
+    /// HTTP/1.1 request with `Upgrade: websocket`, or an extended
+    /// `CONNECT` with the `websocket` protocol. A server routes such a
+    /// request to [`read`](Self::read) and serves others normally; that
+    /// includes HTTP/1.0 requests, whose `Upgrade` it MUST ignore (RFC
+    /// 9110 §7.8).
     pub fn is_websocket(head: &RequestHead) -> bool {
         head.protocol.as_ref() == Some(&Protocol::WEBSOCKET)
-            || members(&head.headers, &HeaderName::UPGRADE)
-                .any(|p| p.eq_ignore_ascii_case(b"websocket"))
+            || head.version == Version::Http11
+                && members(&head.headers, &HeaderName::UPGRADE)
+                    .any(|p| p.eq_ignore_ascii_case(b"websocket"))
     }
 
-    /// Reads a client's opening handshake: an HTTP/1.1 (or later) `GET`
-    /// with `Upgrade: websocket`, `Connection: upgrade` and a key, or an
-    /// HTTP/2 extended `CONNECT` with the `websocket` protocol; with an
+    /// Reads a client's opening handshake: an HTTP/1.1 `GET` with
+    /// `Upgrade: websocket`, `Connection: upgrade` and a key, or an HTTP/2
+    /// extended `CONNECT` with the `websocket` protocol; with an
     /// authority, `Sec-WebSocket-Version: 13` and optional subprotocols.
     /// Answer an error with [`HandshakeError::response`].
     pub fn read(head: &RequestHead) -> Result<Self, HandshakeError> {
@@ -294,7 +314,7 @@ impl ServerHandshake {
         {
             Carrier::Connect
         } else if head.method == Method::GET
-            && head.version >= Version::Http11
+            && head.version == Version::Http11
             && head.protocol.is_none()
             && members(headers, &HeaderName::UPGRADE).any(|p| p.eq_ignore_ascii_case(b"websocket"))
             && has_token(headers, &HeaderName::CONNECTION, "upgrade")
@@ -328,8 +348,9 @@ impl ServerHandshake {
         Ok(Self { carrier, protocols })
     }
 
-    /// Whether the handshake came over HTTP/2.
-    pub fn is_http2(&self) -> bool {
+    /// Whether the handshake came in an extended `CONNECT` request (RFC
+    /// 8441) rather than an HTTP/1.1 `Upgrade`.
+    pub fn is_extended_connect(&self) -> bool {
         self.carrier == Carrier::Connect
     }
 
@@ -379,7 +400,8 @@ fn is_token(s: &str) -> bool {
     !s.is_empty() && field::Cursor::new(s.as_bytes()).token() == Some(s)
 }
 
-/// The values of the fields `name`, in order.
+/// The values of the fields `name`, in order. Unlike
+/// `HeaderMap::get_all`, the name need not outlive the values.
 fn values<'a>(
     headers: &'a HeaderMap,
     name: &HeaderName,

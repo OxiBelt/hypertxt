@@ -118,7 +118,16 @@ mod tests {
             let (x, y) = two_blocks.split_at(at);
             assert_eq!(digest(&[x, y]), digest(&[two_blocks]));
         }
-        // Lengths around the padding boundary.
+        // Lengths around the padding boundary, checked with Python's
+        // hashlib.
+        for (len, expected) in [
+            (55, "c1c8bbdc22796e28c0e15163d20899b65621d65a"),
+            (56, "c2db330f6083854c99d4b5bfb6e8f29f201be699"),
+            (63, "03f09f5b158a7a8cdad920bddc29b81c18a551f5"),
+            (64, "0098ba824b5c16427bd7a1122a5a442a25ec644d"),
+        ] {
+            assert_eq!(hex(&digest(&[&alloc::vec![b'a'; len]])), expected);
+        }
         for len in 54..=66 {
             let data = alloc::vec![0x5a; len];
             let (x, y) = data.split_at(len / 2);

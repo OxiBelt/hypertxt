@@ -43,7 +43,7 @@ fn request(buf: &[u8]) {
             return;
         }
     };
-    assert!(is_websocket && !server.is_http2());
+    assert!(is_websocket && !server.is_extended_connect());
     let key = head
         .headers
         .get("sec-websocket-key")

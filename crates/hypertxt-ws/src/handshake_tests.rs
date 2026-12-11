@@ -49,7 +49,7 @@ fn the_example_of_the_rfc() {
 
     let server = ServerHandshake::read(&request).unwrap();
     assert!(ServerHandshake::is_websocket(&request));
-    assert!(!server.is_http2());
+    assert!(!server.is_extended_connect());
     assert_eq!(
         server.protocols().collect::<Vec<_>>(),
         ["chat", "superchat"]
@@ -73,15 +73,15 @@ fn over_http2() {
     let client = ClientHandshake::http2().with_protocols(["chat"]).unwrap();
     assert_eq!(client.key(), None);
     let mut request = target();
-    request.scheme = Some(hypertxt_core::Scheme::HTTP);
     client.apply(&mut request);
+    assert_eq!(request.scheme, Some(Scheme::HTTP));
     assert_eq!(request.method, Method::CONNECT);
     assert_eq!(request.protocol, Some(Protocol::WEBSOCKET));
     assert!(!request.headers.contains(SEC_WEBSOCKET_KEY));
     assert!(!request.headers.contains(HeaderName::UPGRADE));
 
     let server = ServerHandshake::read(&request).unwrap();
-    assert!(server.is_http2());
+    assert!(server.is_extended_connect());
     let response = server.response(Some("chat")).unwrap();
     assert_eq!(response.status, StatusCode::OK);
     assert!(!response.headers.contains(SEC_WEBSOCKET_ACCEPT));
@@ -126,6 +126,11 @@ fn servers_refuse_invalid_requests() {
     use HandshakeError::*;
     check(&|r| r.method = Method::POST, NotWebSocket);
     check(&|r| r.version = Version::Http10, NotWebSocket);
+    check(&|r| r.version = Version::Http2, NotWebSocket);
+    // `Upgrade` in HTTP/1.0 is ignored: the request is served normally.
+    let mut old = valid();
+    old.version = Version::Http10;
+    assert!(!ServerHandshake::is_websocket(&old));
     check(&set(HeaderName::UPGRADE, ""), NotWebSocket);
     check(&set(HeaderName::UPGRADE, "h2c"), NotWebSocket);
     check(&set(HeaderName::CONNECTION, "keep-alive"), NotWebSocket);
@@ -163,6 +168,8 @@ fn servers_refuse_invalid_requests() {
     let response = UnsupportedVersion.response();
     assert_eq!(response.status, StatusCode::UPGRADE_REQUIRED);
     assert_eq!(get(&response.headers, &SEC_WEBSOCKET_VERSION), ["13"]);
+    assert_eq!(get(&response.headers, &HeaderName::UPGRADE), ["websocket"]);
+    assert_eq!(get(&response.headers, &HeaderName::CONNECTION), ["upgrade"]);
     assert_eq!(InvalidKey.response().status, StatusCode::BAD_REQUEST);
 }
 
@@ -226,6 +233,24 @@ fn clients_refuse_invalid_responses() {
         &|r| field(r, &SEC_WEBSOCKET_PROTOCOL, "chat, chat"),
         InvalidProtocol,
     );
+    // Each field at most once, even empty.
+    check(
+        &|r| {
+            field(r, &SEC_WEBSOCKET_PROTOCOL, "chat");
+            r.headers
+                .append(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(""));
+        },
+        InvalidProtocol,
+    );
+    check(
+        &|r| {
+            for _ in 0..2 {
+                r.headers
+                    .append(SEC_WEBSOCKET_EXTENSIONS, HeaderValue::from_static(""));
+            }
+        },
+        UnexpectedExtension,
+    );
     // Case and whitespace in what may vary are fine.
     let mut response = valid();
     response.headers.remove(HeaderName::UPGRADE);
@@ -239,6 +264,10 @@ fn clients_refuse_invalid_responses() {
     );
     assert_eq!(
         ClientHandshake::http1(NONCE).with_protocols([""]),
+        Err(InvalidProtocol)
+    );
+    assert_eq!(
+        ClientHandshake::http1(NONCE).with_protocols(["a", "b", "a"]),
         Err(InvalidProtocol)
     );
 }

@@ -45,7 +45,10 @@ fn rfc_examples() {
 fn round_trips_in_the_fewest_octets() {
     for len in [0, 1, 125, 126, 127, 0xffff, 0x1_0000, u64::MAX >> 1] {
         for mask in [None, Some([1, 2, 3, 4])] {
-            for (fin, rsv, opcode) in [(true, 0, OpCode::BINARY), (false, 5, OpCode::new(0xb))] {
+            for (fin, rsv, opcode) in [
+                (true, 0, OpCode::BINARY),
+                (false, 5, OpCode::new(0xb).unwrap()),
+            ] {
                 let h = FrameHeader {
                     fin,
                     rsv,
@@ -84,13 +87,21 @@ fn lengths() {
 
 #[test]
 fn opcodes() {
-    let reserved: Vec<u8> = (0..16).filter(|&v| OpCode::new(v).is_reserved()).collect();
+    let reserved: Vec<u8> = (0..16)
+        .filter(|&v| OpCode::new(v).unwrap().is_reserved())
+        .collect();
     assert_eq!(reserved, [3, 4, 5, 6, 7, 0xb, 0xc, 0xd, 0xe, 0xf]);
-    let control: Vec<u8> = (0..16).filter(|&v| OpCode::new(v).is_control()).collect();
+    let control: Vec<u8> = (0..16)
+        .filter(|&v| OpCode::new(v).unwrap().is_control())
+        .collect();
     assert_eq!(control, [8, 9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf]);
-    assert_eq!(OpCode::new(0x1a), OpCode::PONG);
+    assert_eq!(OpCode::new(0xa), Some(OpCode::PONG));
+    assert_eq!(OpCode::new(0x1a), None);
     assert_eq!(alloc::format!("{:?}", OpCode::PING), "PING");
-    assert_eq!(alloc::format!("{:?}", OpCode::new(3)), "OpCode(0x3)");
+    assert_eq!(
+        alloc::format!("{:?}", OpCode::new(3).unwrap()),
+        "OpCode(0x3)"
+    );
 }
 
 #[test]
@@ -125,6 +136,14 @@ fn close_payloads() {
         ClosePayload::decode(b"\x03"),
         Err(CloseCode::PROTOCOL_ERROR)
     );
+    for code in [1000u16, 1003, 1007, 1011, 1012, 1013, 1014, 3000, 4999] {
+        let payload = code.to_be_bytes();
+        assert_eq!(
+            ClosePayload::decode(&payload),
+            Ok(ClosePayload::Status(CloseCode::new(code), "")),
+            "{code}"
+        );
+    }
     for code in [0u16, 999, 1004, 1005, 1006, 1015, 1016, 2999, 5000, 65_535] {
         let payload = code.to_be_bytes();
         assert_eq!(
