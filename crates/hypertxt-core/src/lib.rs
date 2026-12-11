@@ -17,6 +17,7 @@
 //! | Feature | Module | Specification |
 //! |---|---|---|
 //! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
+//! | `redirect` | `redirect` | Following redirects (RFC 9110 §15.4) |
 //!
 //! The protocol crates (`hypertxt-h1`, `hypertxt-h2` and later
 //! `hypertxt-h3`) map their wire formats onto these types, so code written
@@ -76,6 +77,8 @@ pub mod header;
 pub mod media_type;
 mod message;
 mod method;
+#[cfg(feature = "redirect")]
+pub mod redirect;
 mod status;
 mod token;
 pub mod uri;

@@ -39,6 +39,8 @@ mod exchange;
 #[cfg(feature = "h2")]
 mod h2;
 mod pool;
+#[cfg(feature = "redirect")]
+mod redirect;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -71,6 +73,9 @@ struct Config {
     /// Answers `401` challenges.
     #[cfg(feature = "auth")]
     authenticator: Option<auth::Shared>,
+    /// The most redirects a request follows; 0 follows none.
+    #[cfg(feature = "redirect")]
+    max_redirects: usize,
 }
 
 impl Default for Config {
@@ -88,6 +93,8 @@ impl Default for Config {
             http2: None,
             #[cfg(feature = "auth")]
             authenticator: None,
+            #[cfg(feature = "redirect")]
+            max_redirects: 0,
         }
     }
 }
@@ -156,6 +163,24 @@ impl Builder {
     #[cfg(feature = "h2")]
     pub fn http2_config(mut self, config: hypertxt_h2::Config) -> Self {
         self.config.http2 = Some(config);
+        self
+    }
+
+    /// Follows up to `max` redirects (`301`, `302`, `303`, `307`, `308`,
+    /// RFC 9110 §15.4) for each request, returning the last response; 0,
+    /// the default, follows none. A request that ran out of redirects
+    /// returns the last redirect response.
+    ///
+    /// A redirect to a scheme the client does not support, a `Location`
+    /// that is missing or invalid, and a `307` or `308` for a request whose
+    /// body is not held in memory are not followed: the redirect response
+    /// is returned. When the origin changes, `Authorization`, `Cookie` and
+    /// `Host` are not sent to the new one; a `303` (and a `301` or `302`
+    /// for `POST`) turns the request into a `GET` without content
+    /// ([`redirect::Redirect`](crate::redirect::Redirect)).
+    #[cfg(feature = "redirect")]
+    pub fn follow_redirects(mut self, max: usize) -> Self {
+        self.config.max_redirects = max;
         self
     }
 
@@ -238,7 +263,18 @@ impl Client {
     /// With an authenticator (`Builder::authenticator`, feature `auth`), a
     /// `401` response whose challenges it answers is dropped and the
     /// request sent again, once, with the credentials in `Authorization`.
+    /// With `Builder::follow_redirects` (feature `redirect`), redirects are
+    /// followed, each hop answering challenges on its own.
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
+        #[cfg(feature = "redirect")]
+        if self.inner.config.max_redirects > 0 {
+            return self.follow(request, self.inner.config.max_redirects).await;
+        }
+        self.authenticated(request).await
+    }
+
+    /// Sends `request`, answering a challenge if an authenticator is set.
+    async fn authenticated(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
         #[cfg(feature = "auth")]
         if let Some(authenticator) = &self.inner.config.authenticator {
             let (head, body) = request.into_parts();

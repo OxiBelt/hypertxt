@@ -31,6 +31,9 @@ h2 = ["dep:hypertxt-h2"]
 # The authentication framework (RFC 9110 §11): `hypertxt::auth`, and
 # `client::Authenticator` for answering `401` challenges.
 auth = ["hypertxt-core/auth"]
+# Following redirects (RFC 9110 §15.4): `hypertxt::redirect`, and
+# `client::Builder::follow_redirects`.
+redirect = ["hypertxt-core/redirect"]
 
 [dependencies]
 hypertxt-core = { workspace = true }

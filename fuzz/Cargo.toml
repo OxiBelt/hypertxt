@@ -17,7 +17,7 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-hypertxt-core = { path = "../crates/hypertxt-core", features = ["auth"] }
+hypertxt-core = { path = "../crates/hypertxt-core", features = ["auth", "redirect"] }
 hypertxt-h1 = { path = "../crates/hypertxt-h1" }
 hypertxt-h2 = { path = "../crates/hypertxt-h2" }
 libfuzzer-sys = "0.4"
@@ -54,6 +54,13 @@ bench = false
 [[bin]]
 name = "core_field"
 path = "fuzz_targets/core_field.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_redirect"
+path = "fuzz_targets/core_redirect.rs"
 test = false
 doc = false
 bench = false

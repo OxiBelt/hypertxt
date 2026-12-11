@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: redirects of RFC 9110 §15.4 (`redirect`, feature
+  `redirect`): the next target, method and content of a `301`, `302`,
+  `303`, `307` or `308`, and the fields to drop across origins.
+- `hypertxt`: the `redirect` feature, with
+  `client::Builder::follow_redirects` (off by default).
 - `hypertxt-core`: URI references of RFC 3986 (`uri::Reference`): strict
   parsing with user information and fragments, resolution against a base
   (§5.2), syntax- and scheme-based normalization (§6.2.2, §6.2.3) and
