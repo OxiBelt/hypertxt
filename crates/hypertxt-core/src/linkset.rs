@@ -180,13 +180,15 @@ fn bare_link(anchor: Option<&str>, rel: &str, href: &str) -> Option<Link> {
 /// rules of §4.2.3 and §4.2.4.
 fn link(anchor: Option<&str>, rel: &str, target: &Object) -> Option<Link> {
     let mut link = bare_link(anchor, rel, target.get("href")?.as_str()?)?;
-    let mut starred_title = false;
+    // The once-only attributes already set from their `*` form.
+    let mut starred: Vec<&str> = Vec::new();
     for (name, value) in target.iter() {
         match (name, value) {
             ("href", _) => {}
-            // Not repeatable, so a string (§4.2.4.1); `title*` takes
-            // precedence over `title`, as in a `Link` field (RFC 8288
-            // §3.4.1).
+            // Not repeatable, so a string (§4.2.4.1); `media*`, `title*`
+            // and `type*` take precedence over the plain form, as in a
+            // `Link` field (RFC 8288 §3.4.1), and only their first value
+            // counts.
             ("media" | "title" | "type", Value::String(v)) => {
                 if link.attribute(name).is_none() {
                     link.push_attribute_in(name, v, None).ok()?;
@@ -216,10 +218,10 @@ fn link(anchor: Option<&str>, rel: &str, target: &Object) -> Option<Link> {
                     } else {
                         (value.as_str()?, None)
                     };
-                    if ext && name == "title" {
-                        if !starred_title {
+                    if ext && matches!(name, "media" | "title" | "type") {
+                        if !starred.contains(&name) {
                             link.set_attribute_in(name, value, language).ok()?;
-                            starred_title = true;
+                            starred.push(name);
                         }
                         continue;
                     }
