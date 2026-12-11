@@ -18,10 +18,12 @@
 //! [architecture](https://github.com/OxiBelt/hypertxt/blob/main/docs/Architecture.md)
 //! records:
 //!
-//! - `precis` (feature `precis`): the PRECIS username and password
-//!   profiles (RFC 8265, RFC 8264);
+//! - `digest_fields` (feature `digest-fields`): `Content-Digest`,
+//!   `Repr-Digest` and their `Want-*` fields (RFC 9530);
 //! - `ece` (feature `ece`): the `aes128gcm` encrypted content coding (RFC
-//!   8188).
+//!   8188);
+//! - `precis` (feature `precis`): the PRECIS username and password
+//!   profiles (RFC 8265, RFC 8264).
 //!
 //! The crate needs only `alloc`.
 
@@ -34,6 +36,8 @@ extern crate alloc;
 use hypertxt_core as _;
 
 pub mod crypto;
+#[cfg(feature = "digest-fields")]
+pub mod digest_fields;
 #[cfg(feature = "ece")]
 pub mod ece;
 #[cfg(feature = "precis")]

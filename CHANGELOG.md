@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-security`: Digest Fields (RFC 9530) in the `digest_fields`
+  module, behind the `digest-fields` feature: parsing of `Content-Digest`,
+  `Repr-Digest` and their `Want-*` preference fields, incremental
+  `sha-256` and `sha-512` digests with the crypto provider, canonical
+  field values, constant-time verification and the choice of algorithm
+  from a preference field. The deprecated algorithms of the registry are
+  recognized but never computed nor accepted.
 - `hypertxt-security`: a new sans-I/O crate for the HTTP security
   mechanisms, re-exported as `hypertxt::security` with the `security`
   feature. Its `crypto` module holds the `CryptoProvider` interface
@@ -21,6 +28,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
   as the sans-I/O `ece` module (feature `ece`): a streaming `Encoder` and
   `Decoder` with key lookup by key ID, `encrypt` and `decrypt`, and a
   record size limit for the decoder (1 MiB by default).
+- `hypertxt-core`: Structured Field Values for HTTP (RFC 9651) in the
+  `sf` module, behind the `sf` feature (on by default in `hypertxt`, which
+  re-exports it as `hypertxt::sf`): parsing of Items, Lists and
+  Dictionaries, also from several field lines, and canonical
+  serialization, tested against the HTTP working group's
+  structured-field-tests.
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
   `.cargo/config.toml`.
