@@ -29,8 +29,9 @@ pub enum TargetForm {
 /// ([`UserError::InvalidHead`]): a version other than HTTP/1.0 and
 /// HTTP/1.1, no target, `CONNECT` without a port, `*` with a method other
 /// than `OPTIONS`, no authority and no `Host` in HTTP/1.1, several `Host`
-/// fields or one that is not an authority, or a field value that HTTP/1.1
-/// cannot carry (see [`check_fields`]).
+/// fields, one that is not an authority or that differs from the head's
+/// authority, or a field value that HTTP/1.1 cannot carry (see
+/// [`check_fields`]).
 pub fn write_request_head(
     head: &RequestHead,
     form: TargetForm,
@@ -42,7 +43,14 @@ pub fn write_request_head(
     let has_host = match (hosts.next(), hosts.next()) {
         (None, _) => false,
         (Some(host), None) => {
-            if !host.as_bytes().is_empty() && Authority::from_bytes(host.as_bytes()).is_err() {
+            let host = host.as_bytes();
+            let valid = match &head.authority {
+                // The Host field must be identical to the authority
+                // (RFC 9112 §3.2).
+                Some(authority) => host.eq_ignore_ascii_case(authority.as_str().as_bytes()),
+                None => host.is_empty() || Authority::from_bytes(host).is_ok(),
+            };
+            if !valid {
                 return Err(invalid());
             }
             true
@@ -199,6 +207,11 @@ mod tests {
             written(&head, TargetForm::Absolute).unwrap(),
             "GET / HTTP/1.1\r\nhost: x\r\n\r\n"
         );
+        head.authority = Some(Authority::from_bytes(b"X").unwrap());
+        assert_eq!(
+            written(&head, TargetForm::Origin).unwrap(),
+            "GET / HTTP/1.1\r\nhost: x\r\n\r\n"
+        );
         head.version = Version::Http2;
         assert!(written(&head, TargetForm::Origin).is_err());
     }
@@ -227,7 +240,7 @@ mod tests {
             );
             cases.push(head);
         }
-        for hosts in [&["a", "a"][..], &["a b"], &["u@h"]] {
+        for hosts in [&["a", "a"][..], &["a b"], &["u@h"], &["other"], &[""]] {
             let mut head = ok.clone();
             for &host in hosts {
                 head.headers.append(
