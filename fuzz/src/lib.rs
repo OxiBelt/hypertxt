@@ -1,0 +1,102 @@
+//! Fuzz harnesses for hypertxt.
+//!
+//! Each public function here is the body of the fuzz target of the same name
+//! in `fuzz_targets/`. Keeping the bodies in a library lets the pinned stable
+//! toolchain type-check them and run them over the generated inputs of
+//! [`seeds`] (`cargo test`), so the harnesses cannot rot between fuzzing
+//! runs; only the instrumented binaries need a nightly toolchain.
+//!
+//! Every harness takes untrusted bytes and must return without panicking.
+//! A panic (including a failed property check), an abort (for example an
+//! allocation beyond the fuzzer's memory limit) or a timeout is a finding.
+//! The harnesses check properties of what the library returns, not only
+//! that it returns: round trips through the writers and encoders, results
+//! that do not depend on how the input was split, and bounds on what a
+//! peer can make a connection buffer.
+
+pub mod input;
+pub mod seeds;
+
+mod core_types;
+mod h1_chunked;
+mod h1_conn;
+mod h1_head;
+mod h2_conn;
+mod h2_frame;
+mod hpack;
+
+pub use core_types::core_types;
+pub use h1_chunked::h1_chunked;
+pub use h1_conn::{h1_client_conn, h1_server_conn};
+pub use h1_head::{h1_request_head, h1_response_head};
+pub use h2_conn::{h2_client_conn, h2_server_conn};
+pub use h2_frame::h2_frame;
+pub use hpack::hpack;
+
+use hypertxt_h1::Limits;
+
+/// HTTP/1.1 limits chosen by `selector`: the defaults for most values, or
+/// small limits that the fuzzer can reach with short inputs.
+fn h1_limits(selector: u8) -> Limits {
+    let mut limits = Limits::DEFAULT;
+    if selector & 0x80 != 0 {
+        limits.max_head_size = usize::from(selector & 0x7f) * 8;
+        limits.max_fields = usize::from(selector & 0x0f);
+        limits.max_chunk_line = usize::from(selector & 0x3f);
+    }
+    limits
+}
+
+/// The pieces `data` is split into: the next byte of `sizes` gives the
+/// length of each piece (0 stands for 256), and once `sizes` runs out the
+/// rest of `data` is one piece.
+fn split<'a>(mut data: &'a [u8], sizes: &[u8]) -> Vec<&'a [u8]> {
+    let mut pieces = Vec::new();
+    let mut sizes = sizes.iter();
+    while !data.is_empty() {
+        let n = match sizes.next() {
+            Some(0) => 256,
+            Some(&n) => usize::from(n),
+            None => data.len(),
+        };
+        let (piece, rest) = data.split_at(n.min(data.len()));
+        pieces.push(piece);
+        data = rest;
+    }
+    pieces
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_covers_the_input() {
+        let data: Vec<u8> = (0..=255).cycle().take(700).collect();
+        for sizes in [&[][..], &[1, 2, 3], &[0, 0, 0, 0], &[5]] {
+            let pieces = split(&data, sizes);
+            assert_eq!(pieces.concat(), data);
+            assert!(pieces.iter().all(|p| !p.is_empty()));
+        }
+    }
+
+    #[test]
+    fn every_harness_accepts_its_seeds_and_their_truncations() {
+        for (name, harness, seeds) in seeds::TARGETS {
+            let seeds = seeds();
+            assert!(!seeds.is_empty(), "{name} has no seeds");
+            for seed in &seeds {
+                harness(seed);
+                for cut in [0, 1, seed.len() / 2, seed.len().saturating_sub(1)] {
+                    harness(&seed[..cut.min(seed.len())]);
+                }
+                // A few deterministic mutations.
+                for i in (0..seed.len()).step_by(seed.len() / 8 + 1) {
+                    let mut mutated = seed.clone();
+                    mutated[i] ^= 0x5a;
+                    harness(&mutated);
+                }
+            }
+        }
+    }
+}
