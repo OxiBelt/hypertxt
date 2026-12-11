@@ -26,6 +26,7 @@
 //! | `client-hints` | [`client_hints`] | The `Accept-CH` field (RFC 8942); enables `sf` |
 //! | `deprecation` | [`deprecation`] | The `Deprecation` field (RFC 9745); enables `sf` |
 //! | `json` | [`json`] | JSON (RFC 8259), strict, with the I-JSON rules |
+//! | `problem-details` | [`problem_details`] | Problem Details for HTTP APIs (RFC 9457); enables `json` |
 
 #![no_std]
 
@@ -84,6 +85,8 @@ pub mod link;
 pub mod link_template;
 mod message;
 mod method;
+#[cfg(feature = "problem-details")]
+pub mod problem_details;
 #[cfg(feature = "sf")]
 pub mod sf;
 mod status;

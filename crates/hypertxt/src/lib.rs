@@ -38,6 +38,7 @@
 //! | `client-hints` (default) | `hypertxt::client_hints` | The `Accept-CH` field (RFC 8942) |
 //! | `deprecation` (default) | `hypertxt::deprecation` | The `Deprecation` field (RFC 9745) |
 //! | `json` (default) | `hypertxt::json` | JSON (RFC 8259) |
+//! | `problem-details` (default) | `hypertxt::problem_details` | Problem Details for HTTP APIs (RFC 9457) |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
