@@ -23,7 +23,7 @@ commit and note it in the release notes.
 ## CI and automation
 
 The workflows are described in the
-[contributor guide](../CONTRIBUTING.md#continuous-integration). Pin
+[contributor guide](../CONTRIBUTING.md#local-checks). Pin
 third-party Actions to full commit SHAs with release comments, and
 downloaded tools to explicit versions with SHA-256 checksums from the
 official upstream release. Jobs get `contents: read` unless they need more,

@@ -15,6 +15,7 @@ List checks run, results, skipped checks, and remaining limitations.
 - [ ] Tests and documentation cover the change.
 - [ ] Security, dependency, unsafe-code, MSRV and release requirements were
   considered.
+- [ ] Temporary files and test resources were cleaned up.
 
 ## Assistance
 
