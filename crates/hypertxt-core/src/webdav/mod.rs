@@ -2,12 +2,36 @@
 //!
 //! This module (feature `webdav`) holds the protocol elements that a
 //! WebDAV client or server shares: the XML of request and response bodies
-//! ([`xml`]). The methods ([`Method::PROPFIND`](crate::Method::PROPFIND)
-//! and the others), status codes and field names are in the crate root,
-//! since they are registered for HTTP as a whole. The `hypertxt` crate
-//! builds its WebDAV client and server on this module.
+//! ([`xml`]), the bodies themselves ([`PropFind`], [`PropPatch`],
+//! [`MultiStatus`], [`LockInfo`], [`LockDiscovery`], [`Condition`],
+//! [`Bind`]) and the values that also appear in header fields ([`Depth`],
+//! [`Timeout`], `Overwrite`). Body parsers ignore the elements WebDAV does
+//! not define (RFC 4918 §17).
+//!
+//! The methods (such as [`Method::PROPFIND`](crate::Method::PROPFIND)),
+//! status codes and field names are in the crate root, since they are
+//! registered for HTTP as a whole. The `hypertxt` crate builds its WebDAV
+//! client and server on this module.
 //!
 //! RFC 2518, the first WebDAV specification, is obsoleted by RFC 4918 and
 //! not implemented separately.
 
+mod bind;
+mod body;
+pub mod condition;
+mod lock;
+mod multistatus;
+mod propfind;
+mod value;
 pub mod xml;
+
+pub use bind::{
+    Bind, Parent, parent_set, parent_set_element, parse_unbind, resource_id, resource_id_element,
+    unbind_element,
+};
+pub use body::BodyError;
+pub use condition::Condition;
+pub use lock::{ActiveLock, LockDiscovery, LockInfo, LockScope, SupportedLock};
+pub use multistatus::{MultiStatus, Outcome, PropStat, Response};
+pub use propfind::{PropFind, PropPatch, property};
+pub use value::{Depth, InvalidValue, Timeout, overwrite_value, parse_overwrite};

@@ -306,6 +306,7 @@ separately; the 102 (Processing) status it defined was removed by RFC
 | Module | Contents | Status |
 |---|---|---|
 | `webdav::xml` | XML 1.0 with namespaces for request and response bodies: a reader without recursion that refuses document type declarations (so no entity expansion or external entities, RFC 4918 §20.6), accepts UTF-8 only and bounds depth, element, attribute and namespace counts and namespace name length; namespace names shared and compared by identity; a writer that declares every namespace once, on the root, and refuses names that would not read back | Done |
+| `webdav` bodies | `PropFind`, `PropPatch` (in document order), `MultiStatus` / `Response` / `PropStat`, `LockInfo`, `ActiveLock` / `LockDiscovery`, `SupportedLock`, `Condition` (`DAV:error`, RFC 4918 §16 and RFC 5842 names), `Bind` / `UNBIND` / `DAV:resource-id` / `DAV:parent-set`, and the values `Depth`, `Timeout` and `Overwrite`; unknown elements are ignored (RFC 4918 §17) | Done |
 
 ## Open design questions
 
