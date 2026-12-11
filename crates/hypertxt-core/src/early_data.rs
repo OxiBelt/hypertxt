@@ -57,9 +57,9 @@ pub fn too_early() -> ResponseHead {
     ResponseHead::new(StatusCode::TOO_EARLY)
 }
 
-/// Removes `Early-Data` from the fields of a response or of request
-/// trailers, where it must not appear (RFC 8470 §5.1), and returns
-/// whether there was one.
+/// Removes `Early-Data` from the fields of a response, its trailers or
+/// request trailers, where it must not appear (RFC 8470 §5.1), and
+/// returns whether there was one.
 pub fn remove(headers: &mut HeaderMap) -> bool {
     !headers.remove(HeaderName::EARLY_DATA).is_empty()
 }

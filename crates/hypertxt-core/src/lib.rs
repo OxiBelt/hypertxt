@@ -21,8 +21,9 @@
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
 //!
-//! Without a feature, [`legal`] builds 451 (Unavailable For Legal
-//! Reasons) answers (RFC 7725). The status codes of RFC 6585 (428, 429,
+//! Without a feature, since it needs no more than a status code and a
+//! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers
+//! (RFC 7725). The status codes of RFC 6585 (428, 429,
 //! 431, 511) are [`StatusCode`] constants; the HTTP/1.1 and HTTP/2
 //! layers answer 431 to field sections over their limits.
 

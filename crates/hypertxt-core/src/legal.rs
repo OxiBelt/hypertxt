@@ -23,7 +23,7 @@ use core::fmt;
 
 use crate::{HeaderName, HeaderValue, ResponseHead, StatusCode, Uri};
 
-/// The `Link` field (RFC 8288).
+/// The `Link` field (RFC 8288), until the field names gain it.
 pub const LINK: HeaderName = HeaderName::from_static("link");
 
 /// A `blocked-by` target that is not an absolute URI or an absolute path.
@@ -39,15 +39,19 @@ impl fmt::Display for InvalidBlockedBy {
 impl core::error::Error for InvalidBlockedBy {}
 
 /// The `Link` field value `<target>; rel="blocked-by"` (RFC 7725 §4),
-/// for `target`, an absolute URI or a path on this server, without a
-/// fragment.
+/// for `target`, an `http` or `https` URI or an absolute path on this
+/// server, without a fragment.
 pub fn blocked_by(target: &str) -> Result<HeaderValue, InvalidBlockedBy> {
     // Only URI characters (RFC 3986 §2) and no fragment, so the value
     // stays one link.
     let uri_chars = target
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"-._~:/?[]@!$&'()*+,;=%".contains(&b));
-    let valid = uri_chars && target != "*" && Uri::from_bytes(target.as_bytes()).is_ok();
+    // `//host/...` would name another server.
+    let valid = uri_chars
+        && target != "*"
+        && !target.starts_with("//")
+        && Uri::from_bytes(target.as_bytes()).is_ok();
     if !valid {
         return Err(InvalidBlockedBy);
     }
@@ -86,6 +90,8 @@ mod tests {
             "https://x/a b",
             "/a>b",
             "<x>",
+            "//evil/a",
+            "/a\r\nb",
         ] {
             assert_eq!(blocked_by(bad), Err(InvalidBlockedBy), "{bad}");
         }

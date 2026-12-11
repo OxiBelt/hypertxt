@@ -32,7 +32,9 @@ use crate::{HeaderMap, HeaderName, HeaderValue, ResponseHead, StatusCode};
 /// documents a resource accepts, in the server's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcceptPatch {
-    types: Vec<String>,
+    /// Each media type as written, with its type and subtype in
+    /// lowercase.
+    types: Vec<(String, String)>,
 }
 
 /// An `Accept-Patch` value that is not a list of media types.
@@ -55,11 +57,7 @@ impl AcceptPatch {
     ) -> Result<Self, InvalidAcceptPatch> {
         let mut types = Vec::new();
         for media_type in media_types {
-            let media_type = media_type.trim_matches([' ', '\t']);
-            if essence(media_type.as_bytes()).is_none() {
-                return Err(InvalidAcceptPatch);
-            }
-            types.push(String::from(media_type));
+            types.push(media(trim_ows(media_type.as_bytes()))?);
         }
         if types.is_empty() {
             return Err(InvalidAcceptPatch);
@@ -73,15 +71,11 @@ impl AcceptPatch {
     pub fn parse(value: &[u8]) -> Result<Self, InvalidAcceptPatch> {
         let mut types = Vec::new();
         for item in split_list(value).ok_or(InvalidAcceptPatch)? {
-            let item = item.trim_ascii();
+            let item = trim_ows(item);
             if item.is_empty() {
                 continue;
             }
-            essence(item).ok_or(InvalidAcceptPatch)?;
-            // Valid media types are visible ASCII, spaces and tabs, or
-            // obs-text in quoted strings, which this refuses as not UTF-8.
-            let text = core::str::from_utf8(item).map_err(|_| InvalidAcceptPatch)?;
-            types.push(String::from(text));
+            types.push(media(item)?);
         }
         if types.is_empty() {
             return Err(InvalidAcceptPatch);
@@ -101,7 +95,7 @@ impl AcceptPatch {
 
     /// The media types, as written.
     pub fn media_types(&self) -> impl Iterator<Item = &str> {
-        self.types.iter().map(String::as_str)
+        self.types.iter().map(|(text, _)| text.as_str())
     }
 
     /// Whether a patch document whose `Content-Type` is `content_type`
@@ -109,27 +103,25 @@ impl AcceptPatch {
     /// regard to case; parameters are not compared, since their meaning
     /// depends on the type.
     pub fn accepts(&self, content_type: &[u8]) -> bool {
-        let Some(wanted) = essence(content_type.trim_ascii()) else {
+        let Some(wanted) = essence(trim_ows(content_type)) else {
             return false;
         };
-        self.types
-            .iter()
-            .filter_map(|media_type| essence(media_type.as_bytes()))
-            .any(|listed| listed == wanted)
+        self.types.iter().any(|(_, listed)| *listed == wanted)
     }
 
     /// The field value.
     pub fn to_header_value(&self) -> HeaderValue {
         let mut value = String::new();
-        for (i, media_type) in self.types.iter().enumerate() {
+        for (i, (media_type, _)) in self.types.iter().enumerate() {
             if i > 0 {
                 value.push_str(", ");
             }
             value.push_str(media_type);
         }
-        // Each type was checked to be a valid media type.
+        // Each type is a valid media type: visible ASCII, spaces and
+        // tabs, which a field value holds.
         HeaderValue::from_vec(value.into_bytes())
-            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"))
+            .unwrap_or_else(|_| unreachable!("media types are valid field values"))
     }
 
     /// The head of a 415 (Unsupported Media Type) answer to a patch
@@ -142,23 +134,42 @@ impl AcceptPatch {
     }
 }
 
+/// `bytes` without optional whitespace (spaces and tabs, RFC 9110
+/// §5.6.3) around it.
+fn trim_ows(bytes: &[u8]) -> &[u8] {
+    let start = bytes
+        .iter()
+        .position(|&b| b != b' ' && b != b'\t')
+        .unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .rposition(|&b| b != b' ' && b != b'\t')
+        .map_or(start, |i| i + 1);
+    &bytes[start..end]
+}
+
+/// A listed media type: its text and its type and subtype.
+fn media(bytes: &[u8]) -> Result<(String, String), InvalidAcceptPatch> {
+    let essence = essence(bytes).ok_or(InvalidAcceptPatch)?;
+    // A valid media type here is visible ASCII, spaces and tabs.
+    let text = core::str::from_utf8(bytes).map_err(|_| InvalidAcceptPatch)?;
+    Ok((String::from(text), essence))
+}
+
 /// The type and subtype of a `media-type`, in lowercase, if `bytes` is
-/// one (RFC 9110 §8.3.1).
+/// one (RFC 9110 §8.3.1). Quoted strings with obs-text (bytes over 0x7F),
+/// which RFC 9110 keeps only for old senders, are refused.
 fn essence(bytes: &[u8]) -> Option<String> {
     let end = bytes.iter().position(|&b| b == b';').unwrap_or(bytes.len());
     let (head, mut rest) = bytes.split_at(end);
-    let (kind, subtype) = head
-        .trim_ascii_end()
-        .split_at(head.iter().position(|&b| b == b'/')?);
+    let (kind, subtype) = trim_ows(head).split_at(head.iter().position(|&b| b == b'/')?);
     let subtype = &subtype[1..];
     if !is_token(kind) || !is_token(subtype) {
         return None;
     }
     // Parameters: `*( OWS ";" OWS [ parameter ] )`.
     while let Some(after) = rest.strip_prefix(b";") {
-        let after = after.trim_ascii_start();
-        rest = parameter(after)?;
-        rest = rest.trim_ascii_start();
+        rest = trim_ows(parameter(trim_ows(after))?);
     }
     if !rest.is_empty() {
         return None;
@@ -201,12 +212,12 @@ fn quoted_end(bytes: &[u8]) -> Option<usize> {
             b'"' => return Some(i + 1),
             b'\\' => {
                 let next = *bytes.get(i + 1)?;
-                if !(next == b'\t' || next == b' ' || next.is_ascii_graphic() || next >= 0x80) {
+                if !(next == b'\t' || next == b' ' || next.is_ascii_graphic()) {
                     return None;
                 }
                 i += 2;
             }
-            b'\t' | b' ' | 0x21 | 0x23..=0x5b | 0x5d..=0x7e | 0x80..=0xff => i += 1,
+            b'\t' | b' ' | 0x21 | 0x23..=0x5b | 0x5d..=0x7e => i += 1,
             _ => return None,
         }
     }
@@ -285,6 +296,14 @@ mod tests {
             b"text/plain; x=a b",
             b"text/plain x=y",
             b"a/b/c",
+            // Only spaces and tabs are whitespace in a field.
+            b"a/b;\r\nx=y",
+            b"a/b\n",
+            b"a/b;\x0cx=y",
+            b"\x0ba/b",
+            // obs-text.
+            b"a/b; x=\"\xc3\xa9\"",
+            b"a/b; x=\"\xff\"",
         ] {
             assert_eq!(
                 AcceptPatch::parse(bad),
@@ -295,6 +314,15 @@ mod tests {
         }
         assert_eq!(AcceptPatch::new([]), Err(InvalidAcceptPatch));
         assert_eq!(AcceptPatch::new(["x"]), Err(InvalidAcceptPatch));
+        assert_eq!(AcceptPatch::new(["a/b\n"]), Err(InvalidAcceptPatch));
+        assert_eq!(AcceptPatch::new(["a/b;\nx=y"]), Err(InvalidAcceptPatch));
+        let quoted = AcceptPatch::new([" a/b; q=\"x;y, \\\"z\\\"\"\t"]).unwrap();
+        assert_eq!(
+            quoted.media_types().next(),
+            Some("a/b; q=\"x;y, \\\"z\\\"\"")
+        );
+        assert!(quoted.accepts(b"\tA/B "));
+        assert!(!quoted.accepts(b"a/b\r\n"));
     }
 
     #[test]
