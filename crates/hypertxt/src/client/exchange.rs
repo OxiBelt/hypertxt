@@ -6,6 +6,7 @@ use hypertxt_h1::framing::{Framing, response_framing};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 
+use super::OnInformational;
 use super::pool::{Pooled, Slot};
 use crate::body::{Body, BodySender, Frame};
 use crate::error::{Error, ErrorKind};
@@ -22,9 +23,10 @@ pub(super) async fn run(
     pooled: Pooled,
     request: Request<Body>,
     slot: Slot,
+    on_informational: Option<OnInformational>,
 ) -> Result<Response<Body>, Error> {
     let (tx, rx) = oneshot::channel();
-    tokio::spawn(drive(pooled, request, slot, tx));
+    tokio::spawn(drive(pooled, request, slot, tx, on_informational));
     rx.await
         .map_err(|_| Error::new(ErrorKind::ConnectionClosed))?
 }
@@ -50,6 +52,7 @@ struct Exchange {
     pooled: Pooled,
     method: Method,
     head_tx: Option<HeadSender>,
+    on_informational: Option<OnInformational>,
     request_body: Option<Body>,
     response_body: Option<BodySender>,
     pending: Option<Pending>,
@@ -70,7 +73,13 @@ enum Woke {
     Abandoned,
 }
 
-async fn drive(mut pooled: Pooled, request: Request<Body>, slot: Slot, head_tx: HeadSender) {
+async fn drive(
+    mut pooled: Pooled,
+    request: Request<Body>,
+    slot: Slot,
+    head_tx: HeadSender,
+    on_informational: Option<OnInformational>,
+) {
     let (head, body) = request.into_parts();
     let method = head.method.clone();
     if let Err(error) = pooled.conn.send_request(head) {
@@ -91,6 +100,7 @@ async fn drive(mut pooled: Pooled, request: Request<Body>, slot: Slot, head_tx: 
         pooled,
         method,
         head_tx: Some(head_tx),
+        on_informational,
         request_body,
         response_body: None,
         pending: None,
@@ -191,7 +201,13 @@ impl Exchange {
                 return Ok(());
             };
             match event {
-                ClientEvent::Informational(_) => {}
+                ClientEvent::Informational(head) => {
+                    if let Some(on_informational) = &self.on_informational
+                        && self.head_tx.as_ref().is_some_and(|tx| !tx.is_closed())
+                    {
+                        on_informational(head);
+                    }
+                }
                 ClientEvent::Response(head) => {
                     let switched = head.status == StatusCode::SWITCHING_PROTOCOLS
                         || (self.method == Method::CONNECT && head.status.is_success());

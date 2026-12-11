@@ -45,6 +45,10 @@ pub enum ErrorKind {
     BodyTooLarge,
     /// The connection closed before the response was received.
     ConnectionClosed,
+    /// An interim response could not be sent: its status is not 1xx or is
+    /// 100 (Continue) or 101 (Switching Protocols), which the server sends
+    /// itself, or the final response was already sent.
+    Informational,
 }
 
 impl Error {
@@ -116,6 +120,7 @@ impl fmt::Display for Error {
             ErrorKind::ConnectionClosed => {
                 f.write_str("connection closed before the response was received")
             }
+            ErrorKind::Informational => f.write_str("interim response not sent"),
         }
     }
 }

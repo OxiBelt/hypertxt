@@ -17,7 +17,9 @@
 //!
 //! A request that expects `100-continue` gets the 100 response only when
 //! the service starts reading its body; a service that answers without
-//! reading it refuses the body, and the connection then closes.
+//! reading it refuses the body, and the connection then closes. Other
+//! interim responses, such as 103 (Early Hints), go through the request's
+//! [`Informational`] sender.
 //!
 //! Limits to keep in mind: there is no time limit on writing a response
 //! to a peer that stops reading, nor on receiving a request body, and no
@@ -44,6 +46,7 @@
 mod conn;
 #[cfg(feature = "h2")]
 mod h2;
+mod informational;
 
 use std::future::Future;
 use std::io;
@@ -58,6 +61,7 @@ use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 use crate::body::Body;
 
 pub use conn::serve_connection;
+pub use informational::Informational;
 
 /// Answers requests.
 ///
