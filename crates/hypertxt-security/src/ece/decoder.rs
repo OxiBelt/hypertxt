@@ -98,7 +98,9 @@ where
     /// - [`Error::SequenceOverflow`] after 2^64 - 1 records, or
     ///   [`Error::Crypto`] when the provider fails.
     ///
-    /// `out` then holds the data of the records before the failing one.
+    /// `out` then holds the data of the records whose tags verified: on
+    /// [`Error::TrailingData`] after a full-size last record, that record's
+    /// data too.
     pub fn push(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
         if let Some(e) = self.error {
             return Err(e);
@@ -141,6 +143,17 @@ where
             }
             let take = (self.record_size - self.buf.len()).min(input.len());
             let (head, rest) = input.split_at(take);
+            // Grow the buffer as data arrives, but never past one record:
+            // `Vec` would otherwise double it to up to twice `rs`.
+            let len = self.buf.len();
+            if self.buf.capacity() < len + take {
+                let want = self
+                    .buf
+                    .capacity()
+                    .saturating_mul(2)
+                    .clamp(len + take, self.record_size);
+                self.buf.reserve_exact(want - len);
+            }
             self.buf.extend_from_slice(head);
             input = rest;
             if self.buf.len() == self.record_size {
@@ -182,11 +195,13 @@ where
             record_size: u32::from_be_bytes(*rs),
             key_id: rest.get(1..).unwrap_or_default().to_vec(),
         };
-        let ikm = (self.lookup)(&header).ok_or(Error::UnknownKey)?;
+        // The header is kept before the lookup, so that a caller can see
+        // which key ID was unknown.
+        let header = &*self.header.insert(header);
+        let ikm = (self.lookup)(header).ok_or(Error::UnknownKey)?;
         let keys = RecordKey::derive(&self.provider, &header.salt, ikm.as_ref())?;
         drop(ikm);
         self.keys = Some(keys);
-        self.header = Some(header);
         self.buf.clear();
         Ok(input)
     }

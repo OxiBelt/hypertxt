@@ -9,7 +9,7 @@ use super::*;
 
 #[test]
 fn algorithm_keys_round_trip_and_are_valid_keys() {
-    for a in Algorithm::ALL {
+    for &a in Algorithm::ALL {
         assert_eq!(Algorithm::from_key(a.key()), Some(a));
         assert!(Key::new(a.key()).is_ok(), "{a}");
         assert_eq!(a.to_string(), a.key());
@@ -24,7 +24,8 @@ fn algorithm_keys_round_trip_and_are_valid_keys() {
 fn registry_statuses() {
     // RFC 9530 §7.2, Table 2.
     let active: Vec<_> = Algorithm::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|a| a.status() == Status::Active)
         .collect();
     assert_eq!(active, Algorithm::SUPPORTED);
@@ -383,7 +384,7 @@ mod rustcrypto {
 
     #[test]
     fn mismatch_in_any_supported_algorithm_fails() {
-        let both = digests(&Algorithm::SUPPORTED, HELLO_LF);
+        let both = digests(Algorithm::SUPPORTED, HELLO_LF);
         // The sha-512 digest is of other content.
         let received = field(&format!(
             "{SHA256_HELLO_LF}, sha-512=:z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+\
@@ -393,8 +394,9 @@ mod rustcrypto {
             received.verify(&both),
             Err(VerifyError::Mismatch(Algorithm::Sha512))
         );
-        // The combined example of RFC 9530 §2 has digests of two different
-        // contents (B.4's encoded one and B.1's), so it cannot verify.
+        // The combined example of RFC 9530 §2 pairs B.1's sha-512 with a
+        // sha-256 that is not the digest of B.1's bytes (nor of the
+        // encoded bytes B.4 prints), so it cannot verify.
         let received = field(&format!(
             "sha-256=:d435Qo+nKZ+gLcUHn7GQtQ72hiBVAgqoLsZnZPiTGPk=:, {SHA512_HELLO_LF}"
         ));
@@ -410,7 +412,7 @@ mod rustcrypto {
 
     #[test]
     fn wrong_lengths_fail_verification() {
-        let both = digests(&Algorithm::SUPPORTED, HELLO_LF);
+        let both = digests(Algorithm::SUPPORTED, HELLO_LF);
         // The sha-512 digest sent as sha-256, then truncated and empty.
         let sha512 = both.get(Algorithm::Sha512).unwrap().to_vec();
         let sha256 = both.get(Algorithm::Sha256).unwrap().to_vec();
@@ -446,7 +448,7 @@ mod rustcrypto {
         );
         assert_eq!(received.len(), 6);
         assert!(!received.has_supported());
-        let computed = digests(&Algorithm::SUPPORTED, b"{\"hello\": \"world\"}");
+        let computed = digests(Algorithm::SUPPORTED, b"{\"hello\": \"world\"}");
         assert_eq!(
             received.verify(&computed),
             Err(VerifyError::NoSupportedDigest)
@@ -455,7 +457,7 @@ mod rustcrypto {
             DigestHasher::for_field(provider(), &received).err(),
             Some(Error::NoAlgorithm)
         );
-        for a in Algorithm::ALL.into_iter().filter(|a| !a.is_supported()) {
+        for a in Algorithm::ALL.iter().copied().filter(|a| !a.is_supported()) {
             assert_eq!(
                 DigestHasher::new(provider(), &[Algorithm::Sha256, a]).err(),
                 Some(Error::Deprecated(a))
@@ -547,5 +549,57 @@ mod rustcrypto {
         let algorithm = want.preferred().unwrap();
         let d = digests(&[algorithm], HELLO_LF);
         assert_eq!(d.serialize().unwrap(), SHA256_HELLO_LF);
+    }
+}
+
+#[cfg(feature = "rustcrypto")]
+mod review_follow_up {
+    use super::*;
+    use crate::crypto::rustcrypto::provider;
+
+    #[test]
+    fn supported_by_computes_every_supported_algorithm() {
+        let mut hasher = DigestHasher::supported_by(provider()).unwrap();
+        assert_eq!(
+            hasher.algorithms().collect::<Vec<_>>(),
+            Algorithm::SUPPORTED
+        );
+        hasher.update(b"{\"hello\": \"world\"}");
+        let digests = hasher.finish();
+        let field =
+            DigestField::parse(b"sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:").unwrap();
+        let verified = field.verify(&digests).unwrap();
+        assert_eq!(verified.matched(), &[Algorithm::Sha256]);
+        assert!(verified.is_complete());
+    }
+
+    #[test]
+    fn from_known_builds_and_checks_digests() {
+        let sha256 = Digests::compute(provider(), &[Algorithm::Sha256], b"x").unwrap();
+        let digest = sha256.get(Algorithm::Sha256).unwrap();
+        let known = Digests::from_known(&[(Algorithm::Sha256, digest)]).unwrap();
+        assert_eq!(known.serialize().unwrap(), sha256.serialize().unwrap());
+        assert_eq!(
+            Digests::from_known(&[(Algorithm::Sha512, digest)]).unwrap_err(),
+            Error::InvalidDigest(Algorithm::Sha512)
+        );
+        assert_eq!(
+            Digests::from_known(&[(Algorithm::Md5, &[0; 16])]).unwrap_err(),
+            Error::Deprecated(Algorithm::Md5)
+        );
+        assert_eq!(Digests::from_known(&[]).unwrap_err(), Error::NoAlgorithm);
+    }
+
+    #[test]
+    fn verification_reports_unchecked_algorithms() {
+        let sha256 = Digests::compute(provider(), &[Algorithm::Sha256], b"").unwrap();
+        let field = DigestField::parse(
+            b"sha-512=:z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg==:, \
+              sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:",
+        )
+        .unwrap();
+        let verified = field.verify(&sha256).unwrap();
+        assert_eq!(verified.unchecked(), &[Algorithm::Sha512]);
+        assert!(!verified.is_complete());
     }
 }

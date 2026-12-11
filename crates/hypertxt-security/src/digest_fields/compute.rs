@@ -52,7 +52,10 @@ impl DigestHasher {
     ///
     /// Fails with [`Error::NoAlgorithm`] when the field has no supported
     /// algorithm (it is empty or has deprecated ones only), and with
-    /// [`Error::Crypto`] when the provider has none of them.
+    /// [`Error::Crypto`] when the provider has none of them. These are the
+    /// cases [`DigestField::verify`] reports as
+    /// [`VerifyError::NoSupportedDigest`] and [`VerifyError::NotComputed`]:
+    /// the field cannot be verified, and the caller's policy decides.
     pub fn for_field(provider: &CryptoProvider, field: &DigestField) -> Result<Self, Error> {
         let mut contexts: Vec<(Algorithm, Box<dyn HashContext>)> = Vec::new();
         let mut supported = false;
@@ -70,6 +73,24 @@ impl DigestHasher {
         }
         if contexts.is_empty() {
             return Err(Error::Crypto(CryptoError::Unsupported));
+        }
+        Ok(Self { contexts })
+    }
+
+    /// Starts computing every supported algorithm that `provider` has, for
+    /// a field that is not known yet, such as one sent in the trailer
+    /// section. Fails with [`Error::NoAlgorithm`] when the provider has
+    /// none of them.
+    pub fn supported_by(provider: &CryptoProvider) -> Result<Self, Error> {
+        let contexts: Vec<(Algorithm, Box<dyn HashContext>)> = Algorithm::SUPPORTED
+            .iter()
+            .filter_map(|&algorithm| {
+                let hash = provider.hash(algorithm.hash_algorithm()?).ok()?;
+                Some((algorithm, hash.start()))
+            })
+            .collect();
+        if contexts.is_empty() {
+            return Err(Error::NoAlgorithm);
         }
         Ok(Self { contexts })
     }
@@ -124,6 +145,32 @@ impl Digests {
         let mut hasher = DigestHasher::new(provider, algorithms)?;
         hasher.update(data);
         Ok(hasher.finish())
+    }
+
+    /// Digests known in advance, such as those of a stored representation
+    /// for the `Repr-Digest` of a response to `HEAD` or a `206`. Repeated
+    /// algorithms keep the first digest.
+    ///
+    /// Fails with [`Error::Deprecated`] for a deprecated algorithm, with
+    /// [`Error::InvalidDigest`] for a digest whose length is not the
+    /// algorithm's, and with [`Error::NoAlgorithm`] when `known` is empty.
+    pub fn from_known(known: &[(Algorithm, &[u8])]) -> Result<Self, Error> {
+        let mut entries: Vec<(Algorithm, Output)> = Vec::new();
+        for &(algorithm, digest) in known {
+            let hash = algorithm
+                .hash_algorithm()
+                .ok_or(Error::Deprecated(algorithm))?;
+            if digest.len() != hash.output_len() {
+                return Err(Error::InvalidDigest(algorithm));
+            }
+            if !entries.iter().any(|(a, _)| *a == algorithm) {
+                entries.push((algorithm, Output::new(digest)));
+            }
+        }
+        if entries.is_empty() {
+            return Err(Error::NoAlgorithm);
+        }
+        Ok(Self { entries })
     }
 
     /// The digest of `algorithm`, if it was computed.
@@ -193,6 +240,12 @@ impl Verified {
     /// skipping a stronger algorithm leaves room for a downgrade.
     pub fn unchecked(&self) -> &[Algorithm] {
         &self.unchecked
+    }
+
+    /// Whether every supported algorithm of the field was checked, which a
+    /// strict recipient requires against the downgrade of RFC 9530 §6.6.
+    pub fn is_complete(&self) -> bool {
+        self.unchecked.is_empty()
     }
 }
 

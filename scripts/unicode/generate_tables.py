@@ -67,6 +67,15 @@ N_COUNT = V_COUNT * T_COUNT
 S_COUNT = L_COUNT * N_COUNT
 
 
+def check(condition, what):
+    """Stop with an error unless `condition` holds.
+
+    Unlike `assert`, the check stays when Python runs with `-O`.
+    """
+    if not condition:
+        sys.exit(f"generate_tables.py: check failed: {what!r}")
+
+
 def scalars():
     for cp in range(MAX):
         if cp not in SURROGATES:
@@ -321,7 +330,7 @@ def emit_normalization(what, decomposition, ccc, composition):
     data = []
     for cp in sorted(decomposition):
         seq = decomposition[cp]
-        assert len(seq) < 32
+        check(len(seq) < 32, "len(seq) < 32")
         index.append(f"(0x{cp:04X}, {len(data) << 5 | len(seq)})")
         data.extend(seq)
     classes = valued_ranges(lambda cp: ccc.get(cp))
@@ -669,7 +678,7 @@ def write_tables(ucd):
     for cp, text in ucd.decomposition.items():
         if text.startswith(("<wide>", "<narrow>")):
             parts = text.split()[1:]
-            assert len(parts) == 1, hex(cp)
+            check(len(parts) == 1, hex(cp))
             width[cp] = int(parts[0], 16)
     lower = {}
     lower_full = {}
@@ -682,7 +691,7 @@ def write_tables(ucd):
     full_data = []
     full_index = []
     for cp, seq in sorted(lower_full.items()):
-        assert len(seq) < 32
+        check(len(seq) < 32, "len(seq) < 32")
         full_index.append(f"(0x{cp:04X}, {len(full_data) << 5 | len(seq)})")
         full_data.extend(seq)
     text = HEADER.format(
@@ -893,9 +902,9 @@ def write_oracles(paths, ucd, nfc_tables_, properties, width):
     nfc = Nfc(*nfc_tables_)
     # The reference normaliser agrees with the conformance file.
     for source, expected in sequences:
-        assert nfc(source) == expected, source
+        check(nfc(source) == expected, source)
     for cp in scalars():
-        assert nfc(chr(cp)) == single.get(cp, chr(cp)), hex(cp)
+        check(nfc(chr(cp)) == single.get(cp, chr(cp)), hex(cp))
 
     FIXTURE.parent.mkdir(parents=True, exist_ok=True)
     lines = [

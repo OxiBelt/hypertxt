@@ -12,7 +12,10 @@
 //! Each record is the AES-128-GCM encryption of a slice of the data, a
 //! delimiter octet (`1`, or `2` in the last record) and zero padding. Every
 //! record is exactly `rs` octets long except the last, which can be
-//! shorter; an empty body still has one record.
+//! shorter. RFC 8188 §2 speaks of "zero or more" records but also requires
+//! the last record to carry the delimiter `2`; this module reads that as at
+//! least one record, so an empty body still has one record and a body that
+//! ends after its header is refused as truncated.
 //!
 //! The coding is sans-I/O: an [`Encoder`] turns data into the coded body
 //! and a [`Decoder`] turns the coded body back into data, both in pieces of
@@ -206,7 +209,9 @@ pub fn encrypt(
 pub fn decrypt(provider: &CryptoProvider, ikm: &[u8], body: &[u8]) -> Result<Vec<u8>, Error> {
     let mut decoder = Decoder::new(provider, |_: &Header| Some(ikm));
     // The data of a failed body is cleared before it is dropped.
-    let mut out = Zeroizing::new(Vec::new());
+    // The data is never longer than the body: reserve it at once, so that
+    // no reallocation leaves a copy of it behind.
+    let mut out = Zeroizing::new(Vec::with_capacity(body.len()));
     decoder.push(body, &mut out)?;
     decoder.finish(&mut out)?;
     Ok(core::mem::take(&mut *out))

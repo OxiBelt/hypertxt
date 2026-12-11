@@ -160,6 +160,16 @@ impl Encoder {
             }
             let take = (self.max_data - self.pending.len()).min(data.len());
             let (head, rest) = data.split_at(take);
+            // Grow by at most one record's data and never reallocate past
+            // it, so that no freed allocation keeps a copy of the data.
+            if self.pending.capacity() < self.pending.len() + take {
+                let want = self
+                    .pending
+                    .capacity()
+                    .saturating_mul(2)
+                    .clamp(self.pending.len() + take, self.max_data);
+                grow_zeroized(&mut self.pending, want);
+            }
             self.pending.extend_from_slice(head);
             data = rest;
         }
@@ -211,4 +221,12 @@ impl fmt::Debug for Encoder {
             .field("error", &self.error)
             .finish_non_exhaustive()
     }
+}
+
+/// Moves `buf` into an allocation of `capacity` octets, clearing the old
+/// one, unlike `Vec::reserve`, which frees it as it is.
+fn grow_zeroized(buf: &mut Zeroizing<Vec<u8>>, capacity: usize) {
+    let mut grown = Zeroizing::new(Vec::with_capacity(capacity));
+    grown.extend_from_slice(buf);
+    *buf = grown;
 }

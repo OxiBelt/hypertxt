@@ -23,15 +23,19 @@
 //! Appendix A, Appendix B):
 //!
 //! - `Content-Digest` covers the message content (RFC 9110 §6.4) as it is
-//!   after any content coding and before any transfer coding: the bytes of
-//!   a `206 (Partial Content)` part, nothing for a response to `HEAD` or a
-//!   `204`/`304` response.
+//!   after any content coding and before any transfer coding: the content
+//!   of a `206 (Partial Content)` response (the whole `multipart/byteranges`
+//!   body when it has several parts), and the digest of no bytes (RFC 9530
+//!   Appendix B.2) for a response to `HEAD` or a `204`/`304` response.
 //! - `Repr-Digest` covers the selected representation data (RFC 9110
 //!   §8.1): the whole representation, with its content coding
 //!   (`Content-Encoding`), even when the message carries a range of it or
 //!   no content at all (`HEAD`, `206`, `304`). In a state-changing request
 //!   it covers the enclosed representation; in a response, the
-//!   representation that the response describes (RFC 9530 §3.1, §3.2).
+//!   representation that the response describes (RFC 9530 §3.1, §3.2). A
+//!   recipient of a response to `HEAD`, a `206` or a `304` cannot verify
+//!   it from the message alone; a sender usually has the digest of the
+//!   whole representation at hand, for [`Digests::from_known`].
 //! - Transfer codings (HTTP/1.1 chunked) never take part: digest the
 //!   decoded bytes.
 //! - The digest of no bytes asserts that there were none (RFC 9530 §6.3).
@@ -41,7 +45,10 @@
 //! are of the bytes actually sent (RFC 9530 §6.5). The fields can be sent
 //! in a trailer section, which lets the sender hash the bytes as it sends
 //! them; a recipient then has to hold back the content until the trailer
-//! arrives to act on a failed check (RFC 9530 §6.4).
+//! arrives to act on a failed check (RFC 9530 §6.4). Since the algorithms
+//! of a trailer field are not known while the content arrives, such a
+//! recipient hashes with every algorithm it supports
+//! ([`DigestHasher::supported_by`]) and verifies when the trailer comes.
 //!
 //! # Algorithms
 //!
@@ -68,8 +75,12 @@
 //! the field as absent. Members with unregistered keys and parameters are
 //! ignored (RFC 9651 §3.1.2, §3.2). A field sent as several field lines is
 //! parsed with `parse_lines`. The parsed fields hold at most one entry per
-//! registered algorithm, so their size is bounded whatever the input; the
-//! protocol layers' field size limits bound the parsing.
+//! registered algorithm; their size in octets, and the parsing, are bounded
+//! by the protocol layers' field size limits (an oversized digest is kept
+//! and fails verification, so it is not mistaken for an absent field).
+//! A member of a deprecated algorithm with a value of the wrong type also
+//! invalidates the field, as RFC 9651 says: senders that migrate from RFC
+//! 3230 must send Byte Sequences.
 //!
 //! ```
 //! # #[cfg(feature = "rustcrypto")] {
@@ -128,6 +139,9 @@ pub enum Status {
     Active,
     /// Deprecated or insecure: recognized, never computed nor accepted.
     Deprecated,
+    /// Provisional (no algorithm has this status yet): never computed nor
+    /// accepted until it is reviewed.
+    Provisional,
 }
 
 /// A hash algorithm of the "Hash Algorithms for HTTP Digest Fields"
@@ -155,7 +169,7 @@ pub enum Algorithm {
 
 impl Algorithm {
     /// Every registered algorithm, in registry order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: &'static [Self] = &[
         Self::Sha512,
         Self::Sha256,
         Self::Md5,
@@ -168,12 +182,12 @@ impl Algorithm {
 
     /// The Active algorithms, which this module computes and verifies,
     /// strongest first.
-    pub const SUPPORTED: [Self; 2] = [Self::Sha512, Self::Sha256];
+    pub const SUPPORTED: &'static [Self] = &[Self::Sha512, Self::Sha256];
 
     /// The algorithm of a Dictionary key; `None` for an unregistered key.
     /// Keys are case-sensitive (RFC 9651 §3.1.2).
     pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|a| a.key() == key)
+        Self::ALL.iter().copied().find(|a| a.key() == key)
     }
 
     /// The Dictionary key.
@@ -242,10 +256,13 @@ pub enum Error {
     /// The algorithm is deprecated, so this module does not compute it.
     Deprecated(Algorithm),
     /// No algorithm to compute: none was given, or a received field had
-    /// no supported one.
+    /// no supported one. For [`DigestHasher::for_field`], the case of
+    /// [`VerifyError::NoSupportedDigest`].
     NoAlgorithm,
     /// The crypto provider failed, for example because it lacks the hash.
     Crypto(CryptoError),
+    /// A known digest whose length is not that of its algorithm.
+    InvalidDigest(Algorithm),
     /// A preference above [`MAX_PREFERENCE`].
     InvalidPreference(u8),
     /// The field cannot be serialized: a `Want-*` field without members,
@@ -259,6 +276,7 @@ impl fmt::Display for Error {
             Self::Deprecated(a) => write!(f, "deprecated digest algorithm {a}"),
             Self::NoAlgorithm => f.write_str("no supported digest algorithm"),
             Self::Crypto(e) => write!(f, "digest: {e}"),
+            Self::InvalidDigest(a) => write!(f, "{a} digest of the wrong length"),
             Self::InvalidPreference(p) => write!(f, "digest preference {p} above 10"),
             Self::Serialize(e) => write!(f, "digest field: {e}"),
         }
