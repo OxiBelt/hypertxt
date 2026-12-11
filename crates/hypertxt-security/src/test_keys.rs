@@ -125,3 +125,10 @@ pub(crate) const TEST_KEY_ED25519_PUBLIC: &str =
 /// `test-key-ed25519`, a PKCS #8 key (B.1.4).
 pub(crate) const TEST_KEY_ED25519_PRIVATE: &str =
     "MC4CAQAwBQYDK2VwBCIEIJ+DYvh6SEqVTm50DFtMDoQikTmiCqirVv9mWG9qfSnF";
+
+/// `test-shared-secret` (B.1.5).
+#[cfg(feature = "signatures")]
+pub(crate) const TEST_SHARED_SECRET: &str = concat!(
+    "uzvJfB4u3N0Jy4T7NZ75MDVcr8zSTInedJtkgcu46YW4XByzNJjxBdtjUkdJPBt",
+    "bmHhIDi6pcl8jsasjlTMtDQ==",
+);

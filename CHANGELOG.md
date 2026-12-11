@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-security`: HTTP Message Signatures (RFC 9421) in the
+  `signatures` module (feature `signatures`): derived and field component
+  values (`sf`, `key`, `bs`, `tr`, `req`), signature bases,
+  `Signature-Input`, `Signature` and `Accept-Signature`, signing with the
+  provider's algorithms or HMAC-SHA256, and verification against a policy
+  (required components, algorithms, age and expiry against a time the
+  caller gives, tag) with bounds on labels, components and base size.
 - `hypertxt-security`: digital signatures in the crypto provider: the
   `SignatureScheme` table of `CryptoProvider` (RSASSA-PSS with SHA-512,
   RSASSA-PKCS1-v1_5 with SHA-256 and SHA-1, ECDSA P-256 and P-384 with

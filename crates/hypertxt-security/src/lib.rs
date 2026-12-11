@@ -23,7 +23,9 @@
 //! - `ece` (feature `ece`): the `aes128gcm` encrypted content coding (RFC
 //!   8188);
 //! - `precis` (feature `precis`): the PRECIS username and password
-//!   profiles (RFC 8265, RFC 8264).
+//!   profiles (RFC 8265, RFC 8264);
+//! - `signatures` (feature `signatures`): HTTP Message Signatures (RFC
+//!   9421), with `Signature-Input`, `Signature` and `Accept-Signature`.
 //!
 //! The crate needs only `alloc`.
 
@@ -42,5 +44,7 @@ pub mod digest_fields;
 pub mod ece;
 #[cfg(feature = "precis")]
 pub mod precis;
+#[cfg(feature = "signatures")]
+pub mod signatures;
 #[cfg(test)]
 mod test_keys;
