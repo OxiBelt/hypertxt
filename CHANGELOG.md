@@ -90,4 +90,6 @@ published crate of the workspace (docs/Maintenance.md#releases).
   the order of their priorities.
 - Alternative services (RFC 7838), feature `alt-svc`: the `Alt-Svc`
   field and a bounded cache of advertised alternatives in
-  `hypertxt_core::alt_svc`, re-exported as `hypertxt::alt_svc`.
+  `hypertxt_core::alt_svc`, re-exported as `hypertxt::alt_svc`, and the
+  `ALTSVC` frame in `hypertxt-h2` (`Event::AltSvc`,
+  `Connection::send_altsvc`).

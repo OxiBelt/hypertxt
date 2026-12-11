@@ -144,9 +144,9 @@ impl Connection {
             Frame::Headers(h) => self.on_headers(h),
             // Priority signals are ignored (RFC 9113 §5.3.2).
             Frame::Priority(_) => Ok(()),
-            #[cfg(feature = "priority")]
+            #[cfg(any(feature = "priority", feature = "alt-svc"))]
             Frame::Unknown(u) => self.on_extension_frame(u),
-            #[cfg(not(feature = "priority"))]
+            #[cfg(not(any(feature = "priority", feature = "alt-svc")))]
             Frame::Unknown(_) => Ok(()),
             Frame::RstStream(r) => self.on_rst_stream(r),
             Frame::Settings(s) => self.on_settings(s),

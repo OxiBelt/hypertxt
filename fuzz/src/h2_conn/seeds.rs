@@ -128,12 +128,20 @@ pub(crate) fn server_seeds() -> Vec<Vec<u8>> {
     seeds
 }
 
-/// Server frames answering stream 1: an interim response, the final
-/// response with data and trailers.
+/// Server frames answering stream 1: alternative services, an interim
+/// response, the final response with data and trailers.
 fn server_frames() -> Vec<u8> {
     let mut encoder = Encoder::default();
     let mut out = Vec::new();
     frame::encode_settings_ack(&mut out);
+    frame::encode_altsvc(
+        &mut out,
+        StreamId::ZERO,
+        b"https://example.com",
+        b"h3=\":443\"",
+    )
+    .unwrap();
+    frame::encode_altsvc(&mut out, sid(1), b"", b"h2=\"alt.example:8443\"; ma=60").unwrap();
     headers(&mut out, &mut encoder, 1, &[(":status", "103")], false);
     let fields = [(":status", "200"), ("content-type", "text/plain")];
     headers(&mut out, &mut encoder, 1, &fields, false);

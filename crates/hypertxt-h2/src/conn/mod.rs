@@ -19,6 +19,10 @@
 //! (floods of resets, pings, settings or empty frames) ends the connection
 //! with `ENHANCE_YOUR_CALM`.
 
+#[cfg(feature = "alt-svc")]
+mod altsvc;
+#[cfg(any(feature = "priority", feature = "alt-svc"))]
+mod extension;
 mod fields;
 #[cfg(feature = "priority")]
 mod priority;
@@ -282,6 +286,22 @@ pub enum Event {
         /// The priority now asked for.
         priority: hypertxt_core::priority::Priority,
     },
+    /// A client received an `ALTSVC` frame (RFC 7838 §4): the server
+    /// advertises `alt_svc`, which replaces what the origin advertised
+    /// before (§3.1). On stream 0 it is for `origin`, which the client
+    /// must ignore unless it considers the connection authoritative for
+    /// it; on another stream it is for the origin of that stream's
+    /// request, and `origin` is `None`.
+    #[cfg(feature = "alt-svc")]
+    AltSvc {
+        /// The stream of the frame: 0, or a request's.
+        stream_id: StreamId,
+        /// The origin, in its ASCII serialization
+        /// ([`hypertxt_core::alt_svc::origin`]), for stream 0.
+        origin: Option<String>,
+        /// The alternative services.
+        alt_svc: hypertxt_core::alt_svc::AltSvc,
+    },
 }
 
 /// An error that ends the connection.
@@ -337,6 +357,10 @@ pub enum SendError {
     /// extended `CONNECT`.
     #[cfg(feature = "extended-connect")]
     ExtendedConnectDisabled,
+    /// An `ALTSVC` frame cannot carry this origin or value; see
+    /// [`Connection::send_altsvc`].
+    #[cfg(feature = "alt-svc")]
+    InvalidAltSvc,
 }
 
 impl fmt::Display for SendError {
@@ -352,6 +376,8 @@ impl fmt::Display for SendError {
             Self::ExtendedConnectDisabled => {
                 f.write_str("the HTTP/2 server did not enable extended CONNECT")
             }
+            #[cfg(feature = "alt-svc")]
+            Self::InvalidAltSvc => f.write_str("invalid HTTP/2 ALTSVC frame"),
         }
     }
 }
@@ -880,6 +906,8 @@ fn event_stream(e: &Event) -> Option<StreamId> {
         | Event::Trailers { stream_id, .. } => Some(*stream_id),
         #[cfg(feature = "priority")]
         Event::PriorityUpdate { stream_id, .. } => Some(*stream_id),
+        #[cfg(feature = "alt-svc")]
+        Event::AltSvc { stream_id, .. } if !stream_id.is_zero() => Some(*stream_id),
         _ => None,
     }
 }

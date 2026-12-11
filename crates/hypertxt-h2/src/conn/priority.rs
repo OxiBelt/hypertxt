@@ -31,9 +31,8 @@ pub(super) struct Priorities {
 }
 
 impl Connection {
-    /// Handles an extension frame: `PRIORITY_UPDATE` (RFC 9218 §7.1).
-    /// Other unknown frames are ignored (RFC 9113 §4.1).
-    pub(super) fn on_extension_frame(&mut self, u: Unknown<'_>) -> Result<(), ConnectionError> {
+    /// Handles a `PRIORITY_UPDATE` frame (RFC 9218 §7.1).
+    pub(super) fn on_priority_update(&mut self, u: Unknown<'_>) -> Result<(), ConnectionError> {
         let Some(update) = PriorityUpdate::decode(&u) else {
             return Ok(());
         };
