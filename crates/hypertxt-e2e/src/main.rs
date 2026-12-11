@@ -8,10 +8,14 @@
 //!   protocols and keeps the others pending (`tests/e2e/README.md`);
 //! - `version`: the peer's version;
 //! - `client <protocol> <url>`: sends `GET <url>` and prints the body of a
-//!   2xx response, a newline and the HTTP version of the response (`1.1`),
-//!   as the harness runs curl with `--write-out '\n%{http_version}'`;
+//!   2xx response, a newline and the HTTP version of the response (`1.1`
+//!   or `2`), as the harness runs curl with
+//!   `--write-out '\n%{http_version}'`. With `h2c` the client uses HTTP/2
+//!   prior knowledge;
 //! - `server <protocol> <port>`: answers `GET` and `HEAD` for any path on
-//!   `port` with [`BODY`] until it is stopped.
+//!   `port` with [`BODY`] until it is stopped. With `http/1.1` the server
+//!   speaks HTTP/1.1 only; with `h2c` it also accepts the HTTP/2 preface
+//!   and `Upgrade: h2c`.
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -24,7 +28,10 @@ use hypertxt::{
 
 /// Protocols this peer can run, in the harness's names (`http/1.1` over
 /// TCP, `h2c`, and the TLS ones `http/1.1-tls` and `h2`).
-const CAPABILITIES: &[&str] = &["http/1.1"];
+const CAPABILITIES: &[&str] = &["http/1.1", "h2c"];
+
+/// The capability of HTTP/2 over cleartext TCP.
+const H2C: &str = "h2c";
 
 /// The body the server answers with, the same as the harness's peers.
 const BODY: &str = "hypertxt-e2e\n";
@@ -53,7 +60,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["client", protocol, url] => match check_protocol(protocol) {
-            Ok(()) => runtime(client(url)),
+            Ok(()) => runtime(client(protocol, url)),
             Err(code) => code,
         },
         ["server", protocol, port] => {
@@ -64,7 +71,7 @@ fn main() -> ExitCode {
                 eprintln!("invalid port `{port}`\n{USAGE}");
                 return ExitCode::from(2);
             };
-            runtime(server(port))
+            runtime(server(protocol, port))
         }
         _ => {
             eprintln!("{USAGE}");
@@ -97,9 +104,12 @@ fn runtime(task: impl Future<Output = ExitCode>) -> ExitCode {
     }
 }
 
-async fn client(url: &str) -> ExitCode {
+async fn client(protocol: &str, url: &str) -> ExitCode {
+    let client = Client::builder()
+        .http2_prior_knowledge(protocol == H2C)
+        .build();
     let exchange = async {
-        let response = Client::new().get(url).await?;
+        let response = client.get(url).await?;
         let status = response.status();
         let version = response.head.version;
         let body = response.body.collect_limited(MAX_BODY).await?;
@@ -127,15 +137,19 @@ async fn client(url: &str) -> ExitCode {
     }
 }
 
-async fn server(port: u16) -> ExitCode {
-    let server = match Server::bind(("0.0.0.0", port)).await {
+async fn server(protocol: &str, port: u16) -> ExitCode {
+    let server = Server::builder()
+        .http2(protocol == H2C)
+        .bind(("0.0.0.0", port))
+        .await;
+    let server = match server {
         Ok(server) => server,
         Err(error) => {
             eprintln!("cannot listen on port {port}: {error}");
             return ExitCode::FAILURE;
         }
     };
-    eprintln!("listening on port {port}");
+    eprintln!("listening on port {port} ({protocol})");
     match server.serve(answer).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

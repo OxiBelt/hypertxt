@@ -39,8 +39,10 @@ every suite. The peer images are the official images, pinned by digest in
 
 The capability names are `http/1.1` (`http1`), `h2c` (`h2c`),
 `http/1.1-tls` (`http1-tls`) and `h2` (`h2`); `h2c-upgrade` is a peer
-baseline only. hypertxt reports `http/1.1`: HTTP/1.1 over TCP, both ways.
-TLS waits for the TLS integration.
+baseline only. hypertxt reports `http/1.1` and `h2c`, both ways: the
+`h2c` client uses prior knowledge, and the `h2c` server also accepts
+`Upgrade: h2c`, which the harness does not run against it. TLS waits for
+the TLS integration.
 
 The peer's commands are `client <capability> <url>`, which prints the body,
 a newline and the HTTP version as the harness runs curl, and
