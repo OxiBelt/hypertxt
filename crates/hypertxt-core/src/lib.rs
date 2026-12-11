@@ -25,6 +25,7 @@
 //! | `link-template` | [`link_template`] | The `Link-Template` field (RFC 9652); enables `sf`, `uri-template` and `link` |
 //! | `client-hints` | [`client_hints`] | The `Accept-CH` field (RFC 8942); enables `sf` |
 //! | `deprecation` | [`deprecation`] | The `Deprecation` field (RFC 9745); enables `sf` |
+//! | `json` | [`json`] | JSON (RFC 8259), strict, with the I-JSON rules |
 
 #![no_std]
 
@@ -75,6 +76,8 @@ pub mod deprecation;
 #[cfg(feature = "ext-value")]
 pub mod ext_value;
 pub mod header;
+#[cfg(feature = "json")]
+pub mod json;
 #[cfg(feature = "link")]
 pub mod link;
 #[cfg(feature = "link-template")]

@@ -37,6 +37,8 @@ link-template = ["sf", "uri-template", "link"]
 # HTTP Client Hints, the `Accept-CH` field (RFC 8942):
 # `hypertxt_core::client_hints`.
 client-hints = ["sf"]
+# JSON (RFC 8259) for problem details and link sets: `hypertxt_core::json`.
+json = []
 # The `Deprecation` field (RFC 9745): `hypertxt_core::deprecation`.
 deprecation = ["sf"]
 
