@@ -458,6 +458,7 @@ fn needs_sha256_and_aes128gcm() {
         hashes: &[],
         aeads: &[],
         signatures: &[],
+        kam_groups: &[],
         random: &NoRandom,
     };
     #[derive(Debug)]
