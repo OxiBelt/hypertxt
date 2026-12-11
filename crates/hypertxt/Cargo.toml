@@ -37,6 +37,7 @@ rustcrypto = ["hypertxt-security?/rustcrypto"]
 digest-fields = ["security", "hypertxt-security/digest-fields"]
 ece = ["security", "hypertxt-security/ece"]
 precis = ["security", "hypertxt-security/precis"]
+signatures = ["security", "hypertxt-security/signatures"]
 
 # Optional header field syntaxes of `hypertxt-core`, passed through; see its
 # manifest.

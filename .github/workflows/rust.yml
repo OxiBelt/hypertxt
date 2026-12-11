@@ -47,6 +47,7 @@ jobs:
           cargo clippy -p hypertxt-security --all-targets --no-default-features --features digest-fields --locked -- -D warnings
           cargo clippy -p hypertxt-security --all-targets --no-default-features --features ece --locked -- -D warnings
           cargo clippy -p hypertxt-security --all-targets --no-default-features --features precis --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --features signatures --locked -- -D warnings
 
       - name: Documentation
         env:
@@ -153,6 +154,7 @@ jobs:
           cargo test -p hypertxt-security --no-default-features --features digest-fields --locked
           cargo test -p hypertxt-security --no-default-features --features ece --locked
           cargo test -p hypertxt-security --no-default-features --features precis --locked
+          cargo test -p hypertxt-security --no-default-features --features signatures --locked
 
   # The released crates must package and build from their package contents
   # alone, as crates.io will build them. The development tree publishes
