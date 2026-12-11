@@ -5,7 +5,7 @@
 | Foundation | Workspace and crate layout, MSRV, CI, Docker end-to-end matrix, release workflow | In progress |
 | Shared types | `hypertxt-core`: RFC 9110 semantics | In progress |
 | HTTP/1.1 | `hypertxt-h1`: RFC 9112 low-level layer | Done over TCP, in the Docker end-to-end matrix; TLS waits for browntls |
-| HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | In progress |
+| HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | `h2c` done, in the Docker end-to-end matrix; `h2` waits for browntls |
 | High-level API | `hypertxt`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
 | HTTP/3 | `hypertxt-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
@@ -47,6 +47,7 @@ waits for the TLS integration. The low-level layers of
 | Upgrade | Starting from an HTTP/1.1 `Upgrade: h2c` (RFC 7540 §3.2) | Done |
 | Server | `h2c` in the high-level server: prior knowledge and `Upgrade` | Done |
 | Client | `h2c` in the high-level client, with prior knowledge | Done |
+| End-to-end | `h2c` both ways in the Docker matrix, against nginx, Apache httpd and curl | Done |
 
 ## HTTP/3
 
