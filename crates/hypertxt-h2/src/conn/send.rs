@@ -78,6 +78,16 @@ impl Connection {
         if head.protocol.is_some() {
             self.check_extended_connect()?;
         }
+        // RFC 9110 §9.3.6: a CONNECT request has no content.
+        if head.method == Method::CONNECT
+            && fields::content_length(&head.headers)
+                .map_err(SendError::InvalidHead)?
+                .is_some_and(|n| n > 0)
+        {
+            return Err(SendError::InvalidHead(
+                "content-length in a CONNECT request",
+            ));
+        }
         let list = fields::request_fields(head).map_err(SendError::InvalidHead)?;
         let mut stream = Stream::new(self.peer.initial_window_size, self.recv_initial_window);
         stream.send = if end_stream { Half::Closed } else { Half::Open };

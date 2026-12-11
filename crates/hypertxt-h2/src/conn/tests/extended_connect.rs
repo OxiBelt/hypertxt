@@ -87,12 +87,14 @@ fn websocket_tunnel_over_a_stream() {
 
     // A 2xx response opens the tunnel, without content-length (RFC 9110
     // §9.3.6).
-    let mut bad = ResponseHead::new(StatusCode::OK);
-    field(&mut bad.headers, "content-length", "0");
-    assert!(matches!(
-        s.send_response(id, &bad, false),
-        Err(SendError::InvalidHead(_))
-    ));
+    for name in ["content-length", "transfer-encoding"] {
+        let mut bad = ResponseHead::new(StatusCode::OK);
+        field(&mut bad.headers, name, "0");
+        assert!(matches!(
+            s.send_response(id, &bad, false),
+            Err(SendError::InvalidHead(_))
+        ));
+    }
     let ok = ResponseHead::new(StatusCode::OK);
     s.send_response(id, &ok, false).unwrap();
     // A tunnel carries DATA only (RFC 9113 §8.5).
@@ -174,7 +176,9 @@ fn invalid_extended_connect_heads_are_not_sent() {
     no_authority.authority = None;
     let mut asterisk = websocket();
     asterisk.path = Some(PathAndQuery::ASTERISK);
-    for head in [not_connect, no_path, no_authority, asterisk] {
+    let mut length = websocket();
+    field(&mut length.headers, "content-length", "3");
+    for head in [not_connect, no_path, no_authority, asterisk, length] {
         assert!(
             matches!(c.send_request(&head, false), Err(SendError::InvalidHead(_))),
             "{head:?}"
