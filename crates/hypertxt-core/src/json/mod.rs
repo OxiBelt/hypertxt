@@ -43,6 +43,8 @@ use alloc::vec::Vec;
 use core::fmt;
 
 pub use parse::ParseError;
+#[cfg_attr(not(feature = "linkset"), allow(unused_imports))]
+pub(crate) use parse::is_noncharacter;
 
 /// The deepest nesting of arrays and objects that [`Value::parse`]
 /// accepts.

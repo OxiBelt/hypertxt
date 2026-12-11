@@ -1,3 +1,4 @@
+use alloc::vec;
 use alloc::vec::Vec;
 
 use super::*;
@@ -98,27 +99,32 @@ fn converts_attributes_both_ways() {
     assert_eq!(links.len(), 1);
     let l = &links[0];
     assert_eq!(l.hreflang().collect::<Vec<_>>(), ["en", "de"]);
-    assert_eq!(l.title(), Some("Next chapter"));
+    // `title*` takes precedence over `title` (RFC 8288 §3.4.1).
+    assert_eq!(l.title(), Some("n\u{e4}chstes Kapitel"));
     let titles: Vec<_> = l
         .attributes()
         .iter()
         .filter(|a| a.name() == "title")
         .map(|a| (a.value(), a.language()))
         .collect();
-    assert_eq!(
-        titles,
-        [
-            ("Next chapter", None),
-            ("n\u{e4}chstes Kapitel", Some("de"))
-        ]
-    );
+    assert_eq!(titles, [("n\u{e4}chstes Kapitel", Some("de"))]);
     let text = to_text(&links);
     assert!(
         text.contains("; title*=UTF-8'de'n%C3%A4chstes%20Kapitel"),
         "{text}"
     );
     assert!(text.contains("; bar=barone; bar=bartwo; baz*=UTF-8'en'bazvalue"));
-    assert_eq!(to_json(&links), json);
+    let written = to_json(&links);
+    assert_eq!(written, json.replace(r#""title":"Next chapter","#, ""));
+    assert_eq!(parse_json(written.as_bytes()).unwrap(), links);
+    assert_eq!(parse_text(text.as_bytes()), links);
+
+    // The order of `title` and `title*` does not matter, and an empty
+    // language is no language.
+    let reversed = br#"{"linkset":[{"next":[{"href":"/x","title*":[{"value":"B","language":""}],"title":"A"}]}]}"#;
+    let l = &parse_json(reversed).unwrap()[0];
+    assert_eq!(l.title(), Some("B"));
+    assert_eq!(l.attribute("title").and_then(|a| a.language()), None);
 }
 
 #[test]
@@ -159,7 +165,7 @@ fn skips_what_breaks_the_rules() {
         1,
         {"anchor": 5, "item": [{"href": "/lost"}]},
         {"item": {"href": "/single-object"}},
-        {"item": "/bare-uri", "next": 7, "prev": [7]},
+        {"item": "https://x.example/bare", "status": "active", "next": 7, "prev": [7]},
         {"Bad Rel": [{"href": "/x"}], "next": [
             {"type": "text/html"},
             {"href": 3},
@@ -178,9 +184,66 @@ fn skips_what_breaks_the_rules() {
     ], "extra": true}"#;
     let links = parse_json(json).unwrap();
     let targets: Vec<_> = links.iter().map(Link::target).collect();
-    assert_eq!(targets, ["/single-object", "/bare-uri", "/ok", "/str", ""]);
+    assert_eq!(
+        targets,
+        [
+            "/single-object",
+            "https://x.example/bare",
+            "/ok",
+            "/str",
+            ""
+        ]
+    );
     assert_eq!(links[2].attribute("foo").map(|a| a.value()), Some("v"));
     for bad in [&b"[]"[..], b"{}", b"{\"linkset\": {}}", b"{\"linkset\": [}"] {
         assert!(parse_json(bad).is_err());
     }
+}
+
+#[test]
+fn bounds_what_shared_anchors_copy() {
+    let anchor = "a".repeat(16 * 1024);
+    let targets = vec!["{\"href\":\"\"}"; 20_000].join(",");
+    let doc =
+        alloc::format!(r#"{{"linkset":[{{"anchor":"https://x/{anchor}","item":[{targets}]}}]}}"#);
+    assert_eq!(parse_json(doc.as_bytes()), Err(ParseError::TooLarge));
+    let few = alloc::format!(
+        r#"{{"linkset":[{{"anchor":"https://x/{anchor}","item":[{{"href":""}},{{"href":""}}]}}]}}"#
+    );
+    assert_eq!(parse_json(few.as_bytes()).unwrap().len(), 2);
+}
+
+#[test]
+fn writes_only_what_reads_back() {
+    // A relation type named `anchor` would replace the context's anchor.
+    let text = b"<https://x/>; rel=\"anchor next\"; anchor=\"https://ctx/\"";
+    let json = to_json(&parse_text(text));
+    assert_eq!(
+        json,
+        r#"{"linkset":[{"anchor":"https://ctx/","next":[{"href":"https://x/"}]}]}"#
+    );
+    let mixed = br#"{"linkset":[{"anchor":"https://ctx/","Anchor":[{"href":"/a"}],"next":[{"href":"/b"}]}]}"#;
+    assert_eq!(parse_json(mixed).unwrap().len(), 1);
+
+    // Links and attributes `parse_json` would refuse are left out.
+    let fields: [&[u8]; 6] = [
+        b"<https://x/ y>; rel=next",
+        b"<https://x/>; rel=next; anchor=\"has space\"",
+        "<https://x/\u{ffff}>; rel=next".as_bytes(),
+        b"<https://x/>; rel=next; hreflang=x_y; foo@bar=1; title*=UTF-8''%EF%BF%BE",
+        b"<https://x/>; rel=\"next a\\\"b\"",
+        b"<https://y/>; rel=next; type=a; type=b",
+    ];
+    let links: Vec<Link> = fields.iter().flat_map(|f| parse_text(f)).collect();
+    let json = to_json(&links);
+    let back = parse_json(json.as_bytes()).unwrap();
+    let targets: Vec<_> = back.iter().map(Link::target).collect();
+    assert_eq!(
+        targets,
+        ["https://x/", "https://x/", "https://y/"],
+        "{json}"
+    );
+    assert_eq!(back[0].attributes().len(), 0, "{json}");
+    assert_eq!(back[1].rel(), ["next"]);
+    assert_eq!(back[2].media_type(), Some("a"));
 }

@@ -63,7 +63,9 @@ pub fn parse_text(input: &[u8]) -> Vec<Link> {
 }
 
 /// Writes an `application/linkset` document (§4.1): the links as a `Link`
-/// field value, one link per line.
+/// field value, one link per line. Links read from a `Link` field are
+/// written as read; one with a non-ASCII target or anchor, which §4.1
+/// forbids, should be left out by the caller.
 pub fn to_text(links: &[Link]) -> String {
     let mut out = String::new();
     for (i, link) in links.iter().enumerate() {
@@ -87,8 +89,15 @@ pub fn to_text(links: &[Link]) -> String {
 /// other members of the top-level object are ignored (§4.2.5). An
 /// extension attribute given as a string instead of an array, as in the
 /// example of §7.2, is read as one value; so is a relation type whose
-/// value is one link target object or one target URI instead of an array,
-/// as in the example of RFC 9727 §5.1.
+/// value is one link target object or one absolute target URI instead of
+/// an array, as in the example of RFC 9727 §5.1. A decoded `title*` takes
+/// precedence over `title`, as in a `Link` field.
+///
+/// Each link copies its context's anchor and relation type. A document
+/// whose links would copy more than about eight times its size in this
+/// way, such as a long anchor shared by many targets, is refused with
+/// [`ParseError::TooLarge`], so the caller's body size limit bounds
+/// memory use.
 pub fn parse_json(input: &[u8]) -> Result<Vec<Link>, ParseError> {
     let Value::Object(doc) = Value::parse(input).map_err(ParseError::Json)? else {
         return Err(ParseError::NoLinkset);
@@ -97,6 +106,12 @@ pub fn parse_json(input: &[u8]) -> Result<Vec<Link>, ParseError> {
         .get("linkset")
         .and_then(Value::as_array)
         .ok_or(ParseError::NoLinkset)?;
+    // Each link copies its context's anchor and relation type, so a long
+    // anchor shared by many short targets would multiply the input; bound
+    // the copies by a multiple of the input.
+    let mut budget = COPY_FACTOR
+        .saturating_mul(input.len())
+        .saturating_add(COPY_SLACK);
     let mut links = Vec::new();
     for context in contexts {
         let Some(context) = context.as_object() else {
@@ -108,9 +123,10 @@ pub fn parse_json(input: &[u8]) -> Result<Vec<Link>, ParseError> {
             Some(_) => continue,
         };
         for (rel, targets) in context.iter() {
-            if rel == "anchor" || !Link::is_valid_rel(rel) {
+            if rel.eq_ignore_ascii_case("anchor") || !Link::is_valid_rel(rel) {
                 continue;
             }
+            let copy = rel.len() + anchor.map_or(0, str::len);
             let one = core::slice::from_ref(targets);
             let targets = match targets {
                 Value::Array(targets) => targets.as_slice(),
@@ -120,16 +136,34 @@ pub fn parse_json(input: &[u8]) -> Result<Vec<Link>, ParseError> {
             for target in targets {
                 let link = match target {
                     Value::Object(t) => link(anchor, rel, t),
-                    // A bare target URI, as in the example of RFC 9727
-                    // §5.1.
-                    Value::String(href) => bare_link(anchor, rel, href),
+                    // A bare absolute target URI, as in the example of
+                    // RFC 9727 §5.1; other strings may be metadata.
+                    Value::String(href) if has_scheme(href) => bare_link(anchor, rel, href),
                     _ => None,
                 };
-                links.extend(link);
+                if let Some(link) = link {
+                    budget = budget.checked_sub(copy).ok_or(ParseError::TooLarge)?;
+                    links.push(link);
+                }
             }
         }
     }
     Ok(links)
+}
+
+/// How many times its size a document may copy into anchors and relation
+/// types, plus a fixed allowance for small documents.
+const COPY_FACTOR: usize = 8;
+const COPY_SLACK: usize = 64 * 1024;
+
+/// Whether `s` starts with a URI scheme and `:` (RFC 3986 §3.1).
+fn has_scheme(s: &str) -> bool {
+    s.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'-' | b'.'))
+    })
 }
 
 /// The link to `href` without target attributes.
@@ -146,12 +180,17 @@ fn bare_link(anchor: Option<&str>, rel: &str, href: &str) -> Option<Link> {
 /// rules of §4.2.3 and §4.2.4.
 fn link(anchor: Option<&str>, rel: &str, target: &Object) -> Option<Link> {
     let mut link = bare_link(anchor, rel, target.get("href")?.as_str()?)?;
+    let mut starred_title = false;
     for (name, value) in target.iter() {
         match (name, value) {
             ("href", _) => {}
-            // Not repeatable, so a string (§4.2.4.1).
+            // Not repeatable, so a string (§4.2.4.1); `title*` takes
+            // precedence over `title`, as in a `Link` field (RFC 8288
+            // §3.4.1).
             ("media" | "title" | "type", Value::String(v)) => {
-                link.push_attribute_in(name, v, None).ok()?;
+                if link.attribute(name).is_none() {
+                    link.push_attribute_in(name, v, None).ok()?;
+                }
             }
             ("media" | "title" | "type", _) => return None,
             // §4.2.4.3 wants an array, but the example of §7.2 gives
@@ -171,12 +210,19 @@ fn link(anchor: Option<&str>, rel: &str, target: &Object) -> Option<Link> {
                         let o = value.as_object()?;
                         let language = match o.get("language") {
                             None => None,
-                            Some(l) => Some(l.as_str()?),
+                            Some(l) => Some(l.as_str()?).filter(|l| !l.is_empty()),
                         };
                         (o.get("value")?.as_str()?, language)
                     } else {
                         (value.as_str()?, None)
                     };
+                    if ext && name == "title" {
+                        if !starred_title {
+                            link.set_attribute_in(name, value, language).ok()?;
+                            starred_title = true;
+                        }
+                        continue;
+                    }
                     link.push_attribute_in(name, value, language).ok()?;
                 }
             }
@@ -193,19 +239,36 @@ fn link(anchor: Option<&str>, rel: &str, target: &Object) -> Option<Link> {
 ///
 /// `hreflang` and extension attributes become arrays, `media`, `title`
 /// and `type` strings; an attribute with a language becomes `name*` with
-/// `value` and `language` (§4.2.4). An attribute named `href` cannot be
-/// represented either and is left out.
+/// `value` and `language` (§4.2.4). The relation type `anchor`, attributes
+/// named `href`, and what [`parse_json`] would refuse (links with a target,
+/// anchor or relation type that is not a URI reference or relation type,
+/// attributes with invalid names, language tags, `hreflang` values or
+/// noncharacters, which I-JSON forbids) are left out too, so the document
+/// reads back. Links read from a `Link` field are not checked, so this can
+/// matter for them.
+///
+/// The output can be much larger than the links: each relation type of a
+/// link repeats its target object (§4.2.2), so a link with many relation
+/// types and long attributes multiplies. Bound the links of an untrusted
+/// field before converting them.
 pub fn to_json(links: &[Link]) -> String {
     let mut contexts: Vec<Context<'_>> = Vec::new();
     let mut context_index: BTreeMap<Option<&str>, usize> = BTreeMap::new();
     let mut rel_index: BTreeMap<(usize, &str), usize> = BTreeMap::new();
     for link in links {
+        // What `parse_json` would refuse is left out, so the document reads
+        // back (§4.2.2, §4.2.3).
+        if !link.is_buildable() {
+            continue;
+        }
         let c = *context_index.entry(link.anchor()).or_insert_with(|| {
             contexts.push((link.anchor(), Vec::new()));
             contexts.len() - 1
         });
         let target = Value::Object(target_object(link));
-        for rel in link.rel() {
+        // `anchor` names the context's own member (§4.2.2).
+        let rels = link.rel().iter();
+        for rel in rels.filter(|r| *r != "anchor" && Link::is_valid_rel(r)) {
             let rels = &mut contexts[c].1;
             let r = *rel_index.entry((c, rel.as_str())).or_insert_with(|| {
                 rels.push((rel.as_str(), Vec::new()));
@@ -243,11 +306,17 @@ fn target_object(link: &Link) -> Object {
     o.insert("href", link.target());
     for a in link.attributes() {
         let name = a.name();
+        if !Link::is_buildable_attribute(a) || a.value().chars().any(json::is_noncharacter) {
+            continue;
+        }
         match (name, a.language()) {
             // The target's own member; JSON cannot carry such an attribute.
             ("href", _) => {}
+            // Not repeatable: the first one counts (RFC 8288 §3.4.1).
             ("media" | "title" | "type", None) => {
-                o.insert(name, a.value());
+                if !o.contains_key(name) {
+                    o.insert(name, a.value());
+                }
             }
             (_, None) => push(&mut o, String::from(name), Value::from(a.value())),
             (_, Some(language)) => {
@@ -278,6 +347,9 @@ pub enum ParseError {
     Json(json::ParseError),
     /// The document is not an object with a `linkset` array (§4.2.1).
     NoLinkset,
+    /// The links would take more than a few times the document's size,
+    /// because many targets share a long anchor or relation type.
+    TooLarge,
 }
 
 impl fmt::Display for ParseError {
@@ -285,6 +357,7 @@ impl fmt::Display for ParseError {
         match self {
             Self::Json(e) => e.fmt(f),
             Self::NoLinkset => f.write_str("document has no linkset array"),
+            Self::TooLarge => f.write_str("link set expands too much"),
         }
     }
 }
