@@ -25,7 +25,8 @@ Current layout:
 - `crates/hypertxt-h2/`: HTTP/2 low-level connection layer (`h2`, `h2c`).
 - `crates/hypertxt-h3/`: HTTP/3 placeholder (unpublished, no items).
 - `docs/`: technical and maintenance documentation.
-- `.github/`: contribution templates.
+- `scripts/ci/`: CI helpers (toolchain installation, MSRV check).
+- `.github/`: workflows, contribution templates, and update automation.
 
 ## Working principles
 

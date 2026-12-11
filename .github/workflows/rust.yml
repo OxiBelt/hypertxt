@@ -1,0 +1,183 @@
+name: Rust
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+
+jobs:
+  lint:
+    name: Format, Clippy and docs
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: scripts/ci/install-rust.sh
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      # The workspace run above enables every feature. The `hypertxt` crate
+      # must also build with each protocol alone and with none.
+      - name: Clippy (hypertxt feature sets)
+        run: |
+          cargo clippy -p hypertxt --all-targets --no-default-features --locked -- -D warnings
+          cargo clippy -p hypertxt --all-targets --no-default-features --features h1 --locked -- -D warnings
+          cargo clippy -p hypertxt --all-targets --no-default-features --features h2 --locked -- -D warnings
+
+      - name: Documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --all-features --no-deps --locked
+
+  # The MSRV is `rust-version` in Cargo.toml. This job installs exactly that
+  # version, independently of the pin in rust-toolchain.toml, so the two
+  # cannot drift apart unnoticed.
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that the MSRV is declared consistently
+        run: python3 -B scripts/ci/check_msrv.py --repo-root .
+
+      - name: Install the MSRV toolchain
+        run: |
+          RUST_TOOLCHAIN="$(python3 -B scripts/ci/check_msrv.py --repo-root . --print)"
+          export RUST_TOOLCHAIN
+          scripts/ci/install-rust.sh
+
+      - name: Check every crate and target
+        run: cargo check --workspace --all-targets --all-features --locked
+
+      - name: Test
+        run: cargo test --workspace --all-features --locked
+
+  # Unit tests on every supported host with the MSRV and the current stable
+  # release, and on Linux with beta and nightly to see upcoming toolchain
+  # changes early. Nightly failures are reported without failing the run.
+  test:
+    name: Test (${{ matrix.toolchain }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    continue-on-error: ${{ matrix.toolchain == 'nightly' }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-26.04
+          - ubuntu-26.04-arm
+          - macos-latest
+          - windows-latest
+        toolchain:
+          - msrv
+          - stable
+        include:
+          - os: ubuntu-26.04
+            toolchain: beta
+          - os: ubuntu-26.04
+            toolchain: nightly
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        env:
+          RUST_TOOLCHAIN: ${{ matrix.toolchain }}
+        run: scripts/ci/install-rust.sh
+
+      - name: Test
+        run: cargo test --workspace --all-features --locked
+
+      - name: Test the hypertxt feature sets
+        run: |
+          cargo test -p hypertxt --no-default-features --locked
+          cargo test -p hypertxt --no-default-features --features h1 --locked
+          cargo test -p hypertxt --no-default-features --features h2 --locked
+
+  # Every publishable crate must package and build from its package
+  # contents alone, as crates.io will build it.
+  package:
+    name: Package
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: scripts/ci/install-rust.sh
+
+      - name: Package and verify every crate
+        run: cargo package --workspace --locked
+
+      - name: List the package contents
+        run: cargo package --workspace --locked --list
+
+  dependencies:
+    name: Dependency policy (cargo-deny)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: scripts/ci/install-rust.sh
+
+      - name: Install verified cargo-deny
+        env:
+          CARGO_DENY_VERSION: '0.22.3'
+          CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          tool_dir="$(mktemp -d "${RUNNER_TEMP}/cargo-deny.XXXXXX")"
+          archive="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --proto '=https' --tlsv1.2 \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/${archive}" \
+            --output "${tool_dir}/${archive}"
+          printf '%s  %s\n' "${CARGO_DENY_SHA256}" "${tool_dir}/${archive}" | sha256sum --check --strict
+          tar -xzf "${tool_dir}/${archive}" -C "${tool_dir}" --strip-components=1
+          echo "${tool_dir}" >> "${GITHUB_PATH}"
+
+      - name: Check advisories, licenses, bans and sources
+        run: cargo deny --locked --all-features check
