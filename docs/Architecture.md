@@ -241,12 +241,39 @@ A request with content is not upgraded: RFC 7540 would have its content
 read in HTTP/1.1 before the switch while stream 1 is reported without
 content, an inconsistency that a proxy could forward.
 
+## I/O model
+
+The low-level crates are sans-I/O state machines, like the connections of
+`browntls-core`: the caller feeds them the bytes read from a transport,
+takes events out, sends messages in, and writes the bytes they produce.
+They never block, spawn or time out on their own, so they work over any
+transport and runtime, and they bound what a peer can make them buffer.
+`hypertxt-core` is `no_std` with `alloc`; the protocol crates use `std`.
+
+The high-level API of `hypertxt` drives them on Tokio, as `browntls-tokio`
+does for `browntls-core`:
+
+- `client::Client` sends requests over a pool of persistent connections;
+  each exchange runs in a task that streams the request body out and the
+  response body in, and a request whose body is in memory is sent again
+  once when a pooled connection turns out to be closed;
+- `server::Server` accepts connections and answers requests with a
+  `server::Service` (an async function from request to response), one
+  task per connection, with time limits on idle connections and slow
+  request heads; `server::serve_connection` serves one connection over
+  any transport, and connections that switch protocols are handed to an
+  `on_upgrade` hook;
+- `Body` is a body in memory or streamed through a bounded channel, so a
+  peer is read only as fast as its body is consumed.
+
+HTTP/1.1 is the first protocol of the high-level API; `h2c` joins it in
+the HTTP/2 milestone, and HTTPS and `h2` with the TLS integration.
+
 ## Open design questions
 
 These are decided in the milestones that need them, not in the scaffold:
 
-- the I/O model of the low-level crates (sans-I/O state machines or
-  traits over a byte stream) and whether they support `no_std`;
-- the asynchronous runtime of the high-level API and how it is selected;
 - the TLS integration for `h2` and HTTPS (ALPN and certificate handling);
-- the interface to the QUIC library that `hypertxt-h3` will build on.
+- the interface to the QUIC library that `hypertxt-h3` will build on;
+- whether the high-level client supports protocol switches (`Upgrade`,
+  `CONNECT` tunnels); it refuses them for now.

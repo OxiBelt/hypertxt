@@ -4,11 +4,11 @@ An HTTP library written in Rust with high-level and low-level APIs for
 HTTP/1.1, HTTP/2 (`h2` over TLS and `h2c` over cleartext TCP) and, later,
 HTTP/3.
 
-hypertxt is in initial development. The workspace is a scaffold: the crates
-below exist with their place in the design, but none of them has
-functionality yet.
+hypertxt is in initial development. HTTP/1.1 is implemented, without TLS:
+the shared types, the low-level layer and the high-level client and server
+on Tokio. HTTP/2 is in progress, and HTTPS waits for the TLS integration.
 
-- `crates/hypertxt`: the crate applications depend on. It will hold the
+- `crates/hypertxt`: the crate applications depend on. It holds the
   high-level client and server API and re-exports the low-level protocol
   crates as `hypertxt::h1` and `hypertxt::h2` (features `h1` and `h2`, both
   on by default) ([README](crates/hypertxt/README.md)).
