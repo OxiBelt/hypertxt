@@ -19,6 +19,7 @@
 //! |---|---|---|
 //! | `sf` | [`sf`] | Structured Field Values (RFC 9651) |
 //! | `ext-value` | [`ext_value`] | Extended parameter values (RFC 8187) |
+//! | `content-disposition` | [`content_disposition`] | `Content-Disposition` (RFC 6266); enables `ext-value` |
 
 #![no_std]
 
@@ -60,6 +61,8 @@ compile_error!(
      `[target.'cfg(target_arch = \"x86_64\")']` in `.cargo/config.toml`)"
 );
 
+#[cfg(feature = "content-disposition")]
+pub mod content_disposition;
 #[cfg(feature = "ext-value")]
 pub mod ext_value;
 pub mod header;

@@ -31,6 +31,7 @@
 //! |---|---|---|
 //! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
 //! | `ext-value` (default) | `hypertxt::ext_value` | Extended parameter values (RFC 8187) |
+//! | `content-disposition` (default) | `hypertxt::content_disposition` | `Content-Disposition` (RFC 6266) |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
