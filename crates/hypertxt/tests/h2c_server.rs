@@ -366,9 +366,24 @@ async fn upgrades_with_content_stay_in_http1() {
          Upgrade: h2c\r\nHTTP2-Settings: {}\r\nContent-Length: 4\r\n\r\nbody",
         Config::default().upgrade_settings()
     );
-    let (_io, head, rest) = h1_request(&addr, &request).await;
+    let (mut io, head, mut rest) = h1_request(&addr, &request).await;
     assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
-    assert!(String::from_utf8_lossy(&rest).starts_with("POST /up Http11 body"));
+    // The body may arrive after the head, in another read.
+    let expected = b"POST /up Http11 body";
+    let mut buf = [0; 4096];
+    while rest.len() < expected.len() {
+        let n = tokio::time::timeout(Duration::from_secs(5), io.read(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(n, 0, "closed: {:?}", String::from_utf8_lossy(&rest));
+        rest.extend_from_slice(&buf[..n]);
+    }
+    assert!(
+        rest.starts_with(expected),
+        "{:?}",
+        String::from_utf8_lossy(&rest)
+    );
 }
 
 #[tokio::test]
