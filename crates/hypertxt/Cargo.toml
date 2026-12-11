@@ -28,7 +28,7 @@ h2 = ["dep:hypertxt-h2"]
 
 # Extensions, passed on to `hypertxt-core`; see its manifest.
 # WebDAV (RFC 4918) and bindings (RFC 5842): `hypertxt::webdav`.
-webdav = ["hypertxt-core/webdav"]
+webdav = ["hypertxt-core/webdav", "tokio/fs"]
 
 [dependencies]
 hypertxt-core = { workspace = true }

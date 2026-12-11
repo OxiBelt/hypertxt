@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt` (`webdav`): `webdav::FileSystem`, a class 1 WebDAV server
+  `Service` over a directory (`GET`, `HEAD`, `PUT`, `DELETE`, `MKCOL`,
+  `COPY`, `MOVE`, `PROPFIND`, `PROPPATCH` with in-memory dead properties
+  and `If` entity tags) that keeps requests under its root, refuses
+  symbolic links and bounds request, upload, listing and property sizes.
 - `hypertxt` (`webdav`): `webdav::DavClient`, the WebDAV methods of RFC
   4918 and RFC 5842 on `Client` (`OPTIONS` compliance classes,
   `PROPFIND`, `PROPPATCH`, `MKCOL`, `DELETE`, `COPY`, `MOVE`, `LOCK` and

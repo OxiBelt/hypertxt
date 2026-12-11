@@ -311,6 +311,7 @@ separately; the 102 (Processing) status it defined was removed by RFC
 | `webdav::LockTable` | The write locks of a server, by root path: conflicts (exclusive and shared, depth 0 and infinity), refresh, unlock, expiry on a caller's clock, `covering` for `DAV:lockdiscovery` and `If`, `check_write` for the tokens a `Content`, `Create` or `Remove` write must submit (one token for each locked resource, including the parent collection's membership), lock creators and per-principal counts, a lock count limit, and `urn_uuid` tokens from caller-supplied random bytes | Done |
 | `webdav::Resource` | The common live properties of a resource (collection, length, type, entity tag, dates, display name) read from a `PROPFIND` answer | Done |
 | `hypertxt::webdav::DavClient` (Tokio) | The WebDAV and binding methods on `Client`, with `If` conditions, `DAV:error` conditions and 207 answers reported as errors, XML limits and a response body size limit | Done |
+| `hypertxt::webdav::FileSystem` (Tokio) | A class 1 WebDAV `Service` over a directory: `GET`, `HEAD`, `PUT` (written to a temporary file and renamed), `DELETE`, `MKCOL`, `COPY`, `MOVE`, `PROPFIND` (depth 0 and 1), `PROPPATCH` with dead properties kept in memory, `If` entity tags; paths are decoded once and checked segment by segment, symbolic links below the root and names Windows cannot hold (device names, on Windows) are refused, and request, upload, listing and property sizes are bounded | Done |
 
 ## Open design questions
 
