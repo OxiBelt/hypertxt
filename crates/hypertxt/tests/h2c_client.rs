@@ -309,6 +309,18 @@ impl Raw {
         self.conn.consume_transmit(out.len());
     }
 
+    /// Closes as a server should: stops writing, then reads until the
+    /// client closes too. Dropping the socket instead would answer the
+    /// client's late frames with a reset, and on some platforms (Windows)
+    /// a reset discards what the client received but has not read yet.
+    async fn linger(mut self) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let _ = self.io.shutdown().await;
+        let mut buf = vec![0; 16 * 1024];
+        let drain = async { while matches!(self.io.read(&mut buf).await, Ok(n) if n > 0) {} };
+        let _ = tokio::time::timeout(Duration::from_secs(5), drain).await;
+    }
+
     /// The next request's stream; `None` at the end of input.
     async fn request(&mut self) -> Option<hypertxt::h2::frame::StreamId> {
         use tokio::io::AsyncReadExt;
@@ -346,6 +358,7 @@ async fn complete_response_then_close(goaway: bool, keep_open: bool) {
         if keep_open {
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
+        raw.linger().await;
     })
     .await;
     let response = client().get(&format!("{base}/")).await.unwrap();
