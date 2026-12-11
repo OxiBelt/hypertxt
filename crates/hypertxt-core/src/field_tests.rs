@@ -138,14 +138,20 @@ fn parameters() {
     assert!(c.parameters().unwrap().is_empty());
     assert_eq!(c.position(), 0);
 
-    for bad in [
-        &b";a"[..],
-        b";a=",
-        b";=b",
-        b";a=\"b",
-        b"; a = b",
-        b";a=b c;d",
-    ] {
+    // An empty parameter may be followed by anything; the caller checks it.
+    let cases = [
+        (&b"; , next"[..], &b", next"[..]),
+        (b";a=b; ,x", b",x"),
+        (b"; @", b"@"),
+        (b";=b", b"=b"),
+    ];
+    for (text, rest) in cases {
+        let mut c = Cursor::new(text);
+        assert!(c.parameters().is_ok(), "{text:?}");
+        assert_eq!(c.rest(), rest);
+    }
+
+    for bad in [&b";a"[..], b";a=", b";a=\"b", b"; a = b", b";a=b c;d"] {
         let mut c = Cursor::new(bad);
         let result = c.parameters();
         // `;a=b c;d` parses `;a=b` and stops before ` c`.
@@ -242,4 +248,34 @@ fn character_classes() {
     assert!(is_ctext(b'"') && !is_ctext(b'(') && !is_ctext(b')') && !is_ctext(b'\\'));
     assert!(is_quoted_pair_char(b'"') && !is_quoted_pair_char(b'\n'));
     assert!(is_token(b"x-y") && !is_token(b""));
+}
+
+#[test]
+fn parameters_write_back_checked() {
+    let value = |v: &'static [u8]| ParamValue::new(v);
+    let mut out = b"x".to_vec();
+    let params: Parameters<'_> = [("a b".into(), value(b"v"))].into_iter().collect();
+    assert_eq!(params.write_to(&mut out), Err(InvalidField));
+    let params: Parameters<'_> = [(String::new(), value(b"v"))].into_iter().collect();
+    assert_eq!(params.write_to(&mut out), Err(InvalidField));
+    let params: Parameters<'_> = [("a".into(), value(b"v")), ("b".into(), value(b"\x01"))]
+        .into_iter()
+        .collect();
+    assert_eq!(params.write_to(&mut out), Err(InvalidField));
+    assert_eq!(out, b"x");
+    let debug = alloc::format!("{:?}", value(b"utf-8\xff"));
+    assert_eq!(debug, r#""utf-8\xff""#);
+}
+
+#[test]
+fn list_separators() {
+    let text = b"<a,b>; rel=x , ,\t<c>";
+    let mut c = Cursor::new(text);
+    assert!(!c.list_separator());
+    let mut c = Cursor::new(&text[12..]);
+    assert!(c.list_separator());
+    assert_eq!(c.rest(), b"<c>");
+    let mut c = Cursor::new(b"  x");
+    assert!(!c.list_separator());
+    assert_eq!(c.position(), 0);
 }

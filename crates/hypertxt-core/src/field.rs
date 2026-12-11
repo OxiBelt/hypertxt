@@ -86,8 +86,12 @@ pub fn trim_ows(bytes: &[u8]) -> &[u8] {
 /// Commas inside quoted strings do not separate elements. Commas inside
 /// parentheses do, since comments are allowed only in a few fields; use
 /// [`list_with_comments`] for those (`Via`, `User-Agent`, `Server`). An
-/// unterminated quoted string runs to the end of the value, and the
-/// element parser then refuses it.
+/// unterminated quoted string (or comment) runs to the end of the value,
+/// and the element parser then refuses it.
+///
+/// Elements that hold commas outside quoted strings, such as the
+/// `<URI-reference>` of `Link`, cannot be split this way: their parsers
+/// walk the value with a [`Cursor`] and [`Cursor::list_separator`].
 pub fn list(value: &[u8]) -> List<'_> {
     List {
         rest: value,
@@ -234,6 +238,25 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    /// Consumes the separator between two list elements (RFC 9110 §5.6.1):
+    /// optional whitespace and one or more commas, with the whitespace and
+    /// empty elements around them. Returns whether a comma was found; if
+    /// not, consumes nothing.
+    pub fn list_separator(&mut self) -> bool {
+        let start = self.pos;
+        self.skip_ows();
+        if !self.eat(b',') {
+            self.pos = start;
+            return false;
+        }
+        loop {
+            self.skip_ows();
+            if !self.eat(b',') {
+                return true;
+            }
+        }
+    }
+
     /// Consumes a token (RFC 9110 §5.6.2).
     pub fn token(&mut self) -> Option<&'a str> {
         let len = self.rest().iter().take_while(|&&b| is_tchar(b)).count();
@@ -360,7 +383,9 @@ impl<'a> Cursor<'a> {
     /// Consumes parameters (RFC 9110 §5.6.6):
     /// `*( OWS ";" OWS [ name "=" value ] )`.
     ///
-    /// Empty parameters are skipped. Names are folded to lowercase, since
+    /// Empty parameters are skipped, whatever follows them: the caller
+    /// checks that what is left belongs to its grammar (for example that
+    /// [`is_empty`](Self::is_empty) holds). Names are folded to lowercase, since
     /// they are case-insensitive; values are tokens or quoted strings, which
     /// the caller compares as the field's definition says. Returns an
     /// error, consuming nothing, if a parameter is malformed.
@@ -385,11 +410,8 @@ impl<'a> Cursor<'a> {
             }
             self.skip_ows();
             let Some(name) = self.token() else {
-                // An empty parameter: `;;` or a trailing `;`.
-                if matches!(self.peek(), None | Some(b';')) {
-                    continue;
-                }
-                return Err(InvalidField);
+                // An empty parameter: whatever follows is the caller's.
+                continue;
             };
             if !self.eat(b'=') {
                 return Err(InvalidField);
@@ -444,14 +466,24 @@ impl<'a> Parameters<'a> {
 
     /// Appends the parameters to `out` as `;name=value`, quoting values
     /// that are not tokens.
+    ///
+    /// Returns an error, and leaves `out` unchanged, if a name is not a
+    /// token or a value holds a byte that a quoted string cannot carry.
     pub fn write_to(&self, out: &mut Vec<u8>) -> Result<(), InvalidField> {
-        for (name, value) in &self.0 {
+        let start = out.len();
+        let result = self.0.iter().try_for_each(|(name, value)| {
+            if !is_token(name.as_bytes()) {
+                return Err(InvalidField);
+            }
             out.push(b';');
             out.extend_from_slice(name.as_bytes());
             out.push(b'=');
-            write_token_or_quoted(value.as_bytes(), out)?;
+            write_token_or_quoted(value.as_bytes(), out)
+        });
+        if result.is_err() {
+            out.truncate(start);
         }
-        Ok(())
+        result
     }
 }
 
@@ -500,7 +532,7 @@ impl<'a> ParamValue<'a> {
 
 impl fmt::Debug for ParamValue<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&self.0.escape_ascii(), f)
+        write!(f, "\"{}\"", self.0.escape_ascii())
     }
 }
 
@@ -555,6 +587,10 @@ impl Weight {
 
     /// The weight of an element from its parameters: the `q` parameter, or
     /// 1 without one. A `q` parameter that is not a `qvalue` is an error.
+    ///
+    /// A quoted `q="0.5"` is accepted, as §5.6.6 makes quoted and unquoted
+    /// parameter values equivalent, although the `weight` rule of §12.4.2
+    /// writes it unquoted.
     pub fn from_parameters(params: &Parameters<'_>) -> Result<Self, InvalidField> {
         params
             .get("q")
