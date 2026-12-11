@@ -4,8 +4,9 @@ name: Docker E2E
 # Apache httpd, curl), each in its own container on a Docker network, for
 # every target architecture. tests/e2e/e2e.py defines the matrix, the
 # scenarios and the checks; tests/e2e/README.md explains how to run them
-# locally. Until hypertxt implements a protocol, its scenarios are pending
-# and the jobs check the matrix itself with the reference client.
+# locally. The hypertxt scenarios of a protocol run once hypertxt implements
+# it and are pending until then; the reference client checks the matrix
+# itself for every protocol.
 
 on:
   push:

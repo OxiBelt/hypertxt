@@ -24,6 +24,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
   a connection pool, `server::Server` and `server::serve_connection` with
   `server::Service`, streamed `Body`, time limits against idle and slow
   peers, and an upgrade hook.
+- Docker end-to-end tests: `hypertxt-e2e` runs HTTP/1.1 as a client
+  against nginx and Apache httpd and as a server for curl.
 - `hypertxt-h2`: the HTTP/2 framing layer (`frame`): decoding and encoding
   of every RFC 9113 frame type with the checks a frame needs on its own.
 - `hypertxt-h2`: HPACK field compression (`hpack`, RFC 7541) with bounded
