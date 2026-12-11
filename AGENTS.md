@@ -26,6 +26,9 @@ Current layout:
 - `crates/hypertxt-core/`: protocol-independent HTTP types.
 - `crates/hypertxt-h1/`: HTTP/1.1 low-level connection layer.
 - `crates/hypertxt-h2/`: HTTP/2 low-level connection layer (`h2`, `h2c`).
+- `crates/hypertxt-security/`: sans-I/O HTTP security mechanisms
+  (authentication schemes, message signatures, digests, encrypted content
+  coding) behind a cryptography provider interface.
 - `crates/hypertxt-h3/`: HTTP/3 placeholder (unpublished, no items).
 - `crates/hypertxt-e2e/`: HTTP peer of the Docker end-to-end tests (test
   tooling, not published).

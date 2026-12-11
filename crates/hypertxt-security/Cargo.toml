@@ -1,0 +1,38 @@
+[package]
+name = "hypertxt-security"
+description = "Sans-I/O HTTP authentication schemes, message signatures, digests and encrypted content coding for hypertxt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Released by scripts/release/release_contract.py (RELEASE_CRATES).
+publish.workspace = true
+documentation = "https://docs.rs/hypertxt-security"
+readme = "README.md"
+keywords = ["http", "authentication", "signatures", "digest", "encryption"]
+categories = ["network-programming", "web-programming", "authentication", "cryptography", "no-std"]
+include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+# Like browntls-core, the cryptography sits behind a provider interface
+# (`crypto::CryptoProvider`); each mechanism is a feature that adds its
+# module (docs/Architecture.md#security-hypertxt-security).
+[features]
+default = ["rustcrypto"]
+# The provider built on the RustCrypto crates: `crypto::rustcrypto`.
+rustcrypto = ["dep:md-5", "dep:sha1", "dep:sha2", "dep:aes-gcm", "dep:getrandom"]
+
+[dependencies]
+hypertxt-core = { workspace = true }
+zeroize = { version = "1.8", default-features = false, features = ["alloc"] }
+md-5 = { version = "0.11", default-features = false, optional = true }
+sha1 = { version = "0.11", default-features = false, optional = true }
+sha2 = { version = "0.11", default-features = false, optional = true }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "zeroize"], optional = true }
+getrandom = { version = "0.4", default-features = false, optional = true }
+
+[lints]
+workspace = true

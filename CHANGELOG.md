@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-security`: a new sans-I/O crate for the HTTP security
+  mechanisms, re-exported as `hypertxt::security` with the `security`
+  feature. Its `crypto` module holds the `CryptoProvider` interface
+  (hashes, AES-128-GCM, random numbers), HMAC, HKDF, PBKDF2 and
+  constant-time comparison, and the RustCrypto provider (feature
+  `rustcrypto`, on by default).
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
   `.cargo/config.toml`.

@@ -24,6 +24,10 @@
 //! | `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
 //! | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
 //!
+//! The `security` feature adds the HTTP security mechanisms of
+//! `hypertxt-security` as `hypertxt::security`, with the cryptography
+//! provider of the `rustcrypto` feature (on by default).
+//!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {
@@ -63,3 +67,7 @@ pub use hypertxt_h1 as h1;
 #[cfg(feature = "h2")]
 #[doc(inline)]
 pub use hypertxt_h2 as h2;
+
+#[cfg(feature = "security")]
+#[doc(inline)]
+pub use hypertxt_security as security;
