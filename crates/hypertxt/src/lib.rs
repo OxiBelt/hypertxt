@@ -23,6 +23,7 @@
 //! |---|---|---|---|
 //! | `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
 //! | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
+//! | `ws` | `hypertxt::ws` | `hypertxt-ws` | WebSocket (RFC 6455) |
 //!
 //! HTTP extensions are features too, off by default; each enables the
 //! sans-I/O part in the low-level crates and the high-level API on top:
@@ -33,6 +34,7 @@
 //! | `priority` | RFC 9218 | `hypertxt::priority`; the `h2c` server sends responses in the order of their priorities |
 //! | `alt-svc` | RFC 7838 | `hypertxt::alt_svc`, `server::Builder::alt_svc`, `client::Client::alternatives` |
 //! | `origin-frame` | RFC 8336 | None yet: `hypertxt::h2` only, since the frame applies to `h2` over TLS |
+//! | `ws` | RFC 6455 | `hypertxt::websocket`: `ws://` in the client and the server, over `h2c` with `extended-connect` |
 //!
 //! The optional field syntaxes of `hypertxt-core` are features of the same
 //! name, re-exported at the root with the other shared types:
@@ -67,6 +69,8 @@ mod error;
 mod http2;
 #[cfg(feature = "h1")]
 pub mod server;
+#[cfg(all(feature = "ws", feature = "h1"))]
+pub mod websocket;
 
 pub use body::{Body, BodySender, Frame};
 pub use error::{Error, ErrorKind};
@@ -80,3 +84,7 @@ pub use hypertxt_h1 as h1;
 #[cfg(feature = "h2")]
 #[doc(inline)]
 pub use hypertxt_h2 as h2;
+
+#[cfg(feature = "ws")]
+#[doc(inline)]
+pub use hypertxt_ws as ws;

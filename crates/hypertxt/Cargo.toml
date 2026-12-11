@@ -38,6 +38,11 @@ priority = ["h2", "hypertxt-core/priority", "hypertxt-h2/priority"]
 # Origin Set of a connection. They apply to `h2` only, so the `h2c` client
 # and server leave them off until TLS support.
 origin-frame = ["h2", "hypertxt-h2/origin-frame"]
+# The WebSocket Protocol (RFC 6455): `hypertxt::ws` (`hypertxt-ws`), and
+# with `h1` `hypertxt::websocket`, WebSocket connections of the client
+# (`ws://`) and the server over HTTP/1.1 `Upgrade`, and over `h2c` with
+# `extended-connect` (RFC 8441).
+ws = ["dep:hypertxt-ws"]
 
 # Optional header field syntaxes of `hypertxt-core`, passed through; see its
 # manifest.
@@ -54,6 +59,7 @@ alt-svc = ["hypertxt-core/alt-svc", "hypertxt-h2?/alt-svc"]
 hypertxt-core = { workspace = true }
 hypertxt-h1 = { workspace = true, optional = true }
 hypertxt-h2 = { workspace = true, optional = true }
+hypertxt-ws = { workspace = true, optional = true }
 # The asynchronous runtime of the high-level API: TCP sockets, I/O traits,
 # tasks, channels and timers. The application starts the runtime.
 tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time", "macros"] }

@@ -564,6 +564,42 @@ same code, after which nothing is received and no pong is sent;
 (§7.1.1). Messages are sent
 in one frame each.
 
+### Tokio API (`hypertxt::websocket`)
+
+With the `ws` and `h1` features, `hypertxt::websocket` runs a
+`hypertxt-ws` connection in a Tokio task of its own. A `WebSocket` is a
+handle to that task: a bounded channel of commands (messages, pings,
+close) and one of events, so sending and receiving can go on in separate
+tasks after `split`. The task reads only while the application has room
+for events, takes commands only while less than 64 KiB of output waits,
+answers pings and the closing handshake, and fails the connection as
+`hypertxt-ws` says. After a close frame it waits at most `CLOSE_TIMEOUT`
+(10 s) for the peer; after both close frames the server closes the
+transport, and the client waits that long for it to (§7.1.1). Dropping
+every handle closes with 1000.
+
+The transport is either the TCP connection after an HTTP/1.1 101
+response, split into halves, or the request and response bodies of an
+`h2c` extended `CONNECT` stream (RFC 8441), where finishing the outgoing
+body (`END_STREAM`) takes the place of closing TCP.
+
+- The client (`Client::websocket`, `Client::websocket_with`) maps `ws` to
+  `http` and refuses `wss` until TLS. Over HTTP/1.1 the handshake opens a
+  connection of its own, never pooled, and checks the 101 response
+  before the frames flow; with HTTP/2 prior knowledge it sends the
+  extended `CONNECT` on the host's shared connection. Keys and masks come
+  from SipHash, keyed with the operating-system randomness of the
+  standard library's `RandomState`, over a counter.
+- The server's service reads the handshake with `Accept::read`, which
+  answers an invalid one with 400 or 426, and answers with the response of
+  `Accept::accept`. Over HTTP/1.1 that response's body carries a one-shot
+  channel: once the connection wrote the 101 response, `Server` hands the
+  transport and the bytes read past the request to it
+  (`Upgraded::deliver`, which callers of `serve_connection` use) before
+  the `on_upgrade` hook sees other switches. The `Upgrade` the service
+  got resolves to the `WebSocket` then. Over `h2c` the bodies are the
+  transport at once.
+
 ## Header fields
 
 Field syntaxes that only some applications need are optional modules of
@@ -591,5 +627,6 @@ These are decided in the milestones that need them, not in the scaffold:
 
 - the TLS integration for `h2` and HTTPS (ALPN and certificate handling);
 - the interface to the QUIC library that `hypertxt-h3` will build on;
-- whether the high-level client supports protocol switches (`Upgrade`,
-  `CONNECT` tunnels); it refuses them for now.
+- whether the high-level client supports other protocol switches
+  (`Upgrade`, plain `CONNECT` tunnels) than WebSocket; it refuses them for
+  now.

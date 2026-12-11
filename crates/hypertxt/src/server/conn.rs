@@ -67,6 +67,7 @@ where
         pending: None,
         response_body: None,
         upgrade_request: None,
+        claim: None,
         request_method: Method::GET,
         deadline: None,
         awaiting_demand: false,
@@ -140,6 +141,9 @@ struct Driver<'a, T> {
     pending: Option<Pending>,
     response_body: Option<Body>,
     upgrade_request: Option<RequestHead>,
+    /// Where the response that switched protocols asked the connection
+    /// to go.
+    claim: Option<crate::body::Claim>,
     request_method: Method,
     /// When the peer must have sent the next request head.
     deadline: Option<Instant>,
@@ -184,6 +188,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                     request,
                     io: self.io,
                     read_buf: upgraded.input,
+                    claim: self.claim.take(),
                 }));
             }
             if self.conn.is_closed() {
@@ -444,7 +449,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
 
     fn send_response(&mut self, response: Response<Body>) -> Result<(), Error> {
         self.awaiting_demand = false;
-        let (mut head, body) = response.into_parts();
+        let (mut head, mut body) = response.into_parts();
         let status = head.status;
         let switching = status == StatusCode::SWITCHING_PROTOCOLS
             || (self.request_method == Method::CONNECT && status.is_success());
@@ -486,6 +491,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         }
         if switching {
             // The switch takes effect once the request is read.
+            self.claim = body.take_upgrade();
             return Ok(());
         }
         if !has_body {
