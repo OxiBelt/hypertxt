@@ -183,9 +183,12 @@ fn link(target: String, params: Vec<Param>) -> Link {
                     name.as_str(),
                     "media" | "media*" | "title" | "title*" | "type" | "type*"
                 );
-                if once && !once_seen.insert(name.clone()) {
+                // Only an attribute that is kept counts: an extended value
+                // that does not decode leaves the next one its place.
+                if once && once_seen.contains(&name) {
                     continue;
                 }
+                let once_key = once.then(|| name.clone());
                 let attribute = match name.strip_suffix('*') {
                     // `rel` and `anchor` have no extended form (Appendix B.2
                     // step 16.2 lets them be declined), and `x**` is no
@@ -221,6 +224,7 @@ fn link(target: String, params: Vec<Param>) -> Link {
                         },
                     ),
                 };
+                once_seen.extend(once_key);
                 attributes.push(attribute);
             }
         }
