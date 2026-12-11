@@ -56,6 +56,7 @@ each usable on its own:
 |---|---|---|
 | `frame` | Frame header, the ten RFC 9113 frame types and unknown ones, decoding with the checks a frame needs on its own, encoding | Done |
 | `hpack` | HPACK (RFC 7541): static and dynamic tables, integer, string and Huffman coding, `Encoder` and `Decoder` | Done |
+| `conn` | The connection state machine for clients and servers: preface, settings, streams, flow control, field validation, mapping onto `hypertxt-core` heads, abuse limits | Done (no server push) |
 
 `frame::decode_frame` reads one frame from the front of a buffer and returns
 the frame, borrowing its payload, or the error RFC 9113 §4 and §6 call for
@@ -134,6 +135,73 @@ the generator checked. Every block an encoder produces must be sent, in
 order, so the connection layer checks that a block can be sent before
 encoding it. The encoder's own limit bounds its table whatever size the
 peer allows.
+
+### Connection
+
+`conn::Connection` is one endpoint, created with `Connection::client` or
+`Connection::server` and a `conn::Config`. The caller hands received bytes
+to `recv`, sends what `pending_transmit` returns and reports it with
+`consume_transmit`, and takes `Event`s from `poll_event`: requests (server),
+interim and final responses (client), data, trailers, resets, `GOAWAY`,
+ping acknowledgements and settings changes. `send_request`,
+`send_response`, `send_data`, `send_trailers`, `reset_stream`, `ping`,
+`go_away` and `abort` queue what the application sends. Requests and
+responses are `hypertxt_core::RequestHead` and `ResponseHead`; bodies are
+bytes.
+
+- Preface and settings: a client queues the preface and its settings when
+  created, a server its settings; the peer's first frame must be `SETTINGS`.
+  Our settings apply to the peer once it acknowledges them: the initial
+  stream window of the peer's view and the HPACK table size switch then. A
+  client sends `SETTINGS_ENABLE_PUSH` 0 and refuses `PUSH_PROMISE` and a
+  server enabling push; a server refuses `PUSH_PROMISE` and never pushes.
+- Streams (RFC 9113 §5.1): a frame on an idle stream other than `HEADERS`
+  and `PRIORITY` is a connection error, as is a stream identifier that goes
+  backwards or has the wrong parity. Frames on streams this endpoint closed
+  lately (the last 128) are ignored, since they may have been in flight;
+  `DATA` on an older closed stream resets it with `STREAM_CLOSED` and
+  `HEADERS` there is a connection error. A field block must be followed by
+  its `CONTINUATION` frames and nothing else. A new stream beyond
+  `max_concurrent_streams` is refused with `REFUSED_STREAM`, which the peer
+  may retry.
+- Flow control (§5.2, §6.9): received data counts against the stream and
+  connection windows until the application calls `release_capacity`;
+  `WINDOW_UPDATE` frames are sent once half a window was released, and the
+  connection window is raised to `connection_window_size` at the start.
+  Padding is released at once, as is data the application will never see
+  (reset or closed streams). `send_data` takes what the peer's windows
+  allow, and a change of the peer's `SETTINGS_INITIAL_WINDOW_SIZE` moves
+  every stream window, possibly below zero. Windows above 2^31 - 1 are flow
+  control errors.
+- Messages (§8): received field sections are checked as §8.2 and §8.3
+  require (lowercase names, no connection-specific fields, `te` only with
+  `trailers`, no whitespace around values, pseudo-header fields first, once,
+  only the ones of a request or response, `CONNECT` with `:authority` only,
+  `:path` `*` only for `OPTIONS`, `host` agreeing with `:authority`, no 101,
+  no `END_STREAM` on 1xx, trailers ending the stream without pseudo-header
+  fields), and `content-length` must match the data except in responses to
+  `HEAD` and 204 and 304 responses. A malformed message resets its stream
+  with `PROTOCOL_ERROR`. Extended `CONNECT` (RFC 8441) is not supported.
+  Outgoing heads get their pseudo-header fields from the head, and
+  connection-specific fields are dropped.
+- Limits (`conn::Config`): the field section size (`max_header_list_size`,
+  answered with 431 by a server, with the HPACK state kept), the buffered
+  field block (`max_field_block_size`, a connection error since the block
+  cannot be skipped), streams cancelled beyond those completed
+  (`max_cancelled_streams`, against the "rapid reset" attack), resets this
+  endpoint sends for the peer's errors (`max_error_resets`), answers to
+  pings and settings the peer does not read (`max_control_backlog`), and
+  runs of empty `DATA` or `CONTINUATION` frames (`max_empty_frames`). Each
+  ends the connection with `ENHANCE_YOUR_CALM`. A request the peer cancels
+  before the application took it is dropped with its events.
+- `GOAWAY` (§6.8): `go_away` lets open streams finish and ignores newer
+  ones; a received `GOAWAY` resets this endpoint's streams above its last
+  stream with `REFUSED_STREAM`, and no stream can be opened after either.
+  `is_closed` tells when the transport can be closed.
+
+Not covered yet: server push, the `SETTINGS` acknowledgement timeout and
+other timers (the caller owns time), and starting from an HTTP/1.1
+`Upgrade`.
 
 ## Open design questions
 

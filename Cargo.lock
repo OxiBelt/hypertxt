@@ -26,6 +26,9 @@ version = "0.0.0-dev"
 [[package]]
 name = "hypertxt-h2"
 version = "0.0.0-dev"
+dependencies = [
+ "hypertxt-core",
+]
 
 [[package]]
 name = "hypertxt-h3"

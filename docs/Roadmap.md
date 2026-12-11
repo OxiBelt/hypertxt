@@ -43,7 +43,7 @@ waits for the TLS integration. The low-level layers of
 |---|---|---|
 | Framing | Frame types, decoding and encoding (RFC 9113 §4, §6) | Done |
 | HPACK | Header compression (RFC 7541) | Done |
-| Connection | Streams, flow control, settings, field validation (RFC 9113 §5, §8) | Not started |
+| Connection | Streams, flow control, settings, field validation (RFC 9113 §5, §8) | Done, without server push |
 
 ## HTTP/3
 
