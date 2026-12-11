@@ -293,6 +293,20 @@ A request with content is not upgraded: RFC 7540 would have its content
 read in HTTP/1.1 before the switch while stream 1 is reported without
 content, an inconsistency that a proxy could forward.
 
+## WebDAV (`webdav` feature)
+
+WebDAV (RFC 4918) and its binding extensions (RFC 5842) follow the same
+split as the protocols: `hypertxt-core` holds what a client and a server
+share, without I/O, in `hypertxt_core::webdav` behind its `webdav`
+feature, and the `hypertxt` crate's `webdav` feature enables it and adds
+the Tokio side. RFC 2518 is obsoleted by RFC 4918 and not implemented
+separately; the 102 (Processing) status it defined was removed by RFC
+4918 and has no constant.
+
+| Module | Contents | Status |
+|---|---|---|
+| `webdav::xml` | XML 1.0 with namespaces for request and response bodies: a reader without recursion that refuses document type declarations (so no entity expansion or external entities, RFC 4918 §20.6), accepts UTF-8 only and bounds depth, element, attribute and namespace counts and namespace name length; namespace names shared and compared by identity; a writer that declares every namespace once, on the root, and refuses names that would not read back | Done |
+
 ## Open design questions
 
 These are decided in the milestones that need them, not in the scaffold:

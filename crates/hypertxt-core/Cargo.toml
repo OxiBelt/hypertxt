@@ -14,5 +14,15 @@ keywords = ["http"]
 categories = ["network-programming", "web-programming::http-client", "web-programming::http-server"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 
+[package.metadata.docs.rs]
+all-features = true
+
+# Each extension is a feature that adds a module without I/O; the
+# `hypertxt` crate has features of the same names that enable them and
+# add the Tokio side (docs/Architecture.md).
+[features]
+# WebDAV (RFC 4918) and its binding extensions (RFC 5842): `webdav`.
+webdav = []
+
 [lints]
 workspace = true
