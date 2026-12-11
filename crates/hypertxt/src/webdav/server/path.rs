@@ -3,10 +3,11 @@
 //! A request path is percent-decoded once into segments, each of which
 //! must be a usable file name: not empty (except a trailing `/`), not `.`
 //! or `..`, and without `/`, `\`, NUL, other control characters or, on
-//! every platform so that a tree moves between them, the characters
-//! Windows refuses in names. Names of the server's own temporary files
-//! are refused too. The file is the root joined with the segments, and
-//! no segment may be a symbolic link, so a request never leaves the root.
+//! every platform so that a tree moves between them, the characters and
+//! device names Windows refuses. Names of the server's own temporary
+//! files are refused too, in any case. The file is the root joined with
+//! the segments, and no segment may be a symbolic link, so a request
+//! never leaves the root.
 
 use std::path::{Path, PathBuf};
 
@@ -84,6 +85,20 @@ impl DavPath {
         self.segments.starts_with(&other.segments)
     }
 
+    /// Whether one of `self` and `other` is the other or below it, also
+    /// on a platform whose file systems usually ignore case.
+    pub(super) fn overlaps(&self, other: &Self) -> bool {
+        if cfg!(any(windows, target_vendor = "apple")) {
+            let fold = |path: &Self| -> Vec<String> {
+                path.segments.iter().map(|s| s.to_lowercase()).collect()
+            };
+            let (a, b) = (fold(self), fold(other));
+            a.starts_with(&b) || b.starts_with(&a)
+        } else {
+            self.starts_with(other) || other.starts_with(self)
+        }
+    }
+
     /// `self` with its prefix `from` replaced by `to`.
     pub(super) fn rebase(&self, from: &Self, to: &Self) -> Option<Self> {
         let rest = self.segments.strip_prefix(from.segments.as_slice())?;
@@ -119,20 +134,35 @@ impl DavPath {
 }
 
 /// The path a `Destination` or `If` resource tag names on this server:
-/// its path if it is a path, or if it is an `http` URI whose authority is
-/// `authority`, compared without regard to case. `None` for another
-/// server's resource or an invalid path.
+/// its path if it is a path, or if it is an `http` or `https` URI whose
+/// authority is `authority`, compared without regard to case or to the
+/// scheme's default port. The scheme is not compared, since a server
+/// behind a TLS proxy cannot tell. `None` for another server's resource
+/// or an invalid path.
 pub(super) fn local(reference: &SimpleRef, authority: Option<&str>) -> Option<DavPath> {
     if !reference.is_absolute() {
         return DavPath::parse(reference.as_str());
     }
     let uri = reference.to_uri().ok()?;
-    let same_scheme = uri.scheme()?.as_str().eq_ignore_ascii_case("http");
+    let scheme = uri.scheme()?.as_str().to_ascii_lowercase();
+    let port = match scheme.as_str() {
+        "http" => ":80",
+        "https" => ":443",
+        _ => return None,
+    };
+    let normal = |authority: &str| {
+        let authority = authority.to_ascii_lowercase();
+        let host = authority
+            .strip_suffix(port)
+            .or_else(|| authority.strip_suffix(':'))
+            .unwrap_or(&authority);
+        host.to_owned()
+    };
     let same_authority = authority.is_some_and(|ours| {
         uri.authority()
-            .is_some_and(|theirs| theirs.as_str().eq_ignore_ascii_case(ours))
+            .is_some_and(|theirs| normal(theirs.as_str()) == normal(ours))
     });
-    if !(same_scheme && same_authority) {
+    if !same_authority {
         return None;
     }
     DavPath::parse(uri.path_and_query().as_str())
@@ -162,11 +192,43 @@ pub(super) fn is_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
         && name != ".."
-        && !name.starts_with(TEMPORARY)
+        && !is_temporary(name)
+        && !is_device(name)
         && !name.ends_with(['.', ' '])
         && name.chars().all(|c| {
             !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
         })
+}
+
+/// Whether `name` is the name of one of the server's temporary files, in
+/// any case, since file systems may ignore it.
+pub(super) fn is_temporary(name: &str) -> bool {
+    name.get(..TEMPORARY.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(TEMPORARY))
+}
+
+/// Whether `name` is a device name of Windows, with any extension, which
+/// opens the device rather than a file there.
+fn is_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let stem = stem.to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    let Some(number) = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+    else {
+        return false;
+    };
+    let mut chars = number.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None)
+    )
 }
 
 /// Appends `segment` percent-encoded: everything but unreserved
@@ -233,8 +295,20 @@ mod tests {
             "/a.",
             "/a ",
             "/.~hypertxt-x",
+            "/.~HyperTxt-x",
+            "/CON",
+            "/con.txt",
+            "/Nul.tar.gz",
+            "/aux ",
+            "/COM1",
+            "/lpt9.log",
+            "/COM%C2%B9",
+            "/CONIN$",
         ] {
             assert_eq!(DavPath::parse(bad), None, "{bad}");
+        }
+        for good in ["/CONSOLE", "/COM10", "/xcon", "/LPT", "/nul_"] {
+            assert!(DavPath::parse(good).is_some(), "{good}");
         }
     }
 
@@ -244,6 +318,8 @@ mod tests {
         let ab = DavPath::parse("/a/b").unwrap();
         assert!(ab.starts_with(&a) && !a.starts_with(&ab));
         assert!(!DavPath::parse("/ab").unwrap().starts_with(&a));
+        assert!(a.overlaps(&ab) && ab.overlaps(&a) && a.overlaps(&a));
+        assert!(!ab.overlaps(&DavPath::parse("/a/c").unwrap()));
         assert_eq!(ab.parent().unwrap(), a);
         assert_eq!(DavPath::root().parent(), None);
         let moved = ab.rebase(&a, &DavPath::parse("/x/y").unwrap()).unwrap();
@@ -263,7 +339,21 @@ mod tests {
             DavPath::parse("/a")
         );
         assert_eq!(local_ref("http://other/a", Some("host")), None);
-        assert_eq!(local_ref("https://host/a", Some("host")), None);
+        assert_eq!(
+            local_ref("https://host/a", Some("host")),
+            DavPath::parse("/a")
+        );
+        assert_eq!(
+            local_ref("http://host/a", Some("HOST:80")),
+            DavPath::parse("/a")
+        );
+        assert_eq!(
+            local_ref("https://host:443/a", Some("host")),
+            DavPath::parse("/a")
+        );
+        assert_eq!(local_ref("http://host:8080/a", Some("host")), None);
+        assert_eq!(local_ref("https://host:80/a", Some("host")), None);
+        assert_eq!(local_ref("ftp://host/a", Some("host")), None);
         assert_eq!(local_ref("http://host/a", None), None);
         assert_eq!(local_ref("urn:x:y", Some("host")), None);
         assert_eq!(

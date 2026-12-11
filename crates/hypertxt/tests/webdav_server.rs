@@ -351,10 +351,28 @@ async fn if_entity_tags() {
         .unwrap_err();
     assert_eq!(status_of(error), 412);
     // A tag for another resource is evaluated against that resource.
-    let tagged = IfHeader::parse(format!("</c/f> ([{etag}])").as_bytes()).unwrap();
-    let error = fx.dav.delete(&fx.url("/f"), Some(&tagged)).await;
-    // `/c/f` is a copy with its own modification time.
-    assert!(error.is_err() || error.is_ok());
+    let tagged = IfHeader::parse(format!("</none> ([{etag}])").as_bytes()).unwrap();
+    let error = fx
+        .dav
+        .delete(&fx.url("/f"), Some(&tagged))
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(error), 412);
+    // `If` applies to reading methods too (RFC 4918 §10.4).
+    let uri = Uri::from_bytes(fx.url("/f").as_bytes()).unwrap();
+    let mut head = RequestHead::from_uri(Method::GET, uri);
+    head.headers
+        .insert(HeaderName::IF, HeaderValue::from_static("([\"stale\"])"));
+    let response = fx
+        .client
+        .request(Request::new(head, Body::empty()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PRECONDITION_FAILED);
+    // Lists are alternatives, and a weak tag matches (§10.4.4).
+    let weak = format!("([\"stale\"]) ([W/{etag}])");
+    let weak = IfHeader::parse(weak.as_bytes()).unwrap();
+    fx.dav.delete(&fx.url("/f"), Some(&weak)).await.unwrap();
     let not_stale = IfHeader::parse(b"(Not [\"stale\"])").unwrap();
     fx.dav
         .delete(&fx.url("/c/f"), Some(&not_stale))
@@ -429,4 +447,189 @@ async fn large_files_stream() {
         response.headers().get(HeaderName::CONTENT_LENGTH),
         Some(&HeaderValue::from_u64(3_000_000))
     );
+}
+
+#[tokio::test]
+async fn copies_never_delete_their_source() {
+    let fx = start().await;
+    fx.dav.mkcol(&fx.url("/a/"), None).await.unwrap();
+    fx.dav.mkcol(&fx.url("/a/b/"), None).await.unwrap();
+    fx.put("/a/keep", b"k").await;
+    fx.put("/a/b/f", b"f").await;
+    // Onto a collection that holds the source, which would be deleted
+    // first.
+    for (method, depth) in [
+        (Method::COPY, Depth::Infinity),
+        (Method::MOVE, Depth::Infinity),
+    ] {
+        let error = if method == Method::COPY {
+            fx.dav
+                .copy(&fx.url("/a/b/"), &fx.url("/a/"), depth, true, None)
+                .await
+        } else {
+            fx.dav
+                .move_to(&fx.url("/a/b/"), &fx.url("/a/"), true, None)
+                .await
+        }
+        .unwrap_err();
+        assert_eq!(status_of(error), 403, "{method:?}");
+    }
+    assert_eq!(fx.get("/a/keep").await.1, b"k");
+    assert_eq!(fx.get("/a/b/f").await.1, b"f");
+}
+
+#[tokio::test]
+async fn absolute_destinations() {
+    let fx = start().await;
+    fx.put("/f", b"1").await;
+    let copy = |destination: &str, host: &str| {
+        format!(
+            "COPY /f HTTP/1.1\r\nhost: {host}\r\ndestination: {destination}\r\n\
+             connection: close\r\ncontent-length: 0\r\n\r\n"
+        )
+    };
+    // Behind a TLS proxy, with the default port spelled out or left out.
+    assert_eq!(
+        fx.raw(&copy("https://dav.example/g1", "dav.example")).await,
+        201
+    );
+    assert_eq!(
+        fx.raw(&copy("http://dav.example:80/g2", "dav.example"))
+            .await,
+        201
+    );
+    assert_eq!(
+        fx.raw(&copy("http://DAV.example/g3", "dav.example:80"))
+            .await,
+        201
+    );
+    assert_eq!(
+        fx.raw(&copy("http://dav.example:81/g4", "dav.example"))
+            .await,
+        502
+    );
+    assert_eq!(
+        fx.raw(&copy("http://other.example/g5", "dav.example"))
+            .await,
+        502
+    );
+    for name in ["g1", "g2", "g3"] {
+        assert!(fx.dir.0.join(name).is_file(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn names_windows_refuses() {
+    let fx = start().await;
+    for path in ["/CON", "/nul.txt", "/com1", "/.~HYPERTXT-x"] {
+        let put = format!(
+            "PUT {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: 1\r\n\r\nx"
+        );
+        assert_eq!(fx.raw(&put).await, 400, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn cancelled_uploads_leave_nothing() {
+    let fx = start().await;
+    let mut stream = TcpStream::connect(&fx.addr).await.unwrap();
+    let head = "PUT /f HTTP/1.1\r\nhost: x\r\ncontent-length: 1000\r\n\r\n";
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(&[b'x'; 100]).await.unwrap();
+    // The temporary file exists while the body arrives.
+    let mut seen = false;
+    for _ in 0..100 {
+        if std::fs::read_dir(&fx.dir.0).unwrap().count() > 0 {
+            seen = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(seen);
+    drop(stream);
+    for _ in 0..200 {
+        if std::fs::read_dir(&fx.dir.0).unwrap().count() == 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the temporary file stayed");
+}
+
+#[tokio::test]
+async fn member_and_property_limits() {
+    let fx = start_with(|fs| fs.with_max_members(2).with_max_dead_properties(200)).await;
+    fx.dav.mkcol(&fx.url("/c/"), None).await.unwrap();
+    for name in ["/c/1", "/c/2", "/c/3"] {
+        fx.put(name, b"x").await;
+    }
+    assert_eq!(fx.get("/c/").await.0, StatusCode::INSUFFICIENT_STORAGE);
+    let error = fx
+        .dav
+        .propfind(&fx.url("/c/"), Depth::One, &PropFind::PropName)
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(error), 507);
+    fx.dav
+        .propfind(&fx.url("/c/"), Depth::Zero, &PropFind::PropName)
+        .await
+        .unwrap();
+
+    // Repeated names are answered once.
+    let name = Name::new("urn:x", "p");
+    let element = hypertxt::webdav::xml::Element::new(name.clone());
+    let value = element.clone().with_text("x".repeat(40));
+    let instructions = [
+        PropPatch::Set(value.clone()),
+        PropPatch::Remove(name.clone()),
+        PropPatch::Set(value),
+    ];
+    let answer = fx
+        .dav
+        .proppatch(&fx.url("/c/1"), &instructions, None)
+        .await
+        .unwrap();
+    let Outcome::PropStat(propstats) = &answer.responses[0].outcome else {
+        panic!()
+    };
+    assert_eq!(propstats[0].properties.len(), 1);
+    // A copy that would pass the property limit is refused whole.
+    fx.dav
+        .copy(&fx.url("/c/1"), &fx.url("/d"), Depth::Zero, true, None)
+        .await
+        .unwrap();
+    let error = fx
+        .dav
+        .copy(&fx.url("/c/1"), &fx.url("/e"), Depth::Zero, true, None)
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(error), 507);
+    assert!(!fx.dir.0.join("e").exists());
+    let big = [PropPatch::Set(element.with_text("x".repeat(300)))];
+    let error = fx
+        .dav
+        .proppatch(&fx.url("/c/2"), &big, None)
+        .await
+        .unwrap_err();
+    let DavError::Partial(answer) = error else {
+        panic!("{error:?}");
+    };
+    let Outcome::PropStat(propstats) = &answer.responses[0].outcome else {
+        panic!()
+    };
+    assert_eq!(propstats[0].status, StatusCode::INSUFFICIENT_STORAGE);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_root() {
+    let target = Scratch::new();
+    let links = Scratch::new();
+    let link = links.0.join("root");
+    std::os::unix::fs::symlink(&target.0, &link).unwrap();
+    let fx = start_with(|_| FileSystem::new(&link)).await;
+    assert_eq!(fx.put("/f", b"1").await, StatusCode::CREATED);
+    assert_eq!(fx.get("/f").await.1, b"1");
+    assert_eq!(fx.get("/").await.1, b"f\n");
+    assert!(target.0.join("f").is_file());
 }

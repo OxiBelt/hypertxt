@@ -46,6 +46,7 @@ impl Inner {
         if !found.exists() {
             return Err(status(StatusCode::NOT_FOUND));
         }
+        self.check_if(&exchange).await?;
         let body = self.xml_body(exchange.body).await?;
         let request =
             PropFind::parse(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
@@ -54,14 +55,9 @@ impl Inner {
             responses.push(self.describe(&exchange.path, metadata, &request));
         }
         if depth == Depth::One && matches!(found, Found::Collection(_)) {
-            for (name, _) in self.members(&exchange.path).await? {
-                let member = exchange.path.join(&name);
-                // A member that went away or turned into a link meanwhile.
-                if let Ok(found) = self.find(&member).await
-                    && let Some(metadata) = found.metadata()
-                {
-                    responses.push(self.describe(&member, metadata, &request));
-                }
+            for member in self.members(&exchange.path, true).await?.members {
+                let path = exchange.path.join(&member.name);
+                responses.push(self.describe(&path, &member.metadata, &request));
             }
         }
         let answer = MultiStatus {
@@ -131,19 +127,18 @@ impl Inner {
         let body = self.xml_body(exchange.body).await?;
         let instructions =
             PropPatch::parse(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
-        let mut names = Vec::new();
+        let mut names: Vec<Name> = Vec::new();
         let mut changes = Vec::new();
         for instruction in instructions {
-            match instruction {
-                PropPatch::Set(element) => {
-                    names.push(element.name.clone());
-                    changes.push((element.name.clone(), Some(element)));
-                }
-                PropPatch::Remove(name) => {
-                    names.push(name.clone());
-                    changes.push((name, None));
-                }
+            let (name, value) = match instruction {
+                PropPatch::Set(element) => (element.name.clone(), Some(element)),
+                PropPatch::Remove(name) => (name, None),
+            };
+            // Each property once in the answer, though changed in order.
+            if !names.contains(&name) {
+                names.push(name.clone());
             }
+            changes.push((name, value));
         }
         let protected: Vec<&Name> = names.iter().filter(|n| PROTECTED.contains(n)).collect();
         let (failed, code, conditions) = if !protected.is_empty() {

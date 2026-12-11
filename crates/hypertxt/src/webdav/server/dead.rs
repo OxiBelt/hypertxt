@@ -116,6 +116,24 @@ impl DeadProperties {
         }
     }
 
+    /// Whether [`copy_tree`](Self::copy_tree) would copy every property,
+    /// once what `to` and below had is removed; `from` and `to` must not
+    /// overlap.
+    pub(super) fn copy_fits(&self, from: &DavPath, to: &DavPath, deep: bool) -> bool {
+        let size_of = |key: &DavPath| -> usize {
+            self.by_path.get(key).map_or(0, |properties| {
+                properties.iter().map(|(_, size)| size).sum()
+            })
+        };
+        let copied: usize = if deep {
+            self.keys_below(from).iter().map(size_of).sum()
+        } else {
+            size_of(from)
+        };
+        let freed: usize = self.keys_below(to).iter().map(size_of).sum();
+        self.size - freed + copied <= self.max_size
+    }
+
     fn keys_below(&self, path: &DavPath) -> Vec<DavPath> {
         self.by_path
             .range(path.clone()..)
@@ -194,5 +212,21 @@ mod tests {
         );
         assert_eq!(store.size, 0);
         assert!(names(&store, "/a").is_empty());
+
+        let small = property("p", &"x".repeat(30));
+        let size = small.to_xml().unwrap().len();
+        store
+            .apply(&a, vec![(small.name.clone(), Some(small))])
+            .unwrap();
+        let b = DavPath::parse("/b").unwrap();
+        let c = DavPath::parse("/c").unwrap();
+        let fits = 2 * size <= 100;
+        assert_eq!(store.copy_fits(&a, &b, true), fits);
+        if fits {
+            store.copy_tree(&a, &b, true);
+            // Copying onto `/b` again frees what it had.
+            assert!(store.copy_fits(&a, &b, true));
+            assert_eq!(store.copy_fits(&a, &c, false), 3 * size <= 100);
+        }
     }
 }

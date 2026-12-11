@@ -40,14 +40,19 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 ///
 /// Paths are percent-decoded once into names that must be valid file
 /// names on every platform; `.` and `..` segments, separators, control
-/// characters and symbolic links are refused, so a request never reaches
-/// outside the root. Listings leave out names the server cannot serve.
-/// Dead properties are kept in memory, within a size limit, and are lost
-/// when the server stops. Entity tags come from the file length and
-/// modification time.
+/// characters, the device names of Windows and symbolic links below the
+/// root are refused, so a request never reaches outside the root.
+/// Listings leave out names the server cannot serve. Dead properties are
+/// kept in memory, within a size limit, and are lost when the server
+/// stops. Entity tags come from the file length and modification time.
 ///
 /// The server does not authenticate: an application that needs it wraps
 /// the service and checks requests before passing them on.
+///
+/// The server checks for symbolic links before it opens, renames or
+/// removes a file, by path; a local user who can write in the tree could
+/// swap a directory for a link in between. Serve a tree that only the
+/// server and trusted users can change.
 ///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
@@ -69,6 +74,7 @@ struct Inner {
     limits: Limits,
     max_xml_body: usize,
     max_put: u64,
+    max_members: usize,
     dead: Mutex<DeadProperties>,
 }
 
@@ -81,6 +87,7 @@ impl FileSystem {
                 limits: Limits::DEFAULT,
                 max_xml_body: 1024 * 1024,
                 max_put: 1024 * 1024 * 1024,
+                max_members: 10_000,
                 dead: Mutex::new(DeadProperties::new(16 * 1024 * 1024)),
             }),
         }
@@ -106,6 +113,15 @@ impl FileSystem {
     /// Sets the largest file a `PUT` may write, 1 GiB by default.
     pub fn with_max_put(mut self, max: u64) -> Self {
         self.inner_mut().max_put = max;
+        self
+    }
+
+    /// Sets how many members a collection may have for a listing (`GET`
+    /// of a collection, `PROPFIND` with depth 1), 10 000 by default; a
+    /// larger collection gets 507 (Insufficient Storage), since the
+    /// answer is built in memory.
+    pub fn with_max_members(mut self, max: usize) -> Self {
+        self.inner_mut().max_members = max;
         self
     }
 
@@ -224,11 +240,11 @@ impl Inner {
         response
     }
 
-    /// What `path` names. A symbolic link anywhere on the path is
-    /// refused with 403 (Forbidden).
+    /// What `path` names. A symbolic link anywhere below the root is
+    /// refused with 403 (Forbidden); the root itself may be one.
     async fn find(&self, path: &DavPath) -> Result<Found, Response<Body>> {
         let mut file = self.root.clone();
-        let mut metadata = tokio::fs::symlink_metadata(&file).await.map_err(io_error)?;
+        let mut metadata = tokio::fs::metadata(&file).await.map_err(io_error)?;
         let count = path.segments().len();
         for (i, segment) in path.segments().iter().enumerate() {
             if !metadata.is_dir() {
@@ -387,7 +403,15 @@ fn error(code: StatusCode, conditions: &[Condition]) -> Response<Body> {
 fn io_error(error: io::Error) -> Response<Body> {
     status(match error.kind() {
         io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
-        io::ErrorKind::PermissionDenied => StatusCode::FORBIDDEN,
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+            StatusCode::FORBIDDEN
+        }
+        // The tree changed under the request.
+        io::ErrorKind::AlreadyExists
+        | io::ErrorKind::NotADirectory
+        | io::ErrorKind::IsADirectory
+        | io::ErrorKind::DirectoryNotEmpty => StatusCode::CONFLICT,
+        io::ErrorKind::InvalidFilename => StatusCode::BAD_REQUEST,
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
             StatusCode::INSUFFICIENT_STORAGE
         }
