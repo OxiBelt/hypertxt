@@ -13,15 +13,15 @@
 //!
 //! Deprecation is a hint (§2.2, §5): it changes nothing about how the
 //! resource behaves, and a client must work without it. A `Link` with the
-//! [`deprecation`](crate::link::rel::DEPRECATION) relation type (§3), from
-//! the `link` feature, points to the deprecation policy. When a `Sunset`
+//! `deprecation` relation type (§3; `link::rel::DEPRECATION` with the
+//! `link` feature) points to the deprecation policy. When a `Sunset`
 //! field (RFC 8594) comes with it, the sunset must not be earlier than the
 //! deprecation (§4); [`Deprecation::allows_sunset`] checks that.
 
 use core::fmt;
 
 use crate::header::HeaderValue;
-use crate::sf::{self, BareItem, Item};
+use crate::sf::{self, Item};
 
 /// A `Deprecation` field value (RFC 9745 §2.1): a Structured Field Date,
 /// in seconds since the Unix epoch, which may be in the past or the
@@ -45,7 +45,8 @@ impl Deprecation {
     /// Parses a `Deprecation` field from its field lines. Its value must be
     /// a Structured Field Item that is a Date (§2.1); any other value is an
     /// error, after which the field is ignored (RFC 9651 §2.2). Parameters
-    /// are ignored, since none are defined.
+    /// are ignored, since none are defined. An absent field is an error
+    /// too, so check that the field is present to tell the two apart.
     pub fn parse_lines<I>(lines: I) -> Result<Self, ParseError>
     where
         I: IntoIterator,
@@ -76,10 +77,12 @@ impl Deprecation {
 
     /// The field value, such as `@1688169599`.
     pub fn to_header_value(self) -> HeaderValue {
-        // `new` and `parse_lines` keep the date in range, so this succeeds.
-        Item::new(BareItem::Date(self.date))
-            .to_header_value()
-            .unwrap_or_else(|_| HeaderValue::from_static("@0"))
+        // RFC 9651 §4.1.10: `@` and the Integer, which `new` and
+        // `parse_lines` keep within 15 digits. These bytes are always a
+        // valid field value.
+        let value = HeaderValue::from_vec(alloc::format!("@{}", self.date).into_bytes());
+        debug_assert!(value.is_ok());
+        value.unwrap_or_else(|_| HeaderValue::from_static(""))
     }
 }
 
