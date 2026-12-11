@@ -2,8 +2,10 @@
 //!
 //! This crate holds what every protocol layer and the high-level API have
 //! in common (RFC 9110 semantics): [`Method`], [`StatusCode`], [`Version`],
-//! the fields of [`header`], the target URI components of [`uri`], and the
-//! [`RequestHead`] and [`ResponseHead`] of a message. It also holds the
+//! the fields of [`header`], the target URI components of [`uri`] (with
+//! the rest of RFC 3986: URI references, their resolution and
+//! normalization, and percent-encoding), and the [`RequestHead`] and
+//! [`ResponseHead`] of a message. It also holds the
 //! common syntax of field values in [`field`] (RFC 9110 §5.6), which the
 //! parsers of individual fields build on, the values that many fields
 //! share (dates in [`date`], media types in [`media_type`], entity tags in

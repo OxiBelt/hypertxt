@@ -17,6 +17,7 @@ pub const TARGETS: &[Target] = &[
     ("core_encoding", crate::core_encoding, core_encoding),
     ("core_field", crate::core_field, core_field),
     ("core_semantics", crate::core_semantics, core_semantics),
+    ("core_uri", crate::core_uri, core_uri),
     ("h1_request_head", crate::h1_request_head, h1_request_head),
     (
         "h1_response_head",
@@ -101,6 +102,24 @@ fn core_semantics() -> Vec<Vec<u8>> {
         br#"multipart/form-data;boundary="a b""#,
         br#"W/"xyzzy""#,
         br#""a", W/"b,c" ,, "d""#,
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_uri() -> Vec<Vec<u8>> {
+    [
+        &b"https://user:pw@[::1]:8080/a/./b/../c?q=1#f"[..],
+        b"http://a/b/c/d;p?q\n../../g?y#s",
+        b"eXAMPLE://a/./b/../b/%63/%7bfoo%7d",
+        b"x:/a/b\n..//g",
+        b"mailto:a@example.com",
+        b"//h:/p",
+        b"192.0.2.1",
+        b"[v7.a:b]",
+        b"/a{b}%zz?c|d",
+        b"%41%2f%",
     ]
     .iter()
     .map(|s| s.to_vec())

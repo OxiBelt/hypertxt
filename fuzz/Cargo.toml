@@ -73,6 +73,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "core_uri"
+path = "fuzz_targets/core_uri.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "h1_request_head"
 path = "fuzz_targets/h1_request_head.rs"
 test = false

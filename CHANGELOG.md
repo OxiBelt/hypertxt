@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: URI references of RFC 3986 (`uri::Reference`): strict
+  parsing with user information and fragments, resolution against a base
+  (§5.2), syntax- and scheme-based normalization (§6.2.2, §6.2.3) and
+  conversion to and from request targets; host kinds (`uri::Host`); and
+  percent-encoding with component sets (`uri::percent`).
 - `hypertxt-core`: the authentication framework of RFC 9110 §11 (`auth`,
   feature `auth`): challenges, credentials, `token68` and authentication
   parameters, with secrets kept out of `Debug`.

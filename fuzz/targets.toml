@@ -44,6 +44,10 @@ sources = [
 topic = "core"
 sources = ["crates/hypertxt-core/src/**"]
 
+[targets.core_uri]
+topic = "core"
+sources = ["crates/hypertxt-core/src/uri.rs", "crates/hypertxt-core/src/uri/**"]
+
 [targets.h1_request_head]
 harness = ["fuzz/src/h1_head.rs"]
 topic = "h1"
