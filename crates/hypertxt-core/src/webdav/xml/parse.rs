@@ -510,6 +510,9 @@ impl<'a> Parser<'a> {
             } else {
                 continue;
             };
+            if value.len() > self.limits.max_namespace_len {
+                return Err(XmlError::new(Kind::Limit, *at));
+            }
             let error = XmlError::new(Kind::Namespace, *at);
             let reserved = value == XML_NAMESPACE || value == XMLNS_NAMESPACE;
             match prefix {
@@ -653,20 +656,16 @@ fn normalize_line_ends(raw: &str) -> Cow<'_, str> {
     }
 }
 
-/// Digits of a character reference, without sign or leading `+`, and
-/// without overflowing.
+/// Digits of a character reference, without sign or leading `+`. A value
+/// too large for a `u32` saturates, so that it reads as no character.
 fn parse_digits(digits: &str, radix: u32) -> Option<u32> {
     if digits.is_empty() {
         return None;
     }
-    // Leading zeros do not change the value; what follows them must fit.
-    let digits = digits.trim_start_matches('0');
-    if digits.len() > 8 {
-        return None;
-    }
     let mut value: u32 = 0;
     for c in digits.chars() {
-        value = value.checked_mul(radix)?.checked_add(c.to_digit(radix)?)?;
+        let digit = c.to_digit(radix)?;
+        value = value.saturating_mul(radix).saturating_add(digit);
     }
     Some(value)
 }

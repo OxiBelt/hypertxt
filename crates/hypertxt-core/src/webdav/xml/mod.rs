@@ -14,7 +14,8 @@
 //! - only the predefined entities and character references are known;
 //! - the input must be UTF-8 (an XML declaration naming another encoding
 //!   is refused);
-//! - nesting depth, element and attribute counts are limited by
+//! - nesting depth, element, attribute and namespace counts and the
+//!   length of namespace names are limited by
 //!   [`Limits`], and parsing uses no recursion, so hostile nesting cannot
 //!   exhaust the stack. The caller bounds the input length.
 //!
@@ -158,7 +159,7 @@ impl Element {
 
     /// Writes the element as a UTF-8 document with an XML declaration.
     /// The `DAV:` namespace gets the prefix `D`, other namespaces `ns0`,
-    /// `ns1` and so on, each declared where first needed. Characters that
+    /// `ns1` and so on, all declared on this element. Characters that
     /// XML cannot carry become U+FFFD.
     ///
     /// Fails on a name that cannot be written (see [`InvalidName`]); the
@@ -219,16 +220,21 @@ pub struct Limits {
     /// declares all its namespaces on its root, so a tree read with these
     /// limits reads back with them once written.
     pub max_namespaces: usize,
+    /// The longest namespace name, in bytes. Names compare by content
+    /// when they come from different documents, so this bounds the cost
+    /// of comparing or hashing a [`Name`].
+    pub max_namespace_len: usize,
 }
 
 impl Limits {
-    /// 64 levels, 100 000 elements, 64 attributes per element and 1 024
-    /// namespaces.
+    /// 64 levels, 100 000 elements, 64 attributes per element, 1 024
+    /// namespaces and namespace names of up to 2 KiB.
     pub const DEFAULT: Self = Self {
         max_depth: 64,
         max_elements: 100_000,
         max_attributes: 64,
         max_namespaces: 1024,
+        max_namespace_len: 2048,
     };
 }
 

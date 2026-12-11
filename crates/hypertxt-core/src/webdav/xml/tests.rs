@@ -103,7 +103,8 @@ fn refuses_other_encodings_and_bad_characters() {
     assert_eq!(err("<a>&#0;</a>"), XmlErrorKind::InvalidChar);
     assert_eq!(err("<a>&#xD800;</a>"), XmlErrorKind::InvalidChar);
     assert_eq!(err("<a>&#x110000;</a>"), XmlErrorKind::InvalidChar);
-    assert_eq!(err("<a>&#99999999999;</a>"), XmlErrorKind::Syntax);
+    assert_eq!(err("<a>&#99999999999;</a>"), XmlErrorKind::InvalidChar);
+    assert_eq!(err("<a>&#x1000000000;</a>"), XmlErrorKind::InvalidChar);
     assert_eq!(err("<a>&#x;</a>"), XmlErrorKind::Syntax);
     assert_eq!(err("<a>&#-1;</a>"), XmlErrorKind::Syntax);
     assert_eq!(err("<a>\u{FFFE}</a>"), XmlErrorKind::InvalidChar);
@@ -161,6 +162,7 @@ fn limits() {
         max_elements: 5,
         max_attributes: 2,
         max_namespaces: 2,
+        max_namespace_len: 3,
     };
     assert!(parse(b"<a><b><c/></b></a>", &limits).is_ok());
     let deep = parse(b"<a><b><c><d/></c></b></a>", &limits).unwrap_err();
@@ -260,7 +262,7 @@ fn refuses_to_write_invalid_names() {
 #[test]
 fn namespace_names_are_shared() {
     // A long namespace name used by many elements is stored once.
-    let uri = "u".repeat(100_000);
+    let uri = "u".repeat(2048);
     let doc = format!("<p:r xmlns:p='{uri}'>{}</p:r>", "<p:x/>".repeat(1000));
     let root = ok(&doc);
     let first = root
@@ -296,7 +298,7 @@ fn many_namespaces_write_quickly() {
 fn long_namespace_names_cost_their_length_once() {
     // Many names in one long namespace, declared again and again with
     // other prefixes: parsing and writing stay proportional to the input.
-    let uri = "u".repeat(64 * 1024);
+    let uri = "u".repeat(2048);
     let mut doc = format!("<p:r xmlns:p='{uri}'>");
     for i in 0..200 {
         doc.push_str(&format!("<q{i}:x xmlns:q{i}='{uri}' q{i}:a='1' p:b='2'/>"));
@@ -307,7 +309,7 @@ fn long_namespace_names_cost_their_length_once() {
     let xml = root.to_document().unwrap();
     // The namespace name is written once.
     assert_eq!(xml.matches(&uri).count(), 1);
-    assert!(xml.len() < 300_000);
+    assert!(xml.len() < 2 * doc.len());
     assert_eq!(ok(&xml), root);
     // Two prefixes of one namespace still name one attribute.
     let dup = format!("<p:r xmlns:p='{uri}' xmlns:q='{uri}' p:a='1' q:a='2'/>");
