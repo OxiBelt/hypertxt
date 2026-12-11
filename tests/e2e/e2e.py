@@ -372,20 +372,28 @@ def check_output(
 
 
 def run_scenario(
-    current: Run, suite: Suite, scenario: Scenario, servers: dict[str, str]
+    current: Run, suite: Suite, scenario: Scenario, servers: dict[str, str | None]
 ) -> tuple[int, str, str]:
     """Run one scenario's client; return its status, output and errors.
 
-    `servers` maps the protocols whose hypertxt server is running to its
-    host, and gains the servers this call starts.
+    `servers` maps the protocols whose hypertxt server was started to its
+    host, or to None when it did not start, and gains the servers this
+    call starts. Raises RuntimeError when the server is not running.
     """
     protocol = scenario.protocol
     if scenario.client == "hypertxt":
         return current.hypertxt_client(protocol, suite.ports[protocol], suite.path)
     if scenario.server == "hypertxt":
         if protocol not in servers:
-            servers[protocol] = current.start_hypertxt_server(protocol)
-        return current.curl(protocol, HYPERTXT_PORT, HYPERTXT_PATH, servers[protocol])
+            servers[protocol] = None
+            try:
+                servers[protocol] = current.start_hypertxt_server(protocol)
+            except subprocess.CalledProcessError as error:
+                raise RuntimeError(f"the hypertxt server did not start: {error}") from error
+        host = servers[protocol]
+        if host is None:
+            raise RuntimeError(f"the hypertxt server of {protocol} did not start")
+        return current.curl(protocol, HYPERTXT_PORT, HYPERTXT_PATH, host)
     return current.curl(protocol, suite.ports[protocol], suite.path)
 
 
@@ -422,7 +430,7 @@ def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None)
             protocol, port = next(iter(suite.ports.items()))
             wait_ready(current, protocol, port, suite.path)
 
-            servers: dict[str, str] = {}
+            servers: dict[str, str | None] = {}
             for scenario in scenarios(suite_name):
                 spec = PROTOCOLS[scenario.protocol]
                 if scenario.needs_hypertxt and spec.capability not in capabilities:

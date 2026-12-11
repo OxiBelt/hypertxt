@@ -137,7 +137,7 @@ class RunScenarioTest(unittest.TestCase):
     def test_each_side_reaches_the_right_server(self) -> None:
         fake = FakeRun()
         suite = e2e.SUITES["httpd"]
-        servers: dict[str, str] = {}
+        servers: dict[str, str | None] = {}
         for scenario in e2e.scenarios("httpd"):
             if scenario.protocol == "http1":
                 e2e.run_scenario(fake, suite, scenario, servers)  # type: ignore[arg-type]
@@ -149,6 +149,22 @@ class RunScenarioTest(unittest.TestCase):
             ("curl", "http1", port, e2e.HYPERTXT_PATH, "hypertxt-http1"),
         ])
         self.assertEqual(servers, {"http1": "hypertxt-http1"})
+
+    def test_a_server_that_did_not_start_fails_each_scenario(self) -> None:
+        class Broken(FakeRun):
+            def start_hypertxt_server(self, protocol: str) -> str:
+                self.calls.append(("start", protocol))
+                raise RuntimeError("no answer")
+
+        fake = Broken()
+        suite = e2e.SUITES["nginx"]
+        scenario = e2e.Scenario("s", "http1", "curl", "hypertxt")
+        servers: dict[str, str | None] = {}
+        for _ in range(2):
+            with self.assertRaises(RuntimeError):
+                e2e.run_scenario(fake, suite, scenario, servers)  # type: ignore[arg-type]
+        self.assertEqual(fake.calls, [("start", "http1")])
+        self.assertEqual(servers, {"http1": None})
 
     def test_check_output(self) -> None:
         scenario = e2e.Scenario("s", "http1", "hypertxt", "peer")
