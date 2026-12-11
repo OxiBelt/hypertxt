@@ -31,6 +31,10 @@
 //! must be resolved against the request URI (§3.1, §3.2), not against a
 //! base URI in the content. A link whose `anchor` the application does not
 //! support must be ignored as a whole, never processed without it (§3.2).
+//! A link-value without `rel` is kept, with no relation types, for the
+//! application to ignore or use. `rel*` and `anchor*` are ignored, and NUL,
+//! CR and LF end the input, so a parsed link always serializes to a valid
+//! field value.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -230,8 +234,9 @@ impl Link {
 
     /// Sets target attribute `name`, a token without `*`, `'` or `%`
     /// (§2.2), other than `rel` and `anchor`, replacing an attribute of that
-    /// name; `hreflang` is added instead, since a link can have several.
-    /// A value outside printable ASCII is sent as `name*` in UTF-8.
+    /// name; `hreflang` is added instead, since a link can have several,
+    /// and must be a language tag. A value outside printable ASCII is sent
+    /// as `name*` in UTF-8.
     pub fn with_attribute(mut self, name: &str, value: &str) -> Result<Self, InvalidLink> {
         let name = name.to_ascii_lowercase();
         if !is_token(name.as_bytes())
@@ -239,6 +244,9 @@ impl Link {
             || matches!(name.as_str(), "rel" | "anchor")
         {
             return Err(InvalidLink("invalid attribute name"));
+        }
+        if name == "hreflang" && ExtValue::new("").with_language(value).is_err() {
+            return Err(InvalidLink("hreflang is not a language tag"));
         }
         let attribute = TargetAttribute {
             name,

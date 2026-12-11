@@ -171,3 +171,47 @@ fn refuses_invalid_input_when_building() {
         ["urn:example:x".to_string()]
     );
 }
+
+#[test]
+fn reserialization_keeps_meaning() {
+    for (input, expected) in [
+        ("</a>; anchor*=UTF-8''https%3A%2F%2Fevil.example%2F", "</a>"),
+        ("</a>; rel*=UTF-8''next", "</a>"),
+        ("</a>; type*=UTF-8''a; type*=UTF-8''b", "</a>; type=a"),
+        ("</a>; title**=UTF-8''x; =\x01; *=y", "</a>"),
+        ("</a>; rel=\"a\x01b\"", "</a>; rel=\"a\x01b\""),
+    ] {
+        let links = Link::parse(input.as_bytes());
+        let text = serialize(&links);
+        assert_eq!(text, expected, "{input:?}");
+        assert_eq!(Link::parse(text.as_bytes()), links, "{input:?}");
+    }
+    let links = Link::parse(b"</a>; rel=next\n, </b>");
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].to_header_value(), "</a>; rel=\"next\"");
+    assert!(
+        Link::new("/")
+            .unwrap()
+            .with_attribute("hreflang", "\u{e9}")
+            .is_err()
+    );
+}
+
+#[test]
+fn large_adversarial_fields_parse_in_n_log_n() {
+    use core::fmt::Write;
+    let mut rel = String::from("</a>; rel=\"");
+    let mut params = String::from("</a>");
+    let mut stars = String::from("</a>");
+    for i in 0..8_000 {
+        let _ = write!(rel, "r{i} ");
+        let _ = write!(params, "; p{i}=1; type=x");
+        let _ = write!(stars, "; s{i}*=UTF-8''v; s{i}=w");
+    }
+    rel.push('"');
+    assert_eq!(Link::parse(rel.as_bytes())[0].rel().len(), 8_000);
+    assert_eq!(Link::parse(params.as_bytes())[0].attributes().len(), 8_001);
+    let link = &Link::parse(stars.as_bytes())[0];
+    assert_eq!(link.attributes().len(), 8_000);
+    assert_eq!(link.attribute("s7999").unwrap().value(), "v");
+}

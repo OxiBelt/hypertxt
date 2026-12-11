@@ -1,5 +1,6 @@
 //! The parsing algorithms of RFC 8288 Appendix B.
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -112,9 +113,18 @@ fn parameters(c: &mut Cursor<'_>) -> Vec<Param> {
 /// Parsing a Link Field Value (Appendix B.2), appending to `links`. Commas
 /// between link-values, and empty list elements (RFC 9110 §5.6.1), are
 /// skipped; parsing stops at the first link-value that does not start
-/// with `<` or whose `>` is missing.
+/// with `<` or whose `>` is missing. NUL, CR and LF, which no field value
+/// holds, end the input, so that every parsed link serializes to a valid
+/// field value.
 pub(super) fn field_value(input: &[u8], links: &mut Vec<Link>) {
-    let mut c = Cursor { input, pos: 0 };
+    let end = input
+        .iter()
+        .position(|&b| matches!(b, 0 | b'\r' | b'\n'))
+        .unwrap_or(input.len());
+    let mut c = Cursor {
+        input: &input[..end],
+        pos: 0,
+    };
     loop {
         c.skip_ows();
         while c.peek() == Some(b',') {
@@ -135,22 +145,29 @@ pub(super) fn field_value(input: &[u8], links: &mut Vec<Link>) {
 }
 
 /// Builds a link from its target and parameters (Appendix B.2 steps 9 to
-/// 16).
+/// 16). Sets keep the work O(n log n) in the number of parameters and
+/// relation types.
 fn link(target: String, params: Vec<Param>) -> Link {
     let mut link = Link {
         target,
         ..Link::default()
     };
     let mut rel_seen = false;
-    let mut attributes: Vec<(String, TargetAttribute)> = Vec::new();
+    let mut rels = BTreeSet::new();
+    // Names that may appear once (§3.4.1), with their extended forms, so
+    // that a parsed link serializes to one that parses back the same.
+    let mut once_seen = BTreeSet::new();
+    let mut starred = BTreeSet::new();
+    let mut attributes: Vec<(bool, TargetAttribute)> = Vec::new();
     for Param { name, value } in params {
         match name.as_str() {
+            "" => {}
             "rel" => {
                 if !rel_seen {
                     rel_seen = true;
                     for r in text(&value).split([' ', '\t']).filter(|r| !r.is_empty()) {
                         let r = r.to_ascii_lowercase();
-                        if !link.rel.contains(&r) {
+                        if rels.insert(r.clone()) {
                             link.rel.push(r);
                         }
                     }
@@ -162,40 +179,56 @@ fn link(target: String, params: Vec<Param>) -> Link {
                 }
             }
             _ => {
-                let once = matches!(name.as_str(), "media" | "title" | "title*" | "type");
-                if once && attributes.iter().any(|(n, _)| *n == name) {
+                let once = matches!(
+                    name.as_str(),
+                    "media" | "media*" | "title" | "title*" | "type" | "type*"
+                );
+                if once && !once_seen.insert(name.clone()) {
                     continue;
                 }
                 let attribute = match name.strip_suffix('*') {
-                    // An extended value that does not decode is dropped, so
-                    // that the plain form applies (§3.4.2).
-                    Some(base) if !base.is_empty() => match ExtValue::parse(&value) {
-                        Ok(v) => TargetAttribute {
-                            name: String::from(base),
-                            language: v.language().map(String::from),
-                            value: v.into_value(),
+                    // `rel` and `anchor` have no extended form (Appendix B.2
+                    // step 16.2 lets them be declined), and `x**` is no
+                    // extended form of a valid name; an extended value that
+                    // does not decode is dropped, so that the plain form
+                    // applies (§3.4.2).
+                    Some(base) => {
+                        if base.is_empty()
+                            || base.ends_with('*')
+                            || matches!(base, "rel" | "anchor")
+                        {
+                            continue;
+                        }
+                        let Ok(v) = ExtValue::parse(&value) else {
+                            continue;
+                        };
+                        starred.insert(String::from(base));
+                        (
+                            true,
+                            TargetAttribute {
+                                name: String::from(base),
+                                language: v.language().map(String::from),
+                                value: v.into_value(),
+                            },
+                        )
+                    }
+                    None => (
+                        false,
+                        TargetAttribute {
+                            name,
+                            value: text(&value),
+                            language: None,
                         },
-                        Err(_) => continue,
-                    },
-                    _ => TargetAttribute {
-                        name: name.clone(),
-                        value: text(&value),
-                        language: None,
-                    },
+                    ),
                 };
-                attributes.push((name, attribute));
+                attributes.push(attribute);
             }
         }
     }
     // A decoded `name*` replaces every plain `name` (Appendix B.2 step 16).
-    let starred: Vec<String> = attributes
-        .iter()
-        .filter(|(n, _)| n.ends_with('*') && n.len() > 1)
-        .map(|(_, a)| a.name.clone())
-        .collect();
     link.attributes = attributes
         .into_iter()
-        .filter(|(n, _)| !starred.contains(n))
+        .filter(|(star, a)| *star || !starred.contains(&a.name))
         .map(|(_, a)| a)
         .collect();
     link
