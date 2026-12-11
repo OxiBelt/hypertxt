@@ -33,8 +33,8 @@ pub(super) static RSA_PKCS1_SHA256: Rsa = Rsa(SignatureAlgorithm::RsaPkcs1v15Sha
 /// RSASSA-PKCS1-v1_5 with SHA-1.
 pub(super) static RSA_PKCS1_SHA1: Rsa = Rsa(SignatureAlgorithm::RsaPkcs1v15Sha1);
 
-/// The smallest RSA modulus accepted, in bytes (2048 bits).
-const RSA_MIN_BYTES: usize = 256;
+/// The smallest RSA modulus accepted, in bits.
+const RSA_MIN_BITS: u32 = 2048;
 
 /// The provider's random source as the `rand_core` generator that `rsa`
 /// takes.
@@ -84,7 +84,7 @@ impl SignatureScheme for Rsa {
             _ => return Err(CryptoError::Unsupported),
         }
         .ok_or(CryptoError::InvalidKey)?;
-        if key.size() < RSA_MIN_BYTES {
+        if key.n().bit_width() < RSA_MIN_BITS {
             return Err(CryptoError::InvalidKey);
         }
         Ok(Box::new(RsaSigningKey {
@@ -106,7 +106,7 @@ impl SignatureScheme for Rsa {
             _ => return Err(CryptoError::Unsupported),
         }
         .ok_or(CryptoError::InvalidKey)?;
-        if key.size() < RSA_MIN_BYTES {
+        if key.n().bit_width() < RSA_MIN_BITS {
             return Err(CryptoError::InvalidKey);
         }
         Ok(Box::new(RsaVerifyingKey {

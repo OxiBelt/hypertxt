@@ -324,9 +324,15 @@ fn derived(
             let query = path.and_then(|p| p.query()).unwrap_or_default();
             let mut found = None;
             for (n, v) in form_urlencoded(query) {
-                if encode(&n) == name {
+                if encode(String::from_utf8_lossy(&n).as_bytes()) == name {
                     if found.is_some() {
                         return Err(cx.value("query parameter repeated"));
+                    }
+                    // The URL Standard decodes with replacement characters,
+                    // which would make distinct values (`%FF`, `%FE`,
+                    // `%EF%BF%BD`) one: such a parameter fails instead.
+                    if core::str::from_utf8(&n).is_err() || core::str::from_utf8(&v).is_err() {
+                        return Err(cx.value("query parameter not UTF-8"));
                     }
                     found = Some(v);
                 }
@@ -341,15 +347,16 @@ fn derived(
 
 /// The `application/x-www-form-urlencoded` parser of the URL Standard
 /// (§5.1): `&`-separated name and value pairs, `+` as a space,
-/// percent-decoded, then decoded as UTF-8 with replacement characters.
-fn form_urlencoded(query: &str) -> impl Iterator<Item = (String, String)> + '_ {
+/// percent-decoded. The URL Standard then decodes them as UTF-8 with
+/// replacement characters; the bytes are returned as they are instead.
+fn form_urlencoded(query: &str) -> impl Iterator<Item = (Vec<u8>, Vec<u8>)> + '_ {
     query.split('&').filter(|s| !s.is_empty()).map(|pair| {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
         (decode(name), decode(value))
     })
 }
 
-fn decode(s: &str) -> String {
+fn decode(s: &str) -> Vec<u8> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -369,17 +376,17 @@ fn decode(s: &str) -> String {
         }
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 /// The "percent-encode after encoding" of the URL Standard with UTF-8 and
 /// the `application/x-www-form-urlencoded` percent-encode set, without
 /// the space-as-plus option: every byte but ASCII letters, digits and
-/// `*-._` becomes `%XX` (RFC 9421 §2.2.8).
-fn encode(s: &str) -> String {
+/// `*-._` becomes `%XX` (RFC 9421 §2.2.8). The bytes are UTF-8.
+fn encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
+    let mut out = String::with_capacity(bytes.len());
+    for &b in bytes {
         if b.is_ascii_alphanumeric() || matches!(b, b'*' | b'-' | b'.' | b'_') {
             out.push(char::from(b));
         } else {

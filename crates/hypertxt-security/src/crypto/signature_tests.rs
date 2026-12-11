@@ -376,6 +376,36 @@ fn rsa_key_checks() {
         s.verifying_key(PublicKeyFormat::Pkcs1Der, &der).err(),
         Some(CryptoError::InvalidKey)
     );
+    // The minimum is on the modulus' bits, not its octets: 2047 bits are
+    // refused although they take 256 octets, 2048 bits are accepted.
+    assert_eq!(
+        s.verifying_key(PublicKeyFormat::Pkcs1Der, &rsa_public_der(0x40))
+            .err(),
+        Some(CryptoError::InvalidKey)
+    );
+    assert!(
+        s.verifying_key(PublicKeyFormat::Pkcs1Der, &rsa_public_der(0xc0))
+            .is_ok()
+    );
+}
+
+/// A PKCS #1 `RSAPublicKey` with a 256-octet odd modulus that starts with
+/// `top` and the exponent 65537.
+fn rsa_public_der(top: u8) -> Vec<u8> {
+    let mut n = vec![top];
+    n.extend_from_slice(&[0x5a; 254]);
+    n.push(0x01);
+    if top >= 0x80 {
+        n.insert(0, 0);
+    }
+    let n_len = u16::try_from(n.len()).unwrap().to_be_bytes();
+    let mut body = vec![0x02, 0x82, n_len[0], n_len[1]];
+    body.extend_from_slice(&n);
+    body.extend_from_slice(&[0x02, 0x03, 0x01, 0x00, 0x01]);
+    let len = u16::try_from(body.len()).unwrap().to_be_bytes();
+    let mut der = vec![0x30, 0x82, len[0], len[1]];
+    der.extend_from_slice(&body);
+    der
 }
 
 #[test]

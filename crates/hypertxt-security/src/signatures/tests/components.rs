@@ -464,15 +464,27 @@ fn query_parameters_section_2_2_8() {
         value(&(&head).into(), id, &Config::new()),
         Err(Error::InvalidValue { .. })
     ));
-    // Decoding: `+`, stray `%`, invalid UTF-8, a name without `=`, and
+    // Decoding: `+`, stray `%`, a name without `=`, and
     // re-encoding of `~` and `!`, which the form encoding escapes.
     let head = request("GET", "/p?x=%zz%4&y=%FF&z&w=a~b!c*d-e.f_g", &[]);
     let m = Message::from(&head);
     let param = |name: &str| value(&m, ComponentId::query_param(name), &Config::new());
     assert_eq!(param("x").unwrap(), "%25zz%254");
-    assert_eq!(param("y").unwrap(), "%EF%BF%BD");
     assert_eq!(param("z").unwrap(), "");
     assert_eq!(param("w").unwrap(), "a%7Eb%21c*d-e.f_g");
+    // The URL Standard would decode invalid UTF-8 to U+FFFD, so `%FF`,
+    // `%FE` and `%EF%BF%BD` would sign alike: a parameter whose name or
+    // value is not UTF-8 fails instead.
+    assert!(matches!(param("y"), Err(Error::InvalidValue { .. })));
+    let head = request("GET", "/p?a=%EF%BF%BD&%FF=1&b=%FE", &[]);
+    let m = Message::from(&head);
+    let param = |name: &str| value(&m, ComponentId::query_param(name), &Config::new());
+    assert_eq!(param("a").unwrap(), "%EF%BF%BD");
+    assert!(matches!(
+        param("%EF%BF%BD"),
+        Err(Error::InvalidValue { .. })
+    ));
+    assert!(matches!(param("b"), Err(Error::InvalidValue { .. })));
     // `@query-param` needs its name.
     let bare = ComponentId::derived(Derived::QueryParam);
     assert!(matches!(
