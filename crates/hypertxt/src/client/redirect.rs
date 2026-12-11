@@ -16,7 +16,9 @@ use crate::body::Body;
 /// the next request with [`Redirect::apply`] (which drops credentials and
 /// cookies across origins). A policy can refuse redirects to some origins
 /// or for some methods, remove fields of its own that hold secrets, or
-/// record [`Redirect::target`] to learn the final target of a request. A
+/// record [`Redirect::target`] to learn the final target of a request. If
+/// it changes the target of `next`, later redirects resolve against the
+/// new target, which must still be `http`. A
 /// closure `Fn(&RedirectAttempt<'_>, &mut RequestHead) -> bool` is a
 /// policy.
 pub trait RedirectPolicy: Send + Sync {
@@ -105,6 +107,14 @@ impl Client {
                     return Ok(response);
                 }
             }
+            // The policy may have changed the target: the next base is the
+            // request that is sent, which must still be `http`.
+            let Some(next_base) = request_target(&next) else {
+                return Ok(response);
+            };
+            if next_base.scheme() != Some("http") {
+                return Ok(response);
+            }
             body = if redirect.keep_content {
                 match replay {
                     Some(body) => body,
@@ -115,7 +125,7 @@ impl Client {
             };
             drop(response);
             head = next;
-            base = redirect.target;
+            base = next_base;
             followed += 1;
         }
     }

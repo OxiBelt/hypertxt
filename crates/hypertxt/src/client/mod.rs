@@ -188,7 +188,7 @@ impl Builder {
     /// ([`Redirect::apply`](crate::redirect::Redirect::apply)). Other
     /// fields are sent on: a [`RedirectPolicy`] removes the ones that must
     /// not reach another origin. With redirects on, a body held in memory
-    /// is shared with a copy kept for sending it again.
+    /// is kept for sending it again, shared until it is sent.
     #[cfg(feature = "redirect")]
     pub fn follow_redirects(mut self, max: usize) -> Self {
         self.config.max_redirects = max;
@@ -212,8 +212,8 @@ impl Builder {
     /// The authenticator must scope its credentials to the origin and realm
     /// they are for ([`Authenticator`]). With an authenticator, the client
     /// keeps a reference to every body held in memory until the response
-    /// head arrives, so that it can send it again; the data is shared, and
-    /// copied only if it is sent twice.
+    /// head arrives, so that it can send it again; the data is shared
+    /// while it is kept and copied when it is sent.
     #[cfg(feature = "auth")]
     pub fn authenticator(mut self, authenticator: impl Authenticator + 'static) -> Self {
         self.config.authenticator = Some(auth::Shared(Arc::new(authenticator)));

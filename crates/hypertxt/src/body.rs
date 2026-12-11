@@ -32,9 +32,9 @@ pub struct Body {
 }
 
 enum Inner {
-    /// Shared, so that a copy kept for sending the request again (after a
-    /// stale connection, a challenge or a redirect) costs no memory until
-    /// the data is read.
+    /// Shared, so that keeping a copy for sending the request again (after
+    /// a stale connection, a challenge or a redirect) does not copy the
+    /// data; reading it copies it while a copy is kept.
     Full(Option<Arc<Vec<u8>>>),
     Channel {
         rx: mpsc::Receiver<Result<Frame, Error>>,
