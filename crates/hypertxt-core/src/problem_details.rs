@@ -78,7 +78,9 @@ impl ProblemDetails {
 
     /// Parses a problem details JSON document (§3). It must be a JSON
     /// object; members of the wrong type are ignored (§3.1) and other
-    /// members are kept as extensions (§3.2).
+    /// members are kept as extensions (§3.2). The document must follow
+    /// the I-JSON rules of [`json`]: a repeated member name anywhere,
+    /// even inside an extension, makes the whole document unreadable.
     pub fn parse(input: &[u8]) -> Result<Self, ParseError> {
         match Value::parse(input).map_err(ParseError::Json)? {
             Value::Object(object) => Ok(Self::from_object(object)),
@@ -97,12 +99,7 @@ impl ProblemDetails {
         let title = string("title");
         let detail = string("detail");
         let instance = string("instance");
-        let status = object
-            .remove("status")
-            .as_ref()
-            .and_then(Value::as_u64)
-            .and_then(|n| u16::try_from(n).ok())
-            .and_then(|n| StatusCode::from_u16(n).ok());
+        let status = object.remove("status").as_ref().and_then(status_code);
         Self {
             problem_type,
             status,
@@ -159,6 +156,8 @@ impl ProblemDetails {
     }
 
     /// Sets the status code, which must also be the response's (§3.1.2).
+    /// Codes above 599 are not HTTP status codes (RFC 9110 §15), so they
+    /// are left out of the JSON.
     pub fn with_status(mut self, status: StatusCode) -> Self {
         self.status = Some(status);
         self
@@ -205,7 +204,7 @@ impl ProblemDetails {
         if let Some(t) = &self.problem_type {
             o.insert("type", t.as_str());
         }
-        if let Some(status) = self.status {
+        if let Some(status) = self.status.filter(|s| s.as_u16() <= 599) {
             o.insert("status", Number::from(u32::from(status.as_u16())));
         }
         let strings = [
@@ -229,6 +228,24 @@ impl ProblemDetails {
     pub fn to_json(&self) -> String {
         Value::Object(self.to_object()).to_json()
     }
+}
+
+/// The status code of a `status` member: a JSON number (§3.1.2) whose
+/// value, however written (`404`, `404.0`, `4.04e2`), is an integer from
+/// 100 to 599, the range of HTTP status codes (RFC 9110 §15).
+fn status_code(value: &Value) -> Option<StatusCode> {
+    let n = value.as_f64()?;
+    if !(100.0..=599.0).contains(&n) {
+        return None;
+    }
+    // In range, so the cast only drops a fraction, which the comparison
+    // detects.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let code = n as u16;
+    if f64::from(code) != n {
+        return None;
+    }
+    StatusCode::from_u16(code).ok()
 }
 
 /// A problem details document that cannot be read.
@@ -322,15 +339,24 @@ mod tests {
             (None, None, None, None)
         );
         assert_eq!(p.extensions().len(), 1);
-        for status in ["99", "1000", "-404", "4e2", "70000", "\"404\""] {
+        for status in [
+            "99", "600", "799", "1000", "-404", "404.5", "70000", "\"404\"",
+        ] {
             let body = alloc::format!(r#"{{"status": {status}}}"#);
             assert_eq!(
                 ProblemDetails::parse(body.as_bytes()).unwrap().status(),
                 None
             );
         }
-        let p = ProblemDetails::parse(br#"{"status": 503}"#).unwrap();
-        assert_eq!(p.status(), Some(StatusCode::SERVICE_UNAVAILABLE));
+        for status in ["503", "503.0", "5.03e2", "50300e-2"] {
+            let body = alloc::format!(r#"{{"status": {status}}}"#);
+            let p = ProblemDetails::parse(body.as_bytes()).unwrap();
+            assert_eq!(
+                p.status(),
+                Some(StatusCode::SERVICE_UNAVAILABLE),
+                "{status}"
+            );
+        }
     }
 
     #[test]
@@ -369,6 +395,6 @@ mod tests {
         );
         assert_eq!(ProblemDetails::new().to_json(), "{}");
         let teapot = ProblemDetails::for_status(StatusCode::from_u16(799).unwrap());
-        assert_eq!(teapot.to_json(), r#"{"status":799}"#);
+        assert_eq!(teapot.to_json(), "{}");
     }
 }
