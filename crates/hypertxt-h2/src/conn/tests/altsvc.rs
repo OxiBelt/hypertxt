@@ -182,3 +182,71 @@ fn events_of_a_reset_stream_are_dropped() {
         "{events:?}"
     );
 }
+
+#[test]
+fn a_complete_response_is_not_touched() {
+    // The response on stream 1 ended, its data still unreleased.
+    let mut p = Peer::client(Config::default());
+    p.headers(1, &[(":status", "200")], false);
+    p.data(1, b"body", true);
+    p.flush().unwrap();
+    raw_altsvc(&mut p.out, 1, &[0, 5, b'a']);
+    raw_altsvc(&mut p.out, 1, &payload(b"", br#"h2=":443""#));
+    p.flush().unwrap();
+    assert!(p.answer().is_empty());
+    let events = events(&mut p.conn);
+    assert!(
+        matches!(
+            &events[..],
+            [
+                Event::Response { .. },
+                Event::Data {
+                    end_stream: true,
+                    ..
+                }
+            ]
+        ),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn events_keep_as_many_alternatives_as_a_cache() {
+    let mut p = Peer::client(Config::default());
+    let value: Vec<String> = (1..=100).map(|port| format!(r#"h2=":{port}""#)).collect();
+    raw_altsvc(
+        &mut p.out,
+        0,
+        &payload(b"http://a", value.join(",").as_bytes()),
+    );
+    p.flush().unwrap();
+    let events = events(&mut p.conn);
+    let [
+        Event::AltSvc {
+            alt_svc: AltSvc::Alternatives(list),
+            ..
+        },
+    ] = &events[..]
+    else {
+        panic!("{events:?}");
+    };
+    assert_eq!(list.len(), hypertxt_core::alt_svc::Cache::MAX_ALTERNATIVES);
+    assert_eq!(list[0].port(), 1);
+}
+
+#[test]
+fn origins_are_http_origins() {
+    let (_, mut s) = connected(Config::default(), Config::default());
+    for origin in ["foo://bar", "https://a:0", "https://user@a", "http://a?x"] {
+        assert_eq!(
+            s.send_altsvc(StreamId::ZERO, Some(origin), &h3(1)),
+            Err(SendError::InvalidAltSvc),
+            "{origin}"
+        );
+    }
+    let mut p = Peer::client(Config::default());
+    raw_altsvc(&mut p.out, 0, &payload(b"foo://bar", br#"h2=":443""#));
+    raw_altsvc(&mut p.out, 0, &payload(b"https://a:0", br#"h2=":443""#));
+    p.flush().unwrap();
+    assert!(events(&mut p.conn).is_empty());
+}

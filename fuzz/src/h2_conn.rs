@@ -368,6 +368,27 @@ impl Driver {
             Event::Reset { stream_id, .. } => {
                 self.unreleased.remove(&stream_id);
             }
+            Event::AltSvc {
+                stream_id,
+                origin,
+                alt_svc,
+            } => {
+                assert_eq!(self.role, Role::Client);
+                if stream_id.is_zero() {
+                    assert!(origin.is_some_and(|o| o.starts_with("http")));
+                } else {
+                    assert!(origin.is_none());
+                    assert!(self.streams.contains(&stream_id));
+                }
+                if let hypertxt_core::alt_svc::AltSvc::Alternatives(list) = alt_svc {
+                    assert!(!list.is_empty());
+                    assert!(list.len() <= hypertxt_core::alt_svc::Cache::MAX_ALTERNATIVES);
+                }
+            }
+            Event::PriorityUpdate { stream_id, .. } => {
+                assert_eq!(self.role, Role::Server);
+                assert!(self.streams.contains(&stream_id));
+            }
             _ => {}
         }
     }

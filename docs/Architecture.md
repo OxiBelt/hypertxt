@@ -403,9 +403,11 @@ With the `alt-svc` feature of `hypertxt-h2`, the `ALTSVC` frame (§4):
 - a client reports one as `Event::AltSvc`: on stream 0 with the origin of
   the frame, normalized like `alt_svc::origin`, which the client ignores
   unless the connection is authoritative for it; on another stream for
-  the origin of that stream's request. Frames on stream 0 without an
-  origin, on another stream with one, on a stream that is not open, or
-  whose origin or field value does not parse are ignored;
+  the origin of that stream's request, keeping the first 16
+  alternatives, as many as the cache does. Frames on stream 0 without an
+  origin (which must be `http` or `https`), on another stream with one,
+  on a stream that is reset or whose response ended, or whose origin or
+  field value does not parse are ignored;
 - a payload too short for its origin is a `FRAME_SIZE_ERROR` (RFC 9113
   §4.2), of the connection on stream 0 and of the stream otherwise;
 - a server ignores the frame, and sends one with

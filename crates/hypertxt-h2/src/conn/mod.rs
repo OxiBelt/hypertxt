@@ -291,7 +291,9 @@ pub enum Event {
     /// before (§3.1). On stream 0 it is for `origin`, which the client
     /// must ignore unless it considers the connection authoritative for
     /// it; on another stream it is for the origin of that stream's
-    /// request, and `origin` is `None`.
+    /// request, and `origin` is `None`. At most
+    /// [`Cache::MAX_ALTERNATIVES`](hypertxt_core::alt_svc::Cache::MAX_ALTERNATIVES)
+    /// alternatives are kept, the first ones.
     #[cfg(feature = "alt-svc")]
     AltSvc {
         /// The stream of the frame: 0, or a request's.
