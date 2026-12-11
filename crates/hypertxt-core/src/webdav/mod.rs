@@ -6,7 +6,9 @@
 //! [`MultiStatus`], [`LockInfo`], [`LockDiscovery`], [`Condition`],
 //! [`Bind`]) and the values that also appear in header fields ([`Depth`],
 //! [`Timeout`], `Overwrite`). Body parsers ignore the elements WebDAV does
-//! not define (RFC 4918 §17).
+//! not define (RFC 4918 §17), refuse repetitions of the elements it
+//! defines once, and read values such as `DAV:href` without the
+//! whitespace around them.
 //!
 //! The methods (such as [`Method::PROPFIND`](crate::Method::PROPFIND)),
 //! status codes and field names are in the crate root, since they are
@@ -26,8 +28,8 @@ mod value;
 pub mod xml;
 
 pub use bind::{
-    Bind, Parent, parent_set, parent_set_element, parse_unbind, resource_id, resource_id_element,
-    unbind_element,
+    Bind, Parent, is_segment, parent_set, parent_set_element, parse_unbind, resource_id,
+    resource_id_element, unbind_element,
 };
 pub use body::BodyError;
 pub use condition::Condition;

@@ -34,7 +34,8 @@ impl Condition {
     }
 
     /// Reads the conditions of a `DAV:error` element. Every child is a
-    /// condition, those that WebDAV does not define included.
+    /// condition, those that WebDAV does not define included; only their
+    /// names and `DAV:href`s are kept.
     pub fn from_error(error: &Element) -> Vec<Self> {
         error
             .elements()

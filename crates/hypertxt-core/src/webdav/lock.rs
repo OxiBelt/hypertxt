@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::body::{
-    BodyError, expect, href, parse_root, required, text_element, value_text, wrapping,
+    BodyError, expect, href, parse_root, required, single, text_element, value_text, wrapping,
 };
 use super::value::{Depth, Timeout};
 use super::xml::{Element, Limits, Name, Node};
@@ -22,12 +22,11 @@ pub enum LockScope {
 impl LockScope {
     fn from_element(element: &Element) -> Result<Self, BodyError> {
         let scope = required(element, "lockscope")?;
-        if scope.dav_child("exclusive").is_some() {
-            Ok(Self::Exclusive)
-        } else if scope.dav_child("shared").is_some() {
-            Ok(Self::Shared)
-        } else {
-            Err(BodyError::Invalid("lockscope"))
+        // Exactly one of the two; other elements are extensions.
+        match (scope.dav_child("exclusive"), scope.dav_child("shared")) {
+            (Some(_), None) => Ok(Self::Exclusive),
+            (None, Some(_)) => Ok(Self::Shared),
+            _ => Err(BodyError::Invalid("lockscope")),
         }
     }
 
@@ -69,7 +68,7 @@ impl LockInfo {
         check_write_type(element)?;
         Ok(Self {
             scope: LockScope::from_element(element)?,
-            owner: element.dav_child("owner").cloned(),
+            owner: single(element, "owner")?.cloned(),
         })
     }
 
@@ -90,7 +89,7 @@ impl LockInfo {
 pub struct ActiveLock {
     /// The scope; the type is always write.
     pub scope: LockScope,
-    /// `0` or `infinity`.
+    /// `0` or `infinity` (RFC 4918 §6.1 has no depth 1 lock).
     pub depth: Depth,
     /// The `DAV:owner` the client gave.
     pub owner: Option<Element>,
@@ -99,8 +98,9 @@ pub struct ActiveLock {
     /// The lock token, a URI; servers may leave it out for clients other
     /// than the lock creator.
     pub token: Option<String>,
-    /// The root URL of the lock (`DAV:lockroot`).
-    pub root: String,
+    /// The root URL of the lock (`DAV:lockroot`), which servers that
+    /// follow RFC 2518 do not report.
+    pub root: Option<String>,
 }
 
 impl ActiveLock {
@@ -108,8 +108,10 @@ impl ActiveLock {
     pub fn from_element(element: &Element) -> Result<Self, BodyError> {
         expect(element, "activelock")?;
         check_write_type(element)?;
-        let depth = Depth::parse(value_text(required(element, "depth")?).as_bytes())
-            .map_err(|_| BodyError::Invalid("depth"))?;
+        let depth = match Depth::parse(value_text(required(element, "depth")?).as_bytes()) {
+            Ok(Depth::One) | Err(_) => return Err(BodyError::Invalid("depth")),
+            Ok(depth) => depth,
+        };
         let timeout = match element.dav_child("timeout") {
             Some(t) => Some(
                 Timeout::parse(value_text(t).as_bytes())
@@ -118,7 +120,7 @@ impl ActiveLock {
             None => None,
         };
         let href_of = |local| -> Result<Option<String>, BodyError> {
-            match element.dav_child(local) {
+            match single(element, local)? {
                 Some(e) => Ok(Some(value_text(required(e, "href")?))),
                 None => Ok(None),
             }
@@ -129,7 +131,7 @@ impl ActiveLock {
             owner: element.dav_child("owner").cloned(),
             timeout,
             token: href_of("locktoken")?,
-            root: href_of("lockroot")?.ok_or(BodyError::Invalid("lockroot"))?,
+            root: href_of("lockroot")?,
         })
     }
 
@@ -149,7 +151,11 @@ impl ActiveLock {
             element = element
                 .with_child(Element::new(Name::dav("locktoken")).with_child(href(token.as_str())));
         }
-        element.with_child(Element::new(Name::dav("lockroot")).with_child(href(self.root.as_str())))
+        if let Some(root) = &self.root {
+            element = element
+                .with_child(Element::new(Name::dav("lockroot")).with_child(href(root.as_str())));
+        }
+        element
     }
 }
 
@@ -204,13 +210,15 @@ impl SupportedLock {
     }
 
     /// Reads a `DAV:supportedlock` element; entries with lock types other
-    /// than write are skipped.
+    /// than write, or scopes other than exclusive and shared, are skipped.
     pub fn from_element(element: &Element) -> Result<Self, BodyError> {
         expect(element, "supportedlock")?;
         let mut scopes = Vec::new();
         for entry in element.elements().filter(|e| e.name.is_dav("lockentry")) {
-            if check_write_type(entry).is_ok() {
-                scopes.push(LockScope::from_element(entry)?);
+            if check_write_type(entry).is_ok()
+                && let Ok(scope) = LockScope::from_element(entry)
+            {
+                scopes.push(scope);
             }
         }
         Ok(Self(scopes))
@@ -281,8 +289,8 @@ mod tests {
             Some("urn:uuid:e71d4fae-5dec-22d6-fea5-00a0c91e6be4")
         );
         assert_eq!(
-            lock.root,
-            "http://example.com/workspace/webdav/proposal.doc"
+            lock.root.as_deref(),
+            Some("http://example.com/workspace/webdav/proposal.doc")
         );
         let xml = discovery.to_lock_response().to_document().unwrap();
         assert_eq!(

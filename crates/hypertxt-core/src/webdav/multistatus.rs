@@ -4,7 +4,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::body::{BodyError, expect, href, hrefs, parse_root, required, text_element, value_text};
+use super::body::{
+    BodyError, expect, href, hrefs, parse_root, required, single, text_element, value_text,
+    with_language,
+};
+use super::condition::Condition;
 use super::xml::{Element, Limits, Name, Node};
 use crate::StatusCode;
 
@@ -26,8 +30,9 @@ pub struct Response {
     pub hrefs: Vec<String>,
     /// What happened.
     pub outcome: Outcome,
-    /// `DAV:error`: the preconditions or postconditions that failed.
-    pub error: Option<Element>,
+    /// `DAV:error`: the preconditions or postconditions that failed;
+    /// empty for none.
+    pub error: Vec<Condition>,
     /// `DAV:responsedescription`.
     pub description: Option<String>,
     /// `DAV:location`: where the resource is now, for a 3xx status.
@@ -47,12 +52,13 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PropStat {
     /// The property elements: with their values, or empty when only names
-    /// are reported or the status is an error.
+    /// are reported or the status is an error. Each carries the `xml:lang`
+    /// in scope for it in the body, if any (RFC 4918 §4.3).
     pub properties: Vec<Element>,
     /// The status of these properties.
     pub status: StatusCode,
-    /// `DAV:error`.
-    pub error: Option<Element>,
+    /// `DAV:error`; empty for none.
+    pub error: Vec<Condition>,
     /// `DAV:responsedescription`.
     pub description: Option<String>,
 }
@@ -77,16 +83,17 @@ impl MultiStatus {
         })
     }
 
-    /// The `DAV:multistatus` element.
-    pub fn to_element(&self) -> Element {
+    /// The `DAV:multistatus` element. Fails when a response breaks the
+    /// grammar (see [`Response::to_element`]).
+    pub fn to_element(&self) -> Result<Element, BodyError> {
         let mut root = Element::new(Name::dav("multistatus"));
         for response in &self.responses {
-            root.children.push(Node::Element(response.to_element()));
+            root.children.push(Node::Element(response.to_element()?));
         }
         if let Some(text) = &self.description {
             root = root.with_child(text_element("responsedescription", text.as_str()));
         }
-        root
+        Ok(root)
     }
 }
 
@@ -96,7 +103,7 @@ impl Response {
         Self {
             hrefs,
             outcome: Outcome::Status(status),
-            error: None,
+            error: Vec::new(),
             description: None,
             location: None,
         }
@@ -107,7 +114,7 @@ impl Response {
         Self {
             hrefs: alloc::vec![href],
             outcome: Outcome::PropStat(propstats),
-            error: None,
+            error: Vec::new(),
             description: None,
             location: None,
         }
@@ -125,7 +132,7 @@ impl Response {
             .filter(|e| e.name.is_dav("propstat"))
             .map(PropStat::from_element)
             .collect::<Result<_, _>>()?;
-        let outcome = match element.dav_child("status") {
+        let outcome = match single(element, "status")? {
             Some(status) if propstats.is_empty() => Outcome::Status(parse_status(status)?),
             None if !propstats.is_empty() && hrefs.len() == 1 => Outcome::PropStat(propstats),
             _ => return Err(BodyError::Invalid("response")),
@@ -133,7 +140,7 @@ impl Response {
         Ok(Self {
             hrefs,
             outcome,
-            error: element.dav_child("error").cloned(),
+            error: error(element)?,
             description: element.dav_child("responsedescription").map(Element::text),
             location: element
                 .dav_child("location")
@@ -142,15 +149,19 @@ impl Response {
         })
     }
 
-    /// The `DAV:response` element.
-    pub fn to_element(&self) -> Element {
-        let mut element = Element::new(Name::dav("response"));
-        // A propstat response names one resource.
-        let count = match self.outcome {
-            Outcome::PropStat(_) => 1,
-            Outcome::Status(_) => self.hrefs.len(),
+    /// The `DAV:response` element. Fails unless the response names one
+    /// resource or more with a status, or exactly one with at least one
+    /// [`PropStat`] (RFC 4918 §14.24).
+    pub fn to_element(&self) -> Result<Element, BodyError> {
+        let valid = match &self.outcome {
+            Outcome::Status(_) => !self.hrefs.is_empty(),
+            Outcome::PropStat(propstats) => self.hrefs.len() == 1 && !propstats.is_empty(),
         };
-        for uri in self.hrefs.iter().take(count) {
+        if !valid {
+            return Err(BodyError::Invalid("response"));
+        }
+        let mut element = Element::new(Name::dav("response"));
+        for uri in &self.hrefs {
             element = element.with_child(href(uri.as_str()));
         }
         match &self.outcome {
@@ -161,8 +172,8 @@ impl Response {
                 }
             }
         }
-        if let Some(error) = &self.error {
-            element = element.with_child(error.clone());
+        if !self.error.is_empty() {
+            element = element.with_child(Condition::to_error(&self.error));
         }
         if let Some(text) = &self.description {
             element = element.with_child(text_element("responsedescription", text.as_str()));
@@ -172,7 +183,7 @@ impl Response {
                 Element::new(Name::dav("location")).with_child(href(location.as_str())),
             );
         }
-        element
+        Ok(element)
     }
 }
 
@@ -182,7 +193,7 @@ impl PropStat {
         Self {
             properties,
             status,
-            error: None,
+            error: Vec::new(),
             description: None,
         }
     }
@@ -190,11 +201,15 @@ impl PropStat {
     /// Reads a `DAV:propstat` element.
     pub fn from_element(element: &Element) -> Result<Self, BodyError> {
         expect(element, "propstat")?;
-        let properties = required(element, "prop")?.elements().cloned().collect();
+        let prop = required(element, "prop")?;
+        let properties = prop
+            .elements()
+            .map(|property| with_language(property, &[element, prop]))
+            .collect();
         Ok(Self {
             properties,
             status: parse_status(required(element, "status")?)?,
-            error: element.dav_child("error").cloned(),
+            error: error(element)?,
             description: element.dav_child("responsedescription").map(Element::text),
         })
     }
@@ -208,14 +223,21 @@ impl PropStat {
         let mut element = Element::new(Name::dav("propstat"))
             .with_child(prop)
             .with_child(status_element(self.status));
-        if let Some(error) = &self.error {
-            element = element.with_child(error.clone());
+        if !self.error.is_empty() {
+            element = element.with_child(Condition::to_error(&self.error));
         }
         if let Some(text) = &self.description {
             element = element.with_child(text_element("responsedescription", text.as_str()));
         }
         element
     }
+}
+
+/// The conditions of the `DAV:error` child of `element`, if any.
+fn error(element: &Element) -> Result<Vec<Condition>, BodyError> {
+    Ok(single(element, "error")?
+        .map(Condition::from_error)
+        .unwrap_or_default())
 }
 
 /// The status code of a `DAV:status` element, a status line such as
@@ -278,7 +300,7 @@ mod tests {
                 .unwrap()
                 .contains("access violation")
         );
-        let again = ms.to_element().to_document().unwrap();
+        let again = ms.to_element().unwrap().to_document().unwrap();
         assert_eq!(
             MultiStatus::parse(again.as_bytes(), &Limits::DEFAULT),
             Ok(ms)
@@ -291,20 +313,53 @@ mod tests {
             alloc::vec![String::from("/a"), String::from("/b")],
             StatusCode::LOCKED,
         );
-        locked.error = Some(
-            Element::new(Name::dav("error"))
-                .with_child(Element::new(Name::dav("lock-token-submitted"))),
-        );
+        locked.error = alloc::vec![Condition::new(
+            crate::webdav::condition::LOCK_TOKEN_SUBMITTED
+        )];
         let mut moved = Response::status(alloc::vec![String::from("/c")], StatusCode::FOUND);
         moved.location = Some(String::from("/d"));
         let ms = MultiStatus {
             responses: alloc::vec![locked, moved],
             description: None,
         };
-        let xml = ms.to_element().to_document().unwrap();
+        let xml = ms.to_element().unwrap().to_document().unwrap();
         assert!(xml.contains("<D:status>HTTP/1.1 423 Locked</D:status>"));
         assert_eq!(MultiStatus::parse(xml.as_bytes(), &Limits::DEFAULT), Ok(ms));
         assert!(MultiStatus::parse(b"<multistatus xmlns='DAV:'/>", &Limits::DEFAULT).is_ok());
+    }
+
+    #[test]
+    fn writes_only_valid_responses() {
+        let none = Response::propstat(String::from("/a"), Vec::new());
+        assert!(none.to_element().is_err());
+        let nobody = Response::status(Vec::new(), StatusCode::OK);
+        assert!(nobody.to_element().is_err());
+        let mut two = Response::propstat(
+            String::from("/a"),
+            alloc::vec![PropStat::new(Vec::new(), StatusCode::OK)],
+        );
+        two.hrefs.push(String::from("/b"));
+        assert!(two.to_element().is_err());
+    }
+
+    #[test]
+    fn language_in_scope() {
+        let body = "<D:multistatus xmlns:D='DAV:' xml:lang='de'><D:response>\
+            <D:href>/a</D:href><D:propstat><D:prop xml:lang='en'>\
+            <x:title xmlns:x='urn:x'>T</x:title><x:t2 xmlns:x='urn:x' xml:lang='fr'/>\
+            </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>\
+            </D:multistatus>";
+        let ms = MultiStatus::parse(body.as_bytes(), &Limits::DEFAULT).unwrap();
+        let Outcome::PropStat(propstats) = &ms.responses[0].outcome else {
+            panic!("{ms:?}");
+        };
+        let lang = Name::new(crate::webdav::xml::XML_NAMESPACE, "lang");
+        let langs: Vec<_> = propstats[0]
+            .properties
+            .iter()
+            .map(|p| p.attribute(&lang))
+            .collect();
+        assert_eq!(langs, [Some("en"), Some("fr")]);
     }
 
     #[test]
@@ -319,6 +374,10 @@ mod tests {
             "<response><href>/a</href><status>HTTP/1.1 200 OK</status>\
              <propstat><prop/><status>HTTP/1.1 200 OK</status></propstat></response>",
             "<response><href>/a</href><propstat><prop/></propstat></response>",
+            "<response><href>/a</href><propstat><prop/><status>HTTP/1.1 200 OK</status>\
+             <status>HTTP/1.1 404 Not Found</status></propstat></response>",
+            "<response><href>/a</href><status>HTTP/1.1 200 OK</status>\
+             <status>HTTP/1.1 404 Not Found</status></response>",
         ] {
             let body = format!("<multistatus xmlns='DAV:'>{bad}</multistatus>");
             let parsed = MultiStatus::parse(body.as_bytes(), &Limits::DEFAULT);

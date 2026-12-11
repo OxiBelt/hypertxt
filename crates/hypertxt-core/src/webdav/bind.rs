@@ -11,7 +11,11 @@ use super::xml::{Element, Limits, Name, Node};
 /// `REBIND` loses its old binding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bind {
-    /// The path segment of the new binding, not percent-encoded.
+    /// The path segment of the new binding, percent-encoded as in a URI
+    /// (RFC 5842 §3.2, RFC 3986 §3.3). A parsed segment is a non-empty
+    /// sequence of `pchar` and neither `.` nor `..`, so it never contains
+    /// `/`; a server still decodes it and checks the result before using
+    /// it as a file name.
     pub segment: String,
     /// The resource to bind.
     pub href: String,
@@ -30,9 +34,13 @@ impl Bind {
 
     fn from_element(element: &Element, local: &'static str) -> Result<Self, BodyError> {
         expect(element, local)?;
+        let href = value_text(required(element, "href")?);
+        if href.is_empty() {
+            return Err(BodyError::Invalid("href"));
+        }
         Ok(Self {
             segment: segment(element)?,
-            href: value_text(required(element, "href")?),
+            href,
         })
     }
 
@@ -53,13 +61,43 @@ impl Bind {
     }
 }
 
-/// The `DAV:segment` of `element`, which must not be empty.
+/// The `DAV:segment` of `element`, checked with [`is_segment`].
 fn segment(element: &Element) -> Result<String, BodyError> {
     let segment = value_text(required(element, "segment")?);
-    if segment.is_empty() {
+    if !is_segment(&segment) {
         return Err(BodyError::Invalid("segment"));
     }
     Ok(segment)
+}
+
+/// Whether `segment` is a non-empty path segment of `pchar`s (RFC 3986
+/// §3.3: unreserved and sub-delimiter characters, `:`, `@` and valid
+/// percent-encodings) other than the dot segments `.` and `..`.
+pub fn is_segment(segment: &str) -> bool {
+    let bytes = segment.as_bytes();
+    if bytes.is_empty() || segment == "." || segment == ".." {
+        return false;
+    }
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hex = |j: usize| bytes.get(j).is_some_and(u8::is_ascii_hexdigit);
+                if !hex(i + 1) || !hex(i + 2) {
+                    return false;
+                }
+                i += 3;
+                continue;
+            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => {}
+            b'-' | b'.' | b'_' | b'~' => {}
+            b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b',' | b';' | b'=' => {}
+            b':' | b'@' => {}
+            _ => return false,
+        }
+        i += 1;
+    }
+    true
 }
 
 /// Parses an `UNBIND` request body, `DAV:unbind` (RFC 5842 §5), and
@@ -153,8 +191,18 @@ mod tests {
             parse_unbind(unbind.as_bytes(), &Limits::DEFAULT).as_deref(),
             Ok("CollY")
         );
-        let empty = "<unbind xmlns='DAV:'><segment> </segment></unbind>";
-        assert!(parse_unbind(empty.as_bytes(), &Limits::DEFAULT).is_err());
+        for bad in [" ", "a/b", ".", "..", "a b", "%2", "%zz", "\u{e9}"] {
+            let body = alloc::format!("<unbind xmlns='DAV:'><segment>{bad}</segment></unbind>");
+            assert!(
+                parse_unbind(body.as_bytes(), &Limits::DEFAULT).is_err(),
+                "{bad}"
+            );
+        }
+        for good in ["a%2Fb", "...", "x:y@z", "%C3%A9", "a!$&'()*+,;="] {
+            assert!(is_segment(good), "{good}");
+        }
+        let no_href = "<bind xmlns='DAV:'><segment>a</segment><href/></bind>";
+        assert!(Bind::parse_bind(no_href.as_bytes(), &Limits::DEFAULT).is_err());
     }
 
     #[test]

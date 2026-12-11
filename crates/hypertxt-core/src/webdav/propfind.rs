@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use super::body::{BodyError, expect, parse_root, required};
+use super::body::{BodyError, expect, parse_root, required, single, with_language};
 use super::xml::{Element, Limits, Name, Node};
 
 /// The names of the properties RFC 4918 §15 and RFC 5842 §3 define.
@@ -55,7 +55,10 @@ impl PropFind {
     /// Parses a request body. An empty body means `allprop` (RFC 4918
     /// §9.1); elements that WebDAV does not define are ignored (§17).
     pub fn parse(body: &[u8], limits: &Limits) -> Result<Self, BodyError> {
-        if body.iter().all(u8::is_ascii_whitespace) {
+        if body
+            .iter()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+        {
             return Ok(Self::AllProp {
                 include: Vec::new(),
             });
@@ -66,12 +69,13 @@ impl PropFind {
     /// Reads a `DAV:propfind` element.
     pub fn from_element(element: &Element) -> Result<Self, BodyError> {
         expect(element, "propfind")?;
+        let include = single(element, "include")?;
         let mut found = None;
         for child in element.elements() {
             let kind = match &child.name {
                 n if n.is_dav("propname") => Self::PropName,
                 n if n.is_dav("allprop") => Self::AllProp {
-                    include: element.dav_child("include").map(names).unwrap_or_default(),
+                    include: include.map(names).unwrap_or_default(),
                 },
                 n if n.is_dav("prop") => Self::Prop(names(child)),
                 _ => continue,
@@ -80,6 +84,13 @@ impl PropFind {
             if found.replace(kind).is_some() {
                 return Err(BodyError::Invalid("propfind"));
             }
+        }
+        match found {
+            // `DAV:include` goes with `DAV:allprop` only.
+            Some(Self::AllProp { .. }) => {}
+            Some(_) if include.is_some() => return Err(BodyError::Invalid("include")),
+            Some(_) => {}
+            None => return Err(BodyError::Invalid("propfind")),
         }
         found.ok_or(BodyError::Invalid("propfind"))
     }
@@ -120,7 +131,9 @@ fn name_list(local: &'static str, names: &[Name]) -> Element {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PropPatch {
     /// `DAV:set`: the property element, named as the property, holding its
-    /// new value (its attributes, such as `xml:lang`, are part of it).
+    /// new value. Its attributes are part of the value, and it carries the
+    /// `xml:lang` that was in scope for it in the request, if any (RFC
+    /// 4918 §4.3).
     Set(Element),
     /// `DAV:remove`: the name of a property to remove.
     Remove(Name),
@@ -145,9 +158,10 @@ impl PropPatch {
             } else {
                 continue;
             };
-            for property in required(child, "prop")?.elements() {
+            let prop = required(child, "prop")?;
+            for property in prop.elements() {
                 instructions.push(if set {
-                    Self::Set(property.clone())
+                    Self::Set(with_language(property, &[element, child, prop]))
                 } else {
                     Self::Remove(property.name.clone())
                 });
@@ -253,10 +267,33 @@ mod tests {
             "<D:propfind xmlns:D='DAV:'><D:propname/><D:allprop/></D:propfind>",
             "<D:propertyupdate xmlns:D='DAV:'/>",
             "<propfind><propname/></propfind>",
+            "<D:propfind xmlns:D='DAV:'><D:prop/><D:include/></D:propfind>",
+            "<D:propfind xmlns:D='DAV:'><D:allprop/><D:include/><D:include/></D:propfind>",
         ] {
             assert!(matches!(parse(bad), Err(BodyError::Invalid(_))), "{bad}");
         }
         assert!(matches!(parse("<a"), Err(BodyError::Xml(_))));
+    }
+
+    #[test]
+    fn proppatch_language_in_scope() {
+        // RFC 4918 §4.3.1: the language of D:prop applies to the property.
+        let body = "<?xml version='1.0' encoding='utf-8' ?>\
+            <D:propertyupdate xmlns:D='DAV:'><D:set>\
+            <D:prop xml:lang='en' xmlns:x='http://example.com/ns'>\
+            <x:author><x:name>Jane Doe</x:name></x:author></D:prop></D:set>\
+            </D:propertyupdate>";
+        let patch = PropPatch::parse(body.as_bytes(), &Limits::DEFAULT).unwrap();
+        let PropPatch::Set(author) = &patch[0] else {
+            panic!("{patch:?}");
+        };
+        let lang = Name::new(crate::webdav::xml::XML_NAMESPACE, "lang");
+        assert_eq!(author.attribute(&lang), Some("en"));
+        let xml = PropPatch::to_element(&patch).to_document().unwrap();
+        assert_eq!(
+            PropPatch::parse(xml.as_bytes(), &Limits::DEFAULT),
+            Ok(patch)
+        );
     }
 
     #[test]
@@ -284,6 +321,9 @@ mod tests {
         );
         let empty = "<D:propertyupdate xmlns:D='DAV:'><D:set><D:prop/></D:set></D:propertyupdate>";
         assert!(PropPatch::parse(empty.as_bytes(), &Limits::DEFAULT).is_err());
+        let two = "<D:propertyupdate xmlns:D='DAV:'><D:set><D:prop><a/></D:prop>\
+            <D:prop><b/></D:prop></D:set></D:propertyupdate>";
+        assert!(PropPatch::parse(two.as_bytes(), &Limits::DEFAULT).is_err());
         let no_prop = "<D:propertyupdate xmlns:D='DAV:'><D:set/></D:propertyupdate>";
         assert!(PropPatch::parse(no_prop.as_bytes(), &Limits::DEFAULT).is_err());
     }

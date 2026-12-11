@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use super::xml::{self, Element, Limits, Name, XmlError};
+use super::xml::{self, Attribute, Element, Limits, Name, XML_NAMESPACE, XmlError};
 
 /// Why a request or response body was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,12 +60,43 @@ pub(super) fn expect(element: &Element, local: &'static str) -> Result<(), BodyE
     }
 }
 
-/// The `DAV:<local>` child of `element`, which must be there.
+/// The only `DAV:<local>` child of `element`, if any: a second one is an
+/// error, since WebDAV defines at most one there.
+pub(super) fn single<'e>(
+    element: &'e Element,
+    local: &'static str,
+) -> Result<Option<&'e Element>, BodyError> {
+    let mut found = element.elements().filter(|e| e.name.is_dav(local));
+    let first = found.next();
+    if found.next().is_some() {
+        return Err(BodyError::Invalid(local));
+    }
+    Ok(first)
+}
+
+/// `property` with the `xml:lang` in scope where it was found: its own,
+/// or the one of the nearest of `ancestors` (innermost last) that has one
+/// (RFC 4918 §4.3: the language applies to the property value).
+pub(super) fn with_language(property: &Element, ancestors: &[&Element]) -> Element {
+    let lang = Name::new(XML_NAMESPACE, "lang");
+    let mut property = property.clone();
+    if property.attribute(&lang).is_none()
+        && let Some(value) = ancestors.iter().rev().find_map(|a| a.attribute(&lang))
+    {
+        property.attributes.push(Attribute {
+            name: lang,
+            value: String::from(value),
+        });
+    }
+    property
+}
+
+/// The `DAV:<local>` child of `element`, which must be there, once.
 pub(super) fn required<'e>(
     element: &'e Element,
     local: &'static str,
 ) -> Result<&'e Element, BodyError> {
-    element.dav_child(local).ok_or(BodyError::Invalid(local))
+    single(element, local)?.ok_or(BodyError::Invalid(local))
 }
 
 /// The text of an element whose content is a value, such as `DAV:href`,
