@@ -2,6 +2,7 @@
 
 mod dead;
 mod files;
+mod locks;
 mod path;
 mod props;
 mod transfer;
@@ -11,10 +12,10 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use hypertxt_core::webdav::xml::{Element, Limits};
-use hypertxt_core::webdav::{Condition, IfHeader, IfResolver, SimpleRef};
+use hypertxt_core::webdav::{Condition, IfHeader, IfResolver, LockTable, SimpleRef};
 
 use crate::server::Service;
 use crate::{Body, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode};
@@ -33,11 +34,11 @@ const CONTENT_RANGE: HeaderName = HeaderName::from_static("content-range");
 
 /// The methods the server answers, for `Allow`.
 const ALLOW: HeaderValue = HeaderValue::from_static(
-    "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH",
+    "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK",
 );
 
-/// A WebDAV server of a directory tree (RFC 4918 class 1): a [`Service`]
-/// that maps request paths to files under a root directory.
+/// A WebDAV server of a directory tree (RFC 4918 classes 1 and 2): a
+/// [`Service`] that maps request paths to files under a root directory.
 ///
 /// Paths are percent-decoded once into names that must be valid file
 /// names on every platform; `.` and `..` segments, separators, control
@@ -50,8 +51,19 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// are lost when the server stops. Entity tags come from the file length
 /// and modification time.
 ///
+/// Write locks (`LOCK`, `UNLOCK`, exclusive and shared, depth 0 and
+/// infinity) are kept in memory and lost when the server stops; a
+/// changing method needs the token of each lock on the resources it
+/// changes, in its `If` field, or gets 423 (Locked). Lock tokens are
+/// `urn:uuid:` URIs, unique but not secret: `DAV:lockdiscovery` shows
+/// them to every client (RFC 4918 §6.5). Locks protect request paths: on
+/// a file system that ignores case, another spelling of a locked path is
+/// not locked.
+///
 /// The server does not authenticate: an application that needs it wraps
-/// the service and checks requests before passing them on.
+/// the service and checks requests before passing them on. Without
+/// principals, any client that submits a lock's token may use, refresh
+/// or remove the lock.
 ///
 /// The server checks for symbolic links before it opens, renames or
 /// removes a file, by path; a local user who can write in the tree could
@@ -87,7 +99,11 @@ struct Inner {
     max_xml_body: usize,
     max_put: u64,
     max_members: usize,
+    max_lock_timeout: u32,
     dead: Mutex<DeadProperties>,
+    locks: Mutex<LockTable>,
+    /// The start of the lock clock, which only moves forward.
+    epoch: Instant,
 }
 
 impl FileSystem {
@@ -100,7 +116,10 @@ impl FileSystem {
                 max_xml_body: 1024 * 1024,
                 max_put: 1024 * 1024 * 1024,
                 max_members: 10_000,
+                max_lock_timeout: 3600,
                 dead: Mutex::new(DeadProperties::new(16 * 1024 * 1024)),
+                locks: Mutex::new(LockTable::new(10_000)),
+                epoch: Instant::now(),
             }),
         }
     }
@@ -134,6 +153,21 @@ impl FileSystem {
     /// answer is built in memory.
     pub fn with_max_members(mut self, max: usize) -> Self {
         self.inner_mut().max_members = max;
+        self
+    }
+
+    /// Sets how many locks the server keeps, 10 000 by default; a `LOCK`
+    /// beyond them gets 503 (Service Unavailable).
+    pub fn with_max_locks(mut self, max: usize) -> Self {
+        self.inner_mut().locks = Mutex::new(LockTable::new(max));
+        self
+    }
+
+    /// Sets the longest lock timeout the server grants, an hour by
+    /// default, in whole seconds; a client asking for more, or for an
+    /// infinite one, gets this.
+    pub fn with_max_lock_timeout(mut self, max: Duration) -> Self {
+        self.inner_mut().max_lock_timeout = u32::try_from(max.as_secs()).unwrap_or(u32::MAX).max(1);
         self
     }
 
@@ -235,6 +269,8 @@ impl Inner {
             m if m == Method::COPY || m == Method::MOVE => self.transfer(exchange).await,
             m if m == Method::PROPFIND => self.propfind(exchange).await,
             m if m == Method::PROPPATCH => self.proppatch(exchange).await,
+            m if m == Method::LOCK => self.lock(exchange).await,
+            m if m == Method::UNLOCK => self.unlock(exchange).await,
             _ => {
                 let mut response = status(StatusCode::METHOD_NOT_ALLOWED);
                 response.headers_mut().insert(ALLOW_FIELD, ALLOW);
@@ -247,7 +283,7 @@ impl Inner {
     fn options(&self) -> Response<Body> {
         let mut response = status(StatusCode::OK);
         let headers = response.headers_mut();
-        headers.insert(HeaderName::DAV, HeaderValue::from_static("1"));
+        headers.insert(HeaderName::DAV, HeaderValue::from_static("1, 2"));
         headers.insert(ALLOW_FIELD, ALLOW);
         response
     }
@@ -294,10 +330,11 @@ impl Inner {
     }
 
     /// Evaluates the `If` field (RFC 4918 §10.4): 400 (Bad Request) for
-    /// an invalid one, 412 (Precondition Failed) for a false one.
-    async fn check_if(&self, exchange: &Exchange) -> Result<(), Response<Body>> {
+    /// an invalid one, 412 (Precondition Failed) for a false one. Returns
+    /// the field, whose lock tokens the request submits.
+    async fn check_if(&self, exchange: &Exchange) -> Result<Option<IfHeader>, Response<Body>> {
         let Some(value) = exchange.single(HeaderName::IF)? else {
-            return Ok(());
+            return Ok(None);
         };
         let header =
             IfHeader::parse(value.as_bytes()).map_err(|_| status(StatusCode::BAD_REQUEST))?;
@@ -317,13 +354,34 @@ impl Inner {
                     .and_then(|f| f.metadata().map(etag)),
                 None => None,
             };
-            state.push((group.resource.clone(), etag));
+            state.push(Known {
+                tag: group.resource.clone(),
+                etag,
+                path: path.map(|path| path.href(false)),
+            });
         }
-        let mut resolver = Resolver { state: &state };
+        let now = self.now();
+        let locks = self.locks();
+        let mut resolver = Resolver {
+            state: &state,
+            locks: &locks,
+            now,
+        };
         match header.evaluate(&mut resolver) {
-            Ok(true) => Ok(()),
+            Ok(true) => Ok(Some(header)),
             _ => Err(status(StatusCode::PRECONDITION_FAILED)),
         }
+    }
+
+    fn locks(&self) -> MutexGuard<'_, LockTable> {
+        self.locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The time on the lock clock, in seconds.
+    fn now(&self) -> u64 {
+        self.epoch.elapsed().as_secs()
     }
 
     /// Reads an XML request body, up to the limit.
@@ -334,9 +392,27 @@ impl Inner {
     }
 }
 
-/// The entity tags of the resources an `If` field names.
+/// What is known of a resource an `If` field names.
+struct Known {
+    tag: Option<SimpleRef>,
+    etag: Option<String>,
+    /// The lock path, for a resource of this server.
+    path: Option<String>,
+}
+
+/// The entity tags and locks of the resources an `If` field names.
 struct Resolver<'a> {
-    state: &'a [(Option<SimpleRef>, Option<String>)],
+    state: &'a [Known],
+    locks: &'a LockTable,
+    now: u64,
+}
+
+impl Resolver<'_> {
+    fn known(&self, resource: Option<&SimpleRef>) -> Option<&Known> {
+        self.state
+            .iter()
+            .find(|known| known.tag.as_ref() == resource)
+    }
 }
 
 impl IfResolver for Resolver<'_> {
@@ -350,19 +426,20 @@ impl IfResolver for Resolver<'_> {
         // The weak comparison: the opaque tags match (RFC 9110 §8.8.3.2).
         let opaque = |tag: &[u8]| tag.strip_prefix(b"W/").unwrap_or(tag).to_vec();
         Ok(self
-            .state
-            .iter()
-            .find(|(tag, _)| tag.as_ref() == resource)
-            .and_then(|(_, etag)| etag.as_ref())
+            .known(resource)
+            .and_then(|known| known.etag.as_ref())
             .is_some_and(|etag| opaque(etag.as_bytes()) == opaque(entity_tag)))
     }
 
     fn has_state_token(
         &mut self,
-        _resource: Option<&SimpleRef>,
-        _token: &str,
+        resource: Option<&SimpleRef>,
+        token: &str,
     ) -> Result<bool, Self::Error> {
-        Ok(false)
+        Ok(self
+            .known(resource)
+            .and_then(|known| known.path.as_deref())
+            .is_some_and(|path| self.locks.has_token(path, token, self.now)))
     }
 }
 

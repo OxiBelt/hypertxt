@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use hypertxt_core::webdav::Write;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::path::{self, DavPath, TEMPORARY};
@@ -104,7 +105,13 @@ impl Inner {
         if exchange.path.is_root() {
             return Err(status(StatusCode::METHOD_NOT_ALLOWED));
         }
-        self.check_if(&exchange).await?;
+        let conditions = self.check_if(&exchange).await?;
+        let write = if created {
+            Write::Create
+        } else {
+            Write::Content
+        };
+        self.check_locks(conditions.as_ref(), &[(&exchange.path, write)])?;
         let target = exchange.path.file(&self.root);
         let file = temporary_name(&target);
         // A new file only, so that nothing planted at the name is followed.
@@ -169,7 +176,8 @@ impl Inner {
         if !found.exists() {
             return Err(status(StatusCode::NOT_FOUND));
         }
-        self.check_if(&exchange).await?;
+        let conditions = self.check_if(&exchange).await?;
+        self.check_locks(conditions.as_ref(), &[(&exchange.path, Write::Remove)])?;
         let removed = remove(&exchange.path.file(&self.root), &found).await;
         if let Err(error) = removed {
             // Properties of members that went stay until a new resource
@@ -180,6 +188,7 @@ impl Inner {
             return Err(io_error(error));
         }
         self.dead().remove_tree(&exchange.path);
+        self.drop_locks(&exchange.path);
         Ok(status(StatusCode::NO_CONTENT))
     }
 
@@ -191,7 +200,8 @@ impl Inner {
             Found::Orphan => return Err(status(StatusCode::CONFLICT)),
             _ => return Err(status(StatusCode::METHOD_NOT_ALLOWED)),
         }
-        self.check_if(&exchange).await?;
+        let conditions = self.check_if(&exchange).await?;
+        self.check_locks(conditions.as_ref(), &[(&exchange.path, Write::Create)])?;
         // No request body is defined for MKCOL (§9.3.1).
         let body = exchange
             .body

@@ -3,7 +3,7 @@
 use std::io;
 
 use hypertxt_core::webdav::{
-    Depth, MultiStatus, Response as DavResponse, parse_destination, parse_overwrite,
+    Depth, MultiStatus, Response as DavResponse, Write, parse_destination, parse_overwrite,
 };
 
 use super::files::{remove, temporary_name};
@@ -71,7 +71,17 @@ impl Inner {
         if self.aliases(&from, &to, &source, &target).await? {
             return Err(status(StatusCode::FORBIDDEN));
         }
-        self.check_if(&exchange).await?;
+        let conditions = self.check_if(&exchange).await?;
+        let at_destination = if replaced {
+            Write::Remove
+        } else {
+            Write::Create
+        };
+        let mut writes = vec![(&to, at_destination)];
+        if moving {
+            writes.push((&from, Write::Remove));
+        }
+        self.check_locks(conditions.as_ref(), &writes)?;
         let failures = if moving {
             self.relocate(&from, &to, &source, &target).await?
         } else {
@@ -90,6 +100,14 @@ impl Inner {
             failed_root(&copied.failures, &to)?;
             self.copy_properties(&from, &to, deep, copied.failures)
         };
+        // Locks stay with paths: those of a deleted destination and a
+        // moved source go (§7.5, §9.9).
+        if replaced {
+            self.drop_locks(&to);
+        }
+        if moving && failures.is_empty() {
+            self.drop_locks(&from);
+        }
         if !failures.is_empty() {
             let responses = failures
                 .into_iter()
