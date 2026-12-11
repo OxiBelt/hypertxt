@@ -288,7 +288,7 @@
         "/semi,%3B,comma,%2C,dot,.",
         "/semi,%3B,dot,.,comma,%2C"
        ]],
-       ["{/keys*}", [ 
+       ["{/keys*}", [
         "/comma=%2C/dot=./semi=%3B",
         "/comma=%2C/semi=%3B/dot=.",
         "/dot=./comma=%2C/semi=%3B",
@@ -331,7 +331,7 @@
         ["{;x,y,undef}", ";x=1024;y=768"],
         ["{;list}", ";list=red,green,blue"],
         ["{;list*}", ";list=red;list=green;list=blue"],
-        ["{;keys}", [ 
+        ["{;keys}", [
           ";keys=comma,%2C,dot,.,semi,%3B",
           ";keys=comma,%2C,semi,%3B,dot,.",
           ";keys=dot,.,comma,%2C,semi,%3B",
@@ -339,7 +339,7 @@
           ";keys=semi,%3B,comma,%2C,dot,.",
           ";keys=semi,%3B,dot,.,comma,%2C"
         ]],
-        ["{;keys*}", [ 
+        ["{;keys*}", [
           ";comma=%2C;dot=.;semi=%3B",
           ";comma=%2C;semi=%3B;dot=.",
           ";dot=.;comma=%2C;semi=%3B",
@@ -379,7 +379,7 @@
         ["{?var:3}", "?var=val"],
         ["{?list}", "?list=red,green,blue"],
         ["{?list*}", "?list=red&list=green&list=blue"],
-        ["{?keys}", [ 
+        ["{?keys}", [
           "?keys=comma,%2C,dot,.,semi,%3B",
           "?keys=comma,%2C,semi,%3B,dot,.",
           "?keys=dot,.,comma,%2C,semi,%3B",
@@ -387,7 +387,7 @@
           "?keys=semi,%3B,comma,%2C,dot,.",
           "?keys=semi,%3B,dot,.,comma,%2C"
         ]],
-        ["{?keys*}", [ 
+        ["{?keys*}", [
           "?comma=%2C&dot=.&semi=%3B",
           "?comma=%2C&semi=%3B&dot=.",
           "?dot=.&comma=%2C&semi=%3B",
@@ -427,7 +427,7 @@
           ["{&x,y,undef}", "&x=1024&y=768"],
           ["{&list}", "&list=red,green,blue"],
           ["{&list*}", "&list=red&list=green&list=blue"],
-          ["{&keys}", [ 
+          ["{&keys}", [
             "&keys=comma,%2C,dot,.,semi,%3B",
             "&keys=comma,%2C,semi,%3B,dot,.",
             "&keys=dot,.,comma,%2C,semi,%3B",
@@ -435,7 +435,7 @@
             "&keys=semi,%3B,comma,%2C,dot,.",
             "&keys=semi,%3B,dot,.,comma,%2C"
           ]],
-          ["{&keys*}", [ 
+          ["{&keys*}", [
             "&comma=%2C&dot=.&semi=%3B",
             "&comma=%2C&semi=%3B&dot=.",
             "&dot=.&comma=%2C&semi=%3B",
