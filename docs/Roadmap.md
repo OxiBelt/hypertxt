@@ -61,7 +61,7 @@ then in the high-level API
 |---|---|---|
 | Crypto provider | `CryptoProvider`, HMAC, HKDF, PBKDF2, the RustCrypto provider | Done |
 | PRECIS | RFC 8265 profiles | Done |
-| Basic, Bearer | RFC 7617, RFC 6750 | Planned |
+| Basic, Bearer | RFC 7617, RFC 6750 (with RFC 9700), sans-I/O | Done |
 | Digest | RFC 7616, `Authentication-Info` | Planned |
 | SCRAM, HOBA, Mutual | RFC 7804, RFC 7486, RFC 8120 | Planned |
 | Encrypted content coding | RFC 8188 | Done |

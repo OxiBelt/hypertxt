@@ -6,6 +6,19 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-security`: the `Basic` authentication scheme (RFC 7617) in
+  the `basic` module (feature `basic`): challenges with `realm` and
+  `charset="UTF-8"`, client credentials with the PRECIS
+  UsernameCasePreserved and OpaqueString profiles (RFC 8265) under
+  `charset="UTF-8"`, and strict decoding of received credentials, bounded
+  to 4096 octets by default, with a constant-time password comparison.
+- `hypertxt-security`: `Bearer` tokens (RFC 6750 as updated by RFC 9700)
+  in the `bearer` module (feature `bearer`): `b64token` checks,
+  `Authorization: Bearer` credentials, the `access_token` of form bodies,
+  the URI query only by an explicit server opt-in (clients must not send
+  it, RFC 9700 §4.3.2), one method per request, and `WWW-Authenticate`
+  challenges with `realm`, `scope`, `error`, `error_description` and
+  `error_uri` and the status code of each error.
 - `hypertxt-security`: HTTP Message Signatures (RFC 9421) in the
   `signatures` module (feature `signatures`): derived and field component
   values (`sf`, `key`, `bs`, `tr`, `req`), signature bases,

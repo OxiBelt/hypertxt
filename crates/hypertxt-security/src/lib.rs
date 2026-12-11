@@ -18,6 +18,10 @@
 //! [architecture](https://github.com/OxiBelt/hypertxt/blob/main/docs/Architecture.md)
 //! records:
 //!
+//! - `basic` (feature `basic`): the `Basic` authentication scheme (RFC
+//!   7617), with the PRECIS profiles for `charset="UTF-8"`;
+//! - `bearer` (feature `bearer`): `Bearer` tokens (RFC 6750 as updated by
+//!   RFC 9700), in `Authorization`, a form body or, by opt-in, the query;
 //! - `digest_fields` (feature `digest-fields`): `Content-Digest`,
 //!   `Repr-Digest` and their `Want-*` fields (RFC 9530);
 //! - `ece` (feature `ece`): the `aes128gcm` encrypted content coding (RFC
@@ -37,6 +41,10 @@ extern crate alloc;
 // CPU baseline (docs/Maintenance.md#cpu-baseline).
 use hypertxt_core as _;
 
+#[cfg(feature = "basic")]
+pub mod basic;
+#[cfg(feature = "bearer")]
+pub mod bearer;
 pub mod crypto;
 #[cfg(feature = "digest-fields")]
 pub mod digest_fields;
@@ -48,3 +56,5 @@ pub mod precis;
 pub mod signatures;
 #[cfg(test)]
 mod test_keys;
+#[cfg(feature = "basic")]
+mod userpass;

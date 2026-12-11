@@ -28,8 +28,8 @@
 //! The `security` feature adds the HTTP security mechanisms of
 //! `hypertxt-security` as `hypertxt::security`, with the cryptography
 //! provider of the `rustcrypto` feature (on by default). Each mechanism is
-//! a feature of the same name that turns `security` on: `digest-fields`,
-//! `ece`, `precis` and `signatures`.
+//! a feature of the same name that turns `security` on: `basic`,
+//! `bearer`, `digest-fields`, `ece`, `precis` and `signatures`.
 //!
 //! The optional field syntaxes of `hypertxt-core` are features of the same
 //! name, re-exported at the root with the other shared types:
