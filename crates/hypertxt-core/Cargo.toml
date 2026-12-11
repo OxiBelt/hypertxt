@@ -30,10 +30,16 @@ content-disposition = ["ext-value"]
 # Web Linking, the `Link` field (RFC 8288, which obsoletes RFC 5988):
 # `hypertxt_core::link`.
 link = ["ext-value"]
+# URI Templates (RFC 6570): `hypertxt_core::uri_template`.
+uri-template = []
 
 [[test]]
 name = "sf_suite"
 required-features = ["sf"]
+
+[[test]]
+name = "uri_template_suite"
+required-features = ["uri-template"]
 
 [lints]
 workspace = true
