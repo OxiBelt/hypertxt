@@ -55,7 +55,7 @@ use crate::error::{Error, ErrorKind};
 use pool::{Key, Pool};
 
 #[cfg(feature = "auth")]
-pub use auth::Authenticator;
+pub use auth::{Authenticator, Unauthorized};
 
 /// Client settings.
 #[derive(Clone, Debug)]
@@ -162,6 +162,11 @@ impl Builder {
     /// Answers the challenges of `401 Unauthorized` responses: the request
     /// is sent once more with the credentials `authenticator` returns
     /// (RFC 9110 §11.6.2), if its body is held in memory. Off by default.
+    ///
+    /// The authenticator must scope its credentials to the origin and realm
+    /// they are for ([`Authenticator`]). With an authenticator, the client
+    /// keeps a copy of every body held in memory until the response head
+    /// arrives, so that it can send it again.
     #[cfg(feature = "auth")]
     pub fn authenticator(mut self, authenticator: impl Authenticator + 'static) -> Self {
         self.config.authenticator = Some(auth::Shared(Arc::new(authenticator)));
@@ -245,10 +250,15 @@ impl Client {
             let Some(challenges) = auth::challenges(&response) else {
                 return Ok(response);
             };
-            let Some(credentials) = authenticator.0.respond(&head, &challenges) else {
+            let unauthorized = Unauthorized {
+                request: &head,
+                response: &response.head,
+                challenges: &challenges,
+            };
+            let Some(credentials) = authenticator.0.respond(&unauthorized) else {
                 return Ok(response);
             };
-            let value = credentials.to_sensitive_header_value();
+            let value = credentials.to_header_value();
             if head.headers.get(HeaderName::AUTHORIZATION) == Some(&value) {
                 // These credentials were refused already.
                 return Ok(response);

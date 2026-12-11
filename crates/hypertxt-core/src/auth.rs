@@ -69,6 +69,8 @@ impl AuthParam {
         {
             return Err(InvalidField);
         }
+        // A value that is not a token can only be written quoted.
+        let quoted = quoted || !field::is_token(&value);
         Ok(Self {
             name: name.to_ascii_lowercase(),
             value,
@@ -143,9 +145,13 @@ struct Auth {
 }
 
 impl Auth {
-    fn new(scheme: &str, data: AuthData) -> Result<Self, InvalidField> {
+    fn new(scheme: &str, mut data: AuthData) -> Result<Self, InvalidField> {
         if !field::is_token(scheme.as_bytes()) {
             return Err(InvalidField);
+        }
+        if matches!(&data, AuthData::Params(params) if params.is_empty()) {
+            // No parameters is written, and parsed back, as no data.
+            data = AuthData::None;
         }
         match &data {
             AuthData::Token68(token) if !is_token68(token.as_bytes()) => return Err(InvalidField),
@@ -156,6 +162,14 @@ impl Auth {
             scheme: String::from(scheme),
             data,
         })
+    }
+
+    fn header_value(&self) -> HeaderValue {
+        // Tokens, token68 and checked parameter values hold no NUL, CR or
+        // LF.
+        let mut out = Vec::new();
+        self.write_to(&mut out);
+        HeaderValue::from_vec(out).unwrap_or_else(|_| HeaderValue::from_static(""))
     }
 
     fn param(&self, name: &str) -> Option<&[u8]> {
@@ -208,9 +222,7 @@ impl Auth {
                     None => return Err(InvalidField),
                 }
             }
-            if has_duplicates(&params) {
-                return Err(InvalidField);
-            }
+            // `new` refuses repeated parameter names.
             return Self::new(scheme, AuthData::Params(params));
         }
         let rest = cursor.rest();
@@ -275,11 +287,12 @@ fn parse_param(cursor: &mut Cursor<'_>) -> Result<Option<AuthParam>, InvalidFiel
     }))
 }
 
+/// Whether a (lowercase) parameter name repeats, in O(n log n) so that a
+/// hostile field with thousands of parameters stays cheap.
 fn has_duplicates(params: &[AuthParam]) -> bool {
-    params
-        .iter()
-        .enumerate()
-        .any(|(i, p)| params[..i].iter().any(|q| q.name == p.name))
+    let mut names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    names.sort_unstable();
+    names.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 macro_rules! auth_type {
@@ -332,14 +345,6 @@ macro_rules! auth_type {
                 self.param("realm")
             }
 
-            #[doc = concat!("The ", $what, " as a field value.")]
-            pub fn to_header_value(&self) -> HeaderValue {
-                // Tokens, token68 and checked parameter values hold no NUL,
-                // CR or LF.
-                let mut out = Vec::new();
-                self.0.write_to(&mut out);
-                HeaderValue::from_vec(out).unwrap_or_else(|_| HeaderValue::from_static(""))
-            }
         }
 
     };
@@ -349,6 +354,13 @@ auth_type! {
     /// A challenge (RFC 9110 §11.3), as sent in `WWW-Authenticate` and
     /// `Proxy-Authenticate`.
     Challenge, "challenge"
+}
+
+impl Challenge {
+    /// The challenge as a field value.
+    pub fn to_header_value(&self) -> HeaderValue {
+        self.0.header_value()
+    }
 }
 
 auth_type! {
@@ -361,6 +373,8 @@ auth_type! {
     Credentials, "credentials"
 }
 
+/// Challenges are not secret: their `Debug` output shows the parameters
+/// in full, unlike that of [`AuthParam`] and [`Credentials`].
 impl fmt::Debug for Challenge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut out = Vec::new();
@@ -410,9 +424,10 @@ impl Credentials {
         Ok(Self(credentials))
     }
 
-    /// The credentials as a field value, marked sensitive.
-    pub fn to_sensitive_header_value(&self) -> HeaderValue {
-        let mut value = self.to_header_value();
+    /// The credentials as a field value, marked sensitive so that HTTP/2
+    /// never indexes it.
+    pub fn to_header_value(&self) -> HeaderValue {
+        let mut value = self.0.header_value();
         value.set_sensitive(true);
         value
     }
