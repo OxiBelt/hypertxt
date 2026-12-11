@@ -11,6 +11,10 @@ use crate::parse::{is_field_byte, parse_trailers};
 /// Chunk extensions are checked and dropped. The chunk-size line, with its
 /// extensions, is limited to [`Limits::max_chunk_line`] and the trailer
 /// section to [`Limits::max_head_size`] and [`Limits::max_fields`].
+///
+/// The trailer section is returned as received, including fields that
+/// cannot be trailers, such as `Content-Length` (RFC 9110 §6.5.1): keep it
+/// apart from the header section.
 #[derive(Clone, Debug)]
 pub struct ChunkedDecoder {
     state: State,
@@ -179,11 +183,15 @@ pub fn encode_chunk(data: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(b"\r\n");
 }
 
-/// Appends the last chunk and the trailer section to `out`.
-pub fn encode_end(trailers: &HeaderMap, out: &mut Vec<u8>) {
+/// Appends the last chunk and the trailer section to `out`. Nothing is
+/// appended when a trailer value is one HTTP/1.1 cannot carry
+/// ([`check_fields`](crate::write::check_fields)).
+pub fn encode_end(trailers: &HeaderMap, out: &mut Vec<u8>) -> Result<(), Error> {
+    crate::write::check_fields(trailers)?;
     out.extend_from_slice(b"0\r\n");
     crate::write::write_fields(trailers, out);
     out.extend_from_slice(b"\r\n");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -285,7 +293,7 @@ mod tests {
             hypertxt_core::HeaderName::from_static("x-t"),
             hypertxt_core::HeaderValue::from_static("1"),
         );
-        encode_end(&trailers, &mut out);
+        encode_end(&trailers, &mut out).unwrap();
         assert_eq!(out, b"10\r\nhello world, hi!\r\n0\r\nx-t: 1\r\n\r\n");
         let (body, decoded) = decode_all(&out, 3).unwrap();
         assert_eq!(

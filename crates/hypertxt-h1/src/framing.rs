@@ -83,8 +83,11 @@ pub(crate) fn transfer_encoding(fields: &HeaderMap, version: Version) -> Result<
         seen_field = true;
         for coding in value.as_bytes().split(|&b| b == b',') {
             let coding = trim_ows(coding);
+            // RFC 9110 §5.6.1 lets a recipient ignore empty list elements,
+            // but an implementation that reads only one of several field
+            // lines could see no coding at all: refuse them.
             if coding.is_empty() {
-                continue;
+                return Err(ErrorKind::TransferEncoding.into());
             }
             if !coding.eq_ignore_ascii_case(b"chunked") {
                 return Err(ErrorKind::UnsupportedTransferCoding.into());
@@ -194,8 +197,19 @@ mod tests {
             Ok(Framing::Chunked)
         );
         assert_eq!(
-            framing(&[("transfer-encoding", " Chunked ,")]),
+            framing(&[("transfer-encoding", " Chunked ")]),
             Ok(Framing::Chunked)
+        );
+        for bad in [" Chunked ,", ", chunked", "chunked,,"] {
+            assert_eq!(
+                framing(&[("transfer-encoding", bad)]),
+                Err(ErrorKind::TransferEncoding),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            framing(&[("transfer-encoding", "chunked"), ("transfer-encoding", "")]),
+            Err(ErrorKind::TransferEncoding)
         );
         assert_eq!(
             framing(&[("transfer-encoding", "chunked"), ("content-length", "1")]),
