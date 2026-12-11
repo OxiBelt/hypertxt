@@ -11,9 +11,10 @@ Two kinds of scenario exist:
 - baseline scenarios run the suite's reference client (curl) against its
   server. They check the matrix itself: images, network, test PKI, ports
   and the negotiated protocol version;
-- hypertxt scenarios put the `hypertxt-e2e` peer on one side. They stay
+- hypertxt scenarios put the `hypertxt-e2e` peer on one side: as the
+  client against the suite's server, and as the server for curl. They stay
   pending until `hypertxt-e2e capabilities` reports their protocol; the run
-  fails when the binary reports a protocol the harness has no scenarios for.
+  fails when the binary reports a protocol the harness does not know.
 
 Commands (tests/e2e/README.md describes them):
 
@@ -85,7 +86,8 @@ PROTOCOLS: dict[str, Protocol] = {
     # (docs/Architecture.md); a peer baseline only.
     "h2c-upgrade": Protocol("h2c by HTTP/1.1 Upgrade", "http", ("--http2",), "2", None),
     "http1-tls": Protocol(
-        "HTTP/1.1 over TLS (ALPN http/1.1)", "https", ("--http1.1",), "1.1", "http/1.1"
+        "HTTP/1.1 over TLS (ALPN http/1.1)", "https", ("--http1.1",), "1.1",
+        "http/1.1-tls",
     ),
     "h2": Protocol("h2 over TLS (ALPN h2)", "https", ("--http2",), "2", "h2"),
 }
@@ -114,6 +116,10 @@ SUITES: dict[str, Suite] = {
         {"http1": 8080, "h2c": 8080, "h2c-upgrade": 8080, "http1-tls": 8443, "h2": 8443},
     ),
 }
+
+# The port and path of the `hypertxt-e2e` server; it answers any path.
+HYPERTXT_PORT = 8080
+HYPERTXT_PATH = "/"
 
 CLIENT_DOCKERFILE = "curl.Dockerfile"
 CLIENT_IMAGE = "hypertxt-e2e-peer:curl"
@@ -255,21 +261,24 @@ class Run:
             docker("rm", name, capture=True)
             self.containers.remove(name)
 
-    def start_server(self, image: str) -> str:
-        name = f"{self.id}-server"
+    def start_server(self, image: str, alias: str = "server", *args: str) -> str:
+        """Start a server reachable as `alias` on the run's network."""
+        name = f"{self.id}-{alias}"
         self.containers.append(name)
         docker(
             "run", "--detach", "--name", name,
-            "--network", self.network, "--network-alias", "server",
+            "--network", self.network, "--network-alias", alias,
             "--volume", f"{self.volume}:/pki:ro",
-            image, capture=True,
+            image, *args, capture=True,
         )
         return name
 
-    def curl(self, protocol: str, port: int, path: str) -> tuple[int, str, str]:
+    def curl(
+        self, protocol: str, port: int, path: str, host: str = "server"
+    ) -> tuple[int, str, str]:
         """Run the reference client; return its exit status, output and errors."""
         spec = PROTOCOLS[protocol]
-        url = f"{spec.scheme}://server:{port}{path}"
+        url = f"{spec.scheme}://{host}:{port}{path}"
         result = docker(
             "run", "--rm", "--network", self.network,
             "--volume", f"{self.volume}:/pki:ro",
@@ -281,6 +290,37 @@ class Run:
         )
         return result.returncode, result.stdout, result.stderr
 
+    def hypertxt_client(
+        self, protocol: str, port: int, path: str
+    ) -> tuple[int, str, str]:
+        """Run the `hypertxt-e2e` client against the suite's server.
+
+        Its output has the shape of `curl()`'s: the body, a newline and
+        the HTTP version.
+        """
+        spec = PROTOCOLS[protocol]
+        assert spec.capability is not None
+        url = f"{spec.scheme}://server:{port}{path}"
+        result = docker(
+            "run", "--rm", "--network", self.network,
+            "--volume", f"{self.volume}:/pki:ro",
+            hypertxt_image(self.arch), "client", spec.capability, url,
+            check=False, capture=True,
+        )
+        return result.returncode, result.stdout, result.stderr
+
+    def start_hypertxt_server(self, protocol: str) -> str:
+        """Start the `hypertxt-e2e` server of `protocol`; return its host."""
+        spec = PROTOCOLS[protocol]
+        assert spec.capability is not None
+        alias = f"hypertxt-{protocol}"
+        self.start_server(
+            hypertxt_image(self.arch), alias,
+            "server", spec.capability, str(HYPERTXT_PORT),
+        )
+        wait_ready(self, protocol, HYPERTXT_PORT, HYPERTXT_PATH, alias)
+        return alias
+
     def save_logs(self, artifact_dir: Path | None) -> None:
         for name in self.containers:
             logs = docker("logs", name, check=False, capture=True)
@@ -291,11 +331,14 @@ class Run:
             (artifact_dir / f"{name}.log").write_text(logs.stdout + logs.stderr)
 
 
-def wait_ready(run: Run, suite: Suite, timeout: float = 60.0) -> None:
-    protocol, port = next(iter(suite.ports.items()))
+def wait_ready(
+    run: Run, protocol: str, port: int, path: str, host: str = "server",
+    timeout: float = 60.0,
+) -> None:
+    """Wait until curl gets an answer from a server."""
     deadline = time.monotonic() + timeout
     while True:
-        status, _, errors = run.curl(protocol, port, suite.path)
+        status, _, errors = run.curl(protocol, port, path, host)
         if status == 0:
             return
         if time.monotonic() > deadline:
@@ -306,6 +349,44 @@ def wait_ready(run: Run, suite: Suite, timeout: float = 60.0) -> None:
 def hypertxt_capabilities(arch: str) -> set[str]:
     result = docker("run", "--rm", hypertxt_image(arch), "capabilities", capture=True)
     return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+
+
+def unknown_capabilities(capabilities: set[str]) -> set[str]:
+    """The capabilities no protocol of the harness enables."""
+    known = {p.capability for p in PROTOCOLS.values() if p.capability}
+    return capabilities - known
+
+
+def check_output(
+    scenario: Scenario, status: int, output: str, errors: str
+) -> str | None:
+    """Check a client's result; return the failure, or None on success."""
+    spec = PROTOCOLS[scenario.protocol]
+    body, _, negotiated = output.rpartition("\n")
+    if status != 0:
+        return f"{scenario.client} exited with {status}: {errors.strip()}"
+    if negotiated != spec.version or body != BODY:
+        return (f"HTTP/{negotiated} {body!r}, "
+                f"expected HTTP/{spec.version} {BODY!r}")
+    return None
+
+
+def run_scenario(
+    current: Run, suite: Suite, scenario: Scenario, servers: dict[str, str]
+) -> tuple[int, str, str]:
+    """Run one scenario's client; return its status, output and errors.
+
+    `servers` maps the protocols whose hypertxt server is running to its
+    host, and gains the servers this call starts.
+    """
+    protocol = scenario.protocol
+    if scenario.client == "hypertxt":
+        return current.hypertxt_client(protocol, suite.ports[protocol], suite.path)
+    if scenario.server == "hypertxt":
+        if protocol not in servers:
+            servers[protocol] = current.start_hypertxt_server(protocol)
+        return current.curl(protocol, HYPERTXT_PORT, HYPERTXT_PATH, servers[protocol])
+    return current.curl(protocol, suite.ports[protocol], suite.path)
 
 
 def check_host(arch_name: str) -> None:
@@ -331,34 +412,35 @@ def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None)
             capabilities = hypertxt_capabilities(arch)
             log(f"hypertxt capabilities: {', '.join(sorted(capabilities)) or 'none'}")
 
+            for name in sorted(unknown_capabilities(capabilities)):
+                log(f"FAIL hypertxt-e2e reports `{name}`, which no protocol "
+                    "of the harness has; add its scenarios to tests/e2e/e2e.py")
+                failures += 1
+
             current.install_pki()
             current.start_server(peer_image(suite_name))
-            wait_ready(current, suite)
+            protocol, port = next(iter(suite.ports.items()))
+            wait_ready(current, protocol, port, suite.path)
 
+            servers: dict[str, str] = {}
             for scenario in scenarios(suite_name):
                 spec = PROTOCOLS[scenario.protocol]
-                if scenario.needs_hypertxt:
-                    if spec.capability in capabilities:
-                        log(f"FAIL {scenario.name}: hypertxt-e2e reports "
-                            f"`{spec.capability}` but the harness cannot run "
-                            "hypertxt scenarios yet; add them to tests/e2e/e2e.py")
-                        failures += 1
-                    else:
-                        log(f"PENDING {scenario.name}: hypertxt does not implement "
-                            f"{spec.description} yet")
+                if scenario.needs_hypertxt and spec.capability not in capabilities:
+                    log(f"PENDING {scenario.name}: hypertxt does not implement "
+                        f"{spec.description} yet")
                     continue
-                port = suite.ports[scenario.protocol]
-                status, output, errors = current.curl(scenario.protocol, port, suite.path)
-                body, _, negotiated = output.rpartition("\n")
-                if status != 0:
-                    log(f"FAIL {scenario.name}: curl exited with {status}: {errors.strip()}")
-                    failures += 1
-                elif negotiated != spec.version or body != BODY:
-                    log(f"FAIL {scenario.name}: HTTP/{negotiated} {body!r}, "
-                        f"expected HTTP/{spec.version} {BODY!r}")
-                    failures += 1
+                try:
+                    status, output, errors = run_scenario(
+                        current, suite, scenario, servers
+                    )
+                except RuntimeError as error:
+                    status, output, errors = -1, "", str(error)
+                failure = check_output(scenario, status, output, errors)
+                if failure is None:
+                    log(f"PASS {scenario.name}: HTTP/{spec.version}")
                 else:
-                    log(f"PASS {scenario.name}: HTTP/{negotiated}")
+                    log(f"FAIL {scenario.name}: {failure}")
+                    failures += 1
         except (subprocess.CalledProcessError, RuntimeError) as error:
             log(f"ERROR {error}")
             failures += 1

@@ -35,7 +35,7 @@ unused ones).
 
 | Protocol | Transport | How it is selected | Crate | Status |
 |---|---|---|---|---|
-| HTTP/1.1 | TCP or TLS | Default; ALPN `http/1.1` over TLS | `hypertxt-h1` | Planned |
+| HTTP/1.1 | TCP or TLS | Default; ALPN `http/1.1` over TLS | `hypertxt-h1` | Implemented over TCP; TLS planned |
 | HTTP/2 (`h2`) | TLS | ALPN `h2` | `hypertxt-h2` | Planned |
 | HTTP/2 (`h2c`) | TCP | Prior knowledge of HTTP/2 support | `hypertxt-h2` | Planned |
 | HTTP/3 | QUIC | ALPN `h3`, `Alt-Svc` / HTTPS records | `hypertxt-h3` | Waits for the QUIC library |

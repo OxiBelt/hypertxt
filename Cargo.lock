@@ -25,6 +25,10 @@ version = "0.0.0-dev"
 [[package]]
 name = "hypertxt-e2e"
 version = "0.0.0-dev"
+dependencies = [
+ "hypertxt",
+ "tokio",
+]
 
 [[package]]
 name = "hypertxt-h1"

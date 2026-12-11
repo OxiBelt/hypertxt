@@ -24,3 +24,5 @@ published crate of the workspace (docs/Maintenance.md#releases).
   a connection pool, `server::Server` and `server::serve_connection` with
   `server::Service`, streamed `Body`, time limits against idle and slow
   peers, and an upgrade hook.
+- Docker end-to-end tests: `hypertxt-e2e` runs HTTP/1.1 as a client
+  against nginx and Apache httpd and as a server for curl.
