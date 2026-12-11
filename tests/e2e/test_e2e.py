@@ -76,18 +76,103 @@ class SuiteTest(unittest.TestCase):
                         self.assertIsNotNone(capability)
 
 
+def binary_capabilities() -> set[str]:
+    """The names in `CAPABILITIES` of the peer's source."""
+    source = (e2e.ROOT / "crates" / "hypertxt-e2e" / "src" / "main.rs").read_text()
+    match = re.search(r"const CAPABILITIES: &\[&str\] = &\[(.*?)\];", source, re.S)
+    assert match is not None, "CAPABILITIES not found"
+    return set(re.findall(r'"([^"]+)"', match.group(1)))
+
+
 class CapabilitiesTest(unittest.TestCase):
     def test_binary_capabilities_are_harness_protocols(self) -> None:
         """`CAPABILITIES` in the peer only names protocols the harness knows."""
-        source = (
-            e2e.ROOT / "crates" / "hypertxt-e2e" / "src" / "main.rs"
-        ).read_text()
-        match = re.search(r"const CAPABILITIES: &\[&str\] = &\[(.*?)\];", source, re.S)
-        self.assertIsNotNone(match)
-        assert match is not None
-        names = set(re.findall(r'"([^"]+)"', match.group(1)))
-        known = {p.capability for p in e2e.PROTOCOLS.values() if p.capability}
-        self.assertTrue(names <= known, names - known)
+        names = binary_capabilities()
+        self.assertEqual(e2e.unknown_capabilities(names), set())
+
+    def test_binary_capabilities_have_scenarios(self) -> None:
+        """Every capability runs in at least one suite, both ways."""
+        for name in binary_capabilities():
+            with self.subTest(capability=name):
+                kinds = {
+                    (scenario.client, scenario.server)
+                    for suite in e2e.SUITES
+                    for scenario in e2e.scenarios(suite)
+                    if scenario.needs_hypertxt
+                    and e2e.PROTOCOLS[scenario.protocol].capability == name
+                }
+                self.assertEqual(kinds, {("hypertxt", "peer"), ("curl", "hypertxt")})
+
+    def test_tls_and_cleartext_capabilities_differ(self) -> None:
+        """A cleartext peer never enables the TLS scenarios."""
+        tls = {p.capability for p in e2e.PROTOCOLS.values() if p.scheme == "https"}
+        clear = {p.capability for p in e2e.PROTOCOLS.values() if p.scheme == "http"}
+        self.assertEqual(tls & clear, set())
+
+    def test_unknown_capabilities(self) -> None:
+        self.assertEqual(e2e.unknown_capabilities({"http/1.1", "h2c"}), set())
+        self.assertEqual(e2e.unknown_capabilities({"http/1.1", "spdy"}), {"spdy"})
+
+
+class FakeRun:
+    """Records the calls `run_scenario` makes instead of running Docker."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def curl(self, protocol: str, port: int, path: str, host: str = "server"):
+        self.calls.append(("curl", protocol, port, path, host))
+        return 0, f"{e2e.BODY}\n1.1", ""
+
+    def hypertxt_client(self, protocol: str, port: int, path: str):
+        self.calls.append(("hypertxt", protocol, port, path))
+        return 0, f"{e2e.BODY}\n1.1", ""
+
+    def start_hypertxt_server(self, protocol: str) -> str:
+        self.calls.append(("start", protocol))
+        return f"hypertxt-{protocol}"
+
+
+class RunScenarioTest(unittest.TestCase):
+    def test_each_side_reaches_the_right_server(self) -> None:
+        fake = FakeRun()
+        suite = e2e.SUITES["httpd"]
+        servers: dict[str, str | None] = {}
+        for scenario in e2e.scenarios("httpd"):
+            if scenario.protocol == "http1":
+                e2e.run_scenario(fake, suite, scenario, servers)  # type: ignore[arg-type]
+        port = e2e.HYPERTXT_PORT
+        self.assertEqual(fake.calls, [
+            ("curl", "http1", 8080, "/e2e.txt", "server"),
+            ("hypertxt", "http1", 8080, "/e2e.txt"),
+            ("start", "http1"),
+            ("curl", "http1", port, e2e.HYPERTXT_PATH, "hypertxt-http1"),
+        ])
+        self.assertEqual(servers, {"http1": "hypertxt-http1"})
+
+    def test_a_server_that_did_not_start_fails_each_scenario(self) -> None:
+        class Broken(FakeRun):
+            def start_hypertxt_server(self, protocol: str) -> str:
+                self.calls.append(("start", protocol))
+                raise RuntimeError("no answer")
+
+        fake = Broken()
+        suite = e2e.SUITES["nginx"]
+        scenario = e2e.Scenario("s", "http1", "curl", "hypertxt")
+        servers: dict[str, str | None] = {}
+        for _ in range(2):
+            with self.assertRaises(RuntimeError):
+                e2e.run_scenario(fake, suite, scenario, servers)  # type: ignore[arg-type]
+        self.assertEqual(fake.calls, [("start", "http1")])
+        self.assertEqual(servers, {"http1": None})
+
+    def test_check_output(self) -> None:
+        scenario = e2e.Scenario("s", "http1", "hypertxt", "peer")
+        self.assertIsNone(e2e.check_output(scenario, 0, f"{e2e.BODY}\n1.1", ""))
+        self.assertIn("HTTP/2", e2e.check_output(scenario, 0, f"{e2e.BODY}\n2", ""))
+        self.assertIn("other", e2e.check_output(scenario, 0, "other\n1.1", ""))
+        failure = e2e.check_output(scenario, 1, "", "refused\n")
+        self.assertEqual(failure, "hypertxt exited with 1: refused")
 
 
 if __name__ == "__main__":
