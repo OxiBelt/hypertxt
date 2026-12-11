@@ -10,9 +10,10 @@ use super::stream::Half;
 use super::{Connection, ConnectionError, Event, Role, SendError};
 use crate::frame::{self, ErrorCode, FrameError, PriorityUpdate, StreamId, Unknown};
 
-/// The most `PRIORITY_UPDATE` frames kept for streams not open yet: a
-/// local bound below `max_concurrent_streams`, which may be large (RFC
-/// 9218 §7 leaves it to implementations). Updates beyond it are dropped.
+/// The most priorities kept from `PRIORITY_UPDATE` frames for streams not
+/// open yet: a local bound below `max_concurrent_streams`, which may be
+/// large (RFC 9218 §7 leaves it to implementations). Beyond it, only the
+/// stream identifier is kept, so that the §7.1 limit still counts it.
 const MAX_IDLE_UPDATES: usize = 128;
 
 /// What a connection keeps for priorities.
@@ -20,7 +21,10 @@ const MAX_IDLE_UPDATES: usize = 128;
 pub(super) struct Priorities {
     /// The latest `PRIORITY_UPDATE` for each stream the client has not
     /// opened yet (§7), which the server applies once it opens.
-    idle: BTreeMap<StreamId, Priority>,
+    /// `None` for streams beyond `MAX_IDLE_UPDATES`.
+    idle: BTreeMap<StreamId, Option<Priority>>,
+    /// How many entries of `idle` hold a priority.
+    kept: usize,
     /// The peer's `SETTINGS_NO_RFC7540_PRIORITIES`, once its first
     /// `SETTINGS` arrived.
     peer_no_rfc7540: Option<bool>,
@@ -77,8 +81,12 @@ impl Connection {
                 "PRIORITY_UPDATE for more streams than the concurrency limit",
             ));
         }
-        if known || idle <= MAX_IDLE_UPDATES {
-            self.priorities.idle.insert(id, priority);
+        let slot = self.priorities.idle.entry(id).or_default();
+        if slot.is_some() {
+            *slot = Some(priority);
+        } else if self.priorities.kept < MAX_IDLE_UPDATES {
+            *slot = Some(priority);
+            self.priorities.kept += 1;
         }
         Ok(())
     }
@@ -87,8 +95,12 @@ impl Connection {
     /// skipped, and returns the one for `id`.
     pub(super) fn take_idle_priority(&mut self, id: StreamId) -> Option<Priority> {
         let found = self.priorities.idle.remove(&id);
-        self.priorities.idle = self.priorities.idle.split_off(&id);
-        found
+        let rest = self.priorities.idle.split_off(&id);
+        // What is left below `id` goes, at a cost of one step per entry.
+        let gone = core::mem::replace(&mut self.priorities.idle, rest);
+        let removed = gone.values().flatten().count() + usize::from(found.flatten().is_some());
+        self.priorities.kept -= removed;
+        found.flatten()
     }
 
     /// Sets the priority of a stream that a request opened: `field`, the

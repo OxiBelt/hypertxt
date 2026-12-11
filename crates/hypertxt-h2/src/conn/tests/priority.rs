@@ -263,3 +263,19 @@ fn an_update_queued_for_a_finished_stream_is_dropped() {
         .unwrap();
     assert!(events(&mut p.conn).is_empty());
 }
+
+#[test]
+fn updates_beyond_the_local_bound_still_count() {
+    let config = Config {
+        max_concurrent_streams: 200,
+        ..Config::default()
+    };
+    let mut p = Peer::server(config);
+    for id in (1..=399).step_by(2) {
+        raw_update(&mut p.out, 0, id, b"u=0");
+    }
+    // 200 streams prioritized while idle: at the limit.
+    p.flush().unwrap();
+    raw_update(&mut p.out, 0, 401, b"u=0");
+    p.expect_goaway(ErrorCode::PROTOCOL_ERROR);
+}

@@ -335,8 +335,9 @@ feature of `hypertxt-h2`:
   `Event::PriorityUpdate`, at most one queued per stream, which reports
   the latest priority, so a flood of updates costs no memory). An update
   for a stream the client has not opened yet is kept, the latest one per
-  stream and at most 128 streams, and applied when the stream opens; those
-  buffered updates and the open streams together may not exceed
+  stream, and applied when the stream opens. Priorities are kept for at
+  most 128 such streams, but every one counts: the streams prioritized
+  while idle and the open streams together may not exceed
   `max_concurrent_streams` (§7.1). Updates for closed streams, or streams
   whose response was sent, are ignored, as are values that do not parse.
   A change of `SETTINGS_NO_RFC7540_PRIORITIES` between the `HTTP2-Settings`

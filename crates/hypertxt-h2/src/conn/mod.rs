@@ -272,8 +272,8 @@ pub enum Event {
     /// §7.1), possibly before the request itself, then reported after it:
     /// the client now asks for `priority`, which replaces the request's
     /// `Priority` field. Updates are coalesced: a stream has at most one
-    /// such event queued, which carries its latest priority when polled,
-    /// and none once its response is sent. See
+    /// such event queued, which carries its latest priority when polled;
+    /// it is dropped if the stream is over by then. See
     /// [`Connection::stream_priority`].
     #[cfg(feature = "priority")]
     PriorityUpdate {
