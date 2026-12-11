@@ -7,7 +7,7 @@
 //! `hypertxt` crate builds on it.
 //!
 //! - [`parse`]: request and response heads and trailer sections;
-//! - [`write`]: the same, serialized;
+//! - [`write`](mod@write): the same, serialized;
 //! - [`framing`]: the body length of a received message, refusing the
 //!   ambiguous framings that enable request smuggling;
 //! - [`chunked`]: the chunked transfer coding;
