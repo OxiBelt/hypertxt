@@ -23,6 +23,7 @@
 //! | `link` | [`link`] | The `Link` field (RFC 8288); enables `ext-value` |
 //! | `uri-template` | [`uri_template`] | URI Templates (RFC 6570) |
 //! | `link-template` | [`link_template`] | The `Link-Template` field (RFC 9652); enables `sf`, `uri-template` and `link` |
+//! | `client-hints` | [`client_hints`] | The `Accept-CH` field (RFC 8942); enables `sf` |
 
 #![no_std]
 
@@ -64,6 +65,8 @@ compile_error!(
      `[target.'cfg(target_arch = \"x86_64\")']` in `.cargo/config.toml`)"
 );
 
+#[cfg(feature = "client-hints")]
+pub mod client_hints;
 #[cfg(feature = "content-disposition")]
 pub mod content_disposition;
 #[cfg(feature = "ext-value")]

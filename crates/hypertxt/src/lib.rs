@@ -35,6 +35,7 @@
 //! | `link` (default) | `hypertxt::link` | The `Link` field (RFC 8288) |
 //! | `uri-template` (default) | `hypertxt::uri_template` | URI Templates (RFC 6570) |
 //! | `link-template` (default) | `hypertxt::link_template` | The `Link-Template` field (RFC 9652) |
+//! | `client-hints` (default) | `hypertxt::client_hints` | The `Accept-CH` field (RFC 8942) |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]

@@ -6,6 +6,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: HTTP Client Hints (RFC 8942) in the `client_hints`
+  module, behind the `client-hints` feature (on by default in
+  `hypertxt`): the `Accept-CH` field and `HeaderName::ACCEPT_CH`.
 - `hypertxt-core`: the `Link-Template` field (RFC 9652) in the
   `link_template` module, behind the `link-template` feature (on by
   default in `hypertxt`): parsing, building and expansion into `Link`s,

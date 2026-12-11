@@ -81,6 +81,8 @@ header_names! {
 // Fields of the header-field modules (structured fields, links, content
 // disposition and related RFCs), kept apart from the RFC 9110 list.
 header_names! {
+    /// `accept-ch` (RFC 8942 §3.1).
+    ACCEPT_CH = "accept-ch";
     /// `content-disposition` (RFC 6266 §4).
     CONTENT_DISPOSITION = "content-disposition";
     /// `link` (RFC 8288 §3).
