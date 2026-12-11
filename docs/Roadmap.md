@@ -5,7 +5,7 @@
 | Foundation | Workspace and crate layout, MSRV, CI, Docker end-to-end matrix, release workflow | In progress |
 | Shared types | `hypertxt-core`: RFC 9110 semantics | In progress |
 | HTTP/1.1 | `hypertxt-h1`: RFC 9112 low-level layer | Done over TCP, in the Docker end-to-end matrix; TLS waits for browntls |
-| HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | Not started |
+| HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | In progress |
 | High-level API | `hypertxt`: client and server over the low-level layers | In progress (HTTP/1.1) |
 | HTTP/3 | `hypertxt-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
@@ -32,6 +32,18 @@ target URI components and the request and response heads. It is `no_std`
 with `alloc` and has no dependencies. Message bodies stay with the layers
 that move them: the low-level crates hand out body bytes as they arrive,
 and the high-level API defines its own body type.
+
+## HTTP/2
+
+The HTTP/2 milestone covers `h2c` first, over cleartext TCP; `h2` over TLS
+waits for the TLS integration. The low-level layers of
+[`hypertxt-h2`](Architecture.md#http2-hypertxt-h2) land in this order:
+
+| Step | Scope | Status |
+|---|---|---|
+| Framing | Frame types, decoding and encoding (RFC 9113 §4, §6) | Done |
+| HPACK | Header compression (RFC 7541) | Not started |
+| Connection | Streams, flow control, settings, field validation (RFC 9113 §5, §8) | Not started |
 
 ## HTTP/3
 
