@@ -7,6 +7,14 @@
 //! streamed bodies in both directions and time limits against idle and
 //! slow peers.
 //!
+//! With the `h2` feature, connections may also speak HTTP/2 over
+//! cleartext (`h2c`, see [`Builder::http2`]): a connection that starts
+//! with the HTTP/2 preface (prior knowledge), or an HTTP/1.1 request
+//! without content that asks for `Upgrade: h2c`, continues in HTTP/2,
+//! where requests are served concurrently on one connection. Bytes that
+//! are not the preface are served as HTTP/1.1, so a malformed preface
+//! gets an HTTP/1.1 answer rather than `GOAWAY`.
+//!
 //! A request that expects `100-continue` gets the 100 response only when
 //! the service starts reading its body; a service that answers without
 //! reading it refuses the body, and the connection then closes.

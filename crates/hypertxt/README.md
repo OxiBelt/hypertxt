@@ -8,7 +8,8 @@ This is the crate applications depend on. Its root holds the shared HTTP
 types and the high-level API on Tokio: `client::Client`, with a pool of
 persistent connections, `server::Server`, which answers requests with a
 `server::Service`, and `Body`, in memory or streamed. The high-level API
-speaks HTTP/1.1 over TCP for now; HTTPS waits for the TLS integration.
+speaks HTTP/1.1 over TCP, and the server also HTTP/2 over cleartext
+(`h2c`); HTTPS waits for the TLS integration.
 
 ```rust
 let client = hypertxt::client::Client::new();

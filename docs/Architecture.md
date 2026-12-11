@@ -266,12 +266,20 @@ does for `browntls-core`:
   task per connection, with time limits on idle connections and slow
   request heads; `server::serve_connection` serves one connection over
   any transport, and connections that switch protocols are handed to an
-  `on_upgrade` hook;
+  `on_upgrade` hook. With HTTP/2 on, a connection that starts with the
+  HTTP/2 preface, or an HTTP/1.1 request without content that asks for
+  `Upgrade: h2c`, continues in HTTP/2: the connection task polls the
+  transport and, for each stream, a future that runs the service call
+  and then streams the response body, and moves what became ready
+  through the connection state machine. Request data is released to the
+  peer's flow control as the service reads it, and response data enters
+  the connection only while little output waits to be written;
 - `Body` is a body in memory or streamed through a bounded channel, so a
   peer is read only as fast as its body is consumed.
 
-HTTP/1.1 is the first protocol of the high-level API; `h2c` joins it in
-the HTTP/2 milestone, and HTTPS and `h2` with the TLS integration.
+HTTP/1.1 is the first protocol of the high-level API, and the server also
+speaks `h2c`; the client follows in the HTTP/2 milestone, and HTTPS and
+`h2` with the TLS integration.
 
 ## Open design questions
 
