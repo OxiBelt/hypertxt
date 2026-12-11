@@ -306,6 +306,7 @@ on them.
 | `uri-template` | `uri_template` | URI Templates (RFC 6570), levels 1 to 4: parsing and expansion | Done |
 | `link-template` | `link_template` | The `Link-Template` field (RFC 9652): templated links in a Structured Field, expanded to `Link`s; enables `sf`, `uri-template` and `link` | Done |
 | `client-hints` | `client_hints` | HTTP Client Hints (RFC 8942): the `Accept-CH` field; enables `sf` | Done; the per-origin opt-in store of the client needs secure transports and waits for TLS |
+| `deprecation` | `deprecation` | The `Deprecation` field (RFC 9745): a Structured Field Date, compared with a `Sunset` date; enables `sf` | Done; `Sunset` (RFC 8594) waits for the shared HTTP-date type |
 
 `sf` parses exactly as RFC 9651 §4.2 says, without recursion and with
 allocations proportional to the input, so the field size limits of the

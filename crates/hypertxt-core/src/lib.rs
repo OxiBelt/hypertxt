@@ -24,6 +24,7 @@
 //! | `uri-template` | [`uri_template`] | URI Templates (RFC 6570) |
 //! | `link-template` | [`link_template`] | The `Link-Template` field (RFC 9652); enables `sf`, `uri-template` and `link` |
 //! | `client-hints` | [`client_hints`] | The `Accept-CH` field (RFC 8942); enables `sf` |
+//! | `deprecation` | [`deprecation`] | The `Deprecation` field (RFC 9745); enables `sf` |
 
 #![no_std]
 
@@ -69,6 +70,8 @@ compile_error!(
 pub mod client_hints;
 #[cfg(feature = "content-disposition")]
 pub mod content_disposition;
+#[cfg(feature = "deprecation")]
+pub mod deprecation;
 #[cfg(feature = "ext-value")]
 pub mod ext_value;
 pub mod header;
