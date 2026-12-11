@@ -115,13 +115,20 @@ fn converts_uris_back_to_iris() {
         i.to_string(),
         "/%41%2F%C0%AF%ED%A0%80%E2%98?\u{e000}\u{3c0}#%EE%80%80"
     );
-    // The URI comes back as given.
-    let u = uri("http://h%c3%b4te/%c3%a9");
+    // The URI comes back up to the case of the decoded encodings.
+    let u = uri("http://h%c3%b4te/%c3%a9%2f");
     let i = Iri::from_uri(&u);
     assert_eq!(i.host(), Some("h\u{f4}te"));
-    assert_eq!(i.to_uri(), u);
-    assert_eq!(*i.as_uri(), u);
-    assert_eq!(i, iri("http://h\u{f4}te/\u{e9}"));
+    assert_eq!(i.to_uri().to_string(), "http://h%C3%B4te/%C3%A9%2f");
+    assert_eq!(*i.as_uri(), i.to_uri());
+    assert_eq!(i, iri("http://h\u{f4}te/\u{e9}%2f"));
+    assert_eq!(i.to_uri(), iri("http://h\u{f4}te/\u{e9}%2f").to_uri());
+    assert!(i.is_equivalent(&Iri::from_uri(&u)));
+    // The newer bidirectional controls stay encoded, though an IRI may
+    // hold them.
+    let i = Iri::from_uri(&uri("/%D8%9C%E2%81%A6%E2%81%A9%CF%80"));
+    assert_eq!(i.path(), "/%D8%9C%E2%81%A6%E2%81%A9\u{3c0}");
+    assert!(Iri::parse("/\u{61c}\u{2066}".as_bytes()).is_ok());
 }
 
 #[test]

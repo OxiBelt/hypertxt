@@ -24,7 +24,7 @@
 //! crate does not carry. The bidirectional formatting characters that §4.1
 //! forbids are refused.
 
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use core::fmt;
 use core::str::FromStr;
 
@@ -52,9 +52,8 @@ mod tests;
 #[derive(Clone)]
 pub struct Iri {
     parts: Parts,
-    /// The URI that the IRI maps to (§3.1). It differs from the mapping of
-    /// `parts` only in the case of hexadecimal digits, after
-    /// [`Iri::from_uri`] (which keeps the URI as given).
+    /// The URI that the IRI maps to (§3.1): `parts` with every non-ASCII
+    /// character percent-encoded.
     uri: Reference,
 }
 
@@ -130,6 +129,14 @@ fn is_bidi_format(c: char) -> bool {
     matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}')
 }
 
+/// Whether [`Iri::from_uri`] keeps `c` percent-encoded although an IRI
+/// may hold it: the bidirectional controls added to Unicode after RFC
+/// 3987 (ALM and the isolates LRI, RLI, FSI and PDI), which would reorder
+/// the text around them where the IRI is shown (§4.1, §8.1).
+fn is_kept_encoded(c: char) -> bool {
+    matches!(c, '\u{061C}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Whether the non-ASCII character `c` may appear in an IRI component;
 /// `query` allows the private-use characters too.
 fn is_allowed(c: char, query: bool) -> bool {
@@ -180,7 +187,9 @@ fn decode_component(text: &str, query: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < bytes.len() {
-        if let Some((c, len)) = decode_char(bytes, i).filter(|&(c, _)| is_allowed(c, query)) {
+        if let Some((c, len)) =
+            decode_char(bytes, i).filter(|&(c, _)| is_allowed(c, query) && !is_kept_encoded(c))
+        {
             out.push(c);
             i += len;
         } else {
@@ -365,6 +374,12 @@ impl Parts {
     }
 }
 
+impl fmt::Display for Parts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write(f, false)
+    }
+}
+
 impl Auth {
     /// Splits an authority as [`Reference::parse`] does.
     fn split(text: &str) -> Self {
@@ -405,21 +420,28 @@ impl Iri {
     }
 
     /// The IRI of the URI reference `uri` (§3.2): the percent-encoded
-    /// UTF-8 sequences of characters that an IRI may hold are decoded.
-    /// Other percent-encodings stay as written, ASCII ones included (§3.2
-    /// would decode encoded unreserved ASCII characters too), so the IRI
-    /// maps back to `uri` exactly, up to the case of hexadecimal digits;
-    /// [`to_uri`](Self::to_uri) returns `uri` itself.
+    /// UTF-8 sequences of characters that an IRI may hold are decoded,
+    /// except the bidirectional controls ALM, LRI, RLI, FSI and PDI, which
+    /// Unicode added after RFC 3987. Other percent-encodings stay as
+    /// written, ASCII ones included (§3.2 would decode encoded unreserved
+    /// ASCII characters too), so the IRI maps back to `uri` up to the case
+    /// of the hexadecimal digits of the decoded sequences.
     pub fn from_uri(uri: &Reference) -> Self {
-        Self {
-            parts: Parts::from_uri(uri),
-            uri: uri.clone(),
-        }
+        let parts = Parts::from_uri(uri);
+        let mut mapped = String::with_capacity(uri.path().len());
+        map_to(&parts.to_string(), &mut mapped);
+        // The decoded characters map back to the encodings they came
+        // from, so the mapping parses like `uri`.
+        let uri = Reference::parse(mapped.as_bytes()).unwrap_or_else(|_| {
+            debug_assert!(false, "the IRI of a URI maps to a URI");
+            uri.clone()
+        });
+        Self { parts, uri }
     }
 
     /// The URI reference that the IRI maps to (§3.1): every non-ASCII
     /// character percent-encoded as UTF-8, with uppercase hexadecimal
-    /// digits.
+    /// digits. Equal IRIs map to equal URIs.
     pub fn to_uri(&self) -> Reference {
         self.uri.clone()
     }
@@ -528,7 +550,7 @@ impl core::hash::Hash for Iri {
 impl fmt::Display for Iri {
     /// The IRI reference recomposed.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.parts.write(f, false)
+        self.parts.fmt(f)
     }
 }
 
