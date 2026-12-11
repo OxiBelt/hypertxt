@@ -8,6 +8,11 @@ use core::num::NonZeroU16;
 /// Any three-digit code from 100 to 999 is representable; RFC 9110 defines
 /// the classes 1xx to 5xx, and a recipient treats an unknown code as the
 /// `x00` code of its class.
+///
+/// The codes of RFC 9110 and of the extensions that hypertxt implements
+/// have constants. 102 (Processing) has none: RFC 2518 defined it and
+/// RFC 4918, which obsoletes RFC 2518, removed it (RFC 4918 §21.4), so it
+/// is handled as any other unknown 1xx code.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StatusCode(NonZeroU16);
 
@@ -39,7 +44,7 @@ status_codes! {
     (100, CONTINUE, "Continue");
     /// 101 Switching Protocols (RFC 9110 §15.2.2).
     (101, SWITCHING_PROTOCOLS, "Switching Protocols");
-    /// 103 Early Hints (RFC 8297).
+    /// 103 Early Hints (RFC 8297 §2).
     (103, EARLY_HINTS, "Early Hints");
     /// 200 OK (RFC 9110 §15.3.1).
     (200, OK, "OK");
@@ -55,6 +60,12 @@ status_codes! {
     (205, RESET_CONTENT, "Reset Content");
     /// 206 Partial Content (RFC 9110 §15.3.7).
     (206, PARTIAL_CONTENT, "Partial Content");
+    /// 207 Multi-Status (RFC 4918 §11.1).
+    (207, MULTI_STATUS, "Multi-Status");
+    /// 208 Already Reported (RFC 5842 §7.1).
+    (208, ALREADY_REPORTED, "Already Reported");
+    /// 226 IM Used (RFC 3229 §10.4.1).
+    (226, IM_USED, "IM Used");
     /// 300 Multiple Choices (RFC 9110 §15.4.1).
     (300, MULTIPLE_CHOICES, "Multiple Choices");
     /// 301 Moved Permanently (RFC 9110 §15.4.2).
@@ -105,14 +116,22 @@ status_codes! {
     (421, MISDIRECTED_REQUEST, "Misdirected Request");
     /// 422 Unprocessable Content (RFC 9110 §15.5.21).
     (422, UNPROCESSABLE_CONTENT, "Unprocessable Content");
+    /// 423 Locked (RFC 4918 §11.3).
+    (423, LOCKED, "Locked");
+    /// 424 Failed Dependency (RFC 4918 §11.4).
+    (424, FAILED_DEPENDENCY, "Failed Dependency");
+    /// 425 Too Early (RFC 8470 §5.2).
+    (425, TOO_EARLY, "Too Early");
     /// 426 Upgrade Required (RFC 9110 §15.5.22).
     (426, UPGRADE_REQUIRED, "Upgrade Required");
-    /// 428 Precondition Required (RFC 6585).
+    /// 428 Precondition Required (RFC 6585 §3).
     (428, PRECONDITION_REQUIRED, "Precondition Required");
-    /// 429 Too Many Requests (RFC 6585).
+    /// 429 Too Many Requests (RFC 6585 §4).
     (429, TOO_MANY_REQUESTS, "Too Many Requests");
-    /// 431 Request Header Fields Too Large (RFC 6585).
+    /// 431 Request Header Fields Too Large (RFC 6585 §5).
     (431, REQUEST_HEADER_FIELDS_TOO_LARGE, "Request Header Fields Too Large");
+    /// 451 Unavailable For Legal Reasons (RFC 7725 §3).
+    (451, UNAVAILABLE_FOR_LEGAL_REASONS, "Unavailable For Legal Reasons");
     /// 500 Internal Server Error (RFC 9110 §15.6.1).
     (500, INTERNAL_SERVER_ERROR, "Internal Server Error");
     /// 501 Not Implemented (RFC 9110 §15.6.2).
@@ -125,6 +144,14 @@ status_codes! {
     (504, GATEWAY_TIMEOUT, "Gateway Timeout");
     /// 505 HTTP Version Not Supported (RFC 9110 §15.6.6).
     (505, HTTP_VERSION_NOT_SUPPORTED, "HTTP Version Not Supported");
+    /// 506 Variant Also Negotiates (RFC 2295 §8.1).
+    (506, VARIANT_ALSO_NEGOTIATES, "Variant Also Negotiates");
+    /// 507 Insufficient Storage (RFC 4918 §11.5).
+    (507, INSUFFICIENT_STORAGE, "Insufficient Storage");
+    /// 508 Loop Detected (RFC 5842 §7.2).
+    (508, LOOP_DETECTED, "Loop Detected");
+    /// 511 Network Authentication Required (RFC 6585 §6).
+    (511, NETWORK_AUTHENTICATION_REQUIRED, "Network Authentication Required");
 }
 
 impl StatusCode {
@@ -280,5 +307,57 @@ mod tests {
         let unknown = StatusCode::from_u16(799).unwrap();
         assert_eq!(unknown.canonical_reason(), None);
         assert_eq!(unknown.to_string(), "799");
+    }
+
+    #[test]
+    fn extension_codes() {
+        for (status, code, reason) in [
+            (StatusCode::EARLY_HINTS, 103, "Early Hints"),
+            (StatusCode::MULTI_STATUS, 207, "Multi-Status"),
+            (StatusCode::ALREADY_REPORTED, 208, "Already Reported"),
+            (StatusCode::IM_USED, 226, "IM Used"),
+            (StatusCode::LOCKED, 423, "Locked"),
+            (StatusCode::FAILED_DEPENDENCY, 424, "Failed Dependency"),
+            (StatusCode::TOO_EARLY, 425, "Too Early"),
+            (
+                StatusCode::PRECONDITION_REQUIRED,
+                428,
+                "Precondition Required",
+            ),
+            (StatusCode::TOO_MANY_REQUESTS, 429, "Too Many Requests"),
+            (
+                StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
+                431,
+                "Request Header Fields Too Large",
+            ),
+            (
+                StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS,
+                451,
+                "Unavailable For Legal Reasons",
+            ),
+            (
+                StatusCode::VARIANT_ALSO_NEGOTIATES,
+                506,
+                "Variant Also Negotiates",
+            ),
+            (
+                StatusCode::INSUFFICIENT_STORAGE,
+                507,
+                "Insufficient Storage",
+            ),
+            (StatusCode::LOOP_DETECTED, 508, "Loop Detected"),
+            (
+                StatusCode::NETWORK_AUTHENTICATION_REQUIRED,
+                511,
+                "Network Authentication Required",
+            ),
+        ] {
+            assert_eq!(status.as_u16(), code);
+            assert_eq!(StatusCode::from_u16(code), Ok(status));
+            assert_eq!(status.canonical_reason(), Some(reason));
+        }
+        let processing = StatusCode::from_u16(102).unwrap();
+        assert!(processing.is_informational());
+        assert_eq!(processing.canonical_reason(), None);
     }
 }
