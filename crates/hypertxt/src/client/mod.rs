@@ -42,7 +42,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hypertxt_core::{
-    HeaderName, HeaderValue, Method, Request, RequestHead, Response, Scheme, Uri, Version,
+    HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead, Scheme, Uri,
+    Version,
 };
 use hypertxt_h1::Limits;
 use hypertxt_h1::conn::ClientConnection;
@@ -51,6 +52,10 @@ use tokio::net::TcpStream;
 use crate::body::Body;
 use crate::error::{Error, ErrorKind};
 use pool::{Key, Pool};
+
+/// What the caller of [`Client::request_with_informational`] does with
+/// interim responses.
+type OnInformational = Arc<dyn Fn(ResponseHead) + Send + Sync>;
 
 /// Client settings.
 #[derive(Clone, Debug)]
@@ -211,6 +216,36 @@ impl Client {
     /// any response arrives, if its method is idempotent (RFC 9110 §9.2.2):
     /// the server may have acted on the first attempt.
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
+        self.send(request, None).await
+    }
+
+    /// Sends `request` as [`request`](Self::request) does, and calls
+    /// `on_informational` with each interim (1xx) response that comes
+    /// before the final one, such as 103 (Early Hints, RFC 8297), whose
+    /// `Link` fields name resources worth loading while the server
+    /// prepares its answer.
+    ///
+    /// `on_informational` runs on the task that drives the connection, so
+    /// it should return quickly, for example by sending the head to a
+    /// channel. 100 (Continue) is passed on too. When the request is sent
+    /// again (see [`request`](Self::request)), interim responses to both
+    /// attempts are passed on.
+    pub async fn request_with_informational<F>(
+        &self,
+        request: Request<Body>,
+        on_informational: F,
+    ) -> Result<Response<Body>, Error>
+    where
+        F: Fn(ResponseHead) + Send + Sync + 'static,
+    {
+        self.send(request, Some(Arc::new(on_informational))).await
+    }
+
+    async fn send(
+        &self,
+        request: Request<Body>,
+        on_informational: Option<OnInformational>,
+    ) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
         #[cfg(feature = "h2")]
@@ -220,7 +255,11 @@ impl Client {
                 config: config.clone(),
                 idle_timeout: self.inner.config.idle_timeout,
             };
-            return self.inner.h2.send(&key, head, body, &connector).await;
+            return self
+                .inner
+                .h2
+                .send(&key, head, body, &connector, on_informational)
+                .await;
         }
         let retry = if head.method.is_idempotent() {
             body.try_clone()
@@ -232,11 +271,18 @@ impl Client {
             None => (self.connect(&key).await?, false),
         };
         let retry_head = retry.as_ref().map(|_| head.clone());
-        let result = exchange::run(pooled, Request::new(head, body), self.pool_slot(&key)).await;
+        let result = exchange::run(
+            pooled,
+            Request::new(head, body),
+            self.pool_slot(&key),
+            on_informational.clone(),
+        )
+        .await;
         match (result, retry, retry_head) {
             (Err(error), Some(body), Some(head)) if reused && exchange::is_stale(&error) => {
                 let pooled = self.connect(&key).await?;
-                exchange::run(pooled, Request::new(head, body), self.pool_slot(&key)).await
+                let request = Request::new(head, body);
+                exchange::run(pooled, request, self.pool_slot(&key), on_informational).await
             }
             (result, _, _) => result,
         }

@@ -11,6 +11,7 @@ use hypertxt_core::{
 use hypertxt_h1::conn::{ServerConnection, ServerEvent};
 use hypertxt_h1::framing::{Framing, request_framing, response_has_body};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 
 use super::{Config, Service, Upgraded};
@@ -66,6 +67,7 @@ where
         request_body: None,
         pending: None,
         response_body: None,
+        informational: None,
         upgrade_request: None,
         request_method: Method::GET,
         deadline: None,
@@ -139,6 +141,8 @@ struct Driver<'a, T> {
     /// A piece of the request body waiting for room in its channel.
     pending: Option<Pending>,
     response_body: Option<Body>,
+    /// The interim responses the service sends before its final one.
+    informational: Option<mpsc::Receiver<ResponseHead>>,
     upgrade_request: Option<RequestHead>,
     request_method: Method,
     /// When the peer must have sent the next request head.
@@ -246,8 +250,9 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         if head.headers.contains(HeaderName::UPGRADE) || head.method == Method::CONNECT {
             self.upgrade_request = Some(head.clone());
         }
-        let (sender, body) = Body::channel_with_length(BODY_CHANNEL, length);
+        let (sender, mut body) = Body::channel_with_length(BODY_CHANNEL, length);
         self.request_body = Some(sender);
+        self.informational = Some(super::informational::channel(&mut body));
         self.handler = Some(Box::pin(service.call(Request::new(head, body))));
     }
 
@@ -344,6 +349,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         }
         self.handler = None;
         self.response_body = None;
+        self.informational = None;
         // Close whatever state the connection is in.
         if !self.conn.is_closed() {
             self.conn.close();
@@ -360,12 +366,14 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         let has_handler = self.handler.is_some();
         let has_pending = self.pending.is_some();
         let has_response_body = self.response_body.is_some();
+        let has_informational = self.informational.is_some();
         let awaiting_demand = self.awaiting_demand;
         let deadline = self.deadline;
         let woke = {
             let handler = &mut self.handler;
             let request_body = &self.request_body;
             let response_body = &mut self.response_body;
+            let informational = &mut self.informational;
             let io = &mut self.io;
             let read_buf = &mut self.read_buf;
             tokio::select! {
@@ -375,6 +383,12 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                         None => std::future::pending().await,
                     }
                 }, if has_handler => Woke::Response(response),
+                head = async {
+                    match informational {
+                        Some(rx) => rx.recv().await,
+                        None => None,
+                    }
+                }, if has_informational => Woke::Informational(head),
                 room = async {
                     match request_body {
                         Some(sender) => sender.channel_sender().reserve().await.is_ok(),
@@ -410,8 +424,16 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         match woke {
             Woke::Response(response) => {
                 self.handler = None;
+                // What the service sent before answering goes first.
+                if let Some(mut rx) = self.informational.take() {
+                    while let Ok(head) = rx.try_recv() {
+                        self.send_informational(head);
+                    }
+                }
                 self.send_response(response)?;
             }
+            Woke::Informational(Some(head)) => self.send_informational(head),
+            Woke::Informational(None) => self.informational = None,
             Woke::Room(true) => self.deliver_ready(),
             Woke::Room(false) => {
                 // The reader is gone: the piece is dropped.
@@ -440,6 +462,13 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             }
         }
         Ok(())
+    }
+
+    /// Sends an interim response of the service. One the connection
+    /// refuses, such as one to an HTTP/1.0 request or with framing fields,
+    /// is dropped: interim responses are advisory.
+    fn send_informational(&mut self, head: ResponseHead) {
+        let _ = self.conn.send_response(head);
     }
 
     fn send_response(&mut self, response: Response<Body>) -> Result<(), Error> {
@@ -547,6 +576,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
 
 enum Woke {
     Response(Response<Body>),
+    Informational(Option<ResponseHead>),
     Room(bool),
     Frame(Option<Result<Frame, Error>>),
     Read(std::io::Result<usize>),

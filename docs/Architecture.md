@@ -83,6 +83,11 @@ does for `browntls-core`:
   be written, and input is not read while much output waits;
 - `Body` is a body in memory or streamed through a bounded channel, so a
   peer is read only as fast as its body is consumed.
+- interim responses other than 100 (Continue), such as 103 (Early Hints,
+  RFC 8297), go from a service through the request's
+  `server::Informational` sender, a bounded channel that the connection
+  task drains before it sends the final response; the client passes them
+  to the callback of `Client::request_with_informational`.
 
 HTTP/1.1 is the first protocol of the high-level API; the server and the
 client also speak `h2c`, and HTTPS and `h2` come with the TLS

@@ -19,13 +19,16 @@ use hypertxt_core::{
 use hypertxt_h2::frame::{ErrorCode, StreamId};
 use hypertxt_h2::{Connection, Event};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, Sleep, sleep_until};
 
 use super::{Config, Service};
 use crate::body::Body;
 use crate::error::{Error, ErrorKind};
 use crate::http2::{self, BODY_CHANNEL, Inbox, Outbox, Pushed, Transport};
+
+/// Interim responses of a stream taken from its service but not sent yet.
+const INTERIM_QUEUE: usize = 4;
 
 /// The head of a response and the length of its body, if known.
 type Head = (ResponseHead, Option<u64>);
@@ -74,6 +77,10 @@ struct Exchange<'a> {
     handler: Option<Handler<'a>>,
     response: Answer,
     body: Outbox,
+    /// The interim responses the service sends before its final one, and
+    /// those received but not sent yet.
+    informational: Option<mpsc::Receiver<ResponseHead>>,
+    interim: Vec<ResponseHead>,
 }
 
 enum Answer {
@@ -175,7 +182,8 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 .get(HeaderName::CONTENT_LENGTH)
                 .and_then(|v| std::str::from_utf8(v.as_bytes()).ok()?.parse().ok())
         };
-        let (sender, body) = Body::channel_with_length(BODY_CHANNEL, length);
+        let (sender, mut body) = Body::channel_with_length(BODY_CHANNEL, length);
+        let informational = super::informational::channel(&mut body);
         let mut request = Inbox::new(sender);
         if end_stream {
             request.push_end(HeaderMap::new());
@@ -199,6 +207,8 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 handler: Some(handler),
                 response: Answer::Waiting(head_rx),
                 body: outbox,
+                informational: Some(informational),
+                interim: Vec::new(),
             },
         );
     }
@@ -209,7 +219,17 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         let mut over = Vec::new();
         for (&id, exchange) in &mut self.streams {
             exchange.request.deliver(&mut self.conn, id);
-            if let Answer::Ready(_) = exchange.response
+            // Interim responses go out as the output has room, and before
+            // the final response. They are advisory: one HTTP/2 cannot
+            // carry is dropped.
+            while !exchange.interim.is_empty()
+                && self.conn.pending_transmit().len() < http2::WRITE_HIGH_WATER
+            {
+                let head = exchange.interim.remove(0);
+                let _ = self.conn.send_response(id, &head, false);
+            }
+            if exchange.interim.is_empty()
+                && let Answer::Ready(_) = exchange.response
                 && let Answer::Ready(head) =
                     std::mem::replace(&mut exchange.response, Answer::Sending)
             {
@@ -281,9 +301,30 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 exchange.handler = None;
                 progress = true;
             }
+            // Interim responses are taken before the final response, which
+            // the service sends after them.
+            while exchange.interim.len() < INTERIM_QUEUE
+                && let Some(rx) = &mut exchange.informational
+            {
+                match rx.poll_recv(cx) {
+                    Poll::Ready(Some(head)) => {
+                        exchange.interim.push(head);
+                        progress = true;
+                    }
+                    Poll::Ready(None) => exchange.informational = None,
+                    Poll::Pending => break,
+                }
+            }
             if let Answer::Waiting(rx) = &mut exchange.response
                 && let Poll::Ready(head) = Pin::new(rx).poll(cx)
             {
+                // No interim response may follow the final one; those the
+                // service sent before it still go first.
+                if let Some(mut rx) = exchange.informational.take() {
+                    while let Ok(head) = rx.try_recv() {
+                        exchange.interim.push(head);
+                    }
+                }
                 exchange.response = match head {
                     Ok(head) => Answer::Ready(head),
                     Err(_) => Answer::Failed,
