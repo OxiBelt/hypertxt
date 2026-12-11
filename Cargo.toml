@@ -25,8 +25,12 @@ publish = false
 [workspace.dependencies]
 # Exact pins between the workspace crates: they are released together with
 # one version, which the release tooling stages in place of `0.0.0-dev`.
+hypertxt-core = { path = "crates/hypertxt-core", version = "=0.0.0-dev" }
 hypertxt-h1 = { path = "crates/hypertxt-h1", version = "=0.0.0-dev" }
 hypertxt-h2 = { path = "crates/hypertxt-h2", version = "=0.0.0-dev" }
+# The lower bound is the newest Tokio LTS line, as in browntls
+# (docs/Maintenance.md#dependencies); crates add the features they need.
+tokio = { version = "1.53", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

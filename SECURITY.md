@@ -4,7 +4,7 @@
 
 hypertxt is a Rust HTTP library project with high-level and low-level APIs
 for HTTP/1.1 and HTTP/2, and later HTTP/3. It is in initial development: the
-crates are a scaffold, unreleased and unaudited, and carry no
+crates are unreleased and unaudited, and carry no
 production-readiness claim. Public APIs may change.
 
 `main` is the supported development branch for triage and fixes; it is not a

@@ -9,6 +9,23 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - Repository foundation: workspace and crate layout, MSRV 1.100.0, CI,
   Docker end-to-end matrix and crates.io release automation. No library
   functionality yet.
+- `hypertxt-core`: the shared HTTP types (`Method`, `StatusCode`,
+  `Version`, `HeaderName`, `HeaderValue`, `HeaderMap`, `Scheme`,
+  `Authority`, `PathAndQuery`, `Uri`, `RequestHead`, `ResponseHead`,
+  `Request` and `Response`), re-exported at the root of `hypertxt`.
+- `hypertxt-h1`: HTTP/1.1 message syntax without I/O: request and response
+  heads, trailer sections, body framing that refuses ambiguous
+  `Content-Length` and `Transfer-Encoding` combinations, the chunked
+  transfer coding and limits on peer-controlled input; and the
+  `ServerConnection` and `ClientConnection` state machines (persistent
+  connections, pipelined requests answered in order, `100-continue`,
+  `Upgrade` and `CONNECT`).
+- `hypertxt`: the high-level HTTP/1.1 API on Tokio: `client::Client` with
+  a connection pool, `server::Server` and `server::serve_connection` with
+  `server::Service`, streamed `Body`, time limits against idle and slow
+  peers, and an upgrade hook.
+- Docker end-to-end tests: `hypertxt-e2e` runs HTTP/1.1 as a client
+  against nginx and Apache httpd and as a server for curl.
 - `hypertxt-h2`: the HTTP/2 framing layer (`frame`): decoding and encoding
   of every RFC 9113 frame type with the checks a frame needs on its own.
 - `hypertxt-h2`: HPACK field compression (`hpack`, RFC 7541) with bounded
