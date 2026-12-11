@@ -20,13 +20,14 @@ which layers are implemented.
 | `hypertxt-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads, field value syntax (RFC 9110), data encodings (RFC 4648); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
 | `hypertxt-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
 | `hypertxt-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
+| `hypertxt-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing; `no_std` with `alloc` | yes |
 | `hypertxt-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
 | `hypertxt` | high | Client and server API; re-exports the low-level crates by feature | yes |
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
 The cargo-fuzz project in `fuzz/` is not a workspace member: it depends on
-`hypertxt-core`, `hypertxt-h1` and `hypertxt-h2` by path and fuzzes their
-untrusted-input surfaces ([Fuzz targets](../fuzz/README.md)).
+`hypertxt-core`, `hypertxt-h1`, `hypertxt-h2` and `hypertxt-ws` by path and
+fuzzes their untrusted-input surfaces ([Fuzz targets](../fuzz/README.md)).
 
 The dependency graph points one way: `hypertxt` depends on the protocol
 crates and re-exports `hypertxt-core` at its root, and each protocol crate
@@ -488,6 +489,47 @@ stream 1, sent and half closed:
 A request with content is not upgraded: RFC 7540 would have its content
 read in HTTP/1.1 before the switch while stream 1 is reported without
 content, an inconsistency that a proxy could forward.
+
+## WebSocket (`hypertxt-ws`)
+
+`hypertxt-ws` holds the WebSocket Protocol (RFC 6455) without I/O, on the
+heads of `hypertxt-core`; it does not depend on `hypertxt-h1` or
+`hypertxt-h2`, so the same code serves a connection opened with either.
+Its updates are followed: RFC 8441 carries the opening handshake in an
+HTTP/2 extended `CONNECT`, the close codes 1012 to 1014 registered under
+RFC 7936's procedure are accepted, and RFC 9110 replaces RFC 2616 for the
+HTTP semantics. `wss` needs TLS and waits for browntls; no extension (§9)
+is negotiated.
+
+The opening handshake (`handshake`, §4):
+
+- `ClientHandshake::http1` makes a `GET` with `Upgrade: websocket`,
+  `Connection: Upgrade`, a `Sec-WebSocket-Key` from 16 octets that the
+  caller draws from a source the server cannot predict, and
+  `Sec-WebSocket-Version: 13`; `ClientHandshake::http2` makes an extended
+  `CONNECT` with the `websocket` protocol and no key. Both offer
+  subprotocols. `check` fails the connection unless the response is 101
+  with `Upgrade: websocket`, `Connection: upgrade` and the matching
+  `Sec-WebSocket-Accept` (HTTP/1.1) or a 2xx (HTTP/2), names no
+  extension, and chooses at most one subprotocol among those offered.
+- `ServerHandshake::read` checks a request the same way (§4.2.1): an
+  HTTP/1.1 or later `GET` with the upgrade fields and a key that decodes to
+  16 octets, or an HTTP/2 extended `CONNECT`; an authority; version 13; and
+  subprotocols that are tokens. `response` accepts it with 101 or 200 and a
+  subprotocol among those offered. A failed request gets
+  `HandshakeError::response`: 426 with `Sec-WebSocket-Version: 13` for
+  another version, 400 otherwise.
+- `accept_key` is the base64 of the SHA-1 digest of the key and the GUID;
+  the crate's SHA-1 serves only this, which needs no collision resistance.
+
+The framing (`frame`, §5.2) reads and writes frame headers, with lengths
+in the fewest octets when writing and accepted in any number when reading,
+and a 64-bit length with its top bit set refused; masks and unmasks
+payloads in pieces; and reads and writes close payloads: empty, or a code
+an endpoint may send (1000 to 1003, 1007 to 1014, 3000 to 4999) and a UTF-8
+reason. The rules that need the connection's state (who masks, control
+frames, fragments, the closing handshake) belong to the connection state
+machine, which comes next.
 
 ## Header fields
 

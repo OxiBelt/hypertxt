@@ -96,6 +96,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   (`server::Builder::alt_svc`) and the client keeps what servers advertise
   (`Client::alternatives`, `Client::network_changed`) without connecting
   to them.
+- The WebSocket Protocol (RFC 6455) in the new crate `hypertxt-ws`, without
+  I/O: the opening handshake over HTTP/1.1 and over an HTTP/2 extended
+  `CONNECT` (`handshake::ClientHandshake`, `handshake::ServerHandshake`),
+  and frame headers, masking and close payloads (`frame`).
 - The `ORIGIN` frame (RFC 8336), feature `origin-frame` of `hypertxt-h2`
   and `hypertxt`: `frame::OriginFrame`, `frame::encode_origin`, the
   bounded `origin::OriginSet`, `Config::initial_origin`,
