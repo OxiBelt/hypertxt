@@ -374,7 +374,8 @@ async fn stale_pooled_connections_are_retried() {
 #[tokio::test]
 async fn non_idempotent_requests_are_not_retried() {
     // Answers the first request of each connection, then reads the second
-    // in full and closes without answering.
+    // in full and closes without answering. A request may arrive in
+    // several reads, so the connection's input is kept whole.
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let posts = Arc::new(AtomicUsize::new(0));
@@ -385,24 +386,28 @@ async fn non_idempotent_requests_are_not_retried() {
             let seen = Arc::clone(&seen);
             tokio::spawn(async move {
                 let mut buf = vec![0; 4096];
+                let mut input = String::new();
+                let mut counted = 0;
                 let mut answered = false;
                 loop {
                     let n = stream.read(&mut buf).await.unwrap_or(0);
                     if n == 0 {
                         return;
                     }
-                    seen.fetch_add(
-                        String::from_utf8_lossy(&buf[..n]).matches("POST").count(),
-                        Ordering::SeqCst,
-                    );
-                    if answered {
+                    input.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    let posts = input.matches("POST").count();
+                    seen.fetch_add(posts - counted, Ordering::SeqCst);
+                    counted = posts;
+                    if answered && input.ends_with("\r\n\r\n2") {
                         return;
                     }
-                    answered = true;
-                    stream
-                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
-                        .await
-                        .unwrap();
+                    if !answered && input.ends_with("\r\n\r\n1") {
+                        answered = true;
+                        stream
+                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                            .await
+                            .unwrap();
+                    }
                 }
             });
         }
