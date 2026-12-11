@@ -50,6 +50,7 @@ where
         upgrade_request: None,
         request_method: Method::GET,
         deadline: None,
+        awaiting_demand: false,
         error: None,
     }
     .run(service)
@@ -71,6 +72,10 @@ struct Driver<'a, T> {
     request_method: Method,
     /// When the peer must have sent the next request head.
     deadline: Option<Instant>,
+    /// The request expects `100-continue`: its body is not read from the
+    /// connection, which would send the 100 response, until the service
+    /// reads it.
+    awaiting_demand: bool,
     error: Option<Error>,
 }
 
@@ -84,7 +89,6 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         mut self,
         service: &'a S,
     ) -> Result<Option<Upgraded<T>>, Error> {
-        self.deadline = self.config.keep_alive_timeout.map(|t| Instant::now() + t);
         loop {
             if self.conn.has_output() {
                 self.io.write_all(&self.conn.take_output()).await?;
@@ -110,9 +114,10 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 };
             }
             self.process_events(service)?;
-            if self.conn.has_output() {
+            if self.conn.has_output() || self.conn.is_upgraded() || self.conn.is_closed() {
                 continue;
             }
+            self.update_deadline();
             self.wait().await?;
         }
     }
@@ -120,7 +125,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
     /// Takes the connection's events until it needs more input, or until a
     /// piece of body waits for its reader.
     fn process_events<S: Service + ?Sized>(&mut self, service: &'a S) -> Result<(), Error> {
-        while self.pending.is_none() {
+        while self.pending.is_none() && !self.awaiting_demand {
             let event = match self.conn.poll_event() {
                 Ok(Some(event)) => event,
                 Ok(None) => return Ok(()),
@@ -147,6 +152,12 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             Ok(Framing::Empty) => Some(0),
             _ => None,
         };
+        self.awaiting_demand = head.version == hypertxt_core::Version::Http11
+            && length != Some(0)
+            && head
+                .headers
+                .get(HeaderName::EXPECT)
+                .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"100-continue"));
         if head.headers.contains(HeaderName::UPGRADE) || head.method == Method::CONNECT {
             self.upgrade_request = Some(head.clone());
         }
@@ -233,6 +244,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         let has_handler = self.handler.is_some();
         let has_pending = self.pending.is_some();
         let has_response_body = self.response_body.is_some();
+        let awaiting_demand = self.awaiting_demand;
         let deadline = self.deadline;
         let woke = {
             let handler = &mut self.handler;
@@ -253,6 +265,14 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                         None => false,
                     }
                 }, if has_pending => Woke::Room(room),
+                () = async {
+                    match request_body {
+                        // A service that drops the body without reading it
+                        // refuses it: no 100 (Continue) is sent.
+                        Some(sender) => sender.demanded().await,
+                        None => std::future::pending().await,
+                    }
+                }, if awaiting_demand => Woke::Demand,
                 frame = async {
                     match response_body {
                         Some(body) => body.frame().await,
@@ -266,6 +286,9 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                         None => std::future::pending().await,
                     }
                 }, if deadline.is_some() => Woke::Deadline,
+                // Nothing can make progress: the peer cannot be read (its
+                // input is full) and nothing else is pending.
+                else => Woke::Stuck,
             }
         };
         match woke {
@@ -294,7 +317,8 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                     self.conn.receive(&self.read_buf[..n]);
                 }
             }
-            Woke::Deadline => {
+            Woke::Demand => self.awaiting_demand = false,
+            Woke::Deadline | Woke::Stuck => {
                 // An idle or slow peer: close without a response.
                 self.conn.close();
             }
@@ -303,8 +327,18 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
     }
 
     fn send_response(&mut self, response: Response<Body>) -> Result<(), Error> {
+        self.awaiting_demand = false;
         let (mut head, body) = response.into_parts();
         let status = head.status;
+        let switching = status == StatusCode::SWITCHING_PROTOCOLS
+            || (self.request_method == Method::CONNECT && status.is_success());
+        if status.is_informational() && !switching {
+            // A service answers with its final response; an interim one
+            // would leave the request unanswered.
+            return self.internal_error(hypertxt_h1::Error::from(hypertxt_h1::ErrorKind::User(
+                hypertxt_h1::UserError::InvalidHead,
+            )));
+        }
         let has_body = response_has_body(&self.request_method, status);
         if has_body
             && !head.headers.contains(HeaderName::CONTENT_LENGTH)
@@ -326,28 +360,31 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             self.upgrade_request = None;
         }
         if let Err(error) = self.conn.send_response(head) {
-            // The service's response is invalid for HTTP/1.1.
-            let mut head = ResponseHead::new(StatusCode::INTERNAL_SERVER_ERROR);
-            head.headers
-                .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(0));
-            head.headers
-                .append(HeaderName::CONNECTION, HeaderValue::from_static("close"));
-            self.conn.send_response(head)?;
+            return self.internal_error(error);
+        }
+        if switching {
+            // The switch takes effect once the request is read.
+            return Ok(());
+        }
+        if !has_body {
             self.conn.finish(&HeaderMap::new())?;
-            self.error = Some(error.into());
-            return Ok(());
-        }
-        if status.is_informational() && status != StatusCode::SWITCHING_PROTOCOLS {
-            return Ok(());
-        }
-        if self.conn.is_upgraded() || !has_body {
-            if !self.conn.is_upgraded() && !self.conn.is_closed() {
-                self.conn.finish(&HeaderMap::new())?;
-            }
-            self.after_response();
             return Ok(());
         }
         self.response_body = Some(body);
+        Ok(())
+    }
+
+    /// Answers a response the service made invalid for HTTP/1.1 with 500
+    /// and closes.
+    fn internal_error(&mut self, error: hypertxt_h1::Error) -> Result<(), Error> {
+        let mut head = ResponseHead::new(StatusCode::INTERNAL_SERVER_ERROR);
+        head.headers
+            .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(0));
+        head.headers
+            .append(HeaderName::CONNECTION, HeaderValue::from_static("close"));
+        self.conn.send_response(head)?;
+        self.conn.finish(&HeaderMap::new())?;
+        self.error = Some(error.into());
         Ok(())
     }
 
@@ -357,12 +394,10 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             Some(Ok(Frame::Trailers(trailers))) => {
                 self.response_body = None;
                 self.conn.finish(&trailers)?;
-                self.after_response();
             }
             None => {
                 self.response_body = None;
                 self.conn.finish(&HeaderMap::new())?;
-                self.after_response();
             }
             Some(Err(error)) => {
                 // The body failed: the response cannot be completed, so
@@ -375,10 +410,22 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         Ok(())
     }
 
-    fn after_response(&mut self) {
-        if self.conn.is_idle() {
-            self.deadline = self.config.keep_alive_timeout.map(|t| Instant::now() + t);
+    /// Arms a deadline between requests: the keep-alive timeout while no
+    /// input is buffered, the head timeout once part of the next head is.
+    /// A deadline set earlier between the same requests stays.
+    fn update_deadline(&mut self) {
+        let between = self.conn.is_awaiting_request()
+            && self.handler.is_none()
+            && self.response_body.is_none();
+        if !between || self.deadline.is_some() {
+            return;
         }
+        let timeout = if self.conn.is_idle() {
+            self.config.keep_alive_timeout
+        } else {
+            self.config.header_read_timeout
+        };
+        self.deadline = timeout.map(|t| Instant::now() + t);
     }
 }
 
@@ -387,5 +434,7 @@ enum Woke {
     Room(bool),
     Frame(Option<Result<Frame, Error>>),
     Read(std::io::Result<usize>),
+    Demand,
     Deadline,
+    Stuck,
 }

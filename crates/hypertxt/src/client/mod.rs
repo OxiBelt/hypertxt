@@ -5,6 +5,11 @@
 //! that streams the request body out and the response body in, so a
 //! response is returned as soon as its head arrives.
 //!
+//! Only connecting has a time limit: wrap a request or a body read in
+//! `tokio::time::timeout` to bound the rest. Dropping the request future
+//! or the response body closes the connection. Idle pooled connections
+//! are dropped when a later request to the same host finds them expired.
+//!
 //! ```no_run
 //! use hypertxt::client::Client;
 //! use hypertxt::{Body, Method, Request, RequestHead, Uri};
@@ -157,11 +162,16 @@ impl Client {
     /// known length, chunked otherwise) are added when absent. A request
     /// whose body is held in memory is sent again, once, on a new
     /// connection when a pooled connection turns out to be closed before
-    /// any response arrives.
+    /// any response arrives, if its method is idempotent (RFC 9110 §9.2.2):
+    /// the server may have acted on the first attempt.
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
-        let retry = body.try_clone();
+        let retry = if head.method.is_idempotent() {
+            body.try_clone()
+        } else {
+            None
+        };
         let (pooled, reused) = match self.inner.pool.take(&key) {
             Some(pooled) => (pooled, true),
             None => (self.connect(&key).await?, false),

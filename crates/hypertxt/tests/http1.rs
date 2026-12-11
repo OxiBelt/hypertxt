@@ -370,3 +370,182 @@ async fn stale_pooled_connections_are_retried() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
+
+#[tokio::test]
+async fn non_idempotent_requests_are_not_retried() {
+    // Answers the first request of each connection, then reads the second
+    // in full and closes without answering.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let posts = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&posts);
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let seen = Arc::clone(&seen);
+            tokio::spawn(async move {
+                let mut buf = vec![0; 4096];
+                let mut answered = false;
+                loop {
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    seen.fetch_add(
+                        String::from_utf8_lossy(&buf[..n]).matches("POST").count(),
+                        Ordering::SeqCst,
+                    );
+                    if answered {
+                        return;
+                    }
+                    answered = true;
+                    stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                        .await
+                        .unwrap();
+                }
+            });
+        }
+    });
+    let client = Client::new();
+    let uri = format!("http://{addr}/");
+    client
+        .request(request(Method::POST, &uri, Body::from("1")))
+        .await
+        .unwrap();
+    let error = client
+        .request(request(Method::POST, &uri, Body::from("2")))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        ErrorKind::ConnectionClosed | ErrorKind::Http1(_) | ErrorKind::Io(_)
+    ));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(posts.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn timeouts_survive_buffered_bytes() {
+    let builder = Server::builder()
+        .keep_alive_timeout(Some(Duration::from_millis(200)))
+        .header_read_timeout(Some(Duration::from_millis(200)));
+    let base = start_with(builder, echo).await;
+    // A whole request and the first byte of the next one.
+    let response = raw_exchange(&base, b"GET / HTTP/1.1\r\nHost: h\r\n\r\nG").await;
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response:?}");
+
+    // A body that arrives after the service answered.
+    let base = start_with(
+        Server::builder().keep_alive_timeout(Some(Duration::from_millis(200))),
+        |_request: Request<Body>| async {
+            Response::new(ResponseHead::new(StatusCode::OK), Body::empty())
+        },
+    )
+    .await;
+    let addr = base.trim_start_matches("http://");
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\n")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    stream.write_all(b"abc").await.unwrap();
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut response))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(response.starts_with(b"HTTP/1.1 200 OK\r\n"));
+}
+
+#[tokio::test]
+async fn interim_service_responses_are_refused() {
+    let base = start(|_request: Request<Body>| async {
+        Response::new(ResponseHead::new(StatusCode::EARLY_HINTS), Body::empty())
+    })
+    .await;
+    let response = raw_exchange(&base, b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").await;
+    assert!(
+        response.starts_with("HTTP/1.1 500 Internal Server Error\r\n"),
+        "{response:?}"
+    );
+}
+
+#[tokio::test]
+async fn upgrade_after_a_request_body() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let builder = Server::builder().on_upgrade(move |upgraded| {
+        let _ = tx.send(upgraded);
+    });
+    let base = start_with(builder, |_request: Request<Body>| async {
+        Response::new(
+            ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS),
+            Body::empty(),
+        )
+    })
+    .await;
+    let addr = base.trim_start_matches("http://");
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(
+            b"POST / HTTP/1.1\r\nHost: h\r\nConnection: upgrade\r\nUpgrade: x\r\nContent-Length: 5\r\n\r\n",
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    stream.write_all(b"12345after").await.unwrap();
+    let upgraded = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(b"after".starts_with(&upgraded.read_buf));
+}
+
+#[tokio::test]
+async fn expect_continue_can_be_refused() {
+    let base = start(|_request: Request<Body>| async {
+        Response::new(
+            ResponseHead::new(StatusCode::EXPECTATION_FAILED),
+            Body::empty(),
+        )
+    })
+    .await;
+    let response = raw_exchange(
+        &base,
+        b"PUT / HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n",
+    )
+    .await;
+    assert!(
+        response.starts_with("HTTP/1.1 417 Expectation Failed\r\n"),
+        "{response:?}"
+    );
+    assert!(response.contains("connection: close\r\n"));
+}
+
+#[tokio::test]
+async fn dropped_requests_release_the_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = [0; 1024];
+        let _ = stream.read(&mut buf).await;
+        // Never answers; reports when the client closes.
+        let n = stream.read(&mut buf).await.unwrap_or(0);
+        let _ = tx.send(n);
+    });
+    let client = Client::new();
+    let attempt = tokio::time::timeout(
+        Duration::from_millis(100),
+        client.get(&format!("http://{addr}/")),
+    )
+    .await;
+    assert!(attempt.is_err());
+    let n = tokio::time::timeout(Duration::from_secs(5), rx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(n, 0);
+}

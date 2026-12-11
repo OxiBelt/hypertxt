@@ -66,6 +66,8 @@ enum Woke {
     RequestFrame(Option<Result<Frame, Error>>),
     Room(bool),
     Read(std::io::Result<usize>),
+    /// The caller dropped the response future or the response body.
+    Abandoned,
 }
 
 async fn drive(mut pooled: Pooled, request: Request<Body>, slot: Slot, head_tx: HeadSender) {
@@ -75,11 +77,21 @@ async fn drive(mut pooled: Pooled, request: Request<Body>, slot: Slot, head_tx: 
         let _ = head_tx.send(Err(error.into()));
         return;
     }
+    // An empty body ends with the head, before the response can arrive.
+    let request_body = if body.is_empty() {
+        if let Err(error) = pooled.conn.finish(&HeaderMap::new()) {
+            let _ = head_tx.send(Err(error.into()));
+            return;
+        }
+        None
+    } else {
+        Some(body)
+    };
     let mut exchange = Exchange {
         pooled,
         method,
         head_tx: Some(head_tx),
-        request_body: Some(body),
+        request_body,
         response_body: None,
         pending: None,
         response_done: false,
@@ -100,7 +112,13 @@ impl Exchange {
                 let output = self.pooled.conn.take_output();
                 self.pooled.io.write_all(&output).await?;
             }
-            if self.response_done && self.request_body.is_none() {
+            if self.response_done {
+                if self.request_body.is_some() {
+                    // The server answered before the request body was
+                    // sent: the rest is not sent and the connection is
+                    // not reused.
+                    return Ok(false);
+                }
                 return Ok(self.pooled.conn.is_ready());
             }
             if self.pooled.conn.is_closed() || self.pooled.conn.is_upgraded() {
@@ -124,7 +142,7 @@ impl Exchange {
                 // The caller gave up on the response.
                 return Ok(false);
             }
-            if self.response_done && self.request_body.is_none() || self.pooled.conn.has_output() {
+            if self.response_done || self.pooled.conn.has_output() {
                 continue;
             }
             self.wait().await?;
@@ -223,7 +241,10 @@ impl Exchange {
         let sending = self.request_body.is_some();
         let has_pending = self.pending.is_some();
         let reading = self.pooled.conn.wants_read() && !has_pending;
+        let has_head_tx = self.head_tx.is_some();
+        let has_response_body = self.response_body.is_some();
         let woke = {
+            let head_tx = &mut self.head_tx;
             let request_body = &mut self.request_body;
             let response_body = &self.response_body;
             let io = &mut self.pooled.io;
@@ -242,6 +263,18 @@ impl Exchange {
                     }
                 }, if has_pending => Woke::Room(room),
                 read = io.read(read_buf), if reading => Woke::Read(read),
+                () = async {
+                    match head_tx {
+                        Some(head_tx) => head_tx.closed().await,
+                        None => std::future::pending().await,
+                    }
+                }, if has_head_tx => Woke::Abandoned,
+                () = async {
+                    match response_body {
+                        Some(sender) => sender.channel_sender().closed().await,
+                        None => std::future::pending().await,
+                    }
+                }, if has_response_body && !has_pending => Woke::Abandoned,
             }
         };
         match woke {
@@ -263,6 +296,11 @@ impl Exchange {
                 }
             }
             Woke::Room(false) => return Err(ErrorKind::BodyIncomplete.into()),
+            Woke::Abandoned => {
+                self.pooled.conn.close();
+                self.head_tx = None;
+                self.response_body = None;
+            }
             Woke::Read(read) => match read? {
                 0 => self.pooled.conn.receive_eof(),
                 n => self.pooled.conn.receive(&self.read_buf[..n]),

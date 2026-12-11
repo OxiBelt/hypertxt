@@ -7,6 +7,16 @@
 //! streamed bodies in both directions and time limits against idle and
 //! slow peers.
 //!
+//! A request that expects `100-continue` gets the 100 response only when
+//! the service starts reading its body; a service that answers without
+//! reading it refuses the body, and the connection then closes.
+//!
+//! Limits to keep in mind: there is no time limit on writing a response
+//! to a peer that stops reading, nor on receiving a request body, and no
+//! cap on the number of connections. A streamed response to an HTTP/1.0
+//! client is delimited by the connection close, so if its body fails the
+//! client cannot tell the response was cut short.
+//!
 //! ```no_run
 //! use hypertxt::server::Server;
 //! use hypertxt::{Body, Request, Response, ResponseHead, StatusCode};

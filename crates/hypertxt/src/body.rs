@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use hypertxt_core::HeaderMap;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use crate::error::{Error, ErrorKind};
 
@@ -36,6 +36,8 @@ enum Inner {
     Channel {
         rx: mpsc::Receiver<Result<Frame, Error>>,
         finished: Arc<AtomicBool>,
+        /// Signals the sender once, at the first read.
+        demand: Option<Arc<Notify>>,
     },
 }
 
@@ -65,12 +67,18 @@ impl Body {
     pub(crate) fn channel_with_length(capacity: usize, length: Option<u64>) -> (BodySender, Self) {
         let (tx, rx) = mpsc::channel(capacity.max(1));
         let finished = Arc::new(AtomicBool::new(false));
+        let demand = Arc::new(Notify::new());
         let sender = BodySender {
             tx,
             finished: Arc::clone(&finished),
+            demand: Arc::clone(&demand),
         };
         let body = Self {
-            inner: Inner::Channel { rx, finished },
+            inner: Inner::Channel {
+                rx,
+                finished,
+                demand: Some(demand),
+            },
             length,
             trailers: None,
         };
@@ -114,15 +122,24 @@ impl Body {
     pub async fn frame(&mut self) -> Option<Result<Frame, Error>> {
         match &mut self.inner {
             Inner::Full(data) => data.take().map(|d| Ok(Frame::Data(d))),
-            Inner::Channel { rx, finished } => match rx.recv().await {
-                Some(frame) => Some(frame),
-                None if finished.load(Ordering::Acquire) => None,
-                None => {
-                    // Report the truncation once.
-                    finished.store(true, Ordering::Release);
-                    Some(Err(Error::new(ErrorKind::BodyIncomplete)))
+            Inner::Channel {
+                rx,
+                finished,
+                demand,
+            } => {
+                if let Some(demand) = demand.take() {
+                    demand.notify_one();
                 }
-            },
+                match rx.recv().await {
+                    Some(frame) => Some(frame),
+                    None if finished.load(Ordering::Acquire) => None,
+                    None => {
+                        // Report the truncation once.
+                        finished.store(true, Ordering::Release);
+                        Some(Err(Error::new(ErrorKind::BodyIncomplete)))
+                    }
+                }
+            }
         }
     }
 
@@ -216,6 +233,7 @@ impl fmt::Debug for Body {
 pub struct BodySender {
     tx: mpsc::Sender<Result<Frame, Error>>,
     finished: Arc<AtomicBool>,
+    demand: Arc<Notify>,
 }
 
 impl BodySender {
@@ -250,6 +268,11 @@ impl BodySender {
     /// Marks the body complete.
     pub fn finish(self) {
         self.finished.store(true, Ordering::Release);
+    }
+
+    /// Waits until the body is first read.
+    pub async fn demanded(&self) {
+        self.demand.notified().await;
     }
 
     /// Whether the body was dropped by its reader.
