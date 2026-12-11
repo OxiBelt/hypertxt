@@ -196,12 +196,22 @@ impl Builder {
     /// request body carries what the client sends, the response body what
     /// the server sends, and the end of either body closes that direction.
     /// `Content-Length` and `Transfer-Encoding` are not sent in a 2xx
-    /// answer to `CONNECT` (RFC 9110 §9.3.6).
+    /// answer to `CONNECT` (RFC 9110 §9.3.6). If the service drops the
+    /// request body, what the client sends next is discarded while the
+    /// response body still flows.
+    ///
+    /// `false` only clears the setting and leaves HTTP/2 as it is. The
+    /// setting lives in the HTTP/2 configuration, so a later
+    /// [`http2_config`](Self::http2_config) replaces it.
     #[cfg(feature = "extended-connect")]
     pub fn extended_connect(mut self, enabled: bool) -> Self {
-        let mut config = self.config.http2.take().unwrap_or_default();
-        config.enable_connect_protocol = enabled;
-        self.config.http2 = Some(config);
+        if let Some(config) = &mut self.config.http2 {
+            config.enable_connect_protocol = enabled;
+        } else if enabled {
+            let mut config = hypertxt_h2::Config::default();
+            config.enable_connect_protocol = true;
+            self.config.http2 = Some(config);
+        }
         self
     }
 

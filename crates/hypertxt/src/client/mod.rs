@@ -23,8 +23,9 @@
 //! `SendError::ExtendedConnectDisabled` if the server does not accept it.
 //! After a 2xx response, the request body carries the tunnel's data to
 //! the server and the response body the data from it; finishing the
-//! request body closes the client's direction. HTTP/1.1 cannot carry a
-//! protocol, so the request fails there.
+//! request body closes the client's direction. Dropping the response body
+//! resets the stream with `CANCEL`, which ends both directions. HTTP/1.1
+//! cannot carry a protocol, so the request fails there.
 //!
 //! ```no_run
 //! use hypertxt::client::Client;
