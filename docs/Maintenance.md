@@ -66,6 +66,22 @@ dependencies and of the digest-pinned images of the
 [end-to-end peers](../tests/e2e/README.md). Review the generated changes
 before merging; there is no automatic merge.
 
+## Unicode tables
+
+The PRECIS profiles of `hypertxt-security` (feature `precis`) read tables in
+`crates/hypertxt-security/src/precis/unicode/` that
+`scripts/unicode/generate_tables.py` generates, with the test oracles beside
+them and the normalisation conformance fixture in
+`crates/hypertxt-security/tests/fixtures/precis/`. The script is ported
+from the generator of browntls. It reads the Unicode Character Database
+files of a pinned ICU release, fetched from GitHub and checked against
+SHA-256 digests in the script; they are Unicode 18.0 (ICU 79.1), as in
+browntls. The generated files are checked in, so builds fetch nothing.
+Regenerate them for a new Unicode version: update the release tag, the
+version and the digests, run the script, and review the changed code
+points, since a newly assigned code point stops being refused as
+unassigned (RFC 8264 §13.4).
+
 ## Dependencies
 
 `deny.toml` holds the policy that `cargo deny` applies to the dependencies

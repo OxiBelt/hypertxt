@@ -316,7 +316,7 @@ from the newest RFC where two disagree:
 | Module | Mechanism | Status |
 |---|---|---|
 | `crypto` | Provider interface, HMAC (RFC 2104), HKDF (RFC 5869), PBKDF2 (RFC 8018) | Done |
-| `precis` | PRECIS username and password profiles (RFC 8265, obsoleting RFC 7613; RFC 8264) | Planned |
+| `precis` | PRECIS username and password profiles (RFC 8265, obsoleting RFC 7613; RFC 8264) | Done |
 | `basic` | `Basic` authentication (RFC 7617) | Planned |
 | `bearer` | `Bearer` tokens (RFC 6750 as updated by RFC 9700: no tokens in the query) | Planned |
 | `digest` | `Digest` access authentication (RFC 7616) with `Authentication-Info` (RFC 9110 §11.6.3, obsoleting RFC 7615) | Planned |
