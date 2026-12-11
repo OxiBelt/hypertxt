@@ -147,17 +147,20 @@ impl WebSocket {
         let (commands_tx, commands_rx) = mpsc::channel(COMMANDS);
         let (events_tx, events_rx) = mpsc::channel(EVENTS);
         let closing = Arc::new(AtomicBool::new(false));
+        let (alive, senders) = oneshot::channel();
         tokio::spawn(driver::run(
             conn,
             transport,
             commands_rx,
             events_tx,
             Arc::clone(&closing),
+            senders,
         ));
         Self {
             sender: Sender {
                 commands: commands_tx,
                 closing,
+                _alive: Arc::new(alive),
             },
             receiver: Receiver { events: events_rx },
             protocol,
@@ -212,6 +215,9 @@ impl WebSocket {
 pub struct Sender {
     commands: mpsc::Sender<Command>,
     closing: Arc<AtomicBool>,
+    /// Tells the task, by being dropped with the last clone, that nobody
+    /// sends any more.
+    _alive: Arc<oneshot::Sender<()>>,
 }
 
 /// What the application asks of the connection's task.
@@ -223,10 +229,10 @@ pub(crate) enum Command {
 }
 
 impl Sender {
-    /// Sends a message. It waits while earlier messages are not written,
-    /// and fails with [`SendError::Closed`] once this end sent a close
-    /// frame or the connection is gone; a message queued just before is
-    /// dropped.
+    /// Sends a message. It waits while the task holds 8 commands and
+    /// 64 KiB of output that the peer has not read, and fails with
+    /// [`SendError::Closed`] once this end sent a close frame or the
+    /// connection is gone; a message queued just before is dropped.
     ///
     /// [`SendError::Closed`]: hypertxt_ws::conn::SendError::Closed
     pub async fn send(&self, message: Message) -> Result<(), Error> {
@@ -286,9 +292,11 @@ impl Receiver {
     /// [`Event::Close`] or an error. An error is
     /// [`ErrorKind::WebSocket`] when the peer broke the protocol,
     /// [`ErrorKind::ConnectionClosed`] when the transport closed without
-    /// the closing handshake, [`ErrorKind::Timeout`] when the peer did not
-    /// answer a close frame within [`CLOSE_TIMEOUT`], or a transport
-    /// error.
+    /// the closing handshake, [`ErrorKind::Timeout`] when a closing
+    /// connection did not finish within [`CLOSE_TIMEOUT`] (the peer did
+    /// not read the output or answer the close frame, or the application
+    /// left events unread so that the answer was not read), or a
+    /// transport error.
     ///
     /// [`ErrorKind::WebSocket`]: crate::ErrorKind::WebSocket
     /// [`ErrorKind::ConnectionClosed`]: crate::ErrorKind::ConnectionClosed
@@ -298,12 +306,16 @@ impl Receiver {
     }
 }
 
-/// 16 octets that the peer cannot predict, for keys and masks.
+/// 16 octets for keys and masks, which RFC 6455 asks to be unpredictable
+/// (§4.1, §5.3, §10.3).
 ///
-/// They come from SipHash keyed with the random keys of
-/// [`std::hash::RandomState`], which the standard library draws from the
-/// operating system, over a counter: unpredictable without those keys,
-/// as RFC 6455 asks of the key (§4.1) and the masks (§5.3, §10.3).
+/// They come from SipHash, keyed with the random keys of
+/// [`std::hash::RandomState`], over a counter: a pseudorandom function
+/// that a peer cannot predict without the keys. The standard library
+/// draws the keys from the operating system but promises neither the
+/// algorithm nor keys of cryptographic quality (on a target without
+/// operating-system randomness they are fixed); a dedicated source of
+/// entropy would need a new dependency (docs/Architecture.md).
 pub(crate) fn random_bytes() -> [u8; 16] {
     use std::hash::{BuildHasher, RandomState};
     use std::sync::OnceLock;

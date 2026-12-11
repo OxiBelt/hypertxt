@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use hypertxt_ws::conn::{Connection, Event, Message, Role};
 use hypertxt_ws::frame::CloseCode;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep_until};
 
 use super::{CLOSE_TIMEOUT, Command};
-use crate::body::{Body, BodySender};
+use crate::body::{Body, BodySender, Frame};
 use crate::error::{Error, ErrorKind};
 
 /// How much is read from the transport at once, which bounds the events
@@ -19,6 +19,8 @@ const READ_BUF: usize = 16 * 1024;
 /// How much output may wait to be written before the task stops taking
 /// commands.
 const MAX_OUTPUT: usize = 64 * 1024;
+/// The most put into one piece of an HTTP/2 tunnel's body.
+const MAX_CHUNK: usize = 16 * 1024;
 
 /// A transport that a connection can be handed over in.
 pub(crate) trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -84,8 +86,17 @@ impl Writer {
                 n => Ok(n),
             },
             Self::Tunnel(Some(sender)) => {
-                sender.send_data(data).await?;
-                Ok(data.len())
+                // Copies only once there is room, so that a peer that
+                // withholds flow control cannot make every wake-up copy
+                // the output again.
+                let permit = sender
+                    .channel_sender()
+                    .reserve()
+                    .await
+                    .map_err(|_| Error::new(ErrorKind::BodyIncomplete))?;
+                let n = data.len().min(MAX_CHUNK);
+                permit.send(Ok(Frame::Data(data[..n].to_vec())));
+                Ok(n)
             }
             Self::Tunnel(None) => Err(ErrorKind::ConnectionClosed.into()),
         }
@@ -130,12 +141,19 @@ struct Driver {
     eof: bool,
     /// Shared with the senders: no more commands are taken.
     closing: Arc<AtomicBool>,
+    /// Ends when every [`Sender`](super::Sender) is gone.
+    senders: oneshot::Receiver<()>,
+    senders_gone: bool,
+    /// Written output that the transport may still hold.
+    unflushed: bool,
     /// When a closing connection gives up on the peer.
     deadline: Option<Instant>,
 }
 
 enum Woke {
     Written(Result<usize, Error>),
+    Flushed(Result<(), Error>),
+    SendersGone,
     Read(Result<bool, Error>),
     Room(bool),
     Command(Option<Command>),
@@ -150,6 +168,7 @@ pub(crate) async fn run(
     commands: mpsc::Receiver<Command>,
     events: mpsc::Sender<Result<Event, Error>>,
     closing: Arc<AtomicBool>,
+    senders: oneshot::Receiver<()>,
 ) {
     let (reader, writer, input) = match transport {
         Transport::Io(io, input) => {
@@ -169,6 +188,9 @@ pub(crate) async fn run(
         failure: None,
         eof: false,
         closing,
+        senders,
+        senders_gone: false,
+        unflushed: false,
         deadline: None,
     };
     if !input.is_empty() {
@@ -211,6 +233,13 @@ impl Driver {
                     self.deadline = Some(Instant::now() + CLOSE_TIMEOUT);
                 }
             }
+            let abandoned = self.senders_gone && self.events.is_closed();
+            if abandoned && self.deadline.is_none() {
+                // Nobody holds the connection: it has this long to send
+                // what was queued and close, even if the peer does not
+                // read.
+                self.deadline = Some(Instant::now() + CLOSE_TIMEOUT);
+            }
             if self.commands.is_none()
                 && self.events.is_closed()
                 && !self.conn.close_sent()
@@ -222,7 +251,7 @@ impl Driver {
                 continue;
             }
             let done = self.conn.is_closed() || self.failure.is_some() || self.eof;
-            if done && self.conn.pending_transmit().is_empty() {
+            if done && self.conn.pending_transmit().is_empty() && !self.unflushed {
                 return true;
             }
             if self.wait().await.is_err() {
@@ -273,6 +302,8 @@ impl Driver {
             && !self.closing.load(Ordering::Acquire)
             && output.len() < MAX_OUTPUT;
         let watching = !self.events.is_closed();
+        let flushing = self.unflushed && !writing;
+        let senders_alive = !self.senders_gone;
         let deadline = self.deadline;
         let woke = {
             let Self {
@@ -281,10 +312,17 @@ impl Driver {
                 read_buf,
                 commands,
                 events,
+                senders,
                 ..
             } = self;
             tokio::select! {
-                written = writer.write(output), if writing => Woke::Written(written),
+                woke = async {
+                    if writing {
+                        Woke::Written(writer.write(output).await)
+                    } else {
+                        Woke::Flushed(writer.flush().await)
+                    }
+                }, if writing || flushing => woke,
                 read = reader.read(read_buf), if reading => Woke::Read(read),
                 room = events.reserve(), if has_pending => Woke::Room(room.is_ok()),
                 command = async {
@@ -294,6 +332,7 @@ impl Driver {
                     }
                 }, if taking => Woke::Command(command),
                 () = events.closed(), if watching && !has_pending => Woke::Abandoned,
+                _ = senders, if senders_alive => Woke::SendersGone,
                 () = async {
                     match deadline {
                         Some(deadline) => sleep_until(deadline).await,
@@ -308,12 +347,10 @@ impl Driver {
         match woke {
             Woke::Written(Ok(n)) => {
                 self.conn.consume_transmit(n);
-                if self.conn.pending_transmit().is_empty()
-                    && let Err(error) = self.writer.flush().await
-                {
-                    return self.abort(error);
-                }
+                self.unflushed = true;
             }
+            Woke::Flushed(Ok(())) => self.unflushed = false,
+            Woke::SendersGone => self.senders_gone = true,
             Woke::Read(Ok(true)) => {
                 let input = std::mem::take(&mut self.read_buf);
                 self.receive(&input);
@@ -327,7 +364,9 @@ impl Driver {
                         .get_or_insert(ErrorKind::ConnectionClosed.into());
                 }
             }
-            Woke::Written(Err(error)) | Woke::Read(Err(error)) => return self.abort(error),
+            Woke::Written(Err(error)) | Woke::Flushed(Err(error)) | Woke::Read(Err(error)) => {
+                return self.abort(error);
+            }
             Woke::Room(true) => self.deliver(),
             Woke::Room(false) => self.pending = None,
             Woke::Command(Some(command)) => self.command(command),
@@ -387,7 +426,7 @@ async fn close_transport(
             }
         }
     }
-    writer.shutdown().await;
+    let _ = tokio::time::timeout_at(deadline, writer.shutdown()).await;
     while !eof {
         match tokio::time::timeout_at(deadline, reader.read(&mut buf)).await {
             Ok(Ok(true)) => {}

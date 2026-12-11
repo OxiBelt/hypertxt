@@ -525,3 +525,38 @@ async fn applications_that_do_not_read_hold_the_peer_back() {
     }
     panic!("100 MiB went to a peer that does not read");
 }
+
+/// An application that drops its socket while the peer does not read: the
+/// task gives up after `CLOSE_TIMEOUT` rather than wait forever.
+#[tokio::test(start_paused = true)]
+async fn abandoned_connections_end_even_if_the_peer_does_not_read() {
+    let service = |request: Request<Body>| async move {
+        let (response, upgrade) = Accept::read(request).unwrap().accept(None).unwrap();
+        tokio::spawn(async move {
+            let socket = upgrade.await.unwrap();
+            let message = vec![0; 1 << 20];
+            while tokio::time::timeout(Duration::from_secs(1), socket.send_binary(message.clone()))
+                .await
+                .is_ok_and(|sent| sent.is_ok())
+            {}
+            // Dropped while the output is backed up.
+        });
+        response
+    };
+    // No timers but the WebSocket's, since paused time jumps to them.
+    let builder = Server::builder()
+        .header_read_timeout(None)
+        .keep_alive_timeout(None);
+    let addr = start_with(builder, service).await;
+    let mut stream = TcpStream::connect(&addr).await.unwrap();
+    stream.write_all(&raw_handshake(&addr, "13")).await.unwrap();
+    tokio::time::sleep(hypertxt::websocket::CLOSE_TIMEOUT * 3).await;
+    // The task gave up: the data ends without the close frame, which
+    // queued behind it.
+    let mut got = Vec::new();
+    let _ = tokio::time::timeout(LIMIT, stream.read_to_end(&mut got))
+        .await
+        .expect("the task ended");
+    let close = [0x88, 2, 0x03, 0xe8];
+    assert!(!got.ends_with(&close), "the task waited for the peer");
+}

@@ -85,6 +85,7 @@ where
 /// A connection that switched protocols: the service answered an
 /// `Upgrade` request with 101 (Switching Protocols), or a `CONNECT`
 /// request with 2xx.
+#[non_exhaustive]
 pub struct Upgraded<T> {
     /// The request that asked for the switch.
     pub request: RequestHead,
@@ -115,19 +116,21 @@ where
     /// Hands the connection to the [`websocket::Upgrade`] of the response
     /// that switched protocols, as [`Server`] does before it calls the
     /// [`on_upgrade`](Builder::on_upgrade) hook. Gives the connection
-    /// back when the response came from elsewhere or the `Upgrade` was
-    /// dropped.
+    /// back when the response did not come from
+    /// [`Accept`](crate::websocket::Accept); if its `Upgrade` was dropped,
+    /// the connection is closed.
     ///
     /// [`websocket::Upgrade`]: crate::websocket::Upgrade
     pub fn deliver(mut self) -> Option<Self> {
         match self.claim.take() {
-            Some(claim) if !claim.is_closed() => {
-                // Dropped with the transport if the `Upgrade` goes away
-                // in between.
+            Some(claim) => {
+                // A WebSocket whose `Upgrade` is gone is dropped: the
+                // connection switched to it, so no other protocol can
+                // take over.
                 let _ = claim.send((Box::new(self.io), self.read_buf));
                 None
             }
-            _ => Some(self),
+            None => Some(self),
         }
     }
 }

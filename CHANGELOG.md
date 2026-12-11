@@ -108,8 +108,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `Client::websocket_with` for `ws://` URIs, and `websocket::Accept` and
   `websocket::Upgrade` for services, over HTTP/1.1 `Upgrade` and, with
   `extended-connect`, over `h2c` (RFC 8441). `server::Upgraded::deliver`
-  hands a connection over for callers of `serve_connection`; new error
-  kinds `WebSocketHandshake`, `WebSocket` and `WebSocketSend`.
+  hands a connection over for callers of `serve_connection`, and
+  `server::Upgraded` is now `#[non_exhaustive]`; new error kinds
+  `WebSocketHandshake`, `WebSocket` and `WebSocketSend`.
 - The `ORIGIN` frame (RFC 8336), feature `origin-frame` of `hypertxt-h2`
   and `hypertxt`: `frame::OriginFrame`, `frame::encode_origin`, the
   bounded `origin::OriginSet`, `Config::initial_origin`,

@@ -576,12 +576,16 @@ answers pings and the closing handshake, and fails the connection as
 `hypertxt-ws` says. After a close frame it waits at most `CLOSE_TIMEOUT`
 (10 s) for the peer; after both close frames the server closes the
 transport, and the client waits that long for it to (§7.1.1). Dropping
-every handle closes with 1000.
+every handle closes with 1000 once the queued commands are written, and
+gives the connection `CLOSE_TIMEOUT` to do so even if the peer stops
+reading.
 
 The transport is either the TCP connection after an HTTP/1.1 101
 response, split into halves, or the request and response bodies of an
 `h2c` extended `CONNECT` stream (RFC 8441), where finishing the outgoing
-body (`END_STREAM`) takes the place of closing TCP.
+body (`END_STREAM`) takes the place of closing TCP. The output goes into
+that body in pieces of at most 16 KiB, copied only once the body has
+room.
 
 - The client (`Client::websocket`, `Client::websocket_with`) maps `ws` to
   `http` and refuses `wss` until TLS. Over HTTP/1.1 the handshake opens a
@@ -589,7 +593,11 @@ body (`END_STREAM`) takes the place of closing TCP.
   before the frames flow; with HTTP/2 prior knowledge it sends the
   extended `CONNECT` on the host's shared connection. Keys and masks come
   from SipHash, keyed with the operating-system randomness of the
-  standard library's `RandomState`, over a counter.
+  standard library's `RandomState`, over a counter. RFC 6455 asks for a
+  strong source of entropy (§10.3); the standard library promises
+  neither the algorithm nor keys of cryptographic quality, so a
+  dedicated source (such as the `getrandom` crate) is an open question
+  for the dependency policy.
 - The server's service reads the handshake with `Accept::read`, which
   answers an invalid one with 400 or 426, and answers with the response of
   `Accept::accept`. Over HTTP/1.1 that response's body carries a one-shot
