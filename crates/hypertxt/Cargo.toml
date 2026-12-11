@@ -26,6 +26,12 @@ h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
 h2 = ["dep:hypertxt-h2"]
 
+# Optional HTTP semantics: the sans-I/O module of `hypertxt-core` with the
+# same name, plus what the client and server do with it.
+# The authentication framework (RFC 9110 §11): `hypertxt::auth`, and
+# `client::Authenticator` for answering `401` challenges.
+auth = ["hypertxt-core/auth"]
+
 [dependencies]
 hypertxt-core = { workspace = true }
 hypertxt-h1 = { workspace = true, optional = true }

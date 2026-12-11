@@ -14,5 +14,15 @@ keywords = ["http"]
 categories = ["network-programming", "web-programming::http-client", "web-programming::http-server"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 
+[package.metadata.docs.rs]
+all-features = true
+
+# Optional parts of the HTTP semantics, one module each (src/lib.rs). None
+# has a dependency. The `hypertxt` crate passes each one through and adds
+# what it needs at run time.
+[features]
+# The authentication framework (RFC 9110 §11): `hypertxt_core::auth`.
+auth = []
+
 [lints]
 workspace = true

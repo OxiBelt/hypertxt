@@ -19,6 +19,7 @@ returns without panicking.
 
 | Target | Topic | Input | Checks |
 |---|---|---|---|
+| `core_auth` | core | a `WWW-Authenticate`, `Authorization` or `Authentication-Info` value | `hypertxt_core::auth`: challenges, credentials and parameters that parse write values that parse equal (each challenge alone and the list joined); schemes are tokens, parameter names unique lowercase tokens, `token68` data valid |
 | `core_encoding` | core | text to decode, bytes to encode | Every RFC 4648 encoding of `hypertxt_core::encoding`: a text that decodes is the canonical encoding of the result (base16 up to case); a failed decoding leaves the output unchanged; lenient decoding accepts a superset with equal results; any bytes encode to ASCII of the announced length and decode back |
 | `core_field` | core | a field value | `hypertxt_core::field`: list elements (with and without comments) are non-empty, trimmed and in order; parameters write back and parse equal; quoted strings and comments consume nothing on error and their delimiters on success; anything written as a token or quoted string reads back; weights round-trip |
 | `core_semantics` | core | a field value (a time in the first four bytes for `parse_at`) | `HttpDate`, `RetryAfter`, `MediaType`, `EntityTag`: what parses formats to a value that parses equal; dates format as 29-byte IMF-fixdates; two-digit years land within 50 years of the given time; entity tag lists re-parse equal |

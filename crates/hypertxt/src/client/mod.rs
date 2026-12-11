@@ -33,6 +33,8 @@
 //! # }
 //! ```
 
+#[cfg(feature = "auth")]
+mod auth;
 mod exchange;
 #[cfg(feature = "h2")]
 mod h2;
@@ -52,6 +54,9 @@ use crate::body::Body;
 use crate::error::{Error, ErrorKind};
 use pool::{Key, Pool};
 
+#[cfg(feature = "auth")]
+pub use auth::Authenticator;
+
 /// Client settings.
 #[derive(Clone, Debug)]
 struct Config {
@@ -63,6 +68,9 @@ struct Config {
     /// The HTTP/2 settings, when requests use `h2c` with prior knowledge.
     #[cfg(feature = "h2")]
     http2: Option<hypertxt_h2::Config>,
+    /// Answers `401` challenges.
+    #[cfg(feature = "auth")]
+    authenticator: Option<auth::Shared>,
 }
 
 impl Default for Config {
@@ -78,6 +86,8 @@ impl Default for Config {
             ))),
             #[cfg(feature = "h2")]
             http2: None,
+            #[cfg(feature = "auth")]
+            authenticator: None,
         }
     }
 }
@@ -149,6 +159,15 @@ impl Builder {
         self
     }
 
+    /// Answers the challenges of `401 Unauthorized` responses: the request
+    /// is sent once more with the credentials `authenticator` returns
+    /// (RFC 9110 §11.6.2), if its body is held in memory. Off by default.
+    #[cfg(feature = "auth")]
+    pub fn authenticator(mut self, authenticator: impl Authenticator + 'static) -> Self {
+        self.config.authenticator = Some(auth::Shared(Arc::new(authenticator)));
+        self
+    }
+
     /// The client.
     pub fn build(self) -> Client {
         Client {
@@ -210,7 +229,38 @@ impl Client {
     /// connection when a pooled connection turns out to be closed before
     /// any response arrives, if its method is idempotent (RFC 9110 §9.2.2):
     /// the server may have acted on the first attempt.
+    ///
+    /// With an authenticator (`Builder::authenticator`, feature `auth`), a
+    /// `401` response whose challenges it answers is dropped and the
+    /// request sent again, once, with the credentials in `Authorization`.
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
+        #[cfg(feature = "auth")]
+        if let Some(authenticator) = &self.inner.config.authenticator {
+            let (head, body) = request.into_parts();
+            let replay = body.try_clone().map(|body| (head.clone(), body));
+            let response = self.send(Request::new(head, body)).await?;
+            let Some((mut head, body)) = replay else {
+                return Ok(response);
+            };
+            let Some(challenges) = auth::challenges(&response) else {
+                return Ok(response);
+            };
+            let Some(credentials) = authenticator.0.respond(&head, &challenges) else {
+                return Ok(response);
+            };
+            let value = credentials.to_sensitive_header_value();
+            if head.headers.get(HeaderName::AUTHORIZATION) == Some(&value) {
+                // These credentials were refused already.
+                return Ok(response);
+            }
+            drop(response);
+            auth::authorize(&mut head, &credentials);
+            return self.send(Request::new(head, body)).await;
+        }
+        self.send(request).await
+    }
+
+    async fn send(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
         #[cfg(feature = "h2")]

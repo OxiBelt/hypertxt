@@ -25,6 +25,14 @@
 //! | `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
 //! | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
 //!
+//! Optional HTTP semantics are features too, each the sans-I/O module of
+//! `hypertxt-core` with the same name plus what the client and server do
+//! with it:
+//!
+//! | Feature | Module | Client and server |
+//! |---|---|---|
+//! | `auth` | `hypertxt::auth` (RFC 9110 §11) | `client::Authenticator` answers `401` challenges |
+//!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {
