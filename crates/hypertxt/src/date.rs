@@ -22,6 +22,18 @@ pub(crate) fn imf_fixdate(time: SystemTime) -> String {
     )
 }
 
+/// Formats `time` as an RFC 3339 date and time in UTC, such as
+/// `1994-11-06T08:49:37Z`, the form of WebDAV's `DAV:creationdate` (RFC
+/// 4918 §15.1). Times before 1970 format as the epoch.
+#[cfg(feature = "webdav")]
+pub(crate) fn rfc3339(time: SystemTime) -> String {
+    let secs = time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (year, month, day) = civil_from_days(secs / 86_400);
+    let rem = secs % 86_400;
+    let (hour, minute, second) = (rem / 3600, rem / 60 % 60, rem % 60);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
 /// The proleptic Gregorian date of a day count from 1970-01-01 (Howard
 /// Hinnant's `civil_from_days`).
 fn civil_from_days(days: u64) -> (u64, u64, u64) {
@@ -49,5 +61,13 @@ mod tests {
         assert_eq!(at(784_111_777), "Sun, 06 Nov 1994 08:49:37 GMT");
         assert_eq!(at(951_782_400), "Tue, 29 Feb 2000 00:00:00 GMT");
         assert_eq!(at(1_796_947_199), "Thu, 10 Dec 2026 23:59:59 GMT");
+    }
+
+    #[cfg(feature = "webdav")]
+    #[test]
+    fn formats_rfc3339() {
+        let at = |secs| rfc3339(UNIX_EPOCH + Duration::from_secs(secs));
+        assert_eq!(at(0), "1970-01-01T00:00:00Z");
+        assert_eq!(at(784_111_777), "1994-11-06T08:49:37Z");
     }
 }
