@@ -426,6 +426,9 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 self.handler = None;
                 // What the service sent before answering goes first.
                 if let Some(mut rx) = self.informational.take() {
+                    // Closed first, so that the drain is bounded and a send
+                    // that comes after it fails rather than vanishing.
+                    rx.close();
                     while let Ok(head) = rx.try_recv() {
                         self.send_informational(head);
                     }

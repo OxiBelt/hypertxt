@@ -91,7 +91,6 @@ impl Body {
         (sender, body)
     }
 
-    /// A copy of a body held in memory, for retrying a request.
     /// Lets the service of this request send interim responses through
     /// `sender`.
     #[cfg(feature = "h1")]
@@ -106,6 +105,7 @@ impl Body {
         self.informational.as_ref()
     }
 
+    /// A copy of a body held in memory, for retrying a request.
     #[cfg_attr(not(feature = "h1"), allow(dead_code))]
     pub(crate) fn try_clone(&self) -> Option<Self> {
         match &self.inner {

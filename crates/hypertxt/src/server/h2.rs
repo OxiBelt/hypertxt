@@ -6,7 +6,7 @@
 //! released to the peer's flow control as it enters the body's channel of
 //! a few frames, so the peer sends about as fast as the service reads.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -80,7 +80,7 @@ struct Exchange<'a> {
     /// The interim responses the service sends before its final one, and
     /// those received but not sent yet.
     informational: Option<mpsc::Receiver<ResponseHead>>,
-    interim: Vec<ResponseHead>,
+    interim: VecDeque<ResponseHead>,
 }
 
 enum Answer {
@@ -208,7 +208,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 response: Answer::Waiting(head_rx),
                 body: outbox,
                 informational: Some(informational),
-                interim: Vec::new(),
+                interim: VecDeque::new(),
             },
         );
     }
@@ -225,8 +225,9 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             while !exchange.interim.is_empty()
                 && self.conn.pending_transmit().len() < http2::WRITE_HIGH_WATER
             {
-                let head = exchange.interim.remove(0);
-                let _ = self.conn.send_response(id, &head, false);
+                if let Some(head) = exchange.interim.pop_front() {
+                    let _ = self.conn.send_response(id, &head, false);
+                }
             }
             if exchange.interim.is_empty()
                 && let Answer::Ready(_) = exchange.response
@@ -308,7 +309,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             {
                 match rx.poll_recv(cx) {
                     Poll::Ready(Some(head)) => {
-                        exchange.interim.push(head);
+                        exchange.interim.push_back(head);
                         progress = true;
                     }
                     Poll::Ready(None) => exchange.informational = None,
@@ -321,8 +322,11 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 // No interim response may follow the final one; those the
                 // service sent before it still go first.
                 if let Some(mut rx) = exchange.informational.take() {
+                    // Closed first, so that the drain is bounded and a send
+                    // that comes after it fails rather than vanishing.
+                    rx.close();
                     while let Ok(head) = rx.try_recv() {
-                        exchange.interim.push(head);
+                        exchange.interim.push_back(head);
                     }
                 }
                 exchange.response = match head {

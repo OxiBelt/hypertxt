@@ -225,3 +225,39 @@ async fn closed_after_the_final_response() {
 fn application_requests_have_no_sender() {
     assert!(Informational::for_request(&get("127.0.0.1:1")).is_none());
 }
+
+/// A 103 sent before the body is read comes before the 100 (Continue)
+/// that reading it triggers, and does not replace it.
+#[tokio::test]
+async fn early_hints_before_continue() {
+    let addr = start(|request: Request<Body>| async move {
+        let informational = Informational::for_request(&request).unwrap();
+        informational.send(hints("</a.css>")).await.unwrap();
+        let body = request.body.collect().await.unwrap();
+        Response::new(ResponseHead::new(StatusCode::OK), Body::from(body))
+    })
+    .await;
+    let mut stream = TcpStream::connect(&addr).await.unwrap();
+    stream
+        .write_all(
+            b"POST / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\
+              expect: 100-continue\r\ncontent-length: 5\r\n\r\n",
+        )
+        .await
+        .unwrap();
+    let mut seen = Vec::new();
+    let mut buf = [0; 1024];
+    while !String::from_utf8_lossy(&seen).contains("100 Continue") {
+        let n = stream.read(&mut buf).await.unwrap();
+        assert_ne!(n, 0, "{}", String::from_utf8_lossy(&seen));
+        seen.extend_from_slice(&buf[..n]);
+    }
+    stream.write_all(b"hello").await.unwrap();
+    stream.read_to_end(&mut seen).await.unwrap();
+    let out = String::from_utf8(seen).unwrap();
+    let hints = out.find("HTTP/1.1 103").unwrap();
+    let cont = out.find("HTTP/1.1 100").unwrap();
+    let ok = out.find("HTTP/1.1 200").unwrap();
+    assert!(hints < cont && cont < ok, "{out}");
+    assert!(out.ends_with("hello"), "{out}");
+}

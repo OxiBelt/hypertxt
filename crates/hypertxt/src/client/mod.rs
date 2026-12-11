@@ -226,8 +226,12 @@ impl Client {
     /// prepares its answer.
     ///
     /// `on_informational` runs on the task that drives the connection, so
-    /// it should return quickly, for example by sending the head to a
-    /// channel. 100 (Continue) is passed on too. When the request is sent
+    /// it should return quickly and must not panic: in HTTP/2 that task
+    /// carries every request to the host, and a panic fails them all.
+    /// Nothing limits how many interim responses a server sends, so a
+    /// callback that keeps them should bound what it keeps (for example
+    /// with a bounded channel and `try_send`). 100 (Continue) is passed on
+    /// too. When the request is sent
     /// again (see [`request`](Self::request)), interim responses to both
     /// attempts are passed on.
     pub async fn request_with_informational<F>(
