@@ -30,6 +30,7 @@
 //! | Feature | Module | Specification |
 //! |---|---|---|
 //! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
+//! | `ext-value` (default) | `hypertxt::ext_value` | Extended parameter values (RFC 8187) |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]

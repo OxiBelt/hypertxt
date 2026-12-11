@@ -22,6 +22,8 @@ all-features = true
 [features]
 # Structured Field Values for HTTP (RFC 9651): `hypertxt_core::sf`.
 sf = []
+# Extended parameter values (RFC 8187): `hypertxt_core::ext_value`.
+ext-value = []
 
 [[test]]
 name = "sf_suite"
