@@ -368,6 +368,18 @@ fn rejects_a_huge_record_size_before_allocating() {
     let max = DEFAULT_MAX_RECORD_SIZE;
     let body = encode_chunked(KEY, &[0; SALT_LEN], max, b"", 0, b"ab", 1);
     assert_eq!(decrypt(provider(), KEY, &body).unwrap(), b"ab");
+    // A record sent in pieces never makes the buffer outgrow it.
+    let rs = 100_000;
+    let data = alloc::vec![7u8; 250_000];
+    let body = encode_chunked(KEY, &[0; SALT_LEN], rs, b"", 0, &data, 1000);
+    let mut decoder = Decoder::new(provider(), |_: &Header| Some(KEY));
+    let mut out = Vec::new();
+    for piece in body.chunks(1000) {
+        decoder.push(piece, &mut out).unwrap();
+        assert!(decoder.buffer_capacity() <= rs as usize);
+    }
+    decoder.finish(&mut out).unwrap();
+    assert_eq!(out, data);
     let body = build(DEFAULT_MAX_RECORD_SIZE + 1, b"", &[b"\x02"]);
     assert_eq!(
         decrypt(provider(), KEY, &body),

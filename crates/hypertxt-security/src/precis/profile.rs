@@ -145,8 +145,11 @@ macro_rules! profile {
 
             #[doc = concat!(
                 "Compares two strings (RFC 8265 §", $compare, "): both are ",
-                "enforced, then compared octet for octet, in time that ",
-                "depends only on their lengths.\n\n",
+                "enforced, then compared octet for octet. Only the final ",
+                "comparison takes time that depends on the lengths alone: ",
+                "enforcement takes time that depends on the contents. To ",
+                "check a password, store and compare a hashed or derived ",
+                "form, not the password (RFC 8265 §8.2).\n\n",
                 "Fails if either string cannot be enforced: such a string is ",
                 "not equivalent to anything."
             )]
