@@ -30,8 +30,20 @@ macro_rules! header_names {
 header_names! {
     /// `accept` (RFC 9110 §12.5.1).
     ACCEPT = "accept";
+    /// `accept-charset` (RFC 9110 §12.5.2).
+    ACCEPT_CHARSET = "accept-charset";
     /// `accept-encoding` (RFC 9110 §12.5.3).
     ACCEPT_ENCODING = "accept-encoding";
+    /// `accept-language` (RFC 9110 §12.5.4).
+    ACCEPT_LANGUAGE = "accept-language";
+    /// `accept-ranges` (RFC 9110 §14.3).
+    ACCEPT_RANGES = "accept-ranges";
+    /// `age` (RFC 9111 §5.1).
+    AGE = "age";
+    /// `allow` (RFC 9110 §10.2.1).
+    ALLOW = "allow";
+    /// `authentication-info` (RFC 9110 §11.6.3).
+    AUTHENTICATION_INFO = "authentication-info";
     /// `authorization` (RFC 9110 §11.6.2).
     AUTHORIZATION = "authorization";
     /// `cache-control` (RFC 9111 §5.2).
@@ -40,26 +52,64 @@ header_names! {
     CONNECTION = "connection";
     /// `content-encoding` (RFC 9110 §8.4).
     CONTENT_ENCODING = "content-encoding";
+    /// `content-language` (RFC 9110 §8.5).
+    CONTENT_LANGUAGE = "content-language";
     /// `content-length` (RFC 9110 §8.6).
     CONTENT_LENGTH = "content-length";
+    /// `content-location` (RFC 9110 §8.7).
+    CONTENT_LOCATION = "content-location";
+    /// `content-range` (RFC 9110 §14.4).
+    CONTENT_RANGE = "content-range";
     /// `content-type` (RFC 9110 §8.3).
     CONTENT_TYPE = "content-type";
     /// `cookie` (RFC 6265 §5.4).
     COOKIE = "cookie";
     /// `date` (RFC 9110 §6.6.1).
     DATE = "date";
+    /// `etag` (RFC 9110 §8.8.3).
+    ETAG = "etag";
     /// `expect` (RFC 9110 §10.1.1).
     EXPECT = "expect";
+    /// `expires` (RFC 9111 §5.3).
+    EXPIRES = "expires";
+    /// `from` (RFC 9110 §10.1.2).
+    FROM = "from";
     /// `host` (RFC 9110 §7.2).
     HOST = "host";
+    /// `if-match` (RFC 9110 §13.1.1).
+    IF_MATCH = "if-match";
+    /// `if-modified-since` (RFC 9110 §13.1.3).
+    IF_MODIFIED_SINCE = "if-modified-since";
+    /// `if-none-match` (RFC 9110 §13.1.2).
+    IF_NONE_MATCH = "if-none-match";
+    /// `if-range` (RFC 9110 §13.1.5).
+    IF_RANGE = "if-range";
+    /// `if-unmodified-since` (RFC 9110 §13.1.4).
+    IF_UNMODIFIED_SINCE = "if-unmodified-since";
     /// `keep-alive` (RFC 2068 §19.7.1.1, obsolete but still sent).
     KEEP_ALIVE = "keep-alive";
+    /// `last-modified` (RFC 9110 §8.8.2).
+    LAST_MODIFIED = "last-modified";
     /// `location` (RFC 9110 §10.2.2).
     LOCATION = "location";
+    /// `max-forwards` (RFC 9110 §7.6.2).
+    MAX_FORWARDS = "max-forwards";
+    /// `pragma` (RFC 9111 §5.4, deprecated).
+    PRAGMA = "pragma";
+    /// `proxy-authenticate` (RFC 9110 §11.7.1).
+    PROXY_AUTHENTICATE = "proxy-authenticate";
+    /// `proxy-authentication-info` (RFC 9110 §11.7.3).
+    PROXY_AUTHENTICATION_INFO = "proxy-authentication-info";
     /// `proxy-authorization` (RFC 9110 §11.7.2).
     PROXY_AUTHORIZATION = "proxy-authorization";
     /// `proxy-connection` (non-standard, a connection-specific field).
     PROXY_CONNECTION = "proxy-connection";
+    /// `range` (RFC 9110 §14.2).
+    RANGE = "range";
+    /// `referer` (RFC 9110 §10.1.3).
+    REFERER = "referer";
+    /// `retry-after` (RFC 9110 §10.2.3).
+    RETRY_AFTER = "retry-after";
     /// `server` (RFC 9110 §10.2.4).
     SERVER = "server";
     /// `set-cookie` (RFC 6265 §4.1).
@@ -74,8 +124,12 @@ header_names! {
     UPGRADE = "upgrade";
     /// `user-agent` (RFC 9110 §10.1.5).
     USER_AGENT = "user-agent";
+    /// `vary` (RFC 9110 §12.5.5).
+    VARY = "vary";
     /// `via` (RFC 9110 §7.6.3).
     VIA = "via";
+    /// `www-authenticate` (RFC 9110 §11.6.1).
+    WWW_AUTHENTICATE = "www-authenticate";
 }
 
 // HTTP extensions: RFC 9218 and RFC 7838.

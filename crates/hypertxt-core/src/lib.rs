@@ -3,7 +3,11 @@
 //! This crate holds what every protocol layer and the high-level API have
 //! in common (RFC 9110 semantics): [`Method`], [`StatusCode`], [`Version`],
 //! the fields of [`header`], the target URI components of [`uri`], and the
-//! [`RequestHead`] and [`ResponseHead`] of a message. The protocol crates
+//! [`RequestHead`] and [`ResponseHead`] of a message. It also holds the
+//! common syntax of field values in [`field`] (RFC 9110 §5.6), which the
+//! parsers of individual fields build on, and the RFC 4648 data
+//! [`encoding`]s that field values use for binary data.
+//! The protocol crates
 //! (`hypertxt-h1`, `hypertxt-h2` and later `hypertxt-h3`) map their wire
 //! formats onto these types, so code written against them does not depend
 //! on the negotiated HTTP version.
@@ -59,6 +63,8 @@ compile_error!(
      `[target.'cfg(target_arch = \"x86_64\")']` in `.cargo/config.toml`)"
 );
 
+pub mod encoding;
+pub mod field;
 pub mod header;
 mod message;
 mod method;

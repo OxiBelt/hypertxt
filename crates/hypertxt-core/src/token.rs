@@ -1,7 +1,7 @@
 //! Character classes of RFC 9110 §5.6.2.
 
 /// Whether `byte` is a `tchar` (RFC 9110 §5.6.2).
-pub(crate) const fn is_tchar(byte: u8) -> bool {
+pub const fn is_tchar(byte: u8) -> bool {
     matches!(
         byte,
         b'!' | b'#'
@@ -25,7 +25,7 @@ pub(crate) const fn is_tchar(byte: u8) -> bool {
 }
 
 /// Whether `bytes` is a non-empty token (RFC 9110 §5.6.2).
-pub(crate) fn is_token(bytes: &[u8]) -> bool {
+pub fn is_token(bytes: &[u8]) -> bool {
     !bytes.is_empty() && bytes.iter().all(|&b| is_tchar(b))
 }
 
