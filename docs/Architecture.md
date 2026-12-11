@@ -325,6 +325,7 @@ the `hypertxt` crate re-exports:
 | `patch::AcceptPatch`: `Accept-Patch` parsing and writing, media type matching, the 415 answer | `patch` | RFC 5789 | Done |
 | `early_data`: marking, the default 425 policy for unsafe methods, removal from responses, `Connection` check; `server::RejectEarlyData` (Tokio) | `early-data` | RFC 8470 | Done |
 | `legal`: 451 answers with a `blocked-by` link | none | RFC 7725 | Done |
+| `delta`: `A-IM` with weights, `IM`, `Delta-Base`, a server's view of a delta request (`A-IM` with a delta coding and `If-None-Match` entity tags), the 226 and 406 heads; no delta or compression formats and no caching of 226 | `delta` | RFC 3229 | Done |
 | 428, 429, 431, 511 | none | RFC 6585 | Constants; `hypertxt-h1` and `hypertxt-h2` answer 431 to field sections over their limits |
 
 ## Open design questions

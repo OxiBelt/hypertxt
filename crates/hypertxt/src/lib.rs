@@ -28,7 +28,8 @@
 //! WebDAV (RFC 4918, RFC 5842), with a client on `client::Client` and a
 //! file system server; `patch` adds `hypertxt::patch` (RFC 5789);
 //! `early-data` adds `hypertxt::early_data` (RFC 8470) and a server
-//! wrapper that answers 425 (Too Early).
+//! wrapper that answers 425 (Too Early); `delta` adds `hypertxt::delta`,
+//! the negotiation of delta encoding (RFC 3229).
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
