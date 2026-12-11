@@ -14,7 +14,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
   to 4096 octets by default, with a constant-time password comparison.
 - `hypertxt-security`: `Bearer` tokens (RFC 6750 as updated by RFC 9700)
   in the `bearer` module (feature `bearer`): `b64token` checks,
-  `Authorization: Bearer` credentials, the `access_token` of form bodies,
+  `Authorization: Bearer` credentials, the `access_token` of form bodies
+  (refused with `GET` or a body that is not ASCII, RFC 6750 §2.2),
   the URI query only by an explicit server opt-in (clients must not send
   it, RFC 9700 §4.3.2), one method per request, and `WWW-Authenticate`
   challenges with `realm`, `scope`, `error`, `error_description` and
