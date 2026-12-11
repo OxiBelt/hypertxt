@@ -66,22 +66,31 @@ pub struct Redirect {
     pub cross_origin: bool,
 }
 
-/// The fields that describe a request's content, removed when the next
-/// request has none.
-const CONTENT_FIELDS: [HeaderName; 6] = [
+/// The fields that describe or announce a request's content, removed
+/// when the next request has none: an `Expect` without content is not
+/// allowed (RFC 9110 §10.1.1), and digests describe content no longer
+/// sent (RFC 9530).
+const CONTENT_FIELDS: [HeaderName; 10] = [
     HeaderName::CONTENT_ENCODING,
     HeaderName::CONTENT_LANGUAGE,
     HeaderName::CONTENT_LENGTH,
     HeaderName::CONTENT_LOCATION,
     HeaderName::CONTENT_TYPE,
     HeaderName::TRANSFER_ENCODING,
+    HeaderName::EXPECT,
+    HeaderName::TRAILER,
+    HeaderName::from_static("content-digest"),
+    HeaderName::from_static("repr-digest"),
 ];
 
-/// The fields that carry credentials for the origin, removed when the
-/// origin changes. `Host` is removed too, since it names the old origin.
-const ORIGIN_FIELDS: [HeaderName; 3] = [
+/// The fields that carry credentials, removed when the origin changes:
+/// the client has no proxy, so `Proxy-Authorization` can only reach the
+/// origin. `Host` is removed too, since it names the old origin.
+const ORIGIN_FIELDS: [HeaderName; 5] = [
     HeaderName::AUTHORIZATION,
+    HeaderName::PROXY_AUTHORIZATION,
     HeaderName::COOKIE,
+    HeaderName::from_static("cookie2"),
     HeaderName::HOST,
 ];
 
@@ -184,8 +193,12 @@ impl Redirect {
 
     /// Turns `head` (the request that was redirected) into the head of the
     /// next request: the target and method of the redirect; without the
-    /// content fields if the content is not sent again; and without
-    /// `Authorization`, `Cookie` and `Host` if the origin changes.
+    /// content fields (and `Expect`, `Trailer` and the digest fields) if
+    /// the content is not sent again; and without `Authorization`,
+    /// `Proxy-Authorization`, `Cookie`, `Cookie2` and `Host` if the origin
+    /// changes. Other fields are kept: a caller that set fields holding
+    /// secrets (an API key, a `Referer` with a token) removes them in its
+    /// redirect policy.
     ///
     /// Fails, leaving `head` unchanged, if the target cannot be a request
     /// target ([`Reference::to_uri`]).

@@ -92,6 +92,9 @@ fn applying() {
         (HeaderName::CONTENT_TYPE, "text/plain"),
         (HeaderName::CONTENT_LENGTH, "4"),
         (HeaderName::ACCEPT, "*/*"),
+        (HeaderName::EXPECT, "100-continue"),
+        (HeaderName::PROXY_AUTHORIZATION, "Basic y"),
+        (HeaderName::from_static("content-digest"), "sha-256=:x:"),
     ] {
         head.headers.append(name, HeaderValue::from_static(value));
     }

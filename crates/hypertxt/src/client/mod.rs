@@ -58,6 +58,8 @@ use pool::{Key, Pool};
 
 #[cfg(feature = "auth")]
 pub use auth::{Authenticator, Unauthorized};
+#[cfg(feature = "redirect")]
+pub use redirect::{RedirectAttempt, RedirectPolicy};
 
 /// Client settings.
 #[derive(Clone, Debug)]
@@ -76,6 +78,9 @@ struct Config {
     /// The most redirects a request follows; 0 follows none.
     #[cfg(feature = "redirect")]
     max_redirects: usize,
+    /// Decides which redirects are followed.
+    #[cfg(feature = "redirect")]
+    redirect_policy: Option<redirect::Shared>,
 }
 
 impl Default for Config {
@@ -95,6 +100,8 @@ impl Default for Config {
             authenticator: None,
             #[cfg(feature = "redirect")]
             max_redirects: 0,
+            #[cfg(feature = "redirect")]
+            redirect_policy: None,
         }
     }
 }
@@ -174,13 +181,27 @@ impl Builder {
     /// A redirect to a scheme the client does not support, a `Location`
     /// that is missing or invalid, and a `307` or `308` for a request whose
     /// body is not held in memory are not followed: the redirect response
-    /// is returned. When the origin changes, `Authorization`, `Cookie` and
-    /// `Host` are not sent to the new one; a `303` (and a `301` or `302`
-    /// for `POST`) turns the request into a `GET` without content
-    /// ([`redirect::Redirect`](crate::redirect::Redirect)).
+    /// is returned. When the origin changes, `Authorization`,
+    /// `Proxy-Authorization`, cookies and `Host` are not sent to the new
+    /// one; a `303` (and a `301` or `302` for `POST`) turns the request
+    /// into a `GET` without content
+    /// ([`Redirect::apply`](crate::redirect::Redirect::apply)). Other
+    /// fields are sent on: a [`RedirectPolicy`] removes the ones that must
+    /// not reach another origin. With redirects on, a body held in memory
+    /// is shared with a copy kept for sending it again.
     #[cfg(feature = "redirect")]
     pub fn follow_redirects(mut self, max: usize) -> Self {
         self.config.max_redirects = max;
+        self
+    }
+
+    /// Asks `policy` before following each redirect
+    /// ([`follow_redirects`](Self::follow_redirects)): it can refuse it or
+    /// change the next request. Without one, every redirect to `http` is
+    /// followed, up to the limit.
+    #[cfg(feature = "redirect")]
+    pub fn redirect_policy(mut self, policy: impl RedirectPolicy + 'static) -> Self {
+        self.config.redirect_policy = Some(redirect::Shared(Arc::new(policy)));
         self
     }
 
@@ -190,8 +211,9 @@ impl Builder {
     ///
     /// The authenticator must scope its credentials to the origin and realm
     /// they are for ([`Authenticator`]). With an authenticator, the client
-    /// keeps a copy of every body held in memory until the response head
-    /// arrives, so that it can send it again.
+    /// keeps a reference to every body held in memory until the response
+    /// head arrives, so that it can send it again; the data is shared, and
+    /// copied only if it is sent twice.
     #[cfg(feature = "auth")]
     pub fn authenticator(mut self, authenticator: impl Authenticator + 'static) -> Self {
         self.config.authenticator = Some(auth::Shared(Arc::new(authenticator)));

@@ -10,7 +10,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `redirect`): the next target, method and content of a `301`, `302`,
   `303`, `307` or `308`, and the fields to drop across origins.
 - `hypertxt`: the `redirect` feature, with
-  `client::Builder::follow_redirects` (off by default).
+  `client::Builder::follow_redirects` (off by default) and
+  `client::RedirectPolicy` for refusing redirects or changing the next
+  request. A body held in memory is shared, not copied, when the client
+  keeps it for sending again.
 - `hypertxt-core`: URI references of RFC 3986 (`uri::Reference`): strict
   parsing with user information and fragments, resolution against a base
   (§5.2), syntax- and scheme-based normalization (§6.2.2, §6.2.3) and

@@ -5,7 +5,9 @@
 // Test helpers outside `#[test]` functions fail loudly too.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use hypertxt::client::Client;
+use std::sync::{Arc, Mutex};
+
+use hypertxt::client::{Client, RedirectAttempt};
 use hypertxt::server::Server;
 use hypertxt::{
     Body, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
@@ -127,4 +129,38 @@ async fn returns_redirects_it_does_not_follow() {
     sender.finish();
     let (status, _) = text(&client, request(Method::POST, port, "/keep", body)).await;
     assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+}
+
+#[tokio::test]
+async fn asks_the_policy() {
+    let port = start().await;
+    let targets = Arc::new(Mutex::new(Vec::new()));
+    let seen = targets.clone();
+    // Refuses other origins, drops `Authorization` everywhere, and records
+    // the targets.
+    let policy = move |attempt: &RedirectAttempt<'_>, next: &mut RequestHead| {
+        seen.lock()
+            .unwrap()
+            .push(attempt.redirect.target.to_string());
+        next.headers.remove(HeaderName::AUTHORIZATION);
+        !attempt.redirect.cross_origin
+    };
+    let client = Client::builder()
+        .follow_redirects(5)
+        .redirect_policy(policy)
+        .build();
+    let (status, body) = text(&client, request(Method::GET, port, "/moved", Body::empty())).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::OK, "GET /echo?x=1  auth- type+")
+    );
+    let (status, _) = text(&client, request(Method::GET, port, "/away", Body::empty())).await;
+    assert_eq!(status, StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(
+        *targets.lock().unwrap(),
+        [
+            format!("http://127.0.0.1:{port}/echo?x=1"),
+            format!("http://localhost:{port}/echo"),
+        ]
+    );
 }

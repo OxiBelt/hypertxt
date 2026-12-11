@@ -1,10 +1,66 @@
 //! Following redirects (RFC 9110 §15.4).
 
+use std::fmt;
+use std::sync::Arc;
+
 use hypertxt_core::redirect::{Redirect, request_target};
-use hypertxt_core::{Request, Response};
+use hypertxt_core::{Request, RequestHead, Response, ResponseHead};
 
 use super::Client;
 use crate::body::Body;
+
+/// Decides whether the client follows a redirect, and may change the next
+/// request.
+///
+/// The client asks it for each redirect it would follow, after building
+/// the next request with [`Redirect::apply`] (which drops credentials and
+/// cookies across origins). A policy can refuse redirects to some origins
+/// or for some methods, remove fields of its own that hold secrets, or
+/// record [`Redirect::target`] to learn the final target of a request. A
+/// closure `Fn(&RedirectAttempt<'_>, &mut RequestHead) -> bool` is a
+/// policy.
+pub trait RedirectPolicy: Send + Sync {
+    /// Whether to send `next`, the request that follows `attempt`;
+    /// `false` returns the redirect response to the caller.
+    fn follow(&self, attempt: &RedirectAttempt<'_>, next: &mut RequestHead) -> bool;
+}
+
+impl<F> RedirectPolicy for F
+where
+    F: Fn(&RedirectAttempt<'_>, &mut RequestHead) -> bool + Send + Sync,
+{
+    fn follow(&self, attempt: &RedirectAttempt<'_>, next: &mut RequestHead) -> bool {
+        self(attempt, next)
+    }
+}
+
+/// A redirect the client is about to follow, for a [`RedirectPolicy`].
+///
+/// More context may be added later, so the struct cannot be built outside
+/// the client.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct RedirectAttempt<'a> {
+    /// The request that was redirected, as the client built it (without
+    /// credentials an authenticator added).
+    pub request: &'a RequestHead,
+    /// The head of the redirect response.
+    pub response: &'a ResponseHead,
+    /// What the redirect asks for.
+    pub redirect: &'a Redirect,
+    /// How many redirects this request followed before this one.
+    pub followed: usize,
+}
+
+/// A policy held by the client settings.
+#[derive(Clone)]
+pub(super) struct Shared(pub(super) Arc<dyn RedirectPolicy>);
+
+impl fmt::Debug for Shared {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RedirectPolicy")
+    }
+}
 
 impl Client {
     /// Sends `request`, following up to `max` redirects.
@@ -18,12 +74,12 @@ impl Client {
             // `send` reports the missing scheme or authority.
             return self.authenticated(Request::new(head, body)).await;
         };
-        let mut hops = 0;
+        let mut followed = 0;
         loop {
             let replay = body.try_clone();
             let sent = head.clone();
             let response = self.authenticated(Request::new(head, body)).await?;
-            if hops == max {
+            if followed == max {
                 return Ok(response);
             }
             let Some(Ok(redirect)) = Redirect::from_response(&base, &sent.method, &response.head)
@@ -34,6 +90,21 @@ impl Client {
             if redirect.target.scheme() != Some("http") {
                 return Ok(response);
             }
+            let mut next = sent.clone();
+            if redirect.apply(&mut next).is_err() {
+                return Ok(response);
+            }
+            if let Some(policy) = &self.inner.config.redirect_policy {
+                let attempt = RedirectAttempt {
+                    request: &sent,
+                    response: &response.head,
+                    redirect: &redirect,
+                    followed,
+                };
+                if !policy.0.follow(&attempt, &mut next) {
+                    return Ok(response);
+                }
+            }
             body = if redirect.keep_content {
                 match replay {
                     Some(body) => body,
@@ -42,13 +113,10 @@ impl Client {
             } else {
                 Body::empty()
             };
-            head = sent;
-            if redirect.apply(&mut head).is_err() {
-                return Ok(response);
-            }
             drop(response);
+            head = next;
             base = redirect.target;
-            hops += 1;
+            followed += 1;
         }
     }
 }
