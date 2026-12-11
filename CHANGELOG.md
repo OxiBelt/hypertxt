@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the QUERY method (RFC 10008). `Method::QUERY`, safe
+  and idempotent, in every build; the `query` module and feature (needs
+  `sf`; on by default in `hypertxt`, re-exported as `hypertxt::query`)
+  with the `Accept-Query` field (`AcceptQuery`, `MediaRange`), media type
+  parsing (`MediaType`), the request checks of RFC 10008 §2.1
+  (`check_request`: 400 without a valid `Content-Type`, 415 outside
+  `Accept-Query`) and `redirect_method` (§2.5);
+  `HeaderName::ACCEPT_QUERY`.
 - `hypertxt-core`: Structured Field Values for HTTP (RFC 9651) in the
   `sf` module, behind the `sf` feature (on by default in `hypertxt`, which
   re-exports it as `hypertxt::sf`): parsing of Items, Lists and

@@ -8,8 +8,9 @@ use crate::token::is_token;
 
 /// A request method (RFC 9110 §9).
 ///
-/// The methods of RFC 9110 and `PATCH` (RFC 5789) have constants; any other
-/// method is an extension method, a case-sensitive token.
+/// The methods of RFC 9110, `PATCH` (RFC 5789) and `QUERY` (RFC 10008)
+/// have constants; any other method is an extension method, a
+/// case-sensitive token.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Method(Repr);
 
@@ -24,6 +25,7 @@ enum Repr {
     Options,
     Trace,
     Patch,
+    Query,
     Extension(Box<str>),
 }
 
@@ -46,6 +48,9 @@ impl Method {
     pub const TRACE: Self = Self(Repr::Trace);
     /// `PATCH` (RFC 5789).
     pub const PATCH: Self = Self(Repr::Patch);
+    /// `QUERY` (RFC 10008): safe and idempotent, with content that
+    /// describes the query.
+    pub const QUERY: Self = Self(Repr::Query);
 
     /// Parses a method from its bytes, which must be a token (RFC 9110
     /// §5.6.2). Method names are case-sensitive: `get` is an extension
@@ -61,6 +66,7 @@ impl Method {
             b"OPTIONS" => Repr::Options,
             b"TRACE" => Repr::Trace,
             b"PATCH" => Repr::Patch,
+            b"QUERY" => Repr::Query,
             _ if is_token(bytes) => {
                 // A token is ASCII, so it is valid UTF-8.
                 let name = core::str::from_utf8(bytes).map_err(|_| InvalidMethod)?;
@@ -83,6 +89,7 @@ impl Method {
             Repr::Options => "OPTIONS",
             Repr::Trace => "TRACE",
             Repr::Patch => "PATCH",
+            Repr::Query => "QUERY",
             Repr::Extension(name) => name,
         }
     }
@@ -90,7 +97,10 @@ impl Method {
     /// Whether the method is safe (RFC 9110 §9.2.1). Extension methods are
     /// not known to be safe.
     pub fn is_safe(&self) -> bool {
-        matches!(self.0, Repr::Get | Repr::Head | Repr::Options | Repr::Trace)
+        matches!(
+            self.0,
+            Repr::Get | Repr::Head | Repr::Options | Repr::Trace | Repr::Query
+        )
     }
 
     /// Whether the method is idempotent (RFC 9110 §9.2.2). Extension
@@ -172,6 +182,7 @@ mod tests {
             Method::OPTIONS,
             Method::TRACE,
             Method::PATCH,
+            Method::QUERY,
         ] {
             assert_eq!(Method::from_bytes(method.as_str().as_bytes()), Ok(method));
         }
@@ -201,5 +212,8 @@ mod tests {
         assert!(Method::GET.is_safe() && Method::GET.is_idempotent());
         assert!(!Method::PUT.is_safe() && Method::PUT.is_idempotent());
         assert!(!Method::POST.is_safe() && !Method::POST.is_idempotent());
+        // RFC 10008 §5.1.
+        assert!(Method::QUERY.is_safe() && Method::QUERY.is_idempotent());
+        assert!(!Method::from_bytes(b"query").unwrap().is_safe());
     }
 }

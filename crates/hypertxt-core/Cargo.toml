@@ -22,6 +22,9 @@ all-features = true
 [features]
 # Structured Field Values for HTTP (RFC 9651): `hypertxt_core::sf`.
 sf = []
+# The QUERY method (RFC 10008): `hypertxt_core::query`, with the
+# `Accept-Query` Structured Field.
+query = ["sf"]
 
 [[test]]
 name = "sf_suite"

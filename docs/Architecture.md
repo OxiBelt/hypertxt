@@ -300,6 +300,7 @@ on them.
 | Feature | Module | Contents | Status |
 |---|---|---|---|
 | `sf` | `sf` | Structured Field Values (RFC 9651): Items, Lists, Dictionaries, every bare item type, canonical serialization | Done |
+| `query` | `query` | The QUERY method (RFC 10008): `Accept-Query`, media types and ranges, request checks, redirect methods; needs `sf` | Done |
 
 `sf` parses exactly as RFC 9651 §4.2 says, without recursion and with
 allocations proportional to the input, so the field size limits of the
@@ -308,6 +309,10 @@ as their combination. Byte Sequences accept missing padding and non-zero
 pad bits, which §4.2.7 asks parsers not to refuse. The HTTP working
 group's structured-field-tests run in its tests. It is on by default in
 `hypertxt`.
+
+`Method::QUERY` is not behind `query`: a registered method's safety and
+idempotence (RFC 9110 §16.1) do not depend on the features of a build, so
+the client retries a QUERY request like any idempotent one in every build.
 
 ## Open design questions
 

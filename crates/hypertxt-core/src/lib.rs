@@ -18,6 +18,7 @@
 //! | Feature | Module | Specification |
 //! |---|---|---|
 //! | `sf` | [`sf`] | Structured Field Values (RFC 9651) |
+//! | `query` | [`query`] | The QUERY method's fields and checks (RFC 10008) |
 
 #![no_std]
 
@@ -62,6 +63,8 @@ compile_error!(
 pub mod header;
 mod message;
 mod method;
+#[cfg(feature = "query")]
+pub mod query;
 #[cfg(feature = "sf")]
 pub mod sf;
 mod status;
