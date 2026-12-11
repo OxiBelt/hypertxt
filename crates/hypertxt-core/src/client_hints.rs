@@ -20,6 +20,7 @@
 //! replaces any earlier opt-in of that origin with it; this module only
 //! parses and builds the field.
 
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -35,20 +36,14 @@ impl AcceptCh {
     /// Asks for `hints`. Each name must be a Structured Field Token, that
     /// is start with a letter, as every Client Hint name does.
     pub fn new(hints: impl IntoIterator<Item = HeaderName>) -> Result<Self, InvalidHint> {
-        let mut out = Self::default();
+        let mut out = Builder::default();
         for hint in hints {
             if !hint.as_str().starts_with(|c: char| c.is_ascii_alphabetic()) {
                 return Err(InvalidHint);
             }
             out.push(hint);
         }
-        Ok(out)
-    }
-
-    fn push(&mut self, hint: HeaderName) {
-        if !self.0.contains(&hint) {
-            self.0.push(hint);
-        }
+        Ok(Self(out.hints))
     }
 
     /// Parses an `Accept-CH` field from its field lines. Its value must be
@@ -61,7 +56,7 @@ impl AcceptCh {
         I::Item: AsRef<[u8]>,
     {
         let list = List::parse_lines(lines).map_err(ParseError::Syntax)?;
-        let mut out = Self::default();
+        let mut out = Builder::default();
         for entry in &list {
             let token = entry
                 .as_item()
@@ -71,7 +66,7 @@ impl AcceptCh {
                 .map_err(|_| ParseError::Constraint("token is not a field name"))?;
             out.push(name);
         }
-        Ok(out)
+        Ok(Self(out.hints))
     }
 
     /// The hints, in lowercase, in order.
@@ -99,6 +94,21 @@ impl AcceptCh {
             .map(|t| Item::new(BareItem::Token(t)))
             .collect();
         list.to_header_value().ok()
+    }
+}
+
+/// Collects hints in order, dropping duplicates in O(log n) each.
+#[derive(Default)]
+struct Builder {
+    hints: Vec<HeaderName>,
+    seen: BTreeSet<HeaderName>,
+}
+
+impl Builder {
+    fn push(&mut self, hint: HeaderName) {
+        if self.seen.insert(hint.clone()) {
+            self.hints.push(hint);
+        }
     }
 }
 
@@ -168,5 +178,14 @@ mod tests {
         assert_eq!(AcceptCh::parse_lines([v.as_bytes()]).unwrap(), a);
         assert_eq!(AcceptCh::default().to_header_value(), None);
         assert!(AcceptCh::new([HeaderName::from_static("1x")]).is_err());
+    }
+
+    #[test]
+    fn long_fields_parse_in_linear_time() {
+        let names: Vec<alloc::string::String> =
+            (0..20_000).map(|i| alloc::format!("h{i}")).collect();
+        let field = names.join(",");
+        let a = AcceptCh::parse_lines([field.as_bytes(), field.as_bytes()]).unwrap();
+        assert_eq!(a.hints().len(), 20_000);
     }
 }
