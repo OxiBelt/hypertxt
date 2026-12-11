@@ -53,8 +53,9 @@ pub fn catalog_link(target: impl Into<String>) -> Result<Link, InvalidLink> {
     Link::new(target)?.with_rel(rel::API_CATALOG)
 }
 
-/// An API catalog document (§4): a link set.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// An API catalog document (§4): a link set. Catalogs are equal when
+/// their links are.
+#[derive(Clone, Debug, Default)]
 pub struct ApiCatalog {
     anchor: Option<String>,
     links: Vec<Link>,
@@ -75,12 +76,26 @@ impl ApiCatalog {
     }
 
     /// Reads an API catalog document, as [`linkset::parse_json`] reads a
-    /// link set.
+    /// link set. When every `item` and `api-catalog` link has the same
+    /// anchor, the links that [`with_api`](Self::with_api) and
+    /// [`with_catalog`](Self::with_catalog) add get it too.
     pub fn parse(input: &[u8]) -> Result<Self, ParseError> {
-        Ok(Self {
-            anchor: None,
-            links: linkset::parse_json(input)?,
-        })
+        let links = linkset::parse_json(input)?;
+        let mut anchors = links
+            .iter()
+            .filter(|l| l.has_rel(rel::ITEM) || l.has_rel(rel::API_CATALOG))
+            .map(Link::anchor);
+        let first = anchors.next().flatten();
+        let anchor = first
+            .filter(|a| anchors.all(|b| b == Some(*a)))
+            .map(String::from);
+        Ok(Self { anchor, links })
+    }
+
+    /// The anchor of the links that [`with_api`](Self::with_api) and
+    /// [`with_catalog`](Self::with_catalog) add.
+    pub fn anchor(&self) -> Option<&str> {
+        self.anchor.as_deref()
     }
 
     /// Every link of the catalog.
@@ -136,6 +151,14 @@ impl ApiCatalog {
         linkset::to_json(&self.links)
     }
 }
+
+impl PartialEq for ApiCatalog {
+    fn eq(&self, other: &Self) -> bool {
+        self.links == other.links
+    }
+}
+
+impl Eq for ApiCatalog {}
 
 #[cfg(test)]
 mod tests {
@@ -195,7 +218,16 @@ mod tests {
             r#"{"linkset":[{"anchor":"https://www.example.com/.well-known/api-catalog","item":[{"href":"https://developer.example.com/apis/foo_api"}],"api-catalog":[{"href":"https://www.example.net/.well-known/api-catalog"}]}]}"#
         );
         let read = ApiCatalog::parse(c.to_json().as_bytes()).unwrap();
-        assert_eq!(read.links(), c.links());
+        assert_eq!(read, c);
+        assert_eq!(read.anchor(), c.anchor());
+        let more = read.with_api("https://y.example/").unwrap();
+        assert_eq!(
+            more.apis().last().and_then(Link::anchor),
+            Some("https://www.example.com/.well-known/api-catalog")
+        );
+        let mixed = br#"{"linkset":[{"anchor":"https://a/","item":[{"href":"/1"}]},
+                                     {"anchor":"https://b/","item":[{"href":"/2"}]}]}"#;
+        assert_eq!(ApiCatalog::parse(mixed).unwrap().anchor(), None);
         assert!(ApiCatalog::new("not a uri").is_err());
         assert!(ApiCatalog::new("/x").unwrap().with_api("a b").is_err());
     }
