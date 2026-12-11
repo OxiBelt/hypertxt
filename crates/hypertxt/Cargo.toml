@@ -20,7 +20,7 @@ all-features = true
 # Each protocol is a feature that adds its low-level crate as a module
 # (docs/Architecture.md).
 [features]
-default = ["h1", "h2", "rustcrypto"]
+default = ["h1", "h2", "sf", "rustcrypto"]
 # HTTP/1.1: `hypertxt::h1` (`hypertxt-h1`).
 h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
@@ -32,6 +32,11 @@ security = ["dep:hypertxt-security"]
 # The RustCrypto provider of `hypertxt::security`
 # (`hypertxt::security::crypto::rustcrypto`); nothing without `security`.
 rustcrypto = ["hypertxt-security?/rustcrypto"]
+
+# Optional header field syntaxes of `hypertxt-core`, passed through; see its
+# manifest.
+# Structured Field Values (RFC 9651): `hypertxt::sf`.
+sf = ["hypertxt-core/sf"]
 
 [dependencies]
 hypertxt-core = { workspace = true }

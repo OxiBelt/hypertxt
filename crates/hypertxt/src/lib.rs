@@ -28,6 +28,13 @@
 //! `hypertxt-security` as `hypertxt::security`, with the cryptography
 //! provider of the `rustcrypto` feature (on by default).
 //!
+//! The optional field syntaxes of `hypertxt-core` are features of the same
+//! name, re-exported at the root with the other shared types:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
+//!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {

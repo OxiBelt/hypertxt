@@ -14,5 +14,18 @@ keywords = ["http"]
 categories = ["network-programming", "web-programming::http-client", "web-programming::http-server"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 
+[package.metadata.docs.rs]
+all-features = true
+
+# Optional header field syntaxes, one module each (src/lib.rs). None has a
+# dependency.
+[features]
+# Structured Field Values for HTTP (RFC 9651): `hypertxt_core::sf`.
+sf = []
+
+[[test]]
+name = "sf_suite"
+required-features = ["sf"]
+
 [lints]
 workspace = true
