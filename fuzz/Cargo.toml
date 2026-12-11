@@ -45,6 +45,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "core_field"
+path = "fuzz_targets/core_field.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "core_types"
 path = "fuzz_targets/core_types.rs"
 test = false
