@@ -43,7 +43,8 @@ use crate::{Authority, HeaderMap, HeaderName, HeaderValue, ResponseHead, Scheme,
 pub enum AltSvc {
     /// `clear`: every alternative of the origin is invalidated.
     Clear,
-    /// The alternatives, the most preferred first.
+    /// The alternatives, the most preferred first. Parsing never gives an
+    /// empty list, and an empty list cannot be serialized.
     Alternatives(Vec<Alternative>),
 }
 
@@ -86,18 +87,23 @@ impl Alternative {
     /// every `delta-seconds` (RFC 9111 §1.2.2).
     pub const MAX_MAX_AGE: u64 = 1 << 31;
 
+    /// The longest protocol name, and the longest host: an ALPN protocol
+    /// name has at most 255 octets (RFC 7301 §3.1), as has a DNS name.
+    pub const MAX_LEN: usize = 255;
+
     /// An alternative with the ALPN protocol name `protocol`, on `host`
     /// (`None` for the origin's host) and `port`, fresh for a day and not
-    /// persistent. Fails if `protocol` is empty, or if `host` is not a
+    /// persistent. Fails if `protocol` is empty or longer than
+    /// [`MAX_LEN`](Self::MAX_LEN), if `port` is 0, or if `host` is not a
     /// URI host (RFC 3986 §3.2.2), such as a name, an IPv4 address or a
-    /// bracketed IP literal.
+    /// bracketed IP literal, of at most `MAX_LEN` bytes.
     pub fn new(
         protocol: impl Into<Vec<u8>>,
         host: Option<&str>,
         port: u16,
     ) -> Result<Self, InvalidAltSvc> {
         let protocol = protocol.into();
-        if protocol.is_empty() {
+        if protocol.is_empty() || protocol.len() > Self::MAX_LEN || port == 0 {
             return Err(InvalidAltSvc);
         }
         let host = match host {
@@ -181,17 +187,20 @@ impl Alternative {
         };
         let mut alternative = Self::new(protocol, None, port)?;
         alternative.host = host;
-        // A value that is not `delta-seconds` leaves the default: the
-        // parameter is ignored, like unknown ones.
-        if let Some(seconds) = params
-            .get("ma")
-            .and_then(|v| parse_delta_seconds(v.as_bytes()))
-        {
-            alternative.max_age = seconds;
+        // A value that is not `delta-seconds` makes the alternative stale
+        // at once, as invalid freshness information should (RFC 9111
+        // §4.2.1), rather than fresh for the default day.
+        if let Some(ma) = params.get("ma") {
+            alternative.max_age = parse_delta_seconds(ma.as_bytes()).unwrap_or(0);
         }
         // Values other than "1" are ignored (§3.1).
         alternative.persist = params.get("persist").is_some_and(|v| v.as_bytes() == b"1");
         Ok(alternative)
+    }
+
+    /// Whether `other` names the same protocol, host and port.
+    fn same_service(&self, other: &Self) -> bool {
+        self.protocol == other.protocol && self.host == other.host && self.port == other.port
     }
 
     /// Appends the alternative as an `alt-value`.
@@ -223,28 +232,30 @@ impl AltSvc {
     }
 
     /// Parses the field lines of one `Alt-Svc` field, which form a single
-    /// list. A value that holds `clear` among alternatives is `Clear`,
-    /// since it invalidates those too (§3); a malformed element makes the
-    /// whole value invalid.
+    /// list. A value that holds `clear` is `Clear`, whatever else it holds,
+    /// since `clear` invalidates the alternatives of the same reply too
+    /// (§3); otherwise a malformed element makes the whole value invalid.
     pub fn parse_lines<'a, I>(lines: I) -> Result<Self, InvalidAltSvc>
     where
         I: IntoIterator<Item = &'a [u8]>,
     {
-        let mut alternatives = Vec::new();
-        let mut clear = false;
+        let mut alternatives = Ok(Vec::new());
         for line in lines {
             for element in field::list(line) {
                 if element == b"clear" {
-                    clear = true;
-                } else {
-                    alternatives.push(Alternative::parse(element)?);
+                    return Ok(Self::Clear);
+                }
+                if let Ok(list) = &mut alternatives {
+                    match Alternative::parse(element) {
+                        Ok(alternative) => list.push(alternative),
+                        Err(error) => alternatives = Err(error),
+                    }
                 }
             }
         }
-        match (clear, alternatives.is_empty()) {
-            (true, _) => Ok(Self::Clear),
-            (false, true) => Err(InvalidAltSvc),
-            (false, false) => Ok(Self::Alternatives(alternatives)),
+        match alternatives? {
+            list if list.is_empty() => Err(InvalidAltSvc),
+            list => Ok(Self::Alternatives(list)),
         }
     }
 
@@ -269,7 +280,7 @@ impl AltSvc {
     /// The field value: `clear`, or the alternatives in order, with the
     /// parameters that differ from their defaults. Fails for an empty list
     /// of alternatives, which the field cannot carry.
-    pub fn to_bytes(&self) -> Result<Vec<u8>, InvalidAltSvc> {
+    pub fn serialize(&self) -> Result<String, InvalidAltSvc> {
         let mut out = Vec::new();
         match self {
             Self::Clear => out.extend_from_slice(b"clear"),
@@ -283,18 +294,20 @@ impl AltSvc {
                 }
             }
         }
-        Ok(out)
+        // Protocols are percent-encoded to tokens, and hosts are ASCII.
+        String::from_utf8(out).map_err(|_| InvalidAltSvc)
     }
 
-    /// The value as a field value: see [`to_bytes`](Self::to_bytes).
+    /// The value as a field value: see [`serialize`](Self::serialize).
     pub fn to_header_value(&self) -> Result<HeaderValue, InvalidAltSvc> {
-        HeaderValue::try_from(self.to_bytes()?).map_err(|_| InvalidAltSvc)
+        HeaderValue::try_from(self.serialize()?).map_err(|_| InvalidAltSvc)
     }
 }
 
 /// The ASCII serialization of the origin of `scheme` and `authority`
 /// (RFC 6454 §6.2), which keys a [`Cache`]: scheme and host in lowercase,
-/// and the port unless it is the scheme's default.
+/// and the port unless it is the scheme's default. Percent-encoded octets
+/// of a host are kept as they are, not decoded.
 pub fn origin(scheme: &Scheme, authority: &Authority) -> String {
     let mut out = scheme.as_str().to_ascii_lowercase();
     out.push_str("://");
@@ -323,10 +336,14 @@ pub struct Cached {
 ///
 /// An advertisement replaces what the origin advertised before, and
 /// `clear` removes it. The cache keeps at most
-/// [`MAX_ALTERNATIVES`](Self::MAX_ALTERNATIVES) alternatives of an origin,
-/// the most preferred, and at most the number of origins it was created
-/// with; a new origin then evicts the one whose alternatives expire
-/// first. A server cannot make it grow beyond those bounds.
+/// [`MAX_ALTERNATIVES`](Self::MAX_ALTERNATIVES) distinct alternatives of
+/// an origin, the most preferred, each with a protocol and host of at most
+/// [`Alternative::MAX_LEN`] bytes, and at most the number of origins it was
+/// created with. When a new origin finds the cache full, the origins whose
+/// alternatives are all stale go first, and then the one, other than the
+/// new origin, whose last alternative expires first. A server cannot make
+/// it grow beyond those bounds; adding an origin to a full cache costs a
+/// pass over it.
 #[derive(Clone, Debug)]
 pub struct Cache {
     origins: BTreeMap<String, Vec<Cached>>,
@@ -354,15 +371,18 @@ impl Cache {
             self.origins.remove(origin);
             return;
         };
-        let entries: Vec<Cached> = list
-            .iter()
-            .filter(|a| a.max_age > age)
-            .take(Self::MAX_ALTERNATIVES)
-            .map(|a| Cached {
-                alternative: a.clone(),
-                expires: now.saturating_add(a.max_age - age),
-            })
-            .collect();
+        let mut entries: Vec<Cached> = Vec::new();
+        for a in list.iter().filter(|a| a.max_age > age) {
+            if entries.len() == Self::MAX_ALTERNATIVES {
+                break;
+            }
+            if !entries.iter().any(|e| e.alternative.same_service(a)) {
+                entries.push(Cached {
+                    alternative: a.clone(),
+                    expires: now.saturating_add(a.max_age - age),
+                });
+            }
+        }
         if entries.is_empty() {
             self.origins.remove(origin);
             return;
@@ -370,6 +390,9 @@ impl Cache {
         if !self.origins.contains_key(origin) {
             if self.max_origins == 0 {
                 return;
+            }
+            if self.origins.len() >= self.max_origins {
+                self.purge(now);
             }
             if self.origins.len() >= self.max_origins {
                 self.evict();
@@ -408,13 +431,12 @@ impl Cache {
 
     /// Removes `alternative` from what `origin` advertised, as a client
     /// must when the alternative answers 421 (Misdirected Request) (§6).
+    /// Protocol, host and port are compared as advertised, so an
+    /// alternative without a host differs from one that names the origin's
+    /// host.
     pub fn remove(&mut self, origin: &str, alternative: &Alternative) {
         if let Some(entries) = self.origins.get_mut(origin) {
-            entries.retain(|e| {
-                e.alternative.protocol != alternative.protocol
-                    || e.alternative.host != alternative.host
-                    || e.alternative.port != alternative.port
-            });
+            entries.retain(|e| !e.alternative.same_service(alternative));
             if entries.is_empty() {
                 self.origins.remove(origin);
             }
@@ -451,6 +473,9 @@ impl Cache {
 
 /// `host`, if it is a URI host (RFC 3986 §3.2.2).
 fn valid_host(host: &[u8]) -> Result<String, InvalidAltSvc> {
+    if host.len() > Alternative::MAX_LEN {
+        return Err(InvalidAltSvc);
+    }
     // A port-less authority is a host alone; `Authority` also refuses a
     // colon outside an IP literal.
     let authority = Authority::from_bytes(host).map_err(|_| InvalidAltSvc)?;

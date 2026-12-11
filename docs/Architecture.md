@@ -373,15 +373,18 @@ not schedule.
 `Alt-Svc` field (§3) on the field syntax of RFC 9110 (`field`):
 
 - `AltSvc` is `clear` or a list of `Alternative`s, the most preferred
-  first. A value that holds `clear` among alternatives is `Clear`, since
-  `clear` invalidates them too; a malformed element makes the whole value
-  invalid, and `AltSvc::from_headers` ignores it.
+  first. A value that holds `clear` is `Clear` whatever else it holds,
+  since `clear` invalidates the rest of the reply too; otherwise a
+  malformed element makes the whole value invalid, and
+  `AltSvc::from_headers` ignores it.
 - An `Alternative` is an ALPN protocol name, decoded from its percent
   encoding (lowercase hex digits accepted, uppercase written), an
-  optional URI host and a port, `ma` (24 hours by default, at most 2^31
-  as for any `delta-seconds`, RFC 9111 §1.2.2) and `persist`. Other
-  parameters, `persist` values other than `1` and `ma` values that are
-  not `delta-seconds` are ignored.
+  optional URI host and a port other than 0, `ma` (24 hours by default,
+  at most 2^31 as for any `delta-seconds`, RFC 9111 §1.2.2) and
+  `persist`. Protocol names and hosts have at most 255 bytes (RFC 7301
+  §3.1). Other parameters and `persist` values other than `1` are
+  ignored; an `ma` that is not `delta-seconds` makes the alternative
+  stale, as invalid freshness information should be (RFC 9111 §4.2.1).
 - `AltSvc::from_response` ignores the field of a 421 (Misdirected
   Request) response (§6).
 - `alt_svc::Cache` keeps what each origin advertised (keyed by
@@ -390,8 +393,10 @@ not schedule.
   origin's entries, its freshness shortened by the response's age
   (§3.1); `clear` removes them; `Cache::remove` drops an alternative that
   answered 421; `Cache::network_changed` keeps only the `persist` ones
-  (§2.2). It holds at most 16 alternatives per origin and the number of
-  origins it was created with, evicting the origin that expires first.
+  (§2.2). It holds at most 16 distinct alternatives per origin and the
+  number of origins it was created with; a new origin in a full cache
+  first drops the stale origins, then the one whose last alternative
+  expires first.
 
 A client may use an alternative only with reasonable assurance that it
 speaks for the origin, such as a TLS certificate (§2.1), so nothing in

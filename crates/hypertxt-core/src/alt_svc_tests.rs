@@ -53,10 +53,15 @@ fn parameters() {
     let list = alternatives(br#"h2=":443";ma=60 ; persist="1"; foo=bar"#);
     assert_eq!(list[0].max_age(), 60);
     assert!(list[0].persist());
-    // Other persist values and malformed ma values are ignored.
-    let list = alternatives(br#"h2=":443"; ma=soon; persist=true"#);
+    // Other persist values are ignored, and malformed ma values make the
+    // alternative stale (RFC 9111 §4.2.1).
+    let list = alternatives(br#"h2=":443"; persist=true"#);
     assert_eq!(list[0].max_age(), Alternative::DEFAULT_MAX_AGE);
     assert!(!list[0].persist());
+    for ma in ["soon", "-1", r#"" 5""#, r#""""#] {
+        let value = alloc::format!(r#"h2=":443"; ma={ma}"#);
+        assert_eq!(alternatives(value.as_bytes())[0].max_age(), 0, "{ma}");
+    }
     // delta-seconds beyond 2^31 count as 2^31 (RFC 9111 §1.2.2).
     let list = alternatives(br#"h2=":443"; ma=99999999999999999999999"#);
     assert_eq!(list[0].max_age(), Alternative::MAX_MAX_AGE);
@@ -91,6 +96,7 @@ fn refuses_malformed_values() {
         br#"h2="example.com:""#,
         br#"h2="example.com:65536""#,
         br#"h2="example.com:-1""#,
+        br#"h2="example.com:0""#,
         br#"h2="a b:1""#,
         br#"h2="a:b:1""#,
         br#"h2="[::1:1""#,
@@ -109,6 +115,9 @@ fn refuses_malformed_values() {
 
 #[test]
 fn clear_among_alternatives_clears() {
+    // Even among malformed ones (§3).
+    assert_eq!(AltSvc::parse(b"clear, bogus").unwrap(), AltSvc::Clear);
+    assert_eq!(AltSvc::parse(b"bogus, clear").unwrap(), AltSvc::Clear);
     assert_eq!(
         AltSvc::parse(br#"h2=":443", clear"#).unwrap(),
         AltSvc::Clear
@@ -156,23 +165,34 @@ fn serializes() {
             .with_persist(true),
         Alternative::new("x%y", Some("[::1]"), 1).unwrap(),
     ]);
-    let bytes = value.to_bytes().unwrap();
+    let text = value.serialize().unwrap();
     assert_eq!(
-        bytes,
-        br#"h3=":443", w%3Dx%3Ay#z="alt.example:8443"; ma=60; persist=1, x%25y="[::1]:1""#
+        text,
+        r#"h3=":443", w%3Dx%3Ay#z="alt.example:8443"; ma=60; persist=1, x%25y="[::1]:1""#
     );
-    assert_eq!(AltSvc::parse(&bytes).unwrap(), value);
+    assert_eq!(AltSvc::parse(text.as_bytes()).unwrap(), value);
     assert_eq!(AltSvc::Clear.to_header_value().unwrap(), "clear");
-    assert_eq!(AltSvc::Alternatives(vec![]).to_bytes(), Err(InvalidAltSvc));
+    assert_eq!(AltSvc::Alternatives(vec![]).serialize(), Err(InvalidAltSvc));
     // Octets beyond ASCII are percent-encoded too.
     let odd = AltSvc::Alternatives(vec![Alternative::new(vec![0xff, b' '], None, 1).unwrap()]);
-    assert_eq!(odd.to_bytes().unwrap(), br#"%FF%20=":1""#);
-    assert_eq!(AltSvc::parse(&odd.to_bytes().unwrap()).unwrap(), odd);
+    assert_eq!(odd.serialize().unwrap(), r#"%FF%20=":1""#);
+    assert_eq!(
+        AltSvc::parse(odd.serialize().unwrap().as_bytes()).unwrap(),
+        odd
+    );
 }
 
 #[test]
 fn new_checks_its_arguments() {
     assert!(Alternative::new("", None, 1).is_err());
+    assert!(Alternative::new("h2", None, 0).is_err());
+    assert!(Alternative::new(vec![b'a'; 255], None, 1).is_ok());
+    assert!(Alternative::new(vec![b'a'; 256], None, 1).is_err());
+    let long = "a".repeat(256);
+    assert!(Alternative::new("h2", Some(&long[1..]), 1).is_ok());
+    assert!(Alternative::new("h2", Some(&long), 1).is_err());
+    let value = alloc::format!(r#"h2="{long}:1""#);
+    assert_eq!(AltSvc::parse(value.as_bytes()), Err(InvalidAltSvc));
     for bad in ["", "a b", "a:1", "a:", "[::1", "a/b"] {
         assert!(Alternative::new("h2", Some(bad), 1).is_err(), "{bad}");
     }
@@ -271,6 +291,27 @@ fn cache_is_bounded() {
     // Updating a known origin evicts nothing.
     cache.update("a", &AltSvc::Alternatives(vec![alt(1, 5, false)]), 0, 0);
     assert_eq!(cache.len(), 2);
+
+    // Duplicates take no room.
+    let mut cache = Cache::new(1);
+    let twice: Vec<_> = [1, 1, 2, 1, 2, 3].map(|p| alt(p, 100, false)).into();
+    cache.update("a", &AltSvc::Alternatives(twice), 0, 0);
+    assert_eq!(ports(cache.get("a", 0)), [1, 2, 3]);
+    // Stale origins go before fresh ones, even those that expire first.
+    let mut cache = Cache::new(2);
+    cache.update("a", &AltSvc::Alternatives(vec![alt(1, 10, false)]), 0, 0);
+    cache.update("b", &AltSvc::Alternatives(vec![alt(1, 1000, false)]), 0, 0);
+    cache.update("c", &AltSvc::Alternatives(vec![alt(1, 5, false)]), 500, 0);
+    assert!(cache.entries("a").is_empty());
+    assert_eq!(cache.len(), 2);
+    cache.update(
+        "d",
+        &AltSvc::Alternatives(vec![alt(1, 5000, false)]),
+        501,
+        0,
+    );
+    assert!(cache.entries("c").is_empty());
+    assert_eq!(cache.entries("b").len(), 1);
 
     let mut none = Cache::new(0);
     none.update("a", &AltSvc::Alternatives(vec![alt(1, 10, false)]), 0, 0);

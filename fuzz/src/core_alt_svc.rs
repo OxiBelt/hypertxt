@@ -48,10 +48,13 @@ fn check(alt_svc: &AltSvc) {
         assert!(!list.is_empty());
         for alternative in list {
             assert!(!alternative.protocol().is_empty());
+            assert!(alternative.protocol().len() <= Alternative::MAX_LEN);
+            assert!(alternative.host().is_none_or(|h| h.len() <= Alternative::MAX_LEN));
+            assert_ne!(alternative.port(), 0);
             assert!(alternative.max_age() <= Alternative::MAX_MAX_AGE);
         }
     }
-    let text = alt_svc.to_bytes().expect("a parsed value writes");
-    assert_eq!(AltSvc::parse(&text).as_ref(), Ok(alt_svc));
+    let text = alt_svc.serialize().expect("a parsed value writes");
+    assert_eq!(AltSvc::parse(text.as_bytes()).as_ref(), Ok(alt_svc));
     assert!(alt_svc.to_header_value().is_ok());
 }

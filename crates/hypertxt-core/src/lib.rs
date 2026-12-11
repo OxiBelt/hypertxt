@@ -17,11 +17,13 @@
 //! The crate needs only `alloc` and has no dependencies.
 //!
 //! Header field syntaxes that not every application needs are optional
-//! modules, each behind the Cargo feature of the same name:
+//! modules, each behind a Cargo feature:
 //!
 //! | Feature | Module | Specification |
 //! |---|---|---|
-//! | `sf` | [`sf`] | Structured Field Values (RFC 9651) |
+//! | `sf` | `sf` | Structured Field Values (RFC 9651) |
+//! | `priority` | `priority` | The `Priority` field (RFC 9218) |
+//! | `alt-svc` | `alt_svc` | The `Alt-Svc` field (RFC 7838) |
 
 #![no_std]
 
