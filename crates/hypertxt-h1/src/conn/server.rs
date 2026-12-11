@@ -46,8 +46,12 @@ pub enum ServerEvent {
 /// [`wants_read`](Self::wants_read) turns false while that buffer is full.
 ///
 /// When reading a request body that expects `100-continue`, the
-/// connection queues a 100 (Continue) response by itself, unless a
-/// response was already started (RFC 9110 §10.1.1).
+/// connection queues a 100 (Continue) response by itself the first time
+/// [`poll_event`](Self::poll_event) finds no body data buffered, unless a
+/// response was already started (RFC 9110 §10.1.1). A caller that may
+/// refuse the body polls for it only after deciding, and otherwise sends
+/// the final response first. A 101 response to such a request sends no
+/// 100: the client sends its body when the switch is accepted.
 ///
 /// If the response ends before the request body was read, the caller
 /// keeps polling to read or drop the rest of the body, and the connection
@@ -159,7 +163,10 @@ impl ServerConnection {
         {
             self.read = ReadState::Failed;
             self.closing = true;
-            if self.write == WriteState::Finished {
+            if let Some(exchange) = &mut self.exchange {
+                exchange.keep_alive = false;
+            }
+            if matches!(self.write, WriteState::Finished | WriteState::Switching) {
                 self.complete();
             } else if self.write == WriteState::Idle {
                 // Let the caller send an error response.
@@ -222,8 +229,9 @@ impl ServerConnection {
         }
     }
 
+    /// Records the request, then checks its framing: an error response to a
+    /// request with invalid framing still fits its method and version.
     fn start_request(&mut self, head: &RequestHead) -> Result<(), Error> {
-        let framing = request_framing(head)?;
         let expects_continue = head.version == Version::Http11
             && head
                 .headers
@@ -235,10 +243,13 @@ impl ServerConnection {
             keep_alive: wants_keep_alive(head.version, &head.headers),
             expects_continue,
             continue_sent: false,
-            upgrade: head.headers.contains(HeaderName::UPGRADE)
+            // Upgrade is ignored in HTTP/1.0 (RFC 9110 §7.8).
+            upgrade: head.version == Version::Http11
+                && head.headers.contains(HeaderName::UPGRADE)
                 && has_connection_option(&head.headers, "upgrade"),
         });
         self.write = WriteState::AwaitingResponse;
+        let framing = request_framing(head)?;
         self.read = match framing {
             Framing::Empty => ReadState::EmptyBody,
             Framing::Length(n) => ReadState::Body(BodyReader::Length(n)),
@@ -292,6 +303,19 @@ impl ServerConnection {
         head.version = Version::Http11;
         let status = head.status;
 
+        // 1xx and 204 responses, and 2xx responses to CONNECT, must not
+        // have framing fields (RFC 9110 §8.6, RFC 9112 §6.1, RFC 9110
+        // §9.3.6): a lenient client could read a body.
+        let framing_forbidden = status.is_informational()
+            || status == StatusCode::NO_CONTENT
+            || (exchange.method == Method::CONNECT && status.is_success());
+        if framing_forbidden
+            && (head.headers.contains(HeaderName::CONTENT_LENGTH)
+                || head.headers.contains(HeaderName::TRANSFER_ENCODING))
+        {
+            return Err(Error::user(UserError::InvalidHead));
+        }
+
         if status.is_informational() && status != StatusCode::SWITCHING_PROTOCOLS {
             if exchange.version == Version::Http10 {
                 // HTTP/1.0 clients do not expect interim responses.
@@ -323,6 +347,16 @@ impl ServerConnection {
             }
         };
 
+        // A client waiting for 100 (Continue) that gets a final response
+        // instead may never send the body (RFC 9110 §10.1.1); a refused
+        // CONNECT may be followed by tunnel bytes sent early. Both close.
+        if (exchange.expects_continue
+            && !exchange.continue_sent
+            && matches!(self.read, ReadState::Body(_)))
+            || (exchange.method == Method::CONNECT && !switching)
+        {
+            self.closing = true;
+        }
         let keep_alive = exchange.keep_alive
             && !self.closing
             && writer != BodyWriter::Close
@@ -394,7 +428,7 @@ impl ServerConnection {
             // that waits for 100 (Continue) may never send the body, so the
             // connection closes; otherwise the caller keeps polling to read
             // (or drop) the rest of the body, or closes the transport.
-            ReadState::Body(_) | ReadState::EmptyBody
+            ReadState::Body(_)
                 if self.write == WriteState::Finished
                     && self
                         .exchange

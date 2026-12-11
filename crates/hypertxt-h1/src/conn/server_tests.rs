@@ -381,3 +381,138 @@ fn pipelined_input_is_bounded() {
     conn.receive(&[b'x'; 64]);
     assert!(!conn.wants_read());
 }
+
+#[test]
+fn leading_empty_lines_cannot_pin_the_connection() {
+    let limits = Limits {
+        max_head_size: 64,
+        ..Limits::DEFAULT
+    };
+    let mut conn = ServerConnection::with_limits(limits);
+    let mut bytes = b"\r\nGET / HTTP/1.1\r\nHost: h\r\nX: ".to_vec();
+    bytes.resize(64, b'a');
+    conn.receive(&bytes);
+    assert!(!conn.wants_read());
+    assert_eq!(
+        conn.poll_event().unwrap_err().kind(),
+        ErrorKind::HeadTooLarge
+    );
+}
+
+#[test]
+fn error_while_switching_closes() {
+    let mut conn = ServerConnection::new();
+    conn.receive(
+        b"POST / HTTP/1.1\r\nHost: h\r\nConnection: upgrade\r\nUpgrade: x\r\n\
+          Transfer-Encoding: chunked\r\n\r\n",
+    );
+    events(&mut conn);
+    conn.send_response(ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS))
+        .unwrap();
+    conn.receive(b"zz\r\n");
+    assert_eq!(conn.poll_event().unwrap_err().kind(), ErrorKind::Chunk);
+    assert!(conn.is_closed());
+}
+
+#[test]
+fn refused_expect_continue_says_close() {
+    let mut conn = ServerConnection::new();
+    conn.receive(b"PUT / HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n");
+    assert!(matches!(
+        conn.poll_event().unwrap(),
+        Some(ServerEvent::Request(_))
+    ));
+    respond(&mut conn, StatusCode::UNAUTHORIZED, b"");
+    assert!(output(&mut conn).contains("connection: close\r\n"));
+    assert!(conn.is_closed());
+}
+
+#[test]
+fn http10_upgrade_is_ignored() {
+    let mut conn = ServerConnection::new();
+    conn.receive(b"GET / HTTP/1.0\r\nConnection: upgrade\r\nUpgrade: x\r\n\r\n");
+    events(&mut conn);
+    assert_eq!(
+        conn.send_response(ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::User(UserError::InvalidHead)
+    );
+}
+
+#[test]
+fn framing_fields_are_refused_where_forbidden() {
+    for (request, status) in [
+        (
+            &b"GET / HTTP/1.1\r\nHost: h\r\n\r\n"[..],
+            StatusCode::NO_CONTENT,
+        ),
+        (
+            b"GET / HTTP/1.1\r\nHost: h\r\n\r\n",
+            StatusCode::EARLY_HINTS,
+        ),
+        (b"CONNECT h:1 HTTP/1.1\r\nHost: h:1\r\n\r\n", StatusCode::OK),
+    ] {
+        let mut conn = ServerConnection::new();
+        conn.receive(request);
+        events(&mut conn);
+        let mut head = ResponseHead::new(status);
+        head.headers
+            .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(0));
+        assert_eq!(
+            conn.send_response(head).unwrap_err().kind(),
+            ErrorKind::User(UserError::InvalidHead)
+        );
+        assert!(!conn.has_output());
+    }
+}
+
+#[test]
+fn error_response_fits_the_request() {
+    let mut conn = ServerConnection::new();
+    conn.receive(b"POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n");
+    let error = conn.poll_event().unwrap_err();
+    conn.send_response(ResponseHead::new(error.status().unwrap()))
+        .unwrap();
+    conn.finish(&HeaderMap::new()).unwrap();
+    assert_eq!(
+        output(&mut conn),
+        "HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n"
+    );
+    assert!(conn.is_closed());
+
+    let mut conn = ServerConnection::new();
+    conn.receive(b"HEAD / HTTP/1.1\r\nHost: h\r\nContent-Length: x\r\n\r\n");
+    let error = conn.poll_event().unwrap_err();
+    conn.send_response(ResponseHead::new(error.status().unwrap()))
+        .unwrap();
+    assert!(conn.send_data(b"x").is_err());
+}
+
+#[test]
+fn refused_connect_closes() {
+    let mut conn = ServerConnection::new();
+    conn.receive(
+        b"CONNECT h:1 HTTP/1.1\r\nHost: h:1\r\n\r\nGET /admin HTTP/1.1\r\nHost: i\r\n\r\n",
+    );
+    events(&mut conn);
+    respond(&mut conn, StatusCode::FORBIDDEN, b"");
+    assert!(conn.is_closed());
+    assert!(conn.poll_event().unwrap().is_none());
+}
+
+#[test]
+fn expect_without_body_persists() {
+    let mut conn = ServerConnection::new();
+    conn.receive(b"GET / HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\n\r\n");
+    assert!(matches!(
+        conn.poll_event().unwrap(),
+        Some(ServerEvent::Request(_))
+    ));
+    respond(&mut conn, StatusCode::OK, b"");
+    assert_eq!(
+        conn.poll_event().unwrap(),
+        Some(ServerEvent::End(HeaderMap::new()))
+    );
+    assert!(conn.is_idle());
+}

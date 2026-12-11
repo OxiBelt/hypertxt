@@ -169,10 +169,7 @@ impl BodyWriter {
         }
         match self {
             Self::Length(remaining) if *remaining > 0 => Err(Error::user(UserError::BodyTooShort)),
-            Self::Chunked => {
-                encode_end(trailers, out);
-                Ok(())
-            }
+            Self::Chunked => encode_end(trailers, out),
             _ => Ok(()),
         }
     }

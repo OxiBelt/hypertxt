@@ -242,3 +242,72 @@ fn absolute_form_for_proxies() {
         "GET http://h:8/x HTTP/1.1\r\nhost: h:8\r\n\r\n"
     );
 }
+
+#[test]
+fn early_bytes_poison_the_connection() {
+    let mut conn = ClientConnection::new();
+    conn.send_request(get("http://h/")).unwrap();
+    conn.finish(&HeaderMap::new()).unwrap();
+    conn.take_output();
+    conn.receive(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n\
+          HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nevil",
+    );
+    assert_eq!(conn.poll_event().unwrap().map(|e| status(&e)), Some(200));
+    assert_eq!(
+        conn.poll_event().unwrap(),
+        Some(ClientEvent::End(HeaderMap::new()))
+    );
+    assert!(!conn.is_ready());
+    assert_eq!(
+        conn.send_request(get("http://h/")).unwrap_err().kind(),
+        ErrorKind::UnexpectedData
+    );
+    assert!(conn.is_closed());
+    assert!(!conn.has_output());
+}
+
+#[test]
+fn server_close_is_noticed_before_sending() {
+    let mut conn = ClientConnection::new();
+    conn.send_request(get("http://h/")).unwrap();
+    conn.finish(&HeaderMap::new()).unwrap();
+    conn.receive(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+    events(&mut conn);
+    conn.receive_eof();
+    assert!(!conn.is_ready());
+    assert!(conn.send_request(get("http://h/")).is_err());
+    assert!(conn.is_closed());
+}
+
+#[test]
+fn refused_request_writes_nothing() {
+    let mut conn = ClientConnection::new();
+    let mut head = get("http://h/");
+    head.method = Method::CONNECT;
+    head.authority = None;
+    head.headers
+        .append(HeaderName::HOST, HeaderValue::from_static("h"));
+    assert!(conn.send_request(head).is_err());
+    assert!(!conn.has_output());
+    conn.send_request(get("http://h/")).unwrap();
+    assert_eq!(output(&mut conn), "GET / HTTP/1.1\r\nhost: h\r\n\r\n");
+}
+
+#[test]
+fn http10_upgrade_is_not_requested() {
+    let mut conn = ClientConnection::new();
+    let mut head = get("http://h/");
+    head.version = Version::Http10;
+    head.headers
+        .append(HeaderName::CONNECTION, HeaderValue::from_static("upgrade"));
+    head.headers
+        .append(HeaderName::UPGRADE, HeaderValue::from_static("x"));
+    conn.send_request(head).unwrap();
+    conn.finish(&HeaderMap::new()).unwrap();
+    conn.receive(b"HTTP/1.1 101 Switching Protocols\r\n\r\n");
+    assert_eq!(
+        conn.poll_event().unwrap_err().kind(),
+        ErrorKind::UnexpectedData
+    );
+}

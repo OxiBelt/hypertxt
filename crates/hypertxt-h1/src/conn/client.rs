@@ -110,13 +110,31 @@ impl ClientConnection {
     }
 
     /// Whether a request can be sent now.
+    ///
+    /// A connection with unread bytes from the server or whose server
+    /// closed its side is not ready: [`send_request`](Self::send_request)
+    /// then fails and closes it, so that a response the server sent early
+    /// is never taken for the answer to the next request.
     pub fn is_ready(&self) -> bool {
-        self.write == WriteState::Idle && matches!(self.read, ReadState::Idle)
+        self.write == WriteState::Idle
+            && matches!(self.read, ReadState::Idle)
+            && self.input.len() == 0
+            && !self.input.eof
     }
 
     /// Sends a request head. The version is HTTP/1.1 unless the head says
     /// HTTP/1.0.
     pub fn send_request(&mut self, mut head: RequestHead) -> Result<(), Error> {
+        if self.write == WriteState::Idle && matches!(self.read, ReadState::Idle) {
+            if self.input.len() > 0 {
+                self.close();
+                return Err(ErrorKind::UnexpectedData.into());
+            }
+            if self.input.eof {
+                self.close();
+                return Err(Error::user(UserError::Closed));
+            }
+        }
         if !self.is_ready() {
             return Err(Error::user(match self.write {
                 WriteState::Closed | WriteState::Upgraded => UserError::Closed,
@@ -131,7 +149,8 @@ impl ClientConnection {
         write_request_head(&head, self.form, &mut self.output)?;
         self.exchange = Some(Exchange {
             keep_alive: wants_keep_alive(head.version, &head.headers),
-            upgrade: head.headers.contains(HeaderName::UPGRADE)
+            upgrade: head.version == Version::Http11
+                && head.headers.contains(HeaderName::UPGRADE)
                 && has_connection_option(&head.headers, "upgrade"),
             method: head.method,
         });
