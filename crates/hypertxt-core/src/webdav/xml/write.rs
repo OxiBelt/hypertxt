@@ -1,4 +1,8 @@
 //! The XML writer, without recursion.
+//!
+//! A first pass gives each namespace a prefix and checks the names; the
+//! second writes the document, with every namespace declared once on the
+//! root element, so that the output holds each namespace name once.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -12,10 +16,12 @@ use super::{DAV_NAMESPACE, Element, Name, Namespace, Node, XML_NAMESPACE};
 /// The namespace of namespace declarations, which names cannot be in.
 const XMLNS_NAMESPACE: &str = "http://www.w3.org/2000/xmlns/";
 
-/// A name that cannot be written: its local name is not an XML `NCName`,
-/// it is an attribute named `xmlns` in no namespace, or its namespace name
-/// is empty or the one of namespace declarations. Writing such a name
-/// would make markup that reads back as another document.
+/// A tree that cannot be written as it is, because of this name: its
+/// local name is not an XML `NCName`; it is an attribute named `xmlns` in
+/// no namespace, or an attribute that appears twice on its element; or its
+/// namespace name is empty, holds characters XML cannot carry, or is the
+/// one of namespace declarations. Writing it would make markup that reads
+/// back as another document, or not at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InvalidName(pub Name);
 
@@ -27,104 +33,151 @@ impl fmt::Display for InvalidName {
 
 impl core::error::Error for InvalidName {}
 
-enum Step<'e> {
-    Open(&'e Element),
-    Text(&'e str),
-    /// The end tag, and the namespaces the element declared.
-    Close(&'e Element, Vec<Namespace>),
+/// The prefixes given to the namespaces of a tree.
+///
+/// Names usually share their namespace string (a parsed tree always
+/// does), so a namespace is looked up by the address of its string first,
+/// and compared by content only once per distinct string: long namespace
+/// names cost their length a bounded number of times.
+#[derive(Default)]
+struct Prefixes {
+    /// The namespaces and their prefixes, in order of first use.
+    assigned: Vec<(Namespace, String)>,
+    by_content: BTreeMap<Namespace, usize>,
+    by_address: BTreeMap<(usize, usize), usize>,
 }
 
-/// The prefixes given to namespaces, and which are declared in scope.
-struct Prefixes {
-    assigned: BTreeMap<Namespace, String>,
-    /// Namespaces declared by the open elements.
-    declared: BTreeSet<Namespace>,
+/// Where the string of `namespace` is: two live strings at the same place
+/// with the same length are the same string.
+fn address(namespace: &Namespace) -> (usize, usize) {
+    (namespace.as_str().as_ptr() as usize, namespace.len())
 }
 
 impl Prefixes {
-    /// `prefix:local` for `name`, noting a declaration it needs.
-    fn qualify(
-        &mut self,
-        name: &Name,
-        attribute: bool,
-        declare: &mut Vec<(String, Namespace)>,
-    ) -> Result<String, InvalidName> {
+    /// Checks `name` and gives its namespace a prefix; returns the index
+    /// of the namespace, `None` for no namespace or the `xml` one.
+    fn assign(&mut self, name: &Name, attribute: bool) -> Result<Option<usize>, InvalidName> {
         let invalid = || InvalidName(name.clone());
         if !is_ncname(&name.local) {
             return Err(invalid());
         }
         let Some(namespace) = &name.namespace else {
-            if attribute && name.local == "xmlns" {
-                return Err(invalid());
-            }
-            return Ok(String::from(&*name.local));
+            return if attribute && name.local == "xmlns" {
+                Err(invalid())
+            } else {
+                Ok(None)
+            };
         };
-        if namespace.is_empty() || namespace.as_str() == XMLNS_NAMESPACE {
+        if let Some(&index) = self.by_address.get(&address(namespace)) {
+            return Ok(Some(index));
+        }
+        if namespace.is_empty()
+            || namespace.as_str() == XMLNS_NAMESPACE
+            || !namespace.chars().all(is_char)
+        {
             return Err(invalid());
         }
         if namespace.as_str() == XML_NAMESPACE {
-            return Ok(format!("xml:{}", name.local));
+            return Ok(None);
         }
         let count = self.assigned.len();
-        let prefix = self
-            .assigned
-            .entry(namespace.clone())
-            .or_insert_with(|| {
-                if namespace.as_str() == DAV_NAMESPACE {
-                    String::from("D")
-                } else {
-                    format!("ns{count}")
-                }
-            })
-            .clone();
-        if self.declared.insert(namespace.clone()) {
-            declare.push((prefix.clone(), namespace.clone()));
-        }
-        Ok(format!("{prefix}:{}", name.local))
+        let index = *self.by_content.entry(namespace.clone()).or_insert_with(|| {
+            let prefix = if namespace.as_str() == DAV_NAMESPACE {
+                String::from("D")
+            } else {
+                format!("ns{count}")
+            };
+            self.assigned.push((namespace.clone(), prefix));
+            count
+        });
+        // The string stays alive while the tree is borrowed, so its
+        // address names it for the whole write.
+        self.by_address.insert(address(namespace), index);
+        Ok(Some(index))
     }
+
+    /// `prefix:local` for a name that [`assign`](Self::assign) accepted.
+    fn qualify(&self, name: &Name, out: &mut String) {
+        if let Some(namespace) = &name.namespace {
+            if namespace.as_str() == XML_NAMESPACE {
+                out.push_str("xml:");
+            } else if let Some(&index) = self.by_address.get(&address(namespace))
+                && let Some((_, prefix)) = self.assigned.get(index)
+            {
+                out.push_str(prefix);
+                out.push(':');
+            }
+        }
+        out.push_str(&name.local);
+    }
+}
+
+/// Gives every namespace of the tree a prefix and checks its names.
+fn assign_all(root: &Element) -> Result<Prefixes, InvalidName> {
+    let mut prefixes = Prefixes::default();
+    let mut pending = alloc::vec![root];
+    while let Some(element) = pending.pop() {
+        prefixes.assign(&element.name, false)?;
+        let mut seen = BTreeSet::new();
+        for attribute in &element.attributes {
+            let index = prefixes.assign(&attribute.name, true)?;
+            // The xml namespace has no index; tell it from no namespace.
+            let key = match &attribute.name.namespace {
+                Some(ns) if ns.as_str() == XML_NAMESPACE => Some(usize::MAX),
+                _ => index,
+            };
+            if !seen.insert((key, &*attribute.name.local)) {
+                return Err(InvalidName(attribute.name.clone()));
+            }
+        }
+        // In document order: the first child is taken next.
+        pending.extend(element.children.iter().rev().filter_map(|node| match node {
+            Node::Element(child) => Some(child),
+            Node::Text(_) => None,
+        }));
+    }
+    Ok(prefixes)
+}
+
+enum Step<'e> {
+    Open(&'e Element),
+    Text(&'e str),
+    Close(&'e Element),
 }
 
 /// Writes `root` to `out`.
 pub(super) fn write(root: &Element, out: &mut String) -> Result<(), InvalidName> {
-    let mut prefixes = Prefixes {
-        assigned: BTreeMap::new(),
-        declared: BTreeSet::new(),
-    };
+    let prefixes = assign_all(root)?;
     let mut steps = alloc::vec![Step::Open(root)];
+    let mut first = true;
     while let Some(step) = steps.pop() {
         match step {
             Step::Open(element) => {
-                let mut declare = Vec::new();
-                let tag = prefixes.qualify(&element.name, false, &mut declare)?;
-                let mut attributes = Vec::with_capacity(element.attributes.len());
-                for attribute in &element.attributes {
-                    let name = prefixes.qualify(&attribute.name, true, &mut declare)?;
-                    attributes.push((name, attribute.value.as_str()));
-                }
                 out.push('<');
-                out.push_str(&tag);
-                for (prefix, namespace) in &declare {
-                    out.push_str(" xmlns:");
-                    out.push_str(prefix);
-                    out.push_str("=\"");
-                    escape(namespace, true, out);
-                    out.push('"');
+                prefixes.qualify(&element.name, out);
+                if first {
+                    first = false;
+                    for (namespace, prefix) in &prefixes.assigned {
+                        out.push_str(" xmlns:");
+                        out.push_str(prefix);
+                        out.push_str("=\"");
+                        escape(namespace, true, out);
+                        out.push('"');
+                    }
                 }
-                for (name, value) in attributes {
+                for attribute in &element.attributes {
                     out.push(' ');
-                    out.push_str(&name);
+                    prefixes.qualify(&attribute.name, out);
                     out.push_str("=\"");
-                    escape(value, true, out);
+                    escape(&attribute.value, true, out);
                     out.push('"');
                 }
-                let declared = declare.into_iter().map(|(_, ns)| ns).collect();
                 if element.children.is_empty() {
                     out.push_str("/>");
-                    end_scope(&mut prefixes, declared);
                     continue;
                 }
                 out.push('>');
-                steps.push(Step::Close(element, declared));
+                steps.push(Step::Close(element));
                 for child in element.children.iter().rev() {
                     steps.push(match child {
                         Node::Element(child) => Step::Open(child),
@@ -133,24 +186,14 @@ pub(super) fn write(root: &Element, out: &mut String) -> Result<(), InvalidName>
                 }
             }
             Step::Text(text) => escape(text, false, out),
-            Step::Close(element, declared) => {
-                // The element's declarations are still in scope here, so
-                // its name needs none.
-                let tag = prefixes.qualify(&element.name, false, &mut Vec::new())?;
+            Step::Close(element) => {
                 out.push_str("</");
-                out.push_str(&tag);
+                prefixes.qualify(&element.name, out);
                 out.push('>');
-                end_scope(&mut prefixes, declared);
             }
         }
     }
     Ok(())
-}
-
-fn end_scope(prefixes: &mut Prefixes, declared: Vec<Namespace>) {
-    for namespace in declared {
-        prefixes.declared.remove(&namespace);
-    }
 }
 
 /// Escapes `text` for content or a double-quoted attribute value.

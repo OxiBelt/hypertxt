@@ -28,6 +28,7 @@ pub fn parse(input: &[u8], limits: &Limits) -> Result<Element> {
         limits: *limits,
         elements: 0,
         bindings: BTreeMap::new(),
+        interned: BTreeMap::new(),
     };
     parser.document()
 }
@@ -41,6 +42,8 @@ struct Parser<'a> {
     /// default namespace), its bindings, innermost last (`None` when the
     /// default namespace is undeclared).
     bindings: BTreeMap<&'a str, Vec<Option<Namespace>>>,
+    /// One string per namespace name of the document, shared by its names.
+    interned: BTreeMap<String, Namespace>,
 }
 
 /// An element whose end tag has not been read yet.
@@ -112,6 +115,8 @@ impl<'a> Parser<'a> {
                 self.processing_instruction()?;
             } else if self.starts_with("<!DOCTYPE") {
                 return Err(self.error(Kind::Doctype));
+            } else if self.starts_with("<!") {
+                return Err(self.error(self.truncated_markup()));
             } else if self.starts_with("<") {
                 break;
             } else if self.pos == self.s.len() {
@@ -183,6 +188,20 @@ impl<'a> Parser<'a> {
                 (1 | 2, "standalone") if matches!(value, "yes" | "no") => 3,
                 _ => return Err(XmlError::new(Kind::Syntax, start)),
             };
+        }
+    }
+
+    /// What is wrong with markup starting with `<!` that is not a comment
+    /// or CDATA section: the input may end in the middle of one.
+    fn truncated_markup(&self) -> Kind {
+        let rest = self.rest();
+        if ["<!--", "<![CDATA[", "<!DOCTYPE"]
+            .iter()
+            .any(|markup| markup.starts_with(rest))
+        {
+            Kind::UnexpectedEnd
+        } else {
+            Kind::Syntax
         }
     }
 
@@ -302,7 +321,7 @@ impl<'a> Parser<'a> {
             } else if self.starts_with("<?") {
                 self.processing_instruction()?;
             } else if self.starts_with("<!") {
-                return Err(self.error(Kind::Syntax));
+                return Err(self.error(self.truncated_markup()));
             } else if self.starts_with("<") {
                 match self.start_tag(stack.len())? {
                     Tag::Empty(element) => {
@@ -372,9 +391,12 @@ impl<'a> Parser<'a> {
                 _ => Err(XmlError::new(Kind::Syntax, start)),
             };
         };
-        match code.and_then(char::from_u32) {
-            Some(c) if is_char(c) => Ok(c),
-            Some(_) => Err(XmlError::new(Kind::InvalidChar, start)),
+        match code {
+            Some(code) => match char::from_u32(code) {
+                Some(c) if is_char(c) => Ok(c),
+                // A surrogate, beyond U+10FFFF, or excluded by `Char`.
+                _ => Err(XmlError::new(Kind::InvalidChar, start)),
+            },
             None => Err(XmlError::new(Kind::Syntax, start)),
         }
     }
@@ -391,6 +413,7 @@ impl<'a> Parser<'a> {
         let qname = self.qname()?;
         let mut raw: Vec<(&'a str, String, usize)> = Vec::new();
         let mut seen = BTreeSet::new();
+        let (mut attributes, mut declarations) = (0, 0);
         let empty = loop {
             let spaced = self.skip_whitespace();
             if self.starts_with("/>") {
@@ -407,11 +430,17 @@ impl<'a> Parser<'a> {
             if !spaced {
                 return Err(self.error(Kind::Syntax));
             }
-            if raw.len() >= self.limits.max_attributes {
-                return Err(self.error(Kind::Limit));
-            }
             let name_at = self.pos;
             let name = self.qname()?;
+            let (count, limit) = if name == "xmlns" || name.starts_with("xmlns:") {
+                (&mut declarations, self.limits.max_namespaces)
+            } else {
+                (&mut attributes, self.limits.max_attributes)
+            };
+            if *count >= limit {
+                return Err(XmlError::new(Kind::Limit, name_at));
+            }
+            *count += 1;
             if !seen.insert(name) {
                 return Err(XmlError::new(Kind::DuplicateAttribute, name_at));
             }
@@ -434,8 +463,13 @@ impl<'a> Parser<'a> {
             let name = self
                 .resolve(qname, false)
                 .ok_or(XmlError::new(Kind::Namespace, name_at))?;
-            // Two prefixes for one namespace still name one attribute.
-            if !expanded.insert(name.clone()) {
+            // Two prefixes for one namespace still name one attribute;
+            // namespaces are interned, so their addresses tell them apart.
+            let key = name
+                .namespace
+                .as_ref()
+                .map(|ns| (ns.as_str().as_ptr() as usize, ns.len()));
+            if !expanded.insert((key, name.local.clone())) {
                 return Err(XmlError::new(Kind::DuplicateAttribute, name_at));
             }
             element.attributes.push(Attribute { name, value });
@@ -488,7 +522,25 @@ impl<'a> Parser<'a> {
                 _ if reserved => return Err(error),
                 _ => {}
             }
-            let namespace = (!value.is_empty()).then(|| Namespace::from(value.as_str()));
+            let namespace = if value.is_empty() {
+                None
+            } else {
+                // Each declaration is in the input, so looking it up costs
+                // at most its length times the depth of the map.
+                let distinct = self.interned.len();
+                let interned = match self.interned.get(value) {
+                    Some(interned) => interned.clone(),
+                    None if distinct >= self.limits.max_namespaces => {
+                        return Err(XmlError::new(Kind::Limit, *at));
+                    }
+                    None => {
+                        let interned = Namespace::from(value.as_str());
+                        self.interned.insert(value.clone(), interned.clone());
+                        interned
+                    }
+                };
+                Some(interned)
+            };
             self.bindings.entry(prefix).or_default().push(namespace);
             declared.push(prefix);
         }

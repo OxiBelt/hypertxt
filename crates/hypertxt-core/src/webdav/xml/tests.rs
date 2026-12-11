@@ -101,8 +101,8 @@ fn refuses_other_encodings_and_bad_characters() {
     );
     assert_eq!(err("<a>\u{1}</a>"), XmlErrorKind::InvalidChar);
     assert_eq!(err("<a>&#0;</a>"), XmlErrorKind::InvalidChar);
-    assert_eq!(err("<a>&#xD800;</a>"), XmlErrorKind::Syntax);
-    assert_eq!(err("<a>&#x110000;</a>"), XmlErrorKind::Syntax);
+    assert_eq!(err("<a>&#xD800;</a>"), XmlErrorKind::InvalidChar);
+    assert_eq!(err("<a>&#x110000;</a>"), XmlErrorKind::InvalidChar);
     assert_eq!(err("<a>&#99999999999;</a>"), XmlErrorKind::Syntax);
     assert_eq!(err("<a>&#x;</a>"), XmlErrorKind::Syntax);
     assert_eq!(err("<a>&#-1;</a>"), XmlErrorKind::Syntax);
@@ -160,6 +160,7 @@ fn limits() {
         max_depth: 3,
         max_elements: 5,
         max_attributes: 2,
+        max_namespaces: 2,
     };
     assert!(parse(b"<a><b><c/></b></a>", &limits).is_ok());
     let deep = parse(b"<a><b><c><d/></c></b></a>", &limits).unwrap_err();
@@ -168,6 +169,22 @@ fn limits() {
     assert_eq!(many.kind(), XmlErrorKind::Limit);
     let attrs = parse(b"<a x='1' y='2' z='3'/>", &limits).unwrap_err();
     assert_eq!(attrs.kind(), XmlErrorKind::Limit);
+    // Declarations count apart from attributes.
+    assert!(parse(b"<a xmlns='u' xmlns:p='v' x='1' y='2'/>", &limits).is_ok());
+    let decls = parse(b"<a xmlns='u' xmlns:p='v' xmlns:q='w'/>", &limits);
+    assert_eq!(decls.unwrap_err().kind(), XmlErrorKind::Limit);
+    let distinct = parse(
+        b"<a xmlns:p='u'><b xmlns:p='v'/><c xmlns:p='w'/></a>",
+        &limits,
+    );
+    assert_eq!(distinct.unwrap_err().kind(), XmlErrorKind::Limit);
+    assert!(
+        parse(
+            b"<a xmlns:p='u'><b xmlns:p='v'/><c xmlns:p='u'/></a>",
+            &limits
+        )
+        .is_ok()
+    );
     // Hostile nesting is refused without exhausting the stack.
     let mut nested = "<a>".repeat(1_000_000);
     nested.push_str(&"</a>".repeat(1_000_000));
@@ -262,15 +279,67 @@ fn namespace_names_are_shared() {
 #[test]
 fn many_namespaces_write_quickly() {
     let mut root = Element::new(Name::local("r"));
-    for i in 0..20_000 {
+    for i in 0..1000 {
         root.children.push(Node::Element(Element::new(Name::new(
             format!("urn:{i}"),
             "x",
         ))));
     }
     let xml = root.to_xml().unwrap();
-    assert!(xml.contains("<ns19999:x xmlns:ns19999=\"urn:19999\"/>"));
+    // Every namespace is declared once, on the root.
+    assert!(xml.starts_with("<r xmlns:ns0=\"urn:0\" xmlns:ns1=\"urn:1\""));
+    assert!(xml.ends_with("<ns999:x/></r>"));
     assert_eq!(ok(&xml), root);
+}
+
+#[test]
+fn long_namespace_names_cost_their_length_once() {
+    // Many names in one long namespace, declared again and again with
+    // other prefixes: parsing and writing stay proportional to the input.
+    let uri = "u".repeat(64 * 1024);
+    let mut doc = format!("<p:r xmlns:p='{uri}'>");
+    for i in 0..200 {
+        doc.push_str(&format!("<q{i}:x xmlns:q{i}='{uri}' q{i}:a='1' p:b='2'/>"));
+    }
+    doc.push_str(&"<p:y/>".repeat(20_000));
+    doc.push_str("</p:r>");
+    let root = ok(&doc);
+    let xml = root.to_document().unwrap();
+    // The namespace name is written once.
+    assert_eq!(xml.matches(&uri).count(), 1);
+    assert!(xml.len() < 300_000);
+    assert_eq!(ok(&xml), root);
+    // Two prefixes of one namespace still name one attribute.
+    let dup = format!("<p:r xmlns:p='{uri}' xmlns:q='{uri}' p:a='1' q:a='2'/>");
+    assert_eq!(err(&dup), XmlErrorKind::DuplicateAttribute);
+}
+
+#[test]
+fn refuses_to_write_trees_that_would_read_back_otherwise() {
+    let dup = Element::new(Name::local("a"))
+        .with_attribute(Name::local("k"), "1")
+        .with_attribute(Name::local("k"), "2");
+    assert_eq!(dup.to_xml(), Err(InvalidName(Name::local("k"))));
+    // Equal namespaces in distinct strings are one namespace.
+    let dup = Element::new(Name::local("a"))
+        .with_attribute(Name::new("urn:x", "k"), "1")
+        .with_attribute(Name::new(alloc::string::String::from("urn:x"), "k"), "2");
+    assert!(dup.to_xml().is_err());
+    let bad = Element::new(Name::new("urn:\u{0}", "a"));
+    assert!(bad.to_xml().is_err());
+    // xml:k and k are different attributes.
+    let fine = Element::new(Name::local("a"))
+        .with_attribute(Name::local("lang"), "1")
+        .with_attribute(Name::new(XML_NAMESPACE, "lang"), "2");
+    assert_eq!(ok(&fine.to_xml().unwrap()), fine);
+}
+
+#[test]
+fn truncated_markup() {
+    for input in ["<a><!-", "<a><![CDA", "<!-", "<!DOC"] {
+        assert_eq!(err(input), XmlErrorKind::UnexpectedEnd, "{input:?}");
+    }
+    assert_eq!(err("<a><!x></a>"), XmlErrorKind::Syntax);
 }
 
 #[test]

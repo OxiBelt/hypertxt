@@ -63,6 +63,12 @@ pub enum Node {
 }
 
 /// An element and its content.
+///
+/// `Element` implements `Drop` (to drop deep trees without recursion), so
+/// its fields cannot be moved out by destructuring: use
+/// [`core::mem::take`] on them instead. A parsed tree has no empty or
+/// adjacent text nodes; a tree built in code may, and they are merged
+/// when the tree is written and read back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Element {
     /// The expanded name.
@@ -206,16 +212,23 @@ pub struct Limits {
     pub max_depth: usize,
     /// The most elements in the document.
     pub max_elements: usize,
-    /// The most attributes and namespace declarations on one element.
+    /// The most attributes on one element, namespace declarations aside.
     pub max_attributes: usize,
+    /// The most distinct namespace names in the document, which is also
+    /// the most namespace declarations on one element. A written document
+    /// declares all its namespaces on its root, so a tree read with these
+    /// limits reads back with them once written.
+    pub max_namespaces: usize,
 }
 
 impl Limits {
-    /// 64 levels, 100 000 elements, 64 attributes per element.
+    /// 64 levels, 100 000 elements, 64 attributes per element and 1 024
+    /// namespaces.
     pub const DEFAULT: Self = Self {
         max_depth: 64,
         max_elements: 100_000,
         max_attributes: 64,
+        max_namespaces: 1024,
     };
 }
 

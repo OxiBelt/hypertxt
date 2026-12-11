@@ -11,8 +11,9 @@ use core::ops::Deref;
 use super::DAV_NAMESPACE;
 
 /// A namespace name (a URI reference). Cloning it is cheap: the names of
-/// a parsed document share the string of their namespace declaration, so
-/// a long namespace name costs its length once, however many names use it.
+/// a parsed document share one string per namespace name, so a long
+/// namespace name costs its length once, however many names use it, and
+/// comparing two names that share it does not read it.
 #[derive(Clone)]
 pub struct Namespace(Repr);
 
@@ -60,9 +61,18 @@ impl From<String> for Namespace {
     }
 }
 
+impl Namespace {
+    /// Whether both are the same string, which makes comparing them cheap
+    /// however long they are.
+    fn same(&self, other: &Self) -> bool {
+        let (a, b) = (self.as_str(), other.as_str());
+        a.as_ptr() == b.as_ptr() && a.len() == b.len()
+    }
+}
+
 impl PartialEq for Namespace {
     fn eq(&self, other: &Self) -> bool {
-        self.as_str() == other.as_str()
+        self.same(other) || self.as_str() == other.as_str()
     }
 }
 
@@ -82,6 +92,9 @@ impl PartialOrd for Namespace {
 
 impl Ord for Namespace {
     fn cmp(&self, other: &Self) -> Ordering {
+        if self.same(other) {
+            return Ordering::Equal;
+        }
         self.as_str().cmp(other.as_str())
     }
 }
