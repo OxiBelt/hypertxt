@@ -6,6 +6,15 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-h1`: optimistic protocol transitions (RFC 9931). A server
+  response that refuses `CONNECT` closes the connection without reading
+  the requests after it, whatever the request's `Connection` options;
+  `CONNECT` requests with `Transfer-Encoding` or a non-zero
+  `Content-Length` are refused with 400 (RFC 9110 §9.3.6); a
+  client refuses `CONNECT` requests with content and does not keep the
+  connection after a refused `CONNECT`; a request line whose method
+  bytes cannot form a token, such as a TLS record sent before a refused
+  `Upgrade`, fails at once instead of waiting for the end of a head.
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
   `.cargo/config.toml`.

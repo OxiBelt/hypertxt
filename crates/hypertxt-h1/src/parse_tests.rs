@@ -252,3 +252,24 @@ fn trailers() {
         ErrorKind::Field
     );
 }
+
+#[test]
+fn bytes_that_cannot_start_a_request_fail_at_once() {
+    // RFC 9931 §6.1: a TLS record (content type 22) sent before a refused
+    // upgrade is refused without waiting for an end of head.
+    for (partial, kind) in [
+        (&b"\x16\x03\x01\x02\x00\x01"[..], ErrorKind::Method),
+        (b"\r\n\x16", ErrorKind::Method),
+        (b"GE\x00", ErrorKind::Method),
+        (b"GET\t", ErrorKind::StartLine),
+    ] {
+        assert_eq!(
+            parse_request(partial, &Limits::DEFAULT).unwrap_err().kind(),
+            kind,
+            "{partial:?}"
+        );
+    }
+    for partial in [&b"GE"[..], b"GET", b"GET ", b"GET\r", b"PRI * HTTP/2.0"] {
+        assert!(parse_request(partial, &Limits::DEFAULT).unwrap().is_none());
+    }
+}
