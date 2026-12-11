@@ -13,6 +13,10 @@ architecture per job.
 | `amd64` | `ubuntu-26.04` | `x86_64-unknown-linux-musl` |
 | `arm64` | `ubuntu-26.04-arm` | `aarch64-unknown-linux-musl` |
 
+The matrix runs on Linux runners only. Windows and macOS have no Docker E2E
+jobs; their CI coverage is the unit test matrix of the
+[Rust workflow](../../.github/workflows/rust.yml).
+
 | Suite | Server | Protocols |
 |---|---|---|
 | `nginx` | nginx 1.30 | `http1`, `h2c`, `http1-tls`, `h2` |
