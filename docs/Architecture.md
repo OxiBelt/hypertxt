@@ -29,8 +29,9 @@ The dependency graph points one way: `hypertxt` depends on the protocol
 crates and re-exports `hypertxt-core` at its root, and each protocol crate
 depends on `hypertxt-core` once it has items. No protocol crate depends on
 another, and the shared types do not depend on any protocol.
-`hypertxt-security` depends on `hypertxt-core` only and is re-exported as
-`hypertxt::security` by the `security` feature. Dependencies
+Of the workspace crates, `hypertxt-security` depends on `hypertxt-core`
+only; it is re-exported as `hypertxt::security` by the `security`
+feature. Dependencies
 are declared when the first item that uses them lands (Cargo warns about
 unused ones).
 

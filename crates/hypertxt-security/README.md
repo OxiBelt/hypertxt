@@ -1,8 +1,9 @@
 # hypertxt-security
 
-The sans-I/O HTTP security mechanisms of hypertxt: HTTP authentication
-schemes, HTTP Message Signatures, Digest Fields and the `aes128gcm`
-encrypted content coding. Applications normally use it as
+The sans-I/O HTTP security mechanisms of hypertxt, landing one at a time:
+HTTP authentication schemes, HTTP Message Signatures, Digest Fields and the
+`aes128gcm` encrypted content coding. The cryptography interface they share
+is in place. Applications normally use it as
 `hypertxt::security` through the [`hypertxt`](https://crates.io/crates/hypertxt)
 crate.
 

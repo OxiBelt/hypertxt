@@ -1,10 +1,12 @@
 //! The sans-I/O HTTP security mechanisms of hypertxt.
 //!
-//! This crate holds HTTP authentication schemes, HTTP Message Signatures,
-//! Digest Fields and the `aes128gcm` encrypted content coding without any
-//! I/O: it builds and checks field values and transforms bytes, and the
-//! caller moves them between the network and its types. The high-level
-//! API of the `hypertxt` crate drives it for its client and server.
+//! This crate is meant to hold HTTP authentication schemes, HTTP Message
+//! Signatures, Digest Fields and the `aes128gcm` encrypted content coding
+//! without any I/O: it builds and checks field values and transforms
+//! bytes, and the caller moves them between the network and its types.
+//! The mechanisms land one at a time (see the
+//! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md));
+//! the cryptography interface they share is here.
 //!
 //! The cryptography sits behind a provider interface, as in browntls:
 //!

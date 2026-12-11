@@ -31,7 +31,7 @@ mod rustcrypto {
             .collect()
     }
 
-    fn hash(alg: HashAlgorithm) -> &'static dyn Hash {
+    fn hash(alg: HashAlgorithm) -> &'static dyn HashFunction {
         provider().hash(alg).unwrap()
     }
 
@@ -113,6 +113,69 @@ mod rustcrypto {
     }
 
     #[test]
+    fn hmac_sha384_and_sha1() {
+        // RFC 4231 test cases 1 and 2 (SHA-384), RFC 2202 test case 2
+        // (SHA-1).
+        let k = HmacKey::new(hash(HashAlgorithm::Sha384), &[0x0b; 20]);
+        assert_eq!(
+            k.sign(&[b"Hi There"]).as_bytes(),
+            hex(
+                "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59c\
+                 faea9ea9076ede7f4af152e8b2fa9cb6"
+            )
+        );
+        let k = HmacKey::new(hash(HashAlgorithm::Sha384), b"Jefe");
+        assert_eq!(
+            k.sign(&[b"what do ya want for nothing?"]).as_bytes(),
+            hex(
+                "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e\
+                 8e2240ca5e69e2c78b3239ecfab21649"
+            )
+        );
+        let k = HmacKey::new(hash(HashAlgorithm::Sha1), b"Jefe");
+        assert_eq!(
+            k.sign(&[b"what do ya want for nothing?"]).as_bytes(),
+            hex("effcdf6ae5eb2fa2d27416d5f184df9c259a7c79")
+        );
+    }
+
+    /// HMAC against the RustCrypto `hmac` crate for every hash, over keys
+    /// shorter than, equal to and longer than a block. SHA-512/256 has no
+    /// published HMAC vectors.
+    #[test]
+    fn hmac_matches_rustcrypto_hmac() {
+        use ::hmac::{KeyInit, Mac, SimpleHmac};
+
+        fn oracle<D>(key: &[u8], msg: &[u8]) -> Vec<u8>
+        where
+            D: ::sha2::Digest + ::sha2::digest::block_api::BlockSizeUser + Clone,
+        {
+            let mut mac = <SimpleHmac<D> as KeyInit>::new_from_slice(key).unwrap();
+            mac.update(msg);
+            mac.finalize().into_bytes().to_vec()
+        }
+        let msg = b"The quick brown fox jumps over the lazy dog";
+        for len in [0, 1, 20, 63, 64, 65, 127, 128, 129, 300] {
+            let key: Vec<u8> = (0..len).map(|i| i as u8).collect();
+            let cases: [(HashAlgorithm, Vec<u8>); 6] = [
+                (HashAlgorithm::Md5, oracle::<::md5::Md5>(&key, msg)),
+                (HashAlgorithm::Sha1, oracle::<::sha1::Sha1>(&key, msg)),
+                (HashAlgorithm::Sha256, oracle::<::sha2::Sha256>(&key, msg)),
+                (HashAlgorithm::Sha384, oracle::<::sha2::Sha384>(&key, msg)),
+                (HashAlgorithm::Sha512, oracle::<::sha2::Sha512>(&key, msg)),
+                (
+                    HashAlgorithm::Sha512_256,
+                    oracle::<::sha2::Sha512_256>(&key, msg),
+                ),
+            ];
+            for (alg, expected) in cases {
+                let k = HmacKey::new(hash(alg), &key);
+                assert_eq!(k.sign(&[msg]).as_bytes(), expected, "{alg:?} {len}");
+            }
+        }
+    }
+
+    #[test]
     fn hmac_md5_rfc2104() {
         // RFC 2104 Appendix test vector 2.
         let k = HmacKey::new(hash(HashAlgorithm::Md5), b"Jefe");
@@ -149,6 +212,10 @@ mod rustcrypto {
                 "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d\
                  9d201395faa4b61a96c8"
             )
+        );
+        assert_eq!(
+            hkdf_expand(h, &prk.as_bytes()[..31], b"", &mut okm),
+            Err(CryptoError::InvalidKey)
         );
         let mut too_long = vec![0u8; 255 * 32 + 1];
         assert_eq!(

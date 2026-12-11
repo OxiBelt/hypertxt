@@ -8,8 +8,8 @@ use aes_gcm::aead::{AeadInOut, KeyInit};
 use sha2::Digest;
 
 use super::{
-    AEAD_NONCE_LEN, AEAD_TAG_LEN, Aead, AeadAlgorithm, AeadKey, CryptoError, CryptoProvider, Hash,
-    HashAlgorithm, HashContext, Output, SecureRandom,
+    AEAD_NONCE_LEN, AEAD_TAG_LEN, Aead, AeadAlgorithm, AeadKey, CryptoError, CryptoProvider,
+    HashAlgorithm, HashContext, HashFunction, Output, SecureRandom,
 };
 
 /// The RustCrypto provider: every [`HashAlgorithm`] and
@@ -33,7 +33,7 @@ pub fn provider() -> &'static CryptoProvider {
 #[derive(Debug)]
 struct RcHash(HashAlgorithm);
 
-impl Hash for RcHash {
+impl HashFunction for RcHash {
     fn algorithm(&self) -> HashAlgorithm {
         self.0
     }

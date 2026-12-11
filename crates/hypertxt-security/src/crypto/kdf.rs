@@ -2,26 +2,31 @@
 
 use zeroize::Zeroizing;
 
-use super::{CryptoError, Hash, HmacKey, MAX_HASH_LEN, Output};
+use super::{CryptoError, HashFunction, HmacKey, MAX_HASH_LEN, Output};
 
 /// HKDF-Extract (RFC 5869 §2.2): the pseudorandom key of `ikm` with
 /// `salt`. An empty salt stands for a block of zeros, as the RFC says.
-pub fn hkdf_extract(hash: &dyn Hash, salt: &[u8], ikm: &[u8]) -> Output {
+pub fn hkdf_extract(hash: &dyn HashFunction, salt: &[u8], ikm: &[u8]) -> Output {
     // HMAC pads a short key with zeros, so an empty key is the RFC's
     // string of HashLen zeros.
     HmacKey::new(hash, salt).sign(&[ikm])
 }
 
 /// HKDF-Expand (RFC 5869 §2.3): fills `out` from the pseudorandom key
-/// `prk` and `info`. Fails with [`CryptoError::InvalidLength`] when `out`
-/// is longer than 255 times the hash length.
+/// `prk` and `info`. Fails with [`CryptoError::InvalidKey`] when `prk` is
+/// shorter than the hash output, and with [`CryptoError::InvalidLength`]
+/// when `out` is longer than 255 times the hash length; an empty `out` is
+/// left as it is.
 pub fn hkdf_expand(
-    hash: &dyn Hash,
+    hash: &dyn HashFunction,
     prk: &[u8],
     info: &[u8],
     out: &mut [u8],
 ) -> Result<(), CryptoError> {
     let hash_len = hash.algorithm().output_len();
+    if prk.len() < hash_len {
+        return Err(CryptoError::InvalidKey);
+    }
     if out.len() > 255 * hash_len {
         return Err(CryptoError::InvalidLength);
     }
@@ -37,7 +42,7 @@ pub fn hkdf_expand(
         ctx.update(info);
         ctx.update(&counter);
         let t = ctx.finish();
-        chunk.copy_from_slice(&t.as_bytes()[..chunk.len()]);
+        copy_prefix(chunk, t.as_bytes())?;
         previous = Some(t);
     }
     Ok(())
@@ -51,7 +56,7 @@ pub fn hkdf_expand(
 /// The work grows with `iterations`; a caller that takes the count from a
 /// peer must bound it first.
 pub fn pbkdf2_hmac(
-    hash: &dyn Hash,
+    hash: &dyn HashFunction,
     password: &[u8],
     salt: &[u8],
     iterations: u32,
@@ -69,14 +74,23 @@ pub fn pbkdf2_hmac(
     for (i, chunk) in out.chunks_mut(hash_len).enumerate() {
         let index = u32::try_from(i + 1).map_err(|_| CryptoError::InvalidLength)?;
         let mut u = key.sign(&[salt, &index.to_be_bytes()]);
-        t[..hash_len].copy_from_slice(u.as_bytes());
+        copy_prefix(&mut t[..hash_len], u.as_bytes())?;
         for _ in 1..iterations {
             u = key.sign(&[u.as_bytes()]);
             for (a, b) in t.iter_mut().zip(u.as_bytes()) {
                 *a ^= b;
             }
         }
-        chunk.copy_from_slice(&t[..chunk.len()]);
+        copy_prefix(chunk, &t[..])?;
     }
+    Ok(())
+}
+
+/// Fills `dst` from the start of `src`; a provider whose digests are
+/// shorter than their algorithm's output length gets an error, not a
+/// panic.
+fn copy_prefix(dst: &mut [u8], src: &[u8]) -> Result<(), CryptoError> {
+    let src = src.get(..dst.len()).ok_or(CryptoError::InvalidLength)?;
+    dst.copy_from_slice(src);
     Ok(())
 }

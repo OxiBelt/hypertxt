@@ -6,7 +6,7 @@ use core::fmt;
 
 use zeroize::Zeroizing;
 
-use super::{Hash, HashAlgorithm, HashContext, Output, constant_time_eq};
+use super::{HashAlgorithm, HashContext, HashFunction, Output, constant_time_eq};
 
 const IPAD: u8 = 0x36;
 const OPAD: u8 = 0x5c;
@@ -22,7 +22,7 @@ pub struct HmacKey {
 impl HmacKey {
     /// Sets up `key` for HMAC with `hash` (RFC 2104 §2). A key longer than
     /// a block is hashed first; keys of any length are accepted.
-    pub fn new(hash: &dyn Hash, key: &[u8]) -> Self {
+    pub fn new(hash: &dyn HashFunction, key: &[u8]) -> Self {
         let algorithm = hash.algorithm();
         let block_len = algorithm.block_len();
         let mut block = Zeroizing::new(vec![0u8; block_len]);

@@ -4,7 +4,7 @@
 //! directly: they use the algorithms of a [`CryptoProvider`], a table of
 //! the primitives they need. Like the providers of `browntls-core`, a
 //! provider can be built on any library; with the `rustcrypto` feature,
-//! [`rustcrypto::provider`] returns one built on the RustCrypto crates.
+//! `rustcrypto::provider()` returns one built on the RustCrypto crates.
 //!
 //! The constructions every provider shares are built here over its
 //! hashes: [`HmacKey`] (RFC 2104), [`hkdf_extract`] and [`hkdf_expand`]
@@ -73,7 +73,7 @@ impl HashAlgorithm {
 }
 
 /// A hash function of a provider.
-pub trait Hash: Send + Sync + fmt::Debug {
+pub trait HashFunction: Send + Sync + fmt::Debug {
     /// The algorithm this function computes.
     fn algorithm(&self) -> HashAlgorithm;
 
@@ -89,6 +89,10 @@ pub trait Hash: Send + Sync + fmt::Debug {
 }
 
 /// An incremental hash computation.
+///
+/// The states of an HMAC key are contexts that have hashed the padded key,
+/// so they are as secret as the key: implementations should clear their
+/// state when dropped.
 pub trait HashContext: Send + Sync {
     /// Adds `data` to the input.
     fn update(&mut self, data: &[u8]);
@@ -220,11 +224,13 @@ pub trait SecureRandom: Send + Sync + fmt::Debug {
 ///
 /// The tables list what the provider supports; a mechanism that needs an
 /// algorithm the provider lacks fails with
-/// [`CryptoError::Unsupported`].
+/// [`CryptoError::Unsupported`]. The fields are public so that a provider
+/// can be a `static`, as in rustls; until the first release, new tables
+/// (signature algorithms) are added as the mechanisms need them.
 #[derive(Debug, Clone, Copy)]
 pub struct CryptoProvider {
     /// The hash functions.
-    pub hashes: &'static [&'static dyn Hash],
+    pub hashes: &'static [&'static dyn HashFunction],
     /// The AEAD algorithms.
     pub aeads: &'static [&'static dyn Aead],
     /// The source of random bytes.
@@ -233,7 +239,7 @@ pub struct CryptoProvider {
 
 impl CryptoProvider {
     /// The provider's implementation of `algorithm`.
-    pub fn hash(&self, algorithm: HashAlgorithm) -> Result<&'static dyn Hash, CryptoError> {
+    pub fn hash(&self, algorithm: HashAlgorithm) -> Result<&'static dyn HashFunction, CryptoError> {
         self.hashes
             .iter()
             .copied()
@@ -288,7 +294,11 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    let diff = a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y));
-    // Keep the optimizer from turning the fold into an early exit.
-    core::hint::black_box(diff) == 0
+    // Each step goes through `black_box`, so that the optimizer cannot
+    // turn the fold into an early exit.
+    let diff = a
+        .iter()
+        .zip(b)
+        .fold(0u8, |acc, (x, y)| core::hint::black_box(acc | (x ^ y)));
+    diff == 0
 }
