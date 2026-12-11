@@ -400,8 +400,10 @@ impl Connection {
         };
         // The data of a CONNECT stream is the tunnel's (RFC 9113 §8.5), not
         // content that content-length could describe.
+        // content-length in a CONNECT request would describe content it
+        // cannot have (RFC 9110 §9.3.6), and a gateway might forward it.
         let tunnel = head.method == Method::CONNECT;
-        if p.end_stream && !tunnel && expected.is_some_and(|n| n > 0) {
+        if expected.is_some_and(|n| n > 0) && (p.end_stream || tunnel) {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
         stream.expected_len = if tunnel { None } else { expected };
@@ -477,6 +479,7 @@ impl Connection {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
         s.final_response = true;
+        s.tunnel = s.connect && head.status.is_success();
         s.expected_len = expected;
         s.no_content |= no_content;
         s.recv = if end_stream { Half::Closed } else { Half::Open };
@@ -501,7 +504,10 @@ impl Connection {
             return Ok(());
         };
         let length_ok = s.no_content || s.expected_len.is_none_or(|n| n == s.received_len);
-        if !end_stream || !length_ok {
+        // A tunnel carries DATA only (RFC 9113 §8.5); a CONNECT request
+        // never has trailers.
+        let tunnel = s.tunnel || (self.role == Role::Server && s.connect);
+        if !end_stream || !length_ok || tunnel {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
         let Ok(trailers) = fields::trailers(fields) else {

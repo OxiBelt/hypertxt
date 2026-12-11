@@ -138,8 +138,12 @@ pub(super) fn request_head(
         if scheme.is_some() || path.is_some() {
             return Err("CONNECT with :scheme or :path");
         }
-        if authority.is_none() {
-            return Err("CONNECT without :authority");
+        // RFC 9113 §8.5: the authority of a plain CONNECT is a host and a
+        // port.
+        match &authority {
+            None => return Err("CONNECT without :authority"),
+            Some(a) if a.port().is_none() => return Err("CONNECT without a port"),
+            Some(_) => {}
         }
         return Ok(RequestHead {
             method,
@@ -289,6 +293,9 @@ pub(super) fn request_fields(head: &RequestHead) -> Result<Vec<FieldRef<'_>>, In
             return Err("CONNECT request with a scheme or path");
         }
         let authority = authority.ok_or("CONNECT request without an authority")?;
+        if Authority::from_bytes(authority).map_or(true, |a| a.port().is_none()) {
+            return Err("CONNECT request without a port");
+        }
         out.push(FieldRef::new(b":authority", authority));
     } else {
         let scheme = head.scheme.as_ref().ok_or("request without a scheme")?;

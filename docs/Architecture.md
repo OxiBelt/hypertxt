@@ -268,8 +268,9 @@ connection.
 HTTP extensions are cargo features of the crate that implements them, as
 in browntls: the sans-I/O part lives in `hypertxt-core` or the protocol
 crate behind the feature, and the `hypertxt` crate passes the feature
-through and adds the Tokio part. Without its feature, an extension costs
-nothing and the protocol behaves as RFC 9113 alone says.
+through and adds the Tokio part, which lands after the sans-I/O part.
+Without its feature, an extension costs nothing and the protocol behaves
+as RFC 9113 alone says.
 
 | Extension | Feature | Sans-I/O | Tokio | Status |
 |---|---|---|---|---|
@@ -286,9 +287,10 @@ a head that has one. With the `extended-connect` feature of `hypertxt-h2`:
 
 - a server with `Config::enable_connect_protocol` sends
   `SETTINGS_ENABLE_CONNECT_PROTOCOL` 1 and accepts `CONNECT` requests with
-  `:protocol`, which must then have `:scheme`, `:path` and `:authority`
-  like other requests (RFC 8441 §4); `:protocol` on another method, or
-  without the setting, makes the request malformed (`PROTOCOL_ERROR`);
+  `:protocol`, which must then have `:scheme` and `:path` like other
+  requests, and an authority from `:authority` or else `host` (RFC 8441
+  §4, RFC 9113 §8.3.1); `:protocol` on another method, or without the
+  setting, makes the request malformed (`PROTOCOL_ERROR`);
 - a client sends a head with a protocol only once the server's settings
   enabled it (`Connection::peer_enables_connect_protocol`), and
   `SendError::ExtendedConnectDisabled` otherwise, including before the
@@ -298,6 +300,13 @@ a head that has one. With the `extended-connect` feature of `hypertxt-h2`:
 - after a 2xx response, the `DATA` of the stream both ways is the tunnel,
   and `END_STREAM` closes it; the WebSocket Protocol (RFC 6455) that runs
   in it is not part of hypertxt.
+
+For every `CONNECT` stream, plain or extended (RFC 9110 §9.3.6, RFC 9113
+§8.5): a request with a `content-length` above 0 is malformed, a 2xx
+response cannot be sent with `content-length` or `transfer-encoding`, and a
+client ignores them in a received one; trailers are malformed in a request
+and after a 2xx response, and cannot be sent there. A plain `CONNECT`
+needs an authority with a port.
 
 ### Upgrade from HTTP/1.1
 

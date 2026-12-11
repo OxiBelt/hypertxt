@@ -1,7 +1,7 @@
 //! Extended `CONNECT` (RFC 8441): the setting, the `:protocol`
 //! pseudo-header field and the tunnel that follows a 2xx response.
 
-use hypertxt_core::{Method, Protocol, ResponseHead, StatusCode};
+use hypertxt_core::{HeaderMap, Method, Protocol, ResponseHead, StatusCode};
 
 use super::*;
 use crate::conn::SendError;
@@ -85,10 +85,26 @@ fn websocket_tunnel_over_a_stream() {
         b"13"
     );
 
-    // A 2xx response opens the tunnel; its content-length is ignored.
-    let mut ok = ResponseHead::new(StatusCode::OK);
-    field(&mut ok.headers, "content-length", "0");
+    // A 2xx response opens the tunnel, without content-length (RFC 9110
+    // §9.3.6).
+    let mut bad = ResponseHead::new(StatusCode::OK);
+    field(&mut bad.headers, "content-length", "0");
+    assert!(matches!(
+        s.send_response(id, &bad, false),
+        Err(SendError::InvalidHead(_))
+    ));
+    let ok = ResponseHead::new(StatusCode::OK);
     s.send_response(id, &ok, false).unwrap();
+    // A tunnel carries DATA only (RFC 9113 §8.5).
+    let trailers = HeaderMap::new();
+    assert!(matches!(
+        s.send_trailers(id, &trailers),
+        Err(SendError::InvalidHead(_))
+    ));
+    assert!(matches!(
+        c.send_trailers(id, &trailers),
+        Err(SendError::InvalidHead(_))
+    ));
     assert_eq!(s.send_data(id, b"from server", false), Ok(11));
     assert_eq!(c.send_data(id, b"from client", false), Ok(11));
     pump(&mut c, &mut s);
@@ -297,4 +313,94 @@ fn plain_connect_still_has_no_scheme_or_path() {
         matches!(&events(&mut p.conn)[..], [Event::Request { head, .. }]
         if head.protocol.is_none() && head.path.is_none())
     );
+}
+
+/// A client under test that sent an extended `CONNECT` on stream 1 to a
+/// scripted server that enabled it.
+fn client_in_tunnel() -> Peer {
+    let mut p = Peer {
+        conn: Connection::client(Config::default()),
+        encoder: Encoder::default(),
+        out: Vec::new(),
+    };
+    let on = Setting::new(SettingId::ENABLE_CONNECT_PROTOCOL, 1);
+    frame::encode_settings(&mut p.out, &[on]).unwrap();
+    p.flush().unwrap();
+    p.answer();
+    events(&mut p.conn);
+    assert_eq!(p.conn.send_request(&websocket(), false), Ok(sid(1)));
+    p.answer();
+    p
+}
+
+#[test]
+fn a_client_ignores_content_length_in_a_2xx_answer() {
+    let mut p = client_in_tunnel();
+    p.headers(1, &[(":status", "200"), ("content-length", "0")], false);
+    p.data(1, b"tunnel data", false);
+    p.flush().unwrap();
+    let ev = events(&mut p.conn);
+    assert!(
+        matches!(&ev[..], [Event::Response { .. }, Event::Data { data, .. }]
+        if data == b"tunnel data"),
+        "{ev:?}"
+    );
+}
+
+#[test]
+fn trailers_on_a_tunnel_are_malformed() {
+    // A client receiving them after a 2xx response.
+    let mut p = client_in_tunnel();
+    p.headers(1, &[(":status", "200")], false);
+    p.flush().unwrap();
+    events(&mut p.conn);
+    p.headers(1, &[("x-trailer", "1")], true);
+    p.expect_reset(1, ErrorCode::PROTOCOL_ERROR);
+
+    // After another answer, the stream is an ordinary response.
+    let mut p = client_in_tunnel();
+    p.headers(1, &[(":status", "404")], false);
+    p.headers(1, &[("x-trailer", "1")], true);
+    p.flush().unwrap();
+    assert!(matches!(
+        &events(&mut p.conn)[..],
+        [Event::Response { .. }, Event::Trailers { .. }]
+    ));
+
+    // A server receiving them on a CONNECT request.
+    let mut p = Peer::server(enabled());
+    p.headers(
+        1,
+        &[
+            (":method", "CONNECT"),
+            (":protocol", "websocket"),
+            (":scheme", "http"),
+            (":authority", "example.com"),
+            (":path", "/chat"),
+        ],
+        false,
+    );
+    p.headers(1, &[("x-trailer", "1")], true);
+    p.expect_reset(1, ErrorCode::PROTOCOL_ERROR);
+}
+
+#[test]
+fn content_length_in_a_connect_request_is_malformed() {
+    for (length, end_stream) in [("1", false), ("5", true)] {
+        let mut p = Peer::server(enabled());
+        p.headers(
+            1,
+            &[
+                (":method", "CONNECT"),
+                (":protocol", "websocket"),
+                (":scheme", "http"),
+                (":authority", "example.com"),
+                (":path", "/chat"),
+                ("content-length", length),
+            ],
+            end_stream,
+        );
+        p.expect_reset(1, ErrorCode::PROTOCOL_ERROR);
+        assert!(events(&mut p.conn).is_empty());
+    }
 }

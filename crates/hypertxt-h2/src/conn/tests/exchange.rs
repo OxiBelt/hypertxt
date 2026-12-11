@@ -315,6 +315,12 @@ fn roles_and_heads_are_checked() {
     connect.method = Method::CONNECT;
     connect.scheme = None;
     connect.path = None;
+    // RFC 9113 §8.5: a host and a port.
+    assert!(matches!(
+        c.send_request(&connect, false),
+        Err(SendError::InvalidHead(_))
+    ));
+    connect.authority = Some(Authority::from_bytes(b"example.com:443").unwrap());
     let id = c.send_request(&connect, false).unwrap();
     pump(&mut c, &mut s);
     let ev = events(&mut s);

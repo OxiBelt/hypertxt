@@ -1,6 +1,6 @@
 //! What the application sends.
 
-use hypertxt_core::{HeaderMap, Method, RequestHead, ResponseHead};
+use hypertxt_core::{HeaderMap, HeaderName, Method, RequestHead, ResponseHead};
 
 use super::fields;
 use super::stream::{Half, Stream};
@@ -114,6 +114,16 @@ impl Connection {
         if s.reset || s.send != Half::Idle {
             return Err(SendError::InvalidStream);
         }
+        let tunnel = s.connect && head.status.is_success();
+        if tunnel
+            && (head.headers.contains(HeaderName::CONTENT_LENGTH)
+                || head.headers.contains(HeaderName::TRANSFER_ENCODING))
+        {
+            // RFC 9110 §9.3.6.
+            return Err(SendError::InvalidHead(
+                "content-length or transfer-encoding in a 2xx response to CONNECT",
+            ));
+        }
         let status = head.status.as_digits();
         let list = fields::response_fields(head, &status).map_err(SendError::InvalidHead)?;
         self.queue_fields(stream_id, list, end_stream);
@@ -121,6 +131,7 @@ impl Connection {
             && !interim
         {
             s.send = if end_stream { Half::Closed } else { Half::Open };
+            s.tunnel = tunnel;
         }
         if end_stream {
             self.on_stream_progress(stream_id);
@@ -204,6 +215,10 @@ impl Connection {
             .ok_or(SendError::InvalidStream)?;
         if s.reset || s.send != Half::Open {
             return Err(SendError::InvalidStream);
+        }
+        // A tunnel carries DATA only (RFC 9113 §8.5).
+        if s.tunnel || (self.role == Role::Client && s.connect) {
+            return Err(SendError::InvalidHead("trailers on a CONNECT stream"));
         }
         let list = fields::trailer_fields(trailers).map_err(SendError::InvalidHead)?;
         self.queue_fields(stream_id, list, true);

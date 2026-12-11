@@ -53,6 +53,9 @@ pub(super) struct Stream {
     /// Whether the stream carries a `CONNECT` request, plain or extended,
     /// whose data after a 2xx response is the tunnel's.
     pub(super) connect: bool,
+    /// Whether a 2xx response to `CONNECT` was sent or received: from
+    /// then on the stream carries the tunnel's data only.
+    pub(super) tunnel: bool,
 }
 
 impl Stream {
@@ -73,6 +76,7 @@ impl Stream {
             refused: false,
             final_response: false,
             connect: false,
+            tunnel: false,
         }
     }
 
