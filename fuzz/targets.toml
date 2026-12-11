@@ -38,6 +38,14 @@ sources = ["crates/hypertxt-core/src/encoding.rs", "crates/hypertxt-core/src/enc
 topic = "core"
 sources = ["crates/hypertxt-core/src/field.rs", "crates/hypertxt-core/src/field_tests.rs", "crates/hypertxt-core/src/token.rs"]
 
+[targets.core_range]
+topic = "core"
+sources = [
+  "crates/hypertxt-core/src/range.rs",
+  "crates/hypertxt-core/src/range_tests.rs",
+  "crates/hypertxt-core/src/field.rs",
+]
+
 [targets.core_redirect]
 topic = "core"
 sources = [

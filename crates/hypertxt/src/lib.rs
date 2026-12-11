@@ -33,6 +33,7 @@
 //! |---|---|---|
 //! | `auth` | `hypertxt::auth` (RFC 9110 §11) | `client::Authenticator` answers `401` challenges |
 //! | `conditional` | `hypertxt::conditional` (RFC 9110 §13) | `server::check_preconditions` answers `304` and `412` |
+//! | `range` | `hypertxt::range` (RFC 9110 §14) | `server::respond_with_ranges` answers `206` and `416` |
 //! | `redirect` | `hypertxt::redirect` (RFC 9110 §15.4) | `client::Builder::follow_redirects` |
 //!
 //! ```no_run

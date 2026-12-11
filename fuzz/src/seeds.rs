@@ -21,6 +21,7 @@ pub const TARGETS: &[Target] = &[
     ),
     ("core_encoding", crate::core_encoding, core_encoding),
     ("core_field", crate::core_field, core_field),
+    ("core_range", crate::core_range, core_range),
     ("core_redirect", crate::core_redirect, core_redirect),
     ("core_semantics", crate::core_semantics, core_semantics),
     ("core_uri", crate::core_uri, core_uri),
@@ -158,6 +159,24 @@ fn core_uri() -> Vec<Vec<u8>> {
     ]
     .iter()
     .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_range() -> Vec<Vec<u8>> {
+    [
+        &b"bytes=0-499, 500-, -500"[..],
+        b"bytes=500-700,601-999,0-9",
+        b"Bytes=0-0,2-2,4-4,6-6,8-8",
+        b"bytes 42-1233/1234",
+        b"bytes */1234",
+        b"bytes 42-1233/*",
+    ]
+    .iter()
+    .map(|rest| {
+        let mut input = vec![0x10, 0x27, 3];
+        input.extend_from_slice(rest);
+        input
+    })
     .collect()
 }
 

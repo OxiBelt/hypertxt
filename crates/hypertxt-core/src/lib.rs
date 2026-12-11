@@ -18,6 +18,7 @@
 //! |---|---|---|
 //! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
 //! | `conditional` | `conditional` | Conditional requests (RFC 9110 §13) |
+//! | `range` | `range` | Range requests (RFC 9110 §14) |
 //! | `redirect` | `redirect` | Following redirects (RFC 9110 §15.4) |
 //!
 //! The protocol crates (`hypertxt-h1`, `hypertxt-h2` and later
@@ -80,6 +81,8 @@ pub mod header;
 pub mod media_type;
 mod message;
 mod method;
+#[cfg(feature = "range")]
+pub mod range;
 #[cfg(feature = "redirect")]
 pub mod redirect;
 mod status;
