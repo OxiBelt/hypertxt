@@ -1,7 +1,8 @@
 # Fuzz targets
 
 A [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) project for the
-untrusted-input surfaces of hypertxt: the shared types of `hypertxt-core`,
+untrusted-input surfaces of hypertxt: the shared types and header-field
+syntaxes of `hypertxt-core`,
 the HTTP/1.1 head parsers, writers, body framing, chunked coding and
 connection state machines of `hypertxt-h1`, and the HTTP/2 framing layer,
 HPACK and connection state machine of `hypertxt-h2`. The high-level
@@ -29,6 +30,9 @@ returns without panicking.
 | `hpack` | h2 | mode, then field blocks or a round-trip program | Two `Decoder`s, one with a fuzzed field list limit, agree on every error and on the fields; fuzzed field lists and table size changes go through `Encoder` and `Decoder` unchanged, sensitive fields staying never indexed |
 | `h2_server_conn` | h2 | configuration, start mode, then operations | `Connection::server` (or `server_upgraded` from a fuzzed or generated `HTTP2-Settings` field) after the client preface: only valid frames sent, requests on new client streams in increasing order, data delivered and not released within the connection window, answers to the peer within the control backlog |
 | `h2_client_conn` | h2 | configuration, then operations | `Connection::client` after the server's `SETTINGS`: likewise, with responses only on streams it opened |
+| `header_fields` | fields | bytes given to every parser | Structured Field Items, Lists and Dictionaries, RFC 8187 values, `Content-Disposition`, `Link`, `Accept-CH` and `Deprecation`: what is accepted serializes to a field value that parses again to an equal value; safe file names hold no path separators or controls |
+| `uri_templates` | fields | a template and a `Link-Template` field | URI Templates expand within the length limit; `Link-Template` fields serialize and parse again to equal templates, which expand to `Link`s that serialize to one valid link |
+| `json_formats` | fields | bytes given to every parser | JSON and problem details serialize and parse again to equal values; a link set written as JSON reads back and writes the same text; one in the `Link` syntax reads back from its own text |
 
 `src/lib.rs` holds the shared helpers: `input::Input` reads a fuzz input as
 a program (every read succeeds, so any input is valid), `split` cuts bytes
