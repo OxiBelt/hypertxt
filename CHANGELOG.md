@@ -6,6 +6,19 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-security`: HTTP Message Signatures (RFC 9421) in the
+  `signatures` module (feature `signatures`): derived and field component
+  values (`sf`, `key`, `bs`, `tr`, `req`), signature bases,
+  `Signature-Input`, `Signature` and `Accept-Signature`, signing with the
+  provider's algorithms or HMAC-SHA256, and verification against a policy
+  (required components, algorithms, age and expiry against a time the
+  caller gives, tag) with bounds on labels, components and base size.
+- `hypertxt-security`: digital signatures in the crypto provider: the
+  `SignatureScheme` table of `CryptoProvider` (RSASSA-PSS with SHA-512,
+  RSASSA-PKCS1-v1_5 with SHA-256 and SHA-1, ECDSA P-256 and P-384 with
+  fixed-length `r || s` signatures, Ed25519), with keys loaded from
+  PKCS #8, PKCS #1, SEC 1, SPKI and raw encodings, and the RustCrypto
+  implementation on `rsa`, `p256`, `p384` and `ed25519-dalek`.
 - `hypertxt-security`: Digest Fields (RFC 9530) in the `digest_fields`
   module, behind the `digest-fields` feature: parsing of `Content-Digest`,
   `Repr-Digest` and their `Want-*` preference fields, incremental

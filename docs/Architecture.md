@@ -303,12 +303,16 @@ It is `no_std` with `alloc`.
 
 The cryptography sits behind a provider interface, as in `browntls-core`:
 the `crypto` module defines `CryptoProvider`, a table of the primitives the
-mechanisms need (hashes, AEADs, random numbers; signature algorithms join
-it with the mechanisms that sign), and builds HMAC, HKDF, PBKDF2 and
-constant-time comparison over its hashes. The `rustcrypto` feature (on by
-default) provides `crypto::rustcrypto::provider()`, built on the RustCrypto
-crates. A provider built on browntls's own primitives can follow once
-browntls is released ([dependencies](Maintenance.md#dependencies)).
+mechanisms need (hashes, AEADs, signature algorithms, random numbers), and
+builds HMAC, HKDF, PBKDF2 and constant-time comparison over its hashes.
+The signature table lists `SignatureScheme`s (RSASSA-PSS, RSASSA-PKCS1-v1_5,
+ECDSA P-256 and P-384, Ed25519), which load private keys from PKCS #8 and
+other encodings and public keys from SPKI and others, and sign and verify
+with them; ECDSA signatures are the fixed-length `r || s` that RFC 9421
+uses. The `rustcrypto` feature (on by default) provides
+`crypto::rustcrypto::provider()`, built on the RustCrypto crates. A
+provider built on browntls's own primitives can follow once browntls is
+released ([dependencies](Maintenance.md#dependencies)).
 
 Each mechanism is a feature that adds its module. The protocol rules come
 from the newest RFC where two disagree:
@@ -325,7 +329,7 @@ from the newest RFC where two disagree:
 | `mutual` | Mutual authentication (RFC 8120, RFC 8121) | Planned |
 | `ece` | The `aes128gcm` encrypted content coding (RFC 8188) | Done |
 | `digest_fields` | `Content-Digest`, `Repr-Digest` and `Want-*` (RFC 9530, obsoleting RFC 3230's `Digest` and `Want-Digest`, which are not implemented) | Done |
-| `signatures` | HTTP Message Signatures (RFC 9421) | Planned |
+| `signatures` | HTTP Message Signatures (RFC 9421): component values, signature bases, `Signature-Input`, `Signature`, `Accept-Signature`, signing and verification with a caller-given policy and time | Done |
 
 The authentication framework of RFC 9110 §11 (challenges, credentials and
 their parameters) and Structured Fields (RFC 9651), which signatures and
