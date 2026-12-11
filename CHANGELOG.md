@@ -98,6 +98,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
   connection per host; requests a closing connection did not send go to
   a new one, and small in-memory requests the server refused unprocessed
   are sent once more.
+- Fuzzing: a cargo-fuzz project (`fuzz/`, outside the workspace) with
+  property-checking targets for the `hypertxt-core` parsers, the HTTP/1.1
+  heads, chunked coding and connection state machines, and the HTTP/2
+  frames, HPACK and connection state machine; a Fuzz workflow that fuzzes
+  changed targets on pull requests and every target weekly, sealing
+  findings to the maintainers' certificate; and a stable-toolchain check
+  of the harnesses in the Rust workflow.
 - Docker end-to-end tests: `hypertxt-e2e` also runs `h2c` with prior
   knowledge as a client against nginx and Apache httpd and as a server
   for curl.
