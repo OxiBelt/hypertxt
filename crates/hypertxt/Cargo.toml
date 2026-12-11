@@ -26,6 +26,10 @@ h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
 h2 = ["dep:hypertxt-h2"]
 
+# Extensions, passed on to `hypertxt-core`; see its manifest.
+# WebDAV (RFC 4918) and bindings (RFC 5842): `hypertxt::webdav`.
+webdav = ["hypertxt-core/webdav"]
+
 [dependencies]
 hypertxt-core = { workspace = true }
 hypertxt-h1 = { workspace = true, optional = true }

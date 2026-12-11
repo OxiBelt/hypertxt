@@ -11,6 +11,13 @@
 //! The types validate what they hold against the rules that every HTTP
 //! version shares; each protocol layer adds its own stricter wire rules.
 //! The crate needs only `alloc` and has no dependencies.
+//!
+//! Extensions are features, each adding a module without I/O that the
+//! `hypertxt` crate builds on:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
 
 #![no_std]
 
@@ -59,6 +66,8 @@ mod status;
 mod token;
 pub mod uri;
 mod version;
+#[cfg(feature = "webdav")]
+pub mod webdav;
 
 #[doc(inline)]
 pub use header::{HeaderMap, HeaderName, HeaderValue};
