@@ -11,8 +11,8 @@ It holds `Method`, `StatusCode`, `Version`, the field types `HeaderName`,
 shares; each protocol layer adds its own wire rules. Optional field
 syntaxes come by feature: `sf`, Structured Field Values (RFC 9651),
 `ext-value`, extended parameter values (RFC 8187),
-`content-disposition` (RFC 6266), `link` (RFC 8288) and `uri-template`
-(RFC 6570). The
+`content-disposition` (RFC 6266), `link` (RFC 8288), `uri-template`
+(RFC 6570) and `link-template` (RFC 9652). The
 crate is `no_std` (it needs `alloc`) and has no dependencies. See the
 [project README](https://github.com/OxiBelt/hypertxt#readme).
 
