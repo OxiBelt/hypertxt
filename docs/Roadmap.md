@@ -7,6 +7,7 @@
 | HTTP/1.1 | `hypertxt-h1`: RFC 9112 low-level layer | Done over TCP, in the Docker end-to-end matrix; TLS waits for browntls |
 | HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | `h2c` done, in the Docker end-to-end matrix; `h2` waits for browntls |
 | High-level API | `hypertxt`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
+| HTTP extensions | RFC 8441, RFC 9218, RFC 7838, RFC 8336 as cargo features | In progress |
 | HTTP/3 | `hypertxt-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
 ## Foundation
@@ -48,6 +49,20 @@ waits for the TLS integration. The low-level layers of
 | Server | `h2c` in the high-level server: prior knowledge and `Upgrade` | Done |
 | Client | `h2c` in the high-level client, with prior knowledge | Done |
 | End-to-end | `h2c` both ways in the Docker matrix, against nginx, Apache httpd and curl | Done |
+
+## HTTP extensions
+
+Each extension is a cargo feature with a sans-I/O part and a Tokio part,
+landed in that order ([extensions](Architecture.md#extensions)). Where an
+RFC defers to an older one that a newer RFC replaced, the newer one is
+followed: RFC 9113 for RFC 7540, and RFC 9110 for RFC 7230 and RFC 7231.
+
+| Extension | Scope | Status |
+|---|---|---|
+| Extended `CONNECT` (RFC 8441) | `SETTINGS_ENABLE_CONNECT_PROTOCOL`, `:protocol`, tunnels over `h2c` streams | Sans-I/O done |
+| Priorities (RFC 9218) | `Priority` field, `PRIORITY_UPDATE`, `SETTINGS_NO_RFC7540_PRIORITIES`, server scheduling | Planned, after structured fields (RFC 9651) |
+| Alternative services (RFC 7838) | `Alt-Svc` and `Alt-Used` fields, `ALTSVC` frame, client cache | Planned; using an alternative needs TLS (§2.1) |
+| `ORIGIN` frame (RFC 8336) | Frame and origin set | Planned; only meaningful over `h2` (§2.2) |
 
 ## HTTP/3
 

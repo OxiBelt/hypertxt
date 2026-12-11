@@ -1,6 +1,8 @@
 //! Requests and responses (RFC 9110 §6).
 
-use crate::{Authority, HeaderMap, Method, PathAndQuery, Scheme, StatusCode, Uri, Version};
+use crate::{
+    Authority, HeaderMap, Method, PathAndQuery, Protocol, Scheme, StatusCode, Uri, Version,
+};
 
 /// The control data and header section of a request.
 ///
@@ -14,6 +16,10 @@ use crate::{Authority, HeaderMap, Method, PathAndQuery, Scheme, StatusCode, Uri,
 /// | absolute form, `GET http://h/x` | `http` | `h` | `/x` |
 /// | asterisk form, `OPTIONS *` | as above | as above | `*` |
 /// | `CONNECT h:443` | `None` | `h:443` | `None` |
+///
+/// An extended `CONNECT` request (RFC 8441, HTTP/2 only so far) also has
+/// a [`protocol`](Self::protocol), and then a scheme, an authority and a
+/// path like other requests.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestHead {
     /// The method.
@@ -24,6 +30,10 @@ pub struct RequestHead {
     pub authority: Option<Authority>,
     /// The path and query, or `*`; `None` for `CONNECT`.
     pub path: Option<PathAndQuery>,
+    /// The protocol of an extended `CONNECT` request (the `:protocol`
+    /// pseudo-header field, RFC 8441 §4); `None` for every other request.
+    /// HTTP/1.1 cannot carry it.
+    pub protocol: Option<Protocol>,
     /// The HTTP version the request was received with or is to be sent
     /// with.
     pub version: Version,
@@ -40,6 +50,7 @@ impl RequestHead {
             scheme: None,
             authority: None,
             path: Some(path),
+            protocol: None,
             version: Version::Http11,
             headers: HeaderMap::new(),
         }
@@ -53,6 +64,7 @@ impl RequestHead {
             scheme,
             authority,
             path: Some(path),
+            protocol: None,
             version: Version::Http11,
             headers: HeaderMap::new(),
         }

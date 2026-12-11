@@ -55,6 +55,7 @@ compile_error!(
 pub mod header;
 mod message;
 mod method;
+mod protocol;
 mod status;
 mod token;
 pub mod uri;
@@ -64,6 +65,7 @@ mod version;
 pub use header::{HeaderMap, HeaderName, HeaderValue};
 pub use message::{Request, RequestHead, Response, ResponseHead};
 pub use method::{InvalidMethod, Method};
+pub use protocol::{InvalidProtocol, Protocol};
 pub use status::{InvalidStatusCode, StatusCode};
 #[doc(inline)]
 pub use uri::{Authority, PathAndQuery, Scheme, Uri};

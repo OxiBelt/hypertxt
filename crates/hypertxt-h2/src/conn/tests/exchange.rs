@@ -300,6 +300,17 @@ fn roles_and_heads_are_checked() {
         c.send_request(&no_scheme, true),
         Err(SendError::InvalidHead(_))
     ));
+    // Extended CONNECT needs the feature.
+    #[cfg(not(feature = "extended-connect"))]
+    {
+        let mut extended = get("/");
+        extended.method = Method::CONNECT;
+        extended.protocol = Some(hypertxt_core::Protocol::WEBSOCKET);
+        assert!(matches!(
+            c.send_request(&extended, false),
+            Err(SendError::InvalidHead(_))
+        ));
+    }
     let mut connect = get("/");
     connect.method = Method::CONNECT;
     connect.scheme = None;

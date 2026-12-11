@@ -2,6 +2,8 @@
 //! to each other, and a scripted peer sending raw frames.
 
 mod exchange;
+#[cfg(feature = "extended-connect")]
+mod extended_connect;
 mod upgrade;
 mod violations;
 

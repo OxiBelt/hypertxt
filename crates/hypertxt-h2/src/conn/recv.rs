@@ -8,6 +8,7 @@ use crate::frame::{
     MAX_WINDOW_SIZE, PREFACE, Ping, RstStream, SettingId, SettingsFrame, StreamId, WindowUpdate,
 };
 use crate::hpack::DecodeError;
+use hypertxt_core::Method;
 
 /// What a received frame's stream identifier refers to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -391,15 +392,20 @@ impl Connection {
             self.streams.insert(id, stream);
             return self.refuse_too_large(id);
         };
-        let parsed = fields::request_head(fields)
+        let extended = self.config.accepts_extended_connect(self.role);
+        let parsed = fields::request_head(fields, extended)
             .and_then(|head| Ok((fields::content_length(&head.headers)?, head)));
         let Ok((expected, head)) = parsed else {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         };
-        if p.end_stream && expected.is_some_and(|n| n > 0) {
+        // The data of a CONNECT stream is the tunnel's (RFC 9113 §8.5), not
+        // content that content-length could describe.
+        let tunnel = head.method == Method::CONNECT;
+        if p.end_stream && !tunnel && expected.is_some_and(|n| n > 0) {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
-        stream.expected_len = expected;
+        stream.expected_len = if tunnel { None } else { expected };
+        stream.connect = tunnel;
         self.streams.insert(id, stream);
         self.push_event(Event::Request {
             stream_id: id,
@@ -460,6 +466,13 @@ impl Connection {
             Err(_) => return self.stream_error(id, ErrorCode::PROTOCOL_ERROR),
         };
         let no_content = s.no_content || matches!(head.status.as_u16(), 204 | 304);
+        // A client ignores content-length in a 2xx response to CONNECT: the
+        // data that follows is the tunnel's (RFC 9110 §9.3.6).
+        let expected = if s.connect && head.status.is_success() {
+            None
+        } else {
+            expected
+        };
         if end_stream && !no_content && expected.is_some_and(|n| n > 0) {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
@@ -558,6 +571,7 @@ impl Connection {
             return Ok(());
         }
         self.apply_peer_settings(s)?;
+        self.peer_settings_seen = true;
         frame::encode_settings_ack(&mut self.send_buf);
         if self.state == State::AwaitingSettings {
             self.state = State::Open;
@@ -597,6 +611,17 @@ impl Connection {
                     }
                 }
                 SettingId::MAX_FRAME_SIZE => self.peer.max_frame_size = setting.value,
+                #[cfg(feature = "extended-connect")]
+                SettingId::ENABLE_CONNECT_PROTOCOL => {
+                    // RFC 8441 §3: once 1, the setting must stay 1.
+                    if self.peer.enable_connect_protocol && setting.value == 0 {
+                        return Err(self.fail(
+                            ErrorCode::PROTOCOL_ERROR,
+                            "SETTINGS_ENABLE_CONNECT_PROTOCOL turned off",
+                        ));
+                    }
+                    self.peer.enable_connect_protocol = setting.value == 1;
+                }
                 _ => {}
             }
         }

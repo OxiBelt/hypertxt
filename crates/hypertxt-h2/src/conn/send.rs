@@ -33,10 +33,28 @@ impl Connection {
         }
     }
 
+    /// Whether the peer allows extended `CONNECT` (RFC 8441 §3).
+    fn check_extended_connect(&self) -> Result<(), SendError> {
+        #[cfg(feature = "extended-connect")]
+        return if self.peer.enable_connect_protocol {
+            Ok(())
+        } else {
+            Err(SendError::ExtendedConnectDisabled)
+        };
+        #[cfg(not(feature = "extended-connect"))]
+        Err(SendError::InvalidHead(
+            "extended CONNECT needs the extended-connect feature",
+        ))
+    }
+
     /// Opens a stream with a request (client only) and returns its
     /// identifier. With `end_stream`, the request has no content.
     ///
     /// The head needs a scheme and a path, or an authority for `CONNECT`.
+    /// A head with a [`protocol`](RequestHead::protocol) is an extended
+    /// `CONNECT` request (RFC 8441), which needs a scheme, a path and an
+    /// authority, the `extended-connect` feature, and the server's
+    /// consent (`SendError::ExtendedConnectDisabled` otherwise).
     /// Its authority, or else its `host` field, is sent as `:authority`;
     /// connection-specific fields (`connection`, `keep-alive`,
     /// `proxy-connection`, `transfer-encoding`, `upgrade`, and `te` other
@@ -57,10 +75,14 @@ impl Connection {
         if self.open_streams(Role::Client) >= self.peer.max_concurrent_streams {
             return Err(SendError::ConcurrencyLimit);
         }
+        if head.protocol.is_some() {
+            self.check_extended_connect()?;
+        }
         let list = fields::request_fields(head).map_err(SendError::InvalidHead)?;
         let mut stream = Stream::new(self.peer.initial_window_size, self.recv_initial_window);
         stream.send = if end_stream { Half::Closed } else { Half::Open };
         stream.no_content = head.method == Method::HEAD;
+        stream.connect = head.method == Method::CONNECT;
         self.queue_fields(id, list, end_stream);
         self.streams.insert(id, stream);
         self.next_local_id += 2;
