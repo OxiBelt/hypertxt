@@ -16,4 +16,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt-h1`: HTTP/1.1 message syntax without I/O: request and response
   heads, trailer sections, body framing that refuses ambiguous
   `Content-Length` and `Transfer-Encoding` combinations, the chunked
-  transfer coding and limits on peer-controlled input.
+  transfer coding and limits on peer-controlled input; and the
+  `ServerConnection` and `ClientConnection` state machines (persistent
+  connections, pipelined requests answered in order, `100-continue`,
+  `Upgrade` and `CONNECT`).
