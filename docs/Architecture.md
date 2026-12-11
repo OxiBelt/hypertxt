@@ -37,7 +37,7 @@ unused ones).
 |---|---|---|---|---|
 | HTTP/1.1 | TCP or TLS | Default; ALPN `http/1.1` over TLS | `hypertxt-h1` | Implemented over TCP; TLS planned |
 | HTTP/2 (`h2`) | TLS | ALPN `h2` | `hypertxt-h2` | Planned |
-| HTTP/2 (`h2c`) | TCP | Prior knowledge of HTTP/2 support; HTTP/1.1 `Upgrade: h2c` | `hypertxt-h2` | Planned |
+| HTTP/2 (`h2c`) | TCP | Prior knowledge of HTTP/2 support; HTTP/1.1 `Upgrade: h2c` | `hypertxt-h2` | Server implemented; client in progress |
 | HTTP/3 | QUIC | ALPN `h3`, `Alt-Svc` / HTTPS records | `hypertxt-h3` | Waits for the QUIC library |
 
 `h2c` means prior knowledge first. RFC 9113 deprecates the HTTP/1.1
@@ -66,12 +66,21 @@ does for `browntls-core`:
   task per connection, with time limits on idle connections and slow
   request heads; `server::serve_connection` serves one connection over
   any transport, and connections that switch protocols are handed to an
-  `on_upgrade` hook;
+  `on_upgrade` hook. With HTTP/2 on, a connection that starts with the
+  HTTP/2 preface, or an HTTP/1.1 request without content that asks for
+  `Upgrade: h2c`, continues in HTTP/2: the connection task polls the
+  transport and, for each stream, a future that runs the service call
+  and then streams the response body, and moves what became ready
+  through the connection state machine. Request data is released to the
+  peer's flow control as it enters the body's channel of a few frames,
+  response data enters the connection only while little output waits to
+  be written, and input is not read while much output waits;
 - `Body` is a body in memory or streamed through a bounded channel, so a
   peer is read only as fast as its body is consumed.
 
-HTTP/1.1 is the first protocol of the high-level API; `h2c` joins it in
-the HTTP/2 milestone, and HTTPS and `h2` with the TLS integration.
+HTTP/1.1 is the first protocol of the high-level API, and the server also
+speaks `h2c`; the client follows in the HTTP/2 milestone, and HTTPS and
+`h2` with the TLS integration.
 
 ## HTTP/2 (`hypertxt-h2`)
 
@@ -272,43 +281,6 @@ stream 1, sent and half closed:
 A request with content is not upgraded: RFC 7540 would have its content
 read in HTTP/1.1 before the switch while stream 1 is reported without
 content, an inconsistency that a proxy could forward.
-
-## I/O model
-
-The low-level crates are sans-I/O state machines, like the connections of
-`browntls-core`: the caller feeds them the bytes read from a transport,
-takes events out, sends messages in, and writes the bytes they produce.
-They never block, spawn or time out on their own, so they work over any
-transport and runtime, and they bound what a peer can make them buffer.
-`hypertxt-core` is `no_std` with `alloc`; the protocol crates use `std`.
-
-The high-level API of `hypertxt` drives them on Tokio, as `browntls-tokio`
-does for `browntls-core`:
-
-- `client::Client` sends requests over a pool of persistent connections;
-  each exchange runs in a task that streams the request body out and the
-  response body in, and a request whose body is in memory is sent again
-  once when a pooled connection turns out to be closed;
-- `server::Server` accepts connections and answers requests with a
-  `server::Service` (an async function from request to response), one
-  task per connection, with time limits on idle connections and slow
-  request heads; `server::serve_connection` serves one connection over
-  any transport, and connections that switch protocols are handed to an
-  `on_upgrade` hook. With HTTP/2 on, a connection that starts with the
-  HTTP/2 preface, or an HTTP/1.1 request without content that asks for
-  `Upgrade: h2c`, continues in HTTP/2: the connection task polls the
-  transport and, for each stream, a future that runs the service call
-  and then streams the response body, and moves what became ready
-  through the connection state machine. Request data is released to the
-  peer's flow control as it enters the body's channel of a few frames,
-  response data enters the connection only while little output waits to
-  be written, and input is not read while much output waits;
-- `Body` is a body in memory or streamed through a bounded channel, so a
-  peer is read only as fast as its body is consumed.
-
-HTTP/1.1 is the first protocol of the high-level API, and the server also
-speaks `h2c`; the client follows in the HTTP/2 milestone, and HTTPS and
-`h2` with the TLS integration.
 
 ## Open design questions
 
