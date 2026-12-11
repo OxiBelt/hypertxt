@@ -104,30 +104,38 @@ class CapabilitiesTest(unittest.TestCase):
                 }
                 self.assertEqual(kinds, {("hypertxt", "peer"), ("curl", "hypertxt")})
 
-    def test_query_scenarios(self) -> None:
-        """Every capability runs QUERY against the hypertxt server, from curl
-        and from hypertxt, and QUERY never goes to a static peer server."""
+    def test_method_scenarios(self) -> None:
+        """Every capability runs QUERY and the incremental POST against the
+        hypertxt server, from curl and from hypertxt, and neither goes to a
+        static peer server."""
+        self.assertEqual(set(e2e.METHOD_LABELS), set(e2e.METHODS))
+        self.assertEqual(set(e2e.METHOD_COMMANDS), set(e2e.METHODS))
         for name in binary_capabilities():
-            with self.subTest(capability=name):
-                kinds = {
-                    (scenario.client, scenario.server)
-                    for suite in e2e.SUITES
-                    for scenario in e2e.scenarios(suite)
-                    if scenario.method == "QUERY"
-                    and e2e.PROTOCOLS[scenario.protocol].capability == name
-                }
-                self.assertEqual(kinds, {("curl", "hypertxt"), ("hypertxt", "hypertxt")})
+            for method in e2e.METHODS[1:]:
+                with self.subTest(capability=name, method=method):
+                    kinds = {
+                        (scenario.client, scenario.server)
+                        for suite in e2e.SUITES
+                        for scenario in e2e.scenarios(suite)
+                        if scenario.method == method
+                        and e2e.PROTOCOLS[scenario.protocol].capability == name
+                    }
+                    self.assertEqual(
+                        kinds, {("curl", "hypertxt"), ("hypertxt", "hypertxt")}
+                    )
         for suite in e2e.SUITES:
             for scenario in e2e.scenarios(suite):
                 self.assertIn(scenario.method, e2e.METHODS)
                 if scenario.method != "GET":
                     self.assertEqual(scenario.server, "hypertxt")
 
-    def test_peer_answers_query(self) -> None:
-        """The peer has the `query` command the QUERY scenarios run."""
+    def test_peer_has_the_method_commands(self) -> None:
+        """The peer has the client commands the method scenarios run."""
         source = (e2e.ROOT / "crates" / "hypertxt-e2e" / "src" / "main.rs").read_text()
-        self.assertIn('["query", protocol, url]', source)
+        for command in e2e.METHOD_COMMANDS.values():
+            self.assertIn(f'["{command}", protocol, url]', source)
         self.assertIn("Method::QUERY", source)
+        self.assertIn("HeaderName::INCREMENTAL", source)
 
     def test_tls_and_cleartext_capabilities_differ(self) -> None:
         """A cleartext peer never enables the TLS scenarios."""
@@ -182,6 +190,8 @@ class RunScenarioTest(unittest.TestCase):
             ("curl", "http1", port, path, "hypertxt-http1", "GET"),
             ("curl", "http1", port, path, "hypertxt-http1", "QUERY"),
             ("hypertxt", "http1", port, path, "hypertxt-http1", "QUERY"),
+            ("curl", "http1", port, path, "hypertxt-http1", "POST"),
+            ("hypertxt", "http1", port, path, "hypertxt-http1", "POST"),
         ])
         self.assertEqual(servers, {"http1": "hypertxt-http1"})
 

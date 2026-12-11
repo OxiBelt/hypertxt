@@ -125,10 +125,18 @@ CLIENT_DOCKERFILE = "curl.Dockerfile"
 CLIENT_IMAGE = "hypertxt-e2e-peer:curl"
 
 
-# The request methods of the scenarios: `GET` of the suite's body, and the
+# The request methods of the scenarios: `GET` of the suite's body; the
 # QUERY method of RFC 10008, whose `text/plain` content is `BODY` and which
-# the hypertxt server answers with the content it received.
-METHODS = ("GET", "QUERY")
+# the hypertxt server answers with the content it received; and a `POST`
+# marked `Incremental: ?1` (RFC 10036), whose content the hypertxt server
+# echoes piece by piece while the request is still open. The hypertxt
+# client sends `BODY` in two pieces and waits for the first echo before it
+# sends the second.
+METHODS = ("GET", "QUERY", "POST")
+
+# The scenario label and `hypertxt-e2e` client command of each method.
+METHOD_LABELS = {"GET": "", "QUERY": ", QUERY", "POST": ", incremental POST"}
+METHOD_COMMANDS = {"GET": "client", "QUERY": "query", "POST": "incremental"}
 
 
 @dataclass(frozen=True)
@@ -139,8 +147,8 @@ class Scenario:
     client: str
     # "peer" or "hypertxt".
     server: str
-    # One of METHODS; QUERY scenarios run between hypertxt and curl or
-    # hypertxt only, since the suites' servers serve static files.
+    # One of METHODS; QUERY and POST scenarios run between hypertxt and
+    # curl or hypertxt only, since the suites' servers serve static files.
     method: str = "GET"
 
     @property
@@ -162,10 +170,12 @@ def scenarios(suite: str) -> list[Scenario]:
     for name in SUITES[suite].ports:
         if PROTOCOLS[name].capability is None:
             continue
-        for client in ("curl", "hypertxt"):
-            result.append(Scenario(
-                f"{client} -> hypertxt ({name}, QUERY)", name, client, "hypertxt", "QUERY"
-            ))
+        for method in METHODS[1:]:
+            for client in ("curl", "hypertxt"):
+                result.append(Scenario(
+                    f"{client} -> hypertxt ({name}{METHOD_LABELS[method]})",
+                    name, client, "hypertxt", method,
+                ))
     return result
 
 
@@ -302,6 +312,8 @@ class Run:
                 "--request", "QUERY", "--header", "Content-Type: text/plain",
                 "--data-binary", BODY,
             )
+        elif method == "POST":
+            request = ("--header", "Incremental: ?1", "--data-binary", BODY)
         result = docker(
             "run", "--rm", "--network", self.network,
             "--volume", f"{self.volume}:/pki:ro",
@@ -320,12 +332,13 @@ class Run:
         """Run the `hypertxt-e2e` client against a server.
 
         Its output has the shape of `curl()`'s: the body, a newline and
-        the HTTP version. `QUERY` sends `BODY` as `text/plain` content.
+        the HTTP version. `QUERY` sends `BODY` as `text/plain` content, and
+        `POST` sends it incrementally (see METHODS).
         """
         spec = PROTOCOLS[protocol]
         assert spec.capability is not None
         url = f"{spec.scheme}://{host}:{port}{path}"
-        command = "query" if method == "QUERY" else "client"
+        command = METHOD_COMMANDS[method]
         result = docker(
             "run", "--rm", "--network", self.network,
             "--volume", f"{self.volume}:/pki:ro",

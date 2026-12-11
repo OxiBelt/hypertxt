@@ -73,7 +73,7 @@ use in `hypertxt` where one is needed:
 | QUERY method | RFC 10008: `Method::QUERY`, `query` module (sans-I/O) | Done |
 | QUERY in the high-level API | RFC 10008: `Client::query`, `server::query`, end-to-end scenarios | Done |
 | Incremental forwarding | RFC 10036: `Incremental` field and refusals, `incremental` module (sans-I/O) | Done |
-| Incremental forwarding in the high-level API | RFC 10036: streaming both ways without buffering, end-to-end scenarios | Planned |
+| Incremental forwarding in the high-level API | RFC 10036: streaming both ways without buffering, end-to-end scenarios | Done |
 
 ## HTTP/3
 

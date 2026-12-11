@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt`: incremental delivery (RFC 10036) in the high-level API. The
+  client and server docs state that bodies are never buffered whole, so a
+  request and its response marked `Incremental: ?1` carry content in both
+  directions at once; integration tests check it over HTTP/1.1 and h2c,
+  and the Docker end-to-end matrix runs an incremental `POST` from curl
+  and from hypertxt to the hypertxt server, whose echo of the first piece
+  the hypertxt client waits for before sending the second.
 - `hypertxt-core`: incremental forwarding (RFC 10036) in the
   `incremental` module and feature (needs `sf`; on by default in
   `hypertxt`, re-exported as `hypertxt::incremental`): reading and writing
