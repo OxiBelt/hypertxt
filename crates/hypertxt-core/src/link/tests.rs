@@ -1,0 +1,173 @@
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::*;
+
+fn rels(link: &Link) -> Vec<&str> {
+    link.rel().iter().map(String::as_str).collect()
+}
+
+#[test]
+fn rfc_8288_examples() {
+    let links = Link::parse(
+        b"<http://example.com/TheBook/chapter2>; rel=\"previous\";\r\n title=\"previous chapter\"",
+    );
+    // A line break is not OWS: the title is lost, as in Appendix B.
+    assert_eq!(links.len(), 1);
+    let links = Link::parse(
+        b"<http://example.com/TheBook/chapter2>; rel=\"previous\"; title=\"previous chapter\"",
+    );
+    assert_eq!(links[0].target(), "http://example.com/TheBook/chapter2");
+    assert_eq!(rels(&links[0]), ["previous"]);
+    assert_eq!(links[0].title(), Some("previous chapter"));
+
+    let links = Link::parse(b"</>; rel=\"http://example.net/foo\"");
+    assert_eq!(rels(&links[0]), ["http://example.net/foo"]);
+
+    let links = Link::parse(b"</terms>; rel=\"copyright\"; anchor=\"#foo\"");
+    assert_eq!(links[0].anchor(), Some("#foo"));
+    assert!(links[0].attributes().is_empty());
+
+    let links = Link::parse(
+        b"</TheBook/chapter2>;\trel=\"previous\"; title*=UTF-8'de'letztes%20Kapitel,\t\
+          </TheBook/chapter4>; rel=\"next\"; title*=UTF-8'de'n%c3%a4chstes%20Kapitel",
+    );
+    assert_eq!(links.len(), 2);
+    let title = links[1].attribute("title").unwrap();
+    assert_eq!(
+        (title.value(), title.language()),
+        ("n\u{e4}chstes Kapitel", Some("de"))
+    );
+
+    let links =
+        Link::parse(b"<http://example.org/>; rel=\"start http://example.net/relation/other\"");
+    assert_eq!(
+        rels(&links[0]),
+        ["start", "http://example.net/relation/other"]
+    );
+
+    let one = Link::parse(
+        b"<https://example.org/>; rel=\"start\", <https://example.org/index>; rel=\"index\"",
+    );
+    let two = Link::parse_lines([
+        &b"<https://example.org/>; rel=\"start\""[..],
+        b"<https://example.org/index>; rel=\"index\"",
+    ]);
+    assert_eq!(one, two);
+    assert_eq!(one.len(), 2);
+}
+
+#[test]
+fn first_occurrence_rules_and_star_precedence() {
+    let links = Link::parse(
+        b"</a>; REL=Next; rel=prev; TYPE=text/html; type=text/plain; title=\"A\"; \
+          title=\"B\"; hreflang=en; hreflang=de; foo=1; foo*=UTF-8''%E2%82%AC; \
+          bar*=UTF-8''%ff; bar=plain; media=screen; media=print",
+    );
+    let l = &links[0];
+    assert_eq!(rels(l), ["next"]);
+    assert_eq!(l.media_type(), Some("text/html"));
+    assert_eq!(l.title(), Some("A"));
+    assert_eq!(l.hreflang().collect::<Vec<_>>(), ["en", "de"]);
+    assert_eq!(l.attribute("foo").unwrap().value(), "\u{20ac}");
+    assert_eq!(
+        l.attributes().iter().filter(|a| a.name() == "foo").count(),
+        1
+    );
+    assert_eq!(l.attribute("bar").unwrap().value(), "plain");
+    assert_eq!(l.media(), Some("screen"));
+
+    let links = Link::parse(b"</a>; title=\"plain\"; title*=UTF-8''%C3%A9");
+    assert_eq!(links[0].title(), Some("\u{e9}"));
+    let links = Link::parse(b"</a>; title*=bogus; title=\"plain\"");
+    assert_eq!(links[0].title(), Some("plain"));
+}
+
+#[test]
+fn permissive_parsing() {
+    // Unquoted values run to `;` or `,`; a valueless parameter is empty;
+    // empty list elements are skipped.
+    let links = Link::parse(b" , </a> ;rel = next ; crossorigin ; x=a b ,, </b>; rel=\"a\\\"b\"");
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].attribute("crossorigin").unwrap().value(), "");
+    assert_eq!(links[0].attribute("x").unwrap().value(), "a b");
+    assert_eq!(rels(&links[1]), ["a\"b"]);
+    // Parsing stops at the first malformed link-value.
+    assert_eq!(Link::parse(b"</a>; rel=next, garbage, </b>").len(), 1);
+    assert_eq!(Link::parse(b"</a; rel=next").len(), 0);
+    assert_eq!(Link::parse(b"").len(), 0);
+    assert_eq!(Link::parse(b"</a>; title=\"unterminated").len(), 1);
+    // ISO-8859-1 octets.
+    assert_eq!(
+        Link::parse(b"</a>; title=\"\xe9\"")[0].title(),
+        Some("\u{e9}")
+    );
+}
+
+#[test]
+fn builds_and_round_trips() {
+    let link = Link::new("https://example.com/b?x=1")
+        .unwrap()
+        .with_rel("Next")
+        .unwrap()
+        .with_rel("https://example.net/rel#x")
+        .unwrap()
+        .with_anchor("#sec")
+        .unwrap()
+        .with_title("Say \"hi\"")
+        .unwrap()
+        .with_media_type("text/html")
+        .unwrap()
+        .with_attribute("hreflang", "en")
+        .unwrap()
+        .with_attribute("hreflang", "de")
+        .unwrap();
+    let text = link.to_string();
+    assert_eq!(
+        text,
+        "<https://example.com/b?x=1>; rel=\"next https://example.net/rel#x\"; anchor=\"#sec\"; \
+         title=\"Say \\\"hi\\\"\"; type=\"text/html\"; hreflang=en; hreflang=de"
+    );
+    assert_eq!(Link::parse(text.as_bytes()), vec![link.clone()]);
+
+    let other = Link::new("/c")
+        .unwrap()
+        .with_title_in("n\u{e4}chstes", "de")
+        .unwrap();
+    let both = serialize(&[link.clone(), other.clone()]);
+    assert_eq!(Link::parse(both.as_bytes()), vec![link, other.clone()]);
+    assert_eq!(other.to_string(), "</c>; title*=UTF-8'de'n%C3%A4chstes");
+    assert_eq!(
+        other.to_header_value(),
+        "</c>; title*=UTF-8'de'n%C3%A4chstes"
+    );
+
+    let unicode = Link::new("/d")
+        .unwrap()
+        .with_attribute("x", "\u{1f600}")
+        .unwrap();
+    assert_eq!(unicode.to_string(), "</d>; x*=UTF-8''%F0%9F%98%80");
+    assert_eq!(Link::parse(unicode.to_string().as_bytes()), vec![unicode]);
+}
+
+#[test]
+fn refuses_invalid_input_when_building() {
+    for target in ["a b", "<x>", "/\u{e9}", "%zz", "%4", "a\"b"] {
+        assert!(Link::new(target).is_err(), "{target}");
+    }
+    assert!(Link::new("").is_ok());
+    let l = Link::new("/").unwrap();
+    for rel in ["", "1a", "a b", "a,b", "a;b", "a\"b", "-x", ":x", "1http:x"] {
+        assert!(l.clone().with_rel(rel).is_err(), "{rel}");
+    }
+    for name in ["rel", "anchor", "a*", "a'b", "a%", "a b", ""] {
+        assert!(l.clone().with_attribute(name, "v").is_err(), "{name}");
+    }
+    assert!(l.clone().with_anchor("a b").is_err());
+    assert!(l.clone().with_title_in("x", "e n").is_err());
+    assert_eq!(
+        l.with_rel("urn:example:x").unwrap().rel(),
+        ["urn:example:x".to_string()]
+    );
+}

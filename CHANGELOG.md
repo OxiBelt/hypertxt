@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: Web Linking (RFC 8288, which obsoletes RFC 5988) in the
+  `link` module, behind the `link` feature (on by default in `hypertxt`):
+  the `Link` field parsed as RFC 8288 Appendix B describes, with `title*`
+  and other extended attributes decoded, a builder, constants for common
+  relation types, and `HeaderName::LINK`.
 - `hypertxt-core`: the `Content-Disposition` field (RFC 6266) in the
   `content_disposition` module, behind the `content-disposition` feature
   (on by default in `hypertxt`): parsing with `filename*` preferred over

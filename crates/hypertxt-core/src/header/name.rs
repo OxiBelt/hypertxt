@@ -83,6 +83,8 @@ header_names! {
 header_names! {
     /// `content-disposition` (RFC 6266 §4).
     CONTENT_DISPOSITION = "content-disposition";
+    /// `link` (RFC 8288 §3).
+    LINK = "link";
 }
 
 impl HeaderName {

@@ -61,7 +61,8 @@ use in `hypertxt` where one is needed:
 | Structured Fields | RFC 9651 (`sf`) | Done |
 | Extended parameter values | RFC 8187 (`ext-value`) | Done |
 | Content disposition | RFC 6266 (`content-disposition`) | Done |
-| Links | RFC 8288 (obsoletes RFC 5988), URI Templates (RFC 6570), `Link-Template` (RFC 9652) | Planned |
+| Links | RFC 8288 (`link`, obsoletes RFC 5988) | Done |
+| URI Templates and `Link-Template` | RFC 6570, RFC 9652 | Planned |
 | IRIs and origins | RFC 3987, RFC 6454, on the RFC 3986 parser | Planned |
 | Client Hints, deprecation and sunset | RFC 8942, RFC 9745, RFC 8594 | Planned |
 | Link sets, problem details, API catalogs | RFC 9264, RFC 9457, RFC 9727 | Planned |
