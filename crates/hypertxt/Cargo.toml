@@ -1,0 +1,33 @@
+[package]
+name = "hypertxt"
+description = "An HTTP/1.1 and HTTP/2 library with high-level and low-level APIs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+documentation = "https://docs.rs/hypertxt"
+readme = "README.md"
+keywords = ["http", "http1", "http2", "h2", "h2c"]
+categories = ["network-programming", "web-programming::http-client", "web-programming::http-server"]
+include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+# Each protocol is a feature that adds its low-level crate as a module
+# (docs/Architecture.md).
+[features]
+default = ["h1", "h2"]
+# HTTP/1.1: `hypertxt::h1` (`hypertxt-h1`).
+h1 = ["dep:hypertxt-h1"]
+# HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
+h2 = ["dep:hypertxt-h2"]
+
+[dependencies]
+hypertxt-h1 = { workspace = true, optional = true }
+hypertxt-h2 = { workspace = true, optional = true }
+
+[lints]
+workspace = true

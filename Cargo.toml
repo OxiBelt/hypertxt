@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/hypertxt-core",
+  "crates/hypertxt-h1",
+  "crates/hypertxt-h2",
+  "crates/hypertxt-h3",
+  "crates/hypertxt",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# The MSRV. rust-toolchain.toml pins the same version.
+rust-version = "1.100.0"
+license = "Apache-2.0"
+repository = "https://github.com/OxiBelt/hypertxt"
+# Crates opt in to publication one by one (docs/Maintenance.md).
+publish = false
+
+[workspace.dependencies]
+# Exact pins between the workspace crates: they are released together with
+# one version (docs/Maintenance.md#releases).
+hypertxt-h1 = { path = "crates/hypertxt-h1", version = "=0.1.0" }
+hypertxt-h2 = { path = "crates/hypertxt-h2", version = "=0.1.0" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+cast_lossless = "warn"
+manual_assert = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+[profile.dev]
+debug = "line-tables-only"

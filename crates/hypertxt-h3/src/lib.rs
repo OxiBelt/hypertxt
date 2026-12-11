@@ -1,0 +1,6 @@
+//! Placeholder for the HTTP/3 layer of hypertxt (RFC 9114).
+//!
+//! HTTP/3 runs over QUIC. It will be implemented once the QUIC library it
+//! builds on exists; until then this crate has no items, is not published
+//! and is not part of the `hypertxt` crate. See the
+//! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md).

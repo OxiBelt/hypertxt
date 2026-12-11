@@ -1,0 +1,111 @@
+# Contributing to hypertxt
+
+hypertxt is a Rust HTTP library project in initial development. Its crates
+are unreleased and have no stable API or support commitment yet. This
+document is the source of truth for contributor workflow;
+[AGENTS.md](AGENTS.md) provides agent orientation and
+[Architecture](docs/Architecture.md) the design.
+
+## Repository layout
+
+Root documents describe the project and its policies. Rust crates live in
+`crates/`, technical documentation in `docs/`, and GitHub automation in
+`.github/`. Do not create empty runtime directories or modules to imply an
+architecture: [Architecture](docs/Architecture.md) records the intended
+structure until code lands.
+
+Use repository-relative paths in documentation and contribution
+descriptions.
+
+## Contribution workflow
+
+1. Identify the affected behavior and applicable policies before editing.
+2. Make the smallest coherent change. Deliver a larger change as a chain of
+   small pull requests, each based on the previous one (stacked pull
+   requests), so that each step can be reviewed on its own.
+3. Add regression coverage for changed behavior. Do not remove or suppress
+   tests merely to make CI pass.
+4. Update documentation for behavior, compatibility, tooling, and workflow
+   changes.
+5. Run applicable checks and report failures, omissions, and environmental
+   limits.
+6. Clean up generated files and resources; review the complete diff before
+   landing.
+
+## Local checks
+
+Run from the repository root. The toolchain is pinned to the MSRV by
+`rust-toolchain.toml`:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
+RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --locked
+git diff --check
+```
+
+The `hypertxt` crate must also build with each protocol feature alone and
+with none:
+
+```sh
+cargo clippy -p hypertxt --no-default-features --locked -- -D warnings
+cargo clippy -p hypertxt --no-default-features --features h1 --locked -- -D warnings
+cargo clippy -p hypertxt --no-default-features --features h2 --locked -- -D warnings
+```
+
+## Commit messages and signatures
+
+All contribution commits must be cryptographically signed. Use Conventional
+Commits with an imperative summary:
+
+```text
+<type>(<scope>): <subject>
+```
+
+Types: `feat`, `fix`, `chore`, `docs`, `ci`, `refactor`, `security`,
+`tests`, or `perf`. Choose a responsibility-based scope. Put literal
+identifiers, paths, and commands in inline code spans when used in prose.
+
+## LLM assistance notices
+
+If any LLM agent participated in preparing or reviewing a contribution,
+disclose that assistance on each affected commit, issue, comment, pull
+request, review, or other account-authored contribution with an
+`Assisted-by` trailer or notice identifying the actual agent, for example:
+
+```text
+Assisted-by: Claude Code
+```
+
+Review by a person does not remove the notice requirement.
+
+## Security requirements
+
+Follow [SECURITY.md](SECURITY.md) for undisclosed findings. Do not expose an
+unpatched vulnerability through public issues, PRs, logs, or commit
+descriptions.
+
+Treat peer-controlled protocol bytes (request and status lines, header
+fields, frames, compressed header blocks, bodies) as untrusted. Bound the
+memory, buffering and CPU work a peer can cause, reject malformed messages
+safely, and do not add externally reachable panics. First-party Rust denies
+`unsafe` code (`unsafe_code = "deny"` in the workspace lints); an exception
+needs a documented narrow scope, safety invariants and a named reviewer.
+
+Review direct and transitive dependencies, features, sources, build scripts,
+licences, maintenance, and unsafe code before adding them; record the
+review in [maintenance](docs/Maintenance.md#dependencies).
+
+## Pull request checklist
+
+- Explain the behavior change, affected area, and compatibility implications.
+- Use signed Conventional Commits and disclose every LLM-assisted
+  contribution.
+- Include relevant tests, documentation, and exact validation results or
+  limits.
+- Review dependency, unsafe-code, MSRV and release requirements when
+  applicable.
+
+Public contributions are made under the repository's
+[Apache-2.0 license](LICENSE).

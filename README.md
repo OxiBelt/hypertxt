@@ -1,0 +1,43 @@
+# hypertxt
+
+An HTTP library written in Rust with high-level and low-level APIs for
+HTTP/1.1, HTTP/2 (`h2` over TLS and `h2c` over cleartext TCP) and, later,
+HTTP/3.
+
+hypertxt is in initial development. The workspace is a scaffold: the crates
+below exist with their place in the design, but none of them has
+functionality yet.
+
+- `crates/hypertxt`: the crate applications depend on. It will hold the
+  high-level client and server API and re-exports the low-level protocol
+  crates as `hypertxt::h1` and `hypertxt::h2` (features `h1` and `h2`, both
+  on by default) ([README](crates/hypertxt/README.md)).
+- `crates/hypertxt-core`: protocol-independent HTTP types shared by every
+  layer ([README](crates/hypertxt-core/README.md)).
+- `crates/hypertxt-h1`: the HTTP/1.1 low-level connection layer
+  ([README](crates/hypertxt-h1/README.md)).
+- `crates/hypertxt-h2`: the HTTP/2 low-level connection layer, for `h2` and
+  `h2c` ([README](crates/hypertxt-h2/README.md)).
+- `crates/hypertxt-h3`: a placeholder for HTTP/3, unpublished. HTTP/3 runs
+  over QUIC and will be implemented once the QUIC library it builds on exists
+  ([README](crates/hypertxt-h3/README.md)).
+
+See [Architecture](docs/Architecture.md) for the design and
+[Roadmap](docs/Roadmap.md) for the milestones. There are no published
+releases or production-readiness claims.
+
+Rust 1.100.0 is required (the MSRV, pinned in `rust-toolchain.toml`).
+
+## Contributing
+
+- [Contributor workflow and checks](CONTRIBUTING.md)
+- [Agent guidance](AGENTS.md)
+- [Maintenance and releases](docs/Maintenance.md)
+- [Security policy and private reporting](SECURITY.md)
+
+The repository layout and contributor workflow follow
+[browntls](https://github.com/OxiBelt/browntls), adapted to an HTTP library.
+
+## License
+
+[Apache-2.0](LICENSE).

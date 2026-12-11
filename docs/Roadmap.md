@@ -1,0 +1,25 @@
+# Roadmap
+
+| Milestone | Scope | Status |
+|---|---|---|
+| Foundation | Workspace and crate layout, MSRV, CI, Docker end-to-end matrix, release workflow | In progress |
+| Shared types | `hypertxt-core`: RFC 9110 semantics | Not started |
+| HTTP/1.1 | `hypertxt-h1`: RFC 9112 low-level layer | Not started |
+| HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | Not started |
+| High-level API | `hypertxt`: client and server over the low-level layers | Not started |
+| HTTP/3 | `hypertxt-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
+
+## Foundation
+
+The foundation milestone sets up the repository only and implements no
+library functionality:
+
+- the Cargo workspace, crate layout and lint policy;
+- Rust 1.100.0 as the MSRV, pinned in `rust-toolchain.toml`;
+- repository policies (contribution, security, maintenance).
+
+## HTTP/3
+
+HTTP/3 runs over QUIC. It will be implemented once the project's own QUIC
+library exists; until then `hypertxt-h3` is an unpublished placeholder and
+the `hypertxt` crate has no `h3` feature.
