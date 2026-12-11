@@ -558,9 +558,8 @@ async fn dropped_requests_do_not_wait_for_a_stuck_peer() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (mut sender, body) = Body::channel(4);
-    let feeder = tokio::spawn(async move {
-        while sender.send_data(vec![b'x'; 64 * 1024]).await.is_ok() {}
-    });
+    let feeder =
+        tokio::spawn(async move { while sender.send_data(vec![b'x'; 64 * 1024]).await.is_ok() {} });
     let client = Client::new();
     let send = client.request(request(Method::POST, &format!("{base}/"), body));
     let (accepted, sent) = tokio::join!(listener.accept(), async {
@@ -569,5 +568,8 @@ async fn dropped_requests_do_not_wait_for_a_stuck_peer() {
     assert!(sent.is_err(), "the request cannot complete");
     let _stream = accepted.unwrap();
     let released = tokio::time::timeout(Duration::from_secs(5), feeder).await;
-    assert!(released.is_ok(), "the exchange still holds the request body");
+    assert!(
+        released.is_ok(),
+        "the exchange still holds the request body"
+    );
 }
