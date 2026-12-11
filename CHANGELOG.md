@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: HTTP dates (`date::HttpDate`) in the three formats of
+  RFC 9110 §5.6.7 with two-digit years read relative to a given time,
+  `Retry-After` values, media types (`media_type::MediaType`) and entity
+  tags with their strong and weak comparisons (`etag::EntityTag`).
+- `hypertxt`: `clock` converts between `HttpDate` and `SystemTime`; the
+  server's `Date` field uses it.
 - `hypertxt-core`: the common field value syntax of RFC 9110 §5.6
   (`field`): comma-separated lists, tokens, quoted strings, comments,
   parameters and weights; and the field names of RFC 9110 and RFC 9111 as

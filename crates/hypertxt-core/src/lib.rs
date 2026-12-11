@@ -5,8 +5,10 @@
 //! the fields of [`header`], the target URI components of [`uri`], and the
 //! [`RequestHead`] and [`ResponseHead`] of a message. It also holds the
 //! common syntax of field values in [`field`] (RFC 9110 §5.6), which the
-//! parsers of individual fields build on, and the RFC 4648 data
-//! [`encoding`]s that field values use for binary data.
+//! parsers of individual fields build on, the values that many fields
+//! share (dates in [`date`], media types in [`media_type`], entity tags in
+//! [`etag`]), and the RFC 4648 data [`encoding`]s that field values use
+//! for binary data.
 //! The protocol crates
 //! (`hypertxt-h1`, `hypertxt-h2` and later `hypertxt-h3`) map their wire
 //! formats onto these types, so code written against them does not depend
@@ -56,9 +58,12 @@ compile_error!(
      `[target.'cfg(target_arch = \"x86_64\")']` in `.cargo/config.toml`)"
 );
 
+pub mod date;
 pub mod encoding;
+pub mod etag;
 pub mod field;
 pub mod header;
+pub mod media_type;
 mod message;
 mod method;
 mod status;

@@ -29,6 +29,23 @@ pub fn is_token(bytes: &[u8]) -> bool {
     !bytes.is_empty() && bytes.iter().all(|&b| is_tchar(b))
 }
 
+/// Writes field bytes as text: printable ASCII as is, other bytes (such as
+/// `obs-text`) as `\xNN` escapes.
+pub(crate) fn write_escaped(f: &mut core::fmt::Formatter<'_>, bytes: &[u8]) -> core::fmt::Result {
+    for run in bytes.split_inclusive(|b| !matches!(b, b' '..=b'~')) {
+        let (text, last) = match run.split_last() {
+            Some((&b, text)) if !matches!(b, b' '..=b'~') => (text, Some(b)),
+            _ => (run, None),
+        };
+        // `text` is printable ASCII.
+        f.write_str(core::str::from_utf8(text).unwrap_or_default())?;
+        if let Some(b) = last {
+            write!(f, "\\x{b:02x}")?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
