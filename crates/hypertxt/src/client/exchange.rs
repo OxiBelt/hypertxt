@@ -61,6 +61,8 @@ struct Exchange {
     /// to be read, cannot stall both sides (RFC 10036, incremental
     /// delivery in both directions).
     out: Vec<u8>,
+    /// How much of `out` is already written.
+    sent: usize,
 }
 
 enum Pending {
@@ -104,6 +106,7 @@ async fn drive(mut pooled: Pooled, request: Request<Body>, slot: Slot, head_tx: 
         response_done: false,
         read_buf: vec![0; READ_BUF],
         out: Vec::new(),
+        sent: 0,
     };
     match exchange.run().await {
         Ok(true) => slot.put(exchange.pooled),
@@ -118,7 +121,11 @@ impl Exchange {
         loop {
             if self.pooled.conn.has_output() {
                 let output = self.pooled.conn.take_output();
-                self.out.extend_from_slice(&output);
+                if self.out.is_empty() {
+                    self.out = output;
+                } else {
+                    self.out.extend_from_slice(&output);
+                }
             }
             if self.response_done {
                 if self.request_body.is_some() {
@@ -127,8 +134,11 @@ impl Exchange {
                     // not reused.
                     return Ok(false);
                 }
-                if !self.out.is_empty() && !self.write_output().await? {
-                    // The caller gave up while the peer was not reading.
+                if !self.out.is_empty() && !self.write_output()? {
+                    // The request's end did not fit in the transport: the
+                    // caller already has the whole response and nothing
+                    // could bound a wait for a peer that stopped reading,
+                    // so the connection is dropped instead.
                     return Ok(false);
                 }
                 return Ok(self.pooled.conn.is_ready());
@@ -162,40 +172,25 @@ impl Exchange {
         }
     }
 
-    /// Writes the rest of the output, once the response was read;
-    /// `Ok(false)` when the caller drops the response future or body first,
-    /// so a peer that stops reading cannot hold the task.
-    async fn write_output(&mut self) -> Result<bool, Error> {
-        let output = std::mem::take(&mut self.out);
-        let Self {
-            pooled,
-            head_tx,
-            response_body,
-            ..
-        } = self;
-        let abandoned = async {
-            tokio::select! {
-                () = async {
-                    match head_tx {
-                        Some(head_tx) => head_tx.closed().await,
-                        None => std::future::pending().await,
-                    }
-                } => {}
-                () = async {
-                    match response_body {
-                        Some(sender) => sender.channel_sender().closed().await,
-                        None => std::future::pending().await,
-                    }
-                } => {}
+    /// Writes the rest of the output, once the response was read, as far
+    /// as the transport takes it without waiting; `Ok(false)` when some is
+    /// left.
+    fn write_output(&mut self) -> Result<bool, Error> {
+        while self.sent < self.out.len() {
+            match self.pooled.io.try_write(&self.out[self.sent..]) {
+                Ok(0) => {
+                    return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
+                }
+                Ok(n) => self.sent += n,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    return Ok(false);
+                }
+                Err(error) => return Err(error.into()),
             }
-        };
-        tokio::select! {
-            written = pooled.io.write_all(&output) => {
-                written?;
-                Ok(true)
-            }
-            () = abandoned => Ok(false),
         }
+        self.out.clear();
+        self.sent = 0;
+        Ok(true)
     }
 
     fn process_events(&mut self) -> Result<(), Error> {
@@ -301,7 +296,7 @@ impl Exchange {
             let response_body = &self.response_body;
             let (mut reader, mut writer) = self.pooled.io.split();
             let read_buf = &mut self.read_buf;
-            let out = &self.out;
+            let out = &self.out[self.sent..];
             tokio::select! {
                 written = writer.write(out), if writing => Woke::Wrote(written),
                 frame = async {
@@ -358,7 +353,11 @@ impl Exchange {
             Woke::Wrote(written) => match written? {
                 0 => return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into()),
                 n => {
-                    self.out.drain(..n);
+                    self.sent += n;
+                    if self.sent == self.out.len() {
+                        self.out.clear();
+                        self.sent = 0;
+                    }
                 }
             },
             Woke::Read(read) => match read? {
