@@ -25,7 +25,9 @@
 //! [`CryptoProvider`]. MD5 is only for backward compatibility and NOT
 //! RECOMMENDED (§3.2). As local policy (§3.7 lets one override the
 //! server's order), a client takes the strongest challenge: `SHA-512-256`,
-//! then `SHA-256`, then `MD5`, and the server's order among equals.
+//! then `SHA-256`, then `MD5`, and the server's order among equals. A
+//! session then refuses a new challenge (such as a `stale=true` one) with
+//! a weaker algorithm: [`DigestClient::update_challenge`].
 //!
 //! The quality of protection is `auth` or `auth-int` (§3.3). RFC 7616
 //! makes `qop` mandatory, so the `qop`-less computation of RFC 2069 and
@@ -135,7 +137,7 @@ mod tests;
 
 pub use challenge::DigestChallenge;
 pub use client::{Authorization, DigestClient, MutualAuth, ResponseCheck};
-pub use nonce::{NonceCheck, NonceKey, NonceUse, random_nonce};
+pub use nonce::{DEFAULT_NONCE_CLOCK_SKEW, NonceCheck, NonceKey, NonceUse, random_nonce};
 pub use server::{
     DigestCredentials, DigestServer, RequestInfo, StoredSecret, Username, Verified, VerifyError,
 };
@@ -308,6 +310,8 @@ pub enum Error {
     NonceCountExhausted,
     /// A new challenge for another realm than the session's.
     RealmMismatch,
+    /// A new challenge whose algorithm is weaker than the session's.
+    AlgorithmDowngrade,
     /// `Authentication-Info` does not match the request it answers: its
     /// `qop`, `cnonce` or `nc` differ.
     AuthenticationInfoMismatch,
@@ -335,6 +339,7 @@ impl fmt::Display for Error {
             Self::Precis(e) => write!(f, "Digest: {e}"),
             Self::NonceCountExhausted => f.write_str("Digest: nonce count exhausted"),
             Self::RealmMismatch => f.write_str("Digest: challenge for another realm"),
+            Self::AlgorithmDowngrade => f.write_str("Digest: challenge with a weaker algorithm"),
             Self::AuthenticationInfoMismatch => {
                 f.write_str("Digest: Authentication-Info does not match the request")
             }
@@ -386,15 +391,20 @@ fn is_true(value: Option<&[u8]>) -> bool {
     value.is_some_and(|v| v.eq_ignore_ascii_case(b"true"))
 }
 
-/// Parses an `nc`: exactly 8 hexadecimal digits (§3.5).
+/// Parses an `nc`: exactly 8 hexadecimal digits (§3.5), not all zero,
+/// since the count starts at `00000001` for the first request on a nonce
+/// (§3.4).
 fn parse_nc(value: &[u8]) -> Option<u32> {
     if value.len() != 8 {
         return None;
     }
-    value.iter().try_fold(0u32, |acc, &b| {
-        let digit = char::from(b).to_digit(16)?;
-        Some((acc << 4) | digit)
-    })
+    value
+        .iter()
+        .try_fold(0u32, |acc, &b| {
+            let digit = char::from(b).to_digit(16)?;
+            Some((acc << 4) | digit)
+        })
+        .filter(|&nc| nc != 0)
 }
 
 /// Writes an `nc`: 8 lowercase hexadecimal digits.
@@ -409,8 +419,9 @@ fn format_nc(nc: u32) -> [u8; 8] {
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
 /// A digest in lowercase hexadecimal (§3.2), cleared when dropped since
-/// `H(A1)` is password-equivalent.
-#[derive(Clone, PartialEq, Eq)]
+/// `H(A1)` is password-equivalent. It has no `PartialEq`: digests are
+/// compared with [`Hex::ct_eq`], in constant time.
+#[derive(Clone)]
 struct Hex {
     buf: [u8; 2 * MAX_HASH_LEN],
     len: usize,
@@ -558,11 +569,20 @@ fn digest(
 
 /// `H(entity-body)` for `auth-int` (§3.4.3, §3.5): the digest of the
 /// entity body, before any transfer coding.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct EntityDigest {
     algorithm: HashAlgorithm,
     hex: Hex,
 }
+
+/// Compares the digests in constant time.
+impl PartialEq for EntityDigest {
+    fn eq(&self, other: &Self) -> bool {
+        self.algorithm == other.algorithm && self.hex.ct_eq(&other.hex)
+    }
+}
+
+impl Eq for EntityDigest {}
 
 impl EntityDigest {
     /// The digest of `body` for `algorithm`.

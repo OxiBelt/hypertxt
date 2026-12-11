@@ -8,7 +8,8 @@
 //!   [`BearerToken::to_credentials`] and [`BearerToken::from_credentials`];
 //! - the `access_token` parameter of an
 //!   `application/x-www-form-urlencoded` request body (§2.2), which
-//!   resource servers may support: [`BearerToken::from_form_body`];
+//!   resource servers may support, never with `GET` and with an ASCII
+//!   body only: [`BearerToken::from_form_body`];
 //! - the `access_token` parameter of the URI query (§2.3). RFC 9700
 //!   §4.3.2 now says that clients MUST NOT send tokens this way, since
 //!   URIs end up in logs and browser histories: no client API here builds
@@ -70,6 +71,7 @@
 use alloc::string::String;
 use core::fmt;
 
+use hypertxt_core::Method;
 use hypertxt_core::auth::{self, AuthData, Credentials};
 use zeroize::Zeroizing;
 
@@ -111,6 +113,12 @@ pub enum Error {
     DuplicateToken,
     /// The request carries a token in more than one way (§2).
     MultipleMethods,
+    /// A `GET` request carries `access_token` in its form body, which
+    /// §2.2 forbids.
+    FormBodyWithGet,
+    /// A form body that carries `access_token` holds octets other than
+    /// ASCII, which §2.2 forbids.
+    NonAsciiFormBody,
     /// A challenge parameter whose value is outside the characters of §3,
     /// or a challenge that is not of the `Bearer` scheme.
     InvalidChallenge,
@@ -124,10 +132,23 @@ impl Error {
     /// `None` for the errors of the challenge and for credentials of
     /// another scheme (the request then carries no bearer token, which
     /// calls for a challenge without an error code).
+    ///
+    /// `Bearer` credentials that are not a `b64token`, such as `Bearer
+    /// a=b` or a bare `Bearer`, are an [`Error::InvalidToken`] and so
+    /// `invalid_token`. §3.1 would also allow `invalid_request` (a request
+    /// that "is otherwise malformed"), but the field itself is well
+    /// formed (RFC 9110 §11.4 allows parameters or nothing after the
+    /// scheme): what is malformed is the token it should carry, and
+    /// `invalid_token` covers a token that is "malformed". It also keeps
+    /// the answer `401` with a challenge, which tells the client to get a
+    /// new token, rather than `400`.
     pub fn error_code(&self) -> Option<ErrorCode> {
         match self {
             Self::InvalidToken | Self::TokenTooLong => Some(ErrorCode::InvalidToken),
-            Self::DuplicateToken | Self::MultipleMethods => Some(ErrorCode::InvalidRequest),
+            Self::DuplicateToken
+            | Self::MultipleMethods
+            | Self::FormBodyWithGet
+            | Self::NonAsciiFormBody => Some(ErrorCode::InvalidRequest),
             Self::NotBearer | Self::InvalidChallenge | Self::EmptyChallenge => None,
         }
     }
@@ -141,6 +162,8 @@ impl fmt::Display for Error {
             Self::TokenTooLong => "Bearer: the token is too long",
             Self::DuplicateToken => "Bearer: access_token appears more than once",
             Self::MultipleMethods => "Bearer: the token is sent in more than one way",
+            Self::FormBodyWithGet => "Bearer: a GET request carries the token in its body",
+            Self::NonAsciiFormBody => "Bearer: the form body with the token is not ASCII",
             Self::InvalidChallenge => "Bearer: invalid challenge",
             Self::EmptyChallenge => "Bearer: a challenge needs a parameter",
         })
@@ -190,7 +213,8 @@ impl BearerToken {
     ///
     /// Fails with [`Error::NotBearer`] for another scheme, and with
     /// [`Error::InvalidToken`] if the credentials are not a `b64token`
-    /// (parameters, or nothing).
+    /// (parameters, or nothing): see [`Error::error_code`] for why that
+    /// is `invalid_token` rather than `invalid_request`.
     pub fn from_credentials(credentials: &Credentials) -> Result<Self, Error> {
         if !credentials.scheme_is(SCHEME) {
             return Err(Error::NotBearer);
@@ -200,7 +224,7 @@ impl BearerToken {
     }
 
     /// The token of an `application/x-www-form-urlencoded` request body
-    /// (§2.2), given the request's `Content-Type` value and body.
+    /// (§2.2), given the request's method, `Content-Type` value and body.
     ///
     /// Returns `Ok(None)` if the content type is another one or the body
     /// has no `access_token` parameter. The body is split at `&`, and
@@ -208,11 +232,20 @@ impl BearerToken {
     /// space, `%XX` an octet); a token must decode to a `b64token`, so
     /// that its `+` and `/` arrive percent-encoded.
     ///
-    /// The caller passes the body only for a request whose method gives
-    /// a body meaning (not `GET`), single-part, after any content and
+    /// A body that carries `access_token` must follow §2.2: the method
+    /// MUST NOT be `GET` ([`Error::FormBodyWithGet`]) and the body MUST
+    /// be ASCII only ([`Error::NonAsciiFormBody`]); both are an
+    /// `invalid_request`. These rules do not apply to a body without
+    /// `access_token`, which does not use this method.
+    ///
+    /// The caller passes the body single-part, after any content and
     /// transfer coding is removed, and with its size bounded (§2.2).
-    pub fn from_form_body(content_type: &[u8], body: &[u8]) -> Result<Option<Self>, Error> {
-        sources::form_body(content_type, body)
+    pub fn from_form_body(
+        method: &Method,
+        content_type: &[u8],
+        body: &[u8],
+    ) -> Result<Option<Self>, Error> {
+        sources::form_body(method, content_type, body)
     }
 
     /// Whether this token equals `other`, in time that depends on the

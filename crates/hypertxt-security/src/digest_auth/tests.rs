@@ -122,7 +122,16 @@ fn nc_format() {
     assert_eq!(&format_nc(0xdead_beef), b"deadbeef");
     assert_eq!(parse_nc(b"0000000A"), Some(10));
     assert_eq!(parse_nc(b"ffffffff"), Some(u32::MAX));
-    for bad in [&b"1"[..], b"000000001", b"0000000g", b"+0000001", b""] {
+    assert_eq!(parse_nc(b"00000001"), Some(1));
+    // The count starts at 1 (RFC 7616 §3.4).
+    for bad in [
+        &b"1"[..],
+        b"000000001",
+        b"0000000g",
+        b"+0000001",
+        b"",
+        b"00000000",
+    ] {
         assert_eq!(parse_nc(bad), None);
     }
 }
@@ -311,6 +320,51 @@ mod rustcrypto {
     }
 
     #[test]
+    fn update_challenge_refuses_a_weaker_algorithm() {
+        use rfc_3_9_1::*;
+        let stale = |algorithm: &str| {
+            let value = CHALLENGE_SHA256
+                .replace(NONCE, "new-nonce")
+                .replace("SHA-256", algorithm)
+                + ", stale=true";
+            DigestChallenge::parse(&challenge(&value)).unwrap()
+        };
+        // A SHA-256 session takes neither MD5 nor MD5-sess.
+        let mut session = client(CHALLENGE_SHA256, "Mufasa", "Circle of Life");
+        for weaker in ["MD5", "MD5-sess"] {
+            assert_eq!(
+                session.update_challenge(stale(weaker)).unwrap_err(),
+                Error::AlgorithmDowngrade
+            );
+            assert_eq!(session.challenge().algorithm(), Algorithm::Sha256);
+            assert_eq!(session.challenge().nonce(), NONCE.as_bytes());
+        }
+        // The same hash, its -sess variant, or a stronger one is taken.
+        for (name, algorithm) in [
+            ("SHA-256", Algorithm::Sha256),
+            ("SHA-256-sess", Algorithm::Sha256Sess),
+            ("SHA-512-256", Algorithm::Sha512_256),
+        ] {
+            session.update_challenge(stale(name)).unwrap();
+            assert_eq!(session.challenge().algorithm(), algorithm);
+        }
+        // Then SHA-256 is a downgrade too.
+        assert_eq!(
+            session.update_challenge(stale("SHA-256")).unwrap_err(),
+            Error::AlgorithmDowngrade
+        );
+        // An MD5 session stays MD5, or moves up.
+        let mut md5 = client(CHALLENGE_MD5, "Mufasa", "Circle of Life");
+        md5.update_challenge(stale("MD5-sess")).unwrap();
+        md5.update_challenge(stale("MD5")).unwrap();
+        md5.update_challenge(stale("SHA-256")).unwrap();
+        assert_eq!(
+            md5.update_challenge(stale("MD5")).unwrap_err(),
+            Error::AlgorithmDowngrade
+        );
+    }
+
+    #[test]
     fn session_algorithms_keep_their_cnonce() {
         use rfc_3_9_1::*;
         let value = CHALLENGE_SHA256.replace("SHA-256", "SHA-256-sess");
@@ -418,7 +472,12 @@ mod rustcrypto {
         assert!(utf8.charset_utf8());
         let new = |u: &str, p: &str| DigestClient::new(provider(), utf8.clone(), u, p);
         assert_eq!(new("a\u{ff1a}b", "p").unwrap_err(), Error::ColonInUsername);
-        assert!(matches!(new("a  b", "p"), Err(Error::Precis(_))));
+        // Userparts may be separated by more than one space (RFC 8265
+        // §3.1), but none may lead or trail.
+        assert!(new("a  b", "p").is_ok());
+        for bad in [" a", "a ", "a  "] {
+            assert!(matches!(new(bad, "p"), Err(Error::Precis(_))), "{bad:?}");
+        }
         assert!(matches!(new("a", ""), Err(Error::Precis(_))));
         // Fullwidth letters are width-mapped, so the name is ASCII.
         let mut client = new("\u{ff2d}ufasa", "Circle of Life").unwrap();

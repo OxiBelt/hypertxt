@@ -39,10 +39,10 @@ bearer = ["security", "hypertxt-security/bearer"]
 digest-auth = ["security", "hypertxt-security/digest-auth"]
 digest-fields = ["security", "hypertxt-security/digest-fields"]
 ece = ["security", "hypertxt-security/ece"]
-precis = ["security", "hypertxt-security/precis"]
-signatures = ["security", "hypertxt-security/signatures"]
-scram = ["security", "hypertxt-security/scram"]
 hoba = ["security", "hypertxt-security/hoba"]
+precis = ["security", "hypertxt-security/precis"]
+scram = ["security", "hypertxt-security/scram"]
+signatures = ["security", "hypertxt-security/signatures"]
 
 # Optional header field syntaxes of `hypertxt-core`, passed through; see its
 # manifest.
