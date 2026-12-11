@@ -323,7 +323,7 @@ from the newest RFC where two disagree:
 | `scram` | SCRAM authentication (RFC 7804) | Planned |
 | `hoba` | HTTP Origin-Bound Authentication (RFC 7486) | Planned |
 | `mutual` | Mutual authentication (RFC 8120, RFC 8121) | Planned |
-| `ece` | The `aes128gcm` encrypted content coding (RFC 8188) | Planned |
+| `ece` | The `aes128gcm` encrypted content coding (RFC 8188) | Done |
 | `digest_fields` | `Content-Digest`, `Repr-Digest` and `Want-*` (RFC 9530) | Planned |
 | `signatures` | HTTP Message Signatures (RFC 9421) | Planned |
 

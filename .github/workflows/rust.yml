@@ -44,6 +44,7 @@ jobs:
           cargo clippy -p hypertxt --all-targets --no-default-features --features h2 --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features security --locked -- -D warnings
           cargo clippy -p hypertxt-security --all-targets --no-default-features --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --features ece --locked -- -D warnings
           cargo clippy -p hypertxt-security --all-targets --no-default-features --features precis --locked -- -D warnings
 
       - name: Documentation
@@ -148,6 +149,7 @@ jobs:
           cargo test -p hypertxt --no-default-features --features h1 --locked
           cargo test -p hypertxt --no-default-features --features h2 --locked
           cargo test -p hypertxt-security --no-default-features --locked
+          cargo test -p hypertxt-security --no-default-features --features ece --locked
           cargo test -p hypertxt-security --no-default-features --features precis --locked
 
   # The released crates must package and build from their package contents
