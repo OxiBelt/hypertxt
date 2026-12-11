@@ -385,10 +385,10 @@ impl<'a> Cursor<'a> {
     ///
     /// Empty parameters are skipped, whatever follows them: the caller
     /// checks that what is left belongs to its grammar (for example that
-    /// [`is_empty`](Self::is_empty) holds). Names are folded to lowercase, since
-    /// they are case-insensitive; values are tokens or quoted strings, which
-    /// the caller compares as the field's definition says. Returns an
-    /// error, consuming nothing, if a parameter is malformed.
+    /// [`is_empty`](Self::is_empty) holds). Names are folded to lowercase,
+    /// since they are case-insensitive; values are tokens or quoted
+    /// strings, which the caller compares as the field's definition says.
+    /// Returns an error, consuming nothing, if a parameter is malformed.
     pub fn parameters(&mut self) -> Result<Parameters<'a>, InvalidField> {
         let start = self.pos;
         let result = self.parameters_inner();
