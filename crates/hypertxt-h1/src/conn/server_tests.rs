@@ -516,3 +516,58 @@ fn expect_without_body_persists() {
     );
     assert!(conn.is_idle());
 }
+
+#[test]
+fn refused_interim_response_still_lets_continue_be_sent() {
+    let mut conn = ServerConnection::new();
+    conn.receive(
+        b"POST / HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n",
+    );
+    assert!(matches!(
+        conn.poll_event().unwrap(),
+        Some(ServerEvent::Request(_))
+    ));
+    let mut head = ResponseHead::new(StatusCode::CONTINUE);
+    head.headers.append(
+        HeaderName::from_static("x"),
+        HeaderValue::from_static(" bad"),
+    );
+    assert!(conn.send_response(head).is_err());
+    assert!(!conn.has_output());
+    respond(&mut conn, StatusCode::OK, b"");
+    assert!(output(&mut conn).contains("connection: close\r\n"));
+    assert!(conn.is_closed());
+}
+
+#[test]
+fn refused_head_does_not_change_persistence() {
+    let mut conn = ServerConnection::new();
+    conn.receive(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
+    events(&mut conn);
+    let mut head = ResponseHead::new(StatusCode::OK);
+    head.headers
+        .append(HeaderName::CONNECTION, HeaderValue::from_static("close"));
+    head.headers.append(
+        HeaderName::from_static("x"),
+        HeaderValue::from_static("\x01"),
+    );
+    assert!(conn.send_response(head).is_err());
+    respond(&mut conn, StatusCode::OK, b"");
+    assert!(conn.is_idle());
+}
+
+#[test]
+fn no_switch_after_a_framing_error() {
+    let mut conn = ServerConnection::new();
+    conn.receive(
+        b"POST / HTTP/1.1\r\nHost: h\r\nConnection: upgrade\r\nUpgrade: x\r\nContent-Length: z\r\n\r\n",
+    );
+    assert!(conn.poll_event().is_err());
+    assert!(!conn.is_awaiting_request());
+    assert_eq!(
+        conn.send_response(ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::User(UserError::InvalidHead)
+    );
+}
