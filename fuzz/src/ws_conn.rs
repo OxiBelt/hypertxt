@@ -9,8 +9,9 @@
 //! other byte by byte; they report the same events and errors and send the
 //! same octets. Everything sent decodes as frames that this role may send
 //! (masked exactly by a client, control frames final and short, one close
-//! frame, nothing after it). Messages stay within the limit, and a failed
-//! connection keeps failing.
+//! frame, only pongs after it), and looking at the output twice adds
+//! nothing. Messages stay within the limit, and a failed connection keeps
+//! failing.
 
 use hypertxt_ws::conn::{Config, Connection, Event, Message, Role};
 use hypertxt_ws::frame::{CloseCode, ClosePayload, FrameHeader, MAX_CONTROL_PAYLOAD, OpCode};
@@ -82,6 +83,9 @@ pub fn ws_conn(data: &[u8]) {
             }
             _ => {
                 let n = usize::from(input.u16());
+                // Looking at the output again adds nothing.
+                let before = whole.pending_transmit().len();
+                assert_eq!(whole.pending_transmit().len(), before);
                 let out = whole.pending_transmit();
                 let n = n.min(out.len());
                 sent.add(&out[..n]);
@@ -140,7 +144,10 @@ impl Sent {
             if self.buf.len() < len + payload_len {
                 return;
             }
-            assert!(!self.closed, "a frame after the close frame");
+            assert!(
+                !self.closed || header.opcode == OpCode::PONG,
+                "a frame other than a pong after the close frame"
+            );
             assert_eq!(header.mask.is_some(), self.role == Role::Client);
             assert_eq!(header.rsv, 0);
             assert!(header.fin);

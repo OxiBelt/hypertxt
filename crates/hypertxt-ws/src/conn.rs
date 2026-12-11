@@ -10,8 +10,12 @@
 //! pings and the closing handshake on its own.
 //!
 //! The peer is untrusted: a message is bounded by
-//! [`Config::max_message_size`] and the automatic answers by one pong and
-//! one close frame, whatever the peer sends.
+//! [`Config::max_message_size`], and the automatic answers by one close
+//! frame and two pongs, one in the output and the latest waiting for it to
+//! be written, whatever the peer sends and however often the output is
+//! looked at. Events are queued for all the input given to one
+//! [`Connection::recv`] call, so poll them after each call, and keep the
+//! pieces given to it bounded.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -59,11 +63,12 @@ pub enum Message {
 
 /// What happened on the connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Event {
     /// A data message arrived, all its fragments together.
     Message(Message),
     /// A ping arrived with this application data; the pong is queued
-    /// already (§5.5.2).
+    /// already (§5.5.2), even after this endpoint sent a close frame.
     Ping(Vec<u8>),
     /// A pong arrived with this application data (§5.5.3).
     Pong(Vec<u8>),
@@ -86,6 +91,7 @@ pub enum Event {
 /// before, and nothing more is received or sent. Write the output and
 /// close the transport.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Error {
     /// The status code sent to the peer.
     pub code: CloseCode,
@@ -165,9 +171,11 @@ pub struct Connection {
     partial: Option<Partial>,
     events: VecDeque<Event>,
     send_buf: Vec<u8>,
-    /// The payload of the pong answering the latest ping, while unsent
+    /// The payload of the pong answering the latest ping, while it waits
     /// (§5.5.3 lets an endpoint answer only the latest).
     pong: Option<Vec<u8>>,
+    /// Where the automatic pong in `send_buf` is, until it is written.
+    pong_mark: Option<PongMark>,
     close_sent: bool,
     close_received: bool,
     error: Option<Error>,
@@ -210,6 +218,7 @@ impl Connection {
             events: VecDeque::new(),
             send_buf: Vec::new(),
             pong: None,
+            pong_mark: None,
             close_sent: false,
             close_received: false,
             error: None,
@@ -396,9 +405,9 @@ impl Connection {
         let header = current.header;
         match header.opcode {
             OpCode::PING => {
-                if !self.close_sent {
-                    self.pong = Some(current.control.clone());
-                }
+                // Answered until the peer's close frame, even after ours
+                // (§5.5.2 forbids only data frames after it, §5.5.1).
+                self.pong = Some(current.control.clone());
                 self.events.push_back(Event::Ping(current.control));
             }
             OpCode::PONG => self.events.push_back(Event::Pong(current.control)),
@@ -450,6 +459,7 @@ impl Connection {
         self.current = None;
         self.partial = None;
         self.header_buf = Vec::new();
+        self.pong = None;
         let error = Error { code, reason };
         self.error = Some(error.clone());
         error
@@ -462,7 +472,6 @@ impl Connection {
         self.flush_pong();
         self.write_frame(OpCode::CLOSE, &data);
         self.close_sent = true;
-        self.pong = None;
     }
 
     /// Writes a final frame with `payload`, masked by a client.
@@ -484,10 +493,33 @@ impl Connection {
         }
     }
 
+    /// Moves the waiting pong to the output: in place of the automatic
+    /// pong there if nothing of it was written and nothing follows it,
+    /// after the output once that one is written, or at the end if there
+    /// is none. So the output holds at most one automatic pong.
     fn flush_pong(&mut self) {
-        if let Some(data) = self.pong.take() {
-            self.write_frame(OpCode::PONG, &data);
-        }
+        let Some(data) = self.pong.take() else {
+            return;
+        };
+        let start = match self.pong_mark {
+            None => self.send_buf.len(),
+            Some(PongMark {
+                start: Some(start),
+                end,
+            }) if end == self.send_buf.len() => {
+                self.send_buf.truncate(start);
+                start
+            }
+            Some(_) => {
+                self.pong = Some(data);
+                return;
+            }
+        };
+        self.write_frame(OpCode::PONG, &data);
+        self.pong_mark = Some(PongMark {
+            start: Some(start),
+            end: self.send_buf.len(),
+        });
     }
 
     fn check_open(&self) -> Result<(), SendError> {
@@ -553,7 +585,8 @@ impl Connection {
         Ok(())
     }
 
-    /// The octets to write to the transport, the latest pong included.
+    /// The octets to write to the transport, with the pong answering the
+    /// latest ping unless the one before is still in them.
     pub fn pending_transmit(&mut self) -> &[u8] {
         self.flush_pong();
         &self.send_buf
@@ -564,7 +597,24 @@ impl Connection {
     pub fn consume_transmit(&mut self, n: usize) {
         let n = n.min(self.send_buf.len());
         self.send_buf.drain(..n);
+        if let Some(mark) = &mut self.pong_mark {
+            if mark.end <= n {
+                self.pong_mark = None;
+            } else {
+                mark.end -= n;
+                // A pong written in part can no longer be replaced.
+                mark.start = mark.start.and_then(|s| s.checked_sub(n));
+            }
+        }
     }
+}
+
+/// The automatic pong in the output: where it starts, unless part of it
+/// was written, and where it ends.
+#[derive(Clone, Copy, Debug)]
+struct PongMark {
+    start: Option<usize>,
+    end: usize,
 }
 
 fn current_done(current: &Option<Current>) -> bool {

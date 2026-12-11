@@ -327,3 +327,77 @@ fn a_close_frame_ends_a_fragmented_message() {
     assert_eq!(output(&mut s), b"\x88\x02\x03\xe8");
     assert_eq!(s.error(), None);
 }
+
+#[test]
+fn a_peer_that_never_reads_cannot_grow_the_output() {
+    let mut s = server();
+    for i in 0..1000u32 {
+        s.recv(&frame(Role::Client, true, 0x9, &[i as u8; 125]))
+            .unwrap();
+        // An event loop looks at the output each time, and cannot write.
+        assert_eq!(s.pending_transmit().len(), 127);
+    }
+    // The pong answers the latest ping.
+    assert_eq!(s.pending_transmit()[2], 999u32 as u8);
+    // A pong partly written stays; the latest waits for it.
+    s.consume_transmit(10);
+    s.recv(&frame(Role::Client, true, 0x9, b"next")).unwrap();
+    assert_eq!(s.pending_transmit().len(), 117);
+    s.consume_transmit(117);
+    assert_eq!(s.pending_transmit(), b"\x8a\x04next");
+    // So does one followed by other frames.
+    s.send_text("a").unwrap();
+    s.recv(&frame(Role::Client, true, 0x9, b"last")).unwrap();
+    assert_eq!(s.pending_transmit(), b"\x8a\x04next\x81\x01a");
+    s.consume_transmit(9);
+    assert_eq!(s.pending_transmit(), b"\x8a\x04last");
+}
+
+#[test]
+fn pongs_and_pings_around_the_close() {
+    let mut s = server();
+    // An unsolicited pong is reported.
+    s.recv(&frame(Role::Client, true, 0xa, b"beat")).unwrap();
+    assert_eq!(events(&mut s), [Event::Pong(b"beat".to_vec())]);
+    // A waiting pong goes out before the close frame.
+    s.recv(&frame(Role::Client, true, 0x9, b"1")).unwrap();
+    s.close(None).unwrap();
+    assert_eq!(output(&mut s), b"\x8a\x011\x88\x00");
+    // Pings are answered until the peer's close frame.
+    s.recv(&frame(Role::Client, true, 0x9, b"2")).unwrap();
+    assert_eq!(output(&mut s), b"\x8a\x012");
+    // A failure after the close frame sends no second one.
+    let error = s.recv(&frame(Role::Client, true, 0x3, b"")).unwrap_err();
+    assert_eq!(error.code, CloseCode::PROTOCOL_ERROR);
+    assert!(output(&mut s).is_empty());
+}
+
+#[test]
+fn long_lengths_in_pieces() {
+    for len in [126, 65_535, 65_536] {
+        let input = frame(Role::Client, true, 0x2, &vec![9; len]);
+        let mut s = server();
+        for piece in input.chunks(5) {
+            s.recv(piece).unwrap();
+        }
+        assert_eq!(
+            events(&mut s),
+            [Event::Message(Message::Binary(vec![9; len]))]
+        );
+    }
+}
+
+#[test]
+fn empty_messages_fit_any_limit() {
+    let mut s = Connection::server(Config {
+        max_message_size: 0,
+    });
+    s.recv(&frame(Role::Client, true, 0x1, b"")).unwrap();
+    assert_eq!(events(&mut s), [text("")]);
+    assert_eq!(
+        s.recv(&frame(Role::Client, true, 0x2, b"x"))
+            .unwrap_err()
+            .code,
+        CloseCode::MESSAGE_TOO_BIG
+    );
+}
