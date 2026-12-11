@@ -62,3 +62,15 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - Docker end-to-end tests: `hypertxt-e2e` also runs `h2c` with prior
   knowledge as a client against nginx and Apache httpd and as a server
   for curl.
+- Extended `CONNECT` (RFC 8441), feature `extended-connect`:
+  `RequestHead::protocol` in `hypertxt-core`,
+  `SETTINGS_ENABLE_CONNECT_PROTOCOL` and `:protocol` in `hypertxt-h2`,
+  and tunnels such as WebSockets in the bodies of the `h2c` client and
+  server of `hypertxt` (`server::Builder::extended_connect`). `CONNECT`
+  streams refuse content lengths and trailers where RFC 9110 and RFC 9113
+  forbid them, and a plain `CONNECT` needs an authority with a port.
+- Extensible priorities (RFC 9218), feature `priority`: the `Priority`
+  field in `hypertxt_core::priority`, `PRIORITY_UPDATE`,
+  `SETTINGS_NO_RFC7540_PRIORITIES` and a response `Scheduler` in
+  `hypertxt-h2`, and the `h2c` server of `hypertxt` sends responses in
+  the order of their priorities.
