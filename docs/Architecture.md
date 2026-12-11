@@ -158,10 +158,14 @@ bytes.
   server enabling push; a server refuses `PUSH_PROMISE` and never pushes.
 - Streams (RFC 9113 §5.1): a frame on an idle stream other than `HEADERS`
   and `PRIORITY` is a connection error, as is a stream identifier that goes
-  backwards or has the wrong parity. Frames on streams this endpoint closed
+  backwards or has the wrong parity. Frames on streams this endpoint reset
   lately (the last 1,024) are ignored, since they may have been in flight;
-  `DATA` on an older closed stream resets it with `STREAM_CLOSED` and
-  `HEADERS` there is a connection error. A field block must be followed by
+  on other closed streams (closed by the peer's `RST_STREAM` or
+  `END_STREAM`, or forgotten), `DATA` resets the stream with
+  `STREAM_CLOSED` and `HEADERS` is a connection error, while `PRIORITY`,
+  `WINDOW_UPDATE` and `RST_STREAM` are ignored. A `PRIORITY` frame that
+  is invalid on its own resets even an idle stream; other frames on idle
+  streams are connection errors. A field block must be followed by
   its `CONTINUATION` frames and nothing else. A new stream beyond
   `max_concurrent_streams` is refused with `REFUSED_STREAM`, which the peer
   may retry.

@@ -4,8 +4,8 @@ use super::fields;
 use super::stream::{Half, Stream};
 use super::{Connection, ConnectionError, Event, PartialBlock, Role, State};
 use crate::frame::{
-    self, Continuation, Data, ErrorCode, Frame, FrameError, GoAway, Headers, MAX_WINDOW_SIZE,
-    PREFACE, Ping, RstStream, SettingId, SettingsFrame, StreamId, WindowUpdate,
+    self, Continuation, Data, ErrorCode, Frame, FrameError, FrameType, GoAway, Headers,
+    MAX_WINDOW_SIZE, PREFACE, Ping, RstStream, SettingId, SettingsFrame, StreamId, WindowUpdate,
 };
 use crate::hpack::DecodeError;
 
@@ -16,8 +16,8 @@ enum Lookup {
     Known,
     /// A stream that was never opened (RFC 9113 §5.1 "idle").
     Idle,
-    /// A stream that is closed and forgotten; `recent` if this endpoint
-    /// closed it lately, so that frames in flight are expected.
+    /// A stream that is closed; `recent` if this endpoint reset it lately,
+    /// so that frames in flight are expected.
     Closed { recent: bool },
 }
 
@@ -58,6 +58,7 @@ impl Connection {
         }
         while let Some((len, frame)) = frame::decode_frame(&buf[*pos..], self.config.max_frame_size)
         {
+            let frame_type = FrameType(buf[*pos + 3]);
             *pos += len;
             match frame {
                 Ok(frame) => self.on_frame(frame)?,
@@ -66,7 +67,7 @@ impl Connection {
                 }
                 Err(FrameError::Stream {
                     stream_id, code, ..
-                }) => self.on_frame_stream_error(stream_id, code)?,
+                }) => self.on_frame_stream_error(stream_id, frame_type, code)?,
             }
             if self.state == State::Closed {
                 break;
@@ -89,7 +90,8 @@ impl Connection {
         let ignored = !self.is_local(id) && self.goaway_sent.is_some_and(|last| id > last);
         if opened {
             Lookup::Closed {
-                recent: ignored || self.recently_closed_set.contains(&id),
+                recent: ignored
+                    || self.recently_closed_set.get(&id) == Some(&super::Closure::Local),
             }
         } else {
             Lookup::Idle
@@ -98,10 +100,12 @@ impl Connection {
 
     /// A frame that is invalid on its own for a stream (a `PRIORITY` frame
     /// of the wrong size or depending on its stream, a `WINDOW_UPDATE` of
-    /// 0): reset the stream if it exists, which an idle one does not.
+    /// 0): reset the stream if it is open or idle. An idle stream can only
+    /// get `PRIORITY` (RFC 9113 §5.1).
     fn on_frame_stream_error(
         &mut self,
         id: StreamId,
+        frame_type: FrameType,
         code: ErrorCode,
     ) -> Result<(), ConnectionError> {
         if self.state == State::AwaitingSettings || self.partial.is_some() {
@@ -109,9 +113,10 @@ impl Connection {
         }
         match self.lookup(id) {
             Lookup::Known => self.stream_error(id, code),
-            // Nothing to reset: an idle stream cannot be (RFC 9113 §6.4),
-            // and a closed one is gone.
-            Lookup::Closed { .. } | Lookup::Idle => Ok(()),
+            Lookup::Idle if frame_type == FrameType::PRIORITY => self.stream_error(id, code),
+            Lookup::Idle => Err(self.fail(ErrorCode::PROTOCOL_ERROR, "frame on an idle stream")),
+            // A closed stream is gone.
+            Lookup::Closed { .. } => Ok(()),
         }
     }
 
@@ -372,7 +377,7 @@ impl Connection {
             // A refusal, not an error of the peer: it may not have seen
             // our settings yet (RFC 9113 §5.1.2).
             let _ = frame::encode_rst_stream(&mut self.send_buf, id, ErrorCode::REFUSED_STREAM);
-            self.remember_closed(id);
+            self.remember_closed(id, super::Closure::Local);
             return self.note_control(13);
         }
         let mut stream = Stream::new(self.peer.initial_window_size, self.recv_initial_window);
@@ -530,6 +535,9 @@ impl Connection {
         // a request the application has not taken, and says nothing.
         let (complete, taken) = (s.recv == Half::Closed, s.request_taken);
         let client = self.role == Role::Client;
+        if let Some(s) = self.streams.get_mut(&id) {
+            s.reset_by_peer = true;
+        }
         self.close_reset_keeping(id, client && complete);
         if client || taken {
             self.push_event(Event::Reset {

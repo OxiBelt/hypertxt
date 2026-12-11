@@ -527,6 +527,65 @@ fn late_frames_on_reset_streams_are_ignored() {
 }
 
 #[test]
+fn frames_after_the_peer_reset_are_errors() {
+    // RFC 9113 §5.1: after receiving RST_STREAM, anything but PRIORITY
+    // is a STREAM_CLOSED error.
+    let mut p = Peer::server(Config::default());
+    p.request(1, false);
+    frame::encode_rst_stream(&mut p.out, sid(1), ErrorCode::CANCEL).unwrap();
+    p.flush().unwrap();
+    frame::encode_window_update(&mut p.out, sid(1), 5).unwrap();
+    p.data(1, b"late", true);
+    p.expect_reset(1, ErrorCode::STREAM_CLOSED);
+    p.headers(1, &[("x", "1")], true);
+    p.expect_goaway(ErrorCode::STREAM_CLOSED);
+}
+
+#[test]
+fn frames_after_end_stream_both_ways_are_errors() {
+    let mut p = Peer::server(Config::default());
+    p.request(1, true);
+    p.flush().unwrap();
+    let ok = hypertxt_core::ResponseHead::new(hypertxt_core::StatusCode::OK);
+    p.conn.send_response(sid(1), &ok, true).unwrap();
+    p.answer();
+    // Allowed for a while after END_STREAM.
+    frame::encode_window_update(&mut p.out, sid(1), 5).unwrap();
+    frame::encode_rst_stream(&mut p.out, sid(1), ErrorCode::NO_ERROR).unwrap();
+    p.flush().unwrap();
+    assert!(p.answer().is_empty());
+    p.data(1, b"late", true);
+    p.expect_reset(1, ErrorCode::STREAM_CLOSED);
+    p.request(1, true);
+    p.expect_goaway(ErrorCode::STREAM_CLOSED);
+}
+
+#[test]
+fn invalid_frames_on_idle_streams() {
+    // A PRIORITY frame that depends on its own idle stream resets it.
+    let mut p = Peer::server(Config::default());
+    let header = FrameHeader {
+        length: 5,
+        frame_type: FrameType::PRIORITY,
+        flags: 0,
+        stream_id: sid(3),
+    };
+    p.out.extend_from_slice(&header.encode());
+    p.out.extend_from_slice(&[0, 0, 0, 3, 16]);
+    p.expect_reset(3, ErrorCode::PROTOCOL_ERROR);
+    // A WINDOW_UPDATE of 0 on an idle stream is a connection error.
+    let header = FrameHeader {
+        length: 4,
+        frame_type: FrameType::WINDOW_UPDATE,
+        flags: 0,
+        stream_id: sid(5),
+    };
+    p.out.extend_from_slice(&header.encode());
+    p.out.extend_from_slice(&[0, 0, 0, 0]);
+    p.expect_goaway(ErrorCode::PROTOCOL_ERROR);
+}
+
+#[test]
 fn self_dependency_resets_the_stream() {
     let mut p = Peer::server(Config::default());
     let block = p.block(&REQUEST);
