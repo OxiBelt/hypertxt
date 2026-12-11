@@ -11,10 +11,11 @@ document is the source of truth for contributor workflow;
 Root documents describe the project and its policies. Rust crates live in
 `crates/`, technical documentation in `docs/`, CI and release helpers in
 `scripts/`, portable repository checks in `tests/scripts/`, the Docker
-end-to-end harness in `tests/e2e/`, agent skills in `.agents/`, and GitHub
-automation in `.github/`. Do not create empty runtime directories or modules
-to imply an architecture: [Architecture](docs/Architecture.md) records the
-intended structure until code lands.
+end-to-end harness in `tests/e2e/`, agent skills in `.agents/`, the Cargo
+build configuration in `.cargo/`, and GitHub automation in `.github/`. Do
+not create empty runtime directories or modules to imply an architecture:
+[Architecture](docs/Architecture.md) records the intended structure until
+code lands.
 
 Use repository-relative paths in documentation and contribution
 descriptions. State explicitly when a command must run outside the
@@ -103,6 +104,13 @@ cargo clippy -p hypertxt --all-targets --no-default-features --features h2 --loc
 cargo test --workspace --all-features --locked
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --locked
 ```
+
+On x86-64, the Rust builds and tests need a CPU with the x86-64-v3
+microarchitecture level (AVX2 and BMI2, among others), which
+`.cargo/config.toml` sets as the minimum; see
+[CPU baseline](docs/Maintenance.md#cpu-baseline). Do not set `RUSTFLAGS`
+without `-C target-cpu=x86-64-v3` for x86-64 builds: it replaces the flags
+of the configuration file.
 
 The [Rust workflow](.github/workflows/rust.yml) runs these checks and an MSRV
 job that installs exactly the `rust-version` of `Cargo.toml`, independently

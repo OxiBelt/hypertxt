@@ -1,0 +1,14 @@
+# Build configuration of the hypertxt repository (docs/Maintenance.md#cpu-baseline).
+#
+# x86-64 builds target the x86-64-v3 microarchitecture level (AVX2, BMI1,
+# BMI2, FMA, F16C, LZCNT, MOVBE on top of x86-64-v2) as their minimum CPU.
+# This covers every x86-64 target triple of the repository's builds: tests,
+# CI, and the Docker end-to-end image. The binaries do not run on older
+# x86-64 CPUs. Other architectures keep their target's default CPU.
+#
+# Cargo applies this file to builds run inside this repository only: it does
+# not reach the builds of crates that depend on hypertxt from crates.io. A
+# `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` environment variable replaces
+# these flags instead of adding to them.
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["-C", "target-cpu=x86-64-v3"]
