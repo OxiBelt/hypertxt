@@ -1,0 +1,272 @@
+//! Message body length (RFC 9112 §6).
+//!
+//! The rules refuse every message whose length two implementations could
+//! determine differently, the cause of request smuggling (RFC 9112 §11.2):
+//!
+//! - `Transfer-Encoding` together with `Content-Length` is an error, in
+//!   requests and in responses (RFC 9112 §6.3 allows treating it as one);
+//! - `Transfer-Encoding` in an HTTP/1.0 message is an error (§6.1);
+//! - the only transfer coding is `chunked`, once (other codings are
+//!   [`ErrorKind::UnsupportedTransferCoding`]);
+//! - `Content-Length` values must be digits and, when repeated, equal
+//!   (RFC 9110 §8.6).
+
+use hypertxt_core::{
+    HeaderMap, HeaderName, Method, RequestHead, ResponseHead, StatusCode, Version,
+};
+
+use crate::error::{Error, ErrorKind};
+use crate::parse::trim_ows;
+
+/// How a message body is delimited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Framing {
+    /// The message has no body.
+    Empty,
+    /// The body has this many bytes (`Content-Length`).
+    Length(u64),
+    /// The body uses the chunked transfer coding.
+    Chunked,
+    /// The body ends when the connection closes (responses only).
+    Close,
+}
+
+/// The framing of a received request (RFC 9112 §6.3).
+pub fn request_framing(head: &RequestHead) -> Result<Framing, Error> {
+    let chunked = transfer_encoding(&head.headers, head.version)?;
+    let length = content_length(&head.headers)?;
+    match (chunked, length) {
+        (true, Some(_)) => Err(ErrorKind::TransferEncoding.into()),
+        (true, None) => Ok(Framing::Chunked),
+        (false, Some(0) | None) => Ok(Framing::Empty),
+        (false, Some(n)) => Ok(Framing::Length(n)),
+    }
+}
+
+/// The framing of a received response to a request with `method` (RFC
+/// 9112 §6.3).
+///
+/// Responses to `HEAD`, 1xx, 204 and 304 responses, and 2xx responses to
+/// `CONNECT` have no body whatever their fields say; after a 2xx response
+/// to `CONNECT` the connection is a tunnel.
+pub fn response_framing(method: &Method, head: &ResponseHead) -> Result<Framing, Error> {
+    if !response_has_body(method, head.status) {
+        return Ok(Framing::Empty);
+    }
+    let chunked = transfer_encoding(&head.headers, head.version)?;
+    let length = content_length(&head.headers)?;
+    match (chunked, length) {
+        (true, Some(_)) => Err(ErrorKind::TransferEncoding.into()),
+        (true, None) => Ok(Framing::Chunked),
+        (false, Some(0)) => Ok(Framing::Empty),
+        (false, Some(n)) => Ok(Framing::Length(n)),
+        (false, None) => Ok(Framing::Close),
+    }
+}
+
+/// Whether a response with `status` to a request with `method` can have a
+/// body (RFC 9110 §6.4.1).
+pub fn response_has_body(method: &Method, status: StatusCode) -> bool {
+    !(*method == Method::HEAD
+        || status.is_informational()
+        || status == StatusCode::NO_CONTENT
+        || status == StatusCode::NOT_MODIFIED
+        || (*method == Method::CONNECT && status.is_success()))
+}
+
+/// Whether the fields ask for the chunked coding. `Ok(false)` when there
+/// is no `Transfer-Encoding`.
+pub(crate) fn transfer_encoding(fields: &HeaderMap, version: Version) -> Result<bool, Error> {
+    let mut seen_field = false;
+    let mut chunked = false;
+    for value in fields.get_all(HeaderName::TRANSFER_ENCODING) {
+        seen_field = true;
+        for coding in value.as_bytes().split(|&b| b == b',') {
+            let coding = trim_ows(coding);
+            if coding.is_empty() {
+                continue;
+            }
+            if !coding.eq_ignore_ascii_case(b"chunked") {
+                return Err(ErrorKind::UnsupportedTransferCoding.into());
+            }
+            if chunked {
+                // `chunked` twice (RFC 9112 §6.1).
+                return Err(ErrorKind::TransferEncoding.into());
+            }
+            chunked = true;
+        }
+    }
+    if !seen_field {
+        return Ok(false);
+    }
+    if version == Version::Http10 || !chunked {
+        return Err(ErrorKind::TransferEncoding.into());
+    }
+    Ok(true)
+}
+
+/// The `Content-Length`, if the fields have one.
+pub(crate) fn content_length(fields: &HeaderMap) -> Result<Option<u64>, Error> {
+    let mut length = None;
+    for value in fields.get_all(HeaderName::CONTENT_LENGTH) {
+        for element in value.as_bytes().split(|&b| b == b',') {
+            let n = parse_length(trim_ows(element)).ok_or(ErrorKind::ContentLength)?;
+            if length.is_some_and(|l| l != n) {
+                return Err(ErrorKind::ContentLength.into());
+            }
+            length = Some(n);
+        }
+    }
+    Ok(length)
+}
+
+fn parse_length(digits: &[u8]) -> Option<u64> {
+    if digits.is_empty() {
+        return None;
+    }
+    let mut n: u64 = 0;
+    for &d in digits {
+        if !d.is_ascii_digit() {
+            return None;
+        }
+        n = n.checked_mul(10)?.checked_add(u64::from(d - b'0'))?;
+    }
+    Some(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hypertxt_core::{HeaderValue, PathAndQuery};
+
+    fn request(version: Version, fields: &[(&'static str, &'static str)]) -> RequestHead {
+        let mut head = RequestHead::new(Method::POST, PathAndQuery::ROOT);
+        head.version = version;
+        for &(n, v) in fields {
+            head.headers
+                .append(HeaderName::from_static(n), HeaderValue::from_static(v));
+        }
+        head
+    }
+
+    fn framing(fields: &[(&'static str, &'static str)]) -> Result<Framing, ErrorKind> {
+        request_framing(&request(Version::Http11, fields)).map_err(|e| e.kind())
+    }
+
+    #[test]
+    fn request_lengths() {
+        assert_eq!(framing(&[]), Ok(Framing::Empty));
+        assert_eq!(framing(&[("content-length", "0")]), Ok(Framing::Empty));
+        assert_eq!(
+            framing(&[("content-length", "12")]),
+            Ok(Framing::Length(12))
+        );
+        assert_eq!(
+            framing(&[("content-length", "5, 5"), ("content-length", "5")]),
+            Ok(Framing::Length(5))
+        );
+        for bad in [
+            "",
+            "-1",
+            "+1",
+            "1 2",
+            "0x10",
+            "5, 6",
+            "5,",
+            "18446744073709551616",
+        ] {
+            assert_eq!(
+                framing(&[("content-length", bad)]),
+                Err(ErrorKind::ContentLength),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            framing(&[("content-length", "18446744073709551615")]),
+            Ok(Framing::Length(u64::MAX))
+        );
+    }
+
+    #[test]
+    fn request_transfer_encodings() {
+        assert_eq!(
+            framing(&[("transfer-encoding", "chunked")]),
+            Ok(Framing::Chunked)
+        );
+        assert_eq!(
+            framing(&[("transfer-encoding", " Chunked ,")]),
+            Ok(Framing::Chunked)
+        );
+        assert_eq!(
+            framing(&[("transfer-encoding", "chunked"), ("content-length", "1")]),
+            Err(ErrorKind::TransferEncoding)
+        );
+        assert_eq!(
+            framing(&[("transfer-encoding", "chunked, chunked")]),
+            Err(ErrorKind::TransferEncoding)
+        );
+        assert_eq!(
+            framing(&[
+                ("transfer-encoding", "chunked"),
+                ("transfer-encoding", "chunked")
+            ]),
+            Err(ErrorKind::TransferEncoding)
+        );
+        assert_eq!(
+            framing(&[("transfer-encoding", "")]),
+            Err(ErrorKind::TransferEncoding)
+        );
+        assert_eq!(
+            framing(&[("transfer-encoding", "gzip, chunked")]),
+            Err(ErrorKind::UnsupportedTransferCoding)
+        );
+        assert_eq!(
+            framing(&[("transfer-encoding", "chunked;x=1")]),
+            Err(ErrorKind::UnsupportedTransferCoding)
+        );
+        let http10 = request(Version::Http10, &[("transfer-encoding", "chunked")]);
+        assert_eq!(
+            request_framing(&http10).map_err(|e| e.kind()),
+            Err(ErrorKind::TransferEncoding)
+        );
+    }
+
+    #[test]
+    fn response_lengths() {
+        let mut head = ResponseHead::new(StatusCode::OK);
+        assert_eq!(response_framing(&Method::GET, &head), Ok(Framing::Close));
+        head.headers
+            .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_static("3"));
+        assert_eq!(
+            response_framing(&Method::GET, &head),
+            Ok(Framing::Length(3))
+        );
+        assert_eq!(response_framing(&Method::HEAD, &head), Ok(Framing::Empty));
+        assert_eq!(
+            response_framing(&Method::CONNECT, &head),
+            Ok(Framing::Empty)
+        );
+        head.headers.append(
+            HeaderName::TRANSFER_ENCODING,
+            HeaderValue::from_static("chunked"),
+        );
+        assert_eq!(
+            response_framing(&Method::GET, &head).map_err(|e| e.kind()),
+            Err(ErrorKind::TransferEncoding)
+        );
+        for status in [
+            StatusCode::CONTINUE,
+            StatusCode::NO_CONTENT,
+            StatusCode::NOT_MODIFIED,
+        ] {
+            head.status = status;
+            assert_eq!(response_framing(&Method::GET, &head), Ok(Framing::Empty));
+        }
+        head.status = StatusCode::BAD_GATEWAY;
+        head.headers.remove("content-length");
+        assert_eq!(
+            response_framing(&Method::CONNECT, &head),
+            Ok(Framing::Chunked)
+        );
+    }
+}

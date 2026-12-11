@@ -5,7 +5,11 @@ syntax, body framing, persistent connections and `Upgrade`. Applications
 normally use it as `hypertxt::h1` through the
 [`hypertxt`](https://crates.io/crates/hypertxt) crate.
 
-The crate is a scaffold and has no items yet. See the
+The crate does no I/O. It parses and writes request and response heads and
+trailer sections (`parse`, `write`), determines the body length of a
+received message while refusing ambiguous framings (`framing`), and codes
+chunked bodies (`chunked`), with configurable `Limits` on what a peer can
+make it buffer. See the
 [project README](https://github.com/OxiBelt/hypertxt#readme).
 
 Rust 1.100.0 or newer is required. Licensed under
