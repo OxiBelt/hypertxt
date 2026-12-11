@@ -37,9 +37,15 @@ pub(super) struct Stream {
     pub(super) expected_len: Option<u64>,
     /// The data received so far.
     pub(super) received_len: u64,
-    /// On a client stream, whether the request was `HEAD`, whose response
-    /// has no content whatever its `content-length` says.
-    pub(super) head_request: bool,
+    /// On a client stream, whether the response has no content whatever
+    /// its `content-length` says: the request was `HEAD`, or the status
+    /// is 204 or 304.
+    pub(super) no_content: bool,
+    /// On a server stream, whether the application took the request.
+    pub(super) request_taken: bool,
+    /// Whether this endpoint answered or refused the stream by itself
+    /// (431), so that it does not count as completed work.
+    pub(super) refused: bool,
     /// On a client stream, whether a final (non-1xx) response arrived.
     pub(super) final_response: bool,
 }
@@ -56,7 +62,9 @@ impl Stream {
             unannounced: 0,
             expected_len: None,
             received_len: 0,
-            head_request: false,
+            no_content: false,
+            request_taken: false,
+            refused: false,
             final_response: false,
         }
     }

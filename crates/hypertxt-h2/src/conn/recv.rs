@@ -84,9 +84,12 @@ impl Connection {
         } else {
             id <= self.last_peer_id
         };
+        // Streams the peer opened after our GOAWAY are ignored, with
+        // everything sent on them (RFC 9113 §6.8).
+        let ignored = !self.is_local(id) && self.goaway_sent.is_some_and(|last| id > last);
         if opened {
             Lookup::Closed {
-                recent: self.recently_closed.contains(&id),
+                recent: ignored || self.recently_closed_set.contains(&id),
             }
         } else {
             Lookup::Idle
@@ -156,7 +159,7 @@ impl Connection {
             self.empty_frames = 0;
             return Ok(());
         }
-        self.empty_frames += 1;
+        self.empty_frames = self.empty_frames.saturating_add(1);
         if self.empty_frames > self.config.max_empty_frames {
             return Err(self.fail(ErrorCode::ENHANCE_YOUR_CALM, "too many empty frames"));
         }
@@ -211,11 +214,15 @@ impl Connection {
         }
         s.recv_window -= flow;
         // Padding is released at once.
-        s.recv_window += padding as i64;
-        s.unannounced = s.unannounced.saturating_add(padding as u32);
+        s.unannounced = s
+            .unannounced
+            .saturating_add(u32::try_from(padding).unwrap_or(u32::MAX));
+        // A response that cannot have content must not get any (RFC 9110
+        // §9.3.2, §15.3.5, §15.4.5).
+        let content_ok = !s.no_content || d.data.is_empty();
         s.received_len = s.received_len.saturating_add(d.data.len() as u64);
-        let length_ok = s.head_request
-            || match s.expected_len {
+        let length_ok = content_ok
+            && match s.expected_len {
                 Some(expected) if d.end_stream => s.received_len == expected,
                 Some(expected) => s.received_len <= expected,
                 None => true,
@@ -225,12 +232,13 @@ impl Connection {
             s.recv = Half::Closed;
         }
         self.release_connection(padding);
+        self.announce_stream(id);
         if !length_ok {
             // RFC 9113 §8.1.1: content-length must match the data.
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
         if !d.data.is_empty() || d.end_stream {
-            self.events.push_back(Event::Data {
+            self.push_event(Event::Data {
                 stream_id: id,
                 data: d.data.to_vec(),
                 end_stream: d.end_stream,
@@ -246,6 +254,7 @@ impl Connection {
     pub(super) fn on_stream_progress(&mut self, id: StreamId) {
         if let Some(s) = self.streams.get(&id)
             && !s.reset
+            && !s.refused
             && s.is_closed()
         {
             self.completed_streams = self.completed_streams.saturating_add(1);
@@ -277,7 +286,7 @@ impl Connection {
             return Ok(());
         };
         if c.fragment.is_empty() && !c.end_headers {
-            partial.empty_continuations += 1;
+            partial.empty_continuations = partial.empty_continuations.saturating_add(1);
             if partial.empty_continuations > self.config.max_empty_frames {
                 return Err(self.fail(ErrorCode::ENHANCE_YOUR_CALM, "too many empty frames"));
             }
@@ -348,11 +357,11 @@ impl Connection {
         if self.role == Role::Client {
             return Err(self.fail(ErrorCode::PROTOCOL_ERROR, "server opened a stream"));
         }
+        self.last_peer_id = id;
         // After GOAWAY, newer streams are ignored (RFC 9113 §6.8).
         if self.goaway_sent.is_some() {
             return Ok(());
         }
-        self.last_peer_id = id;
         if p.self_dependent {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
@@ -384,7 +393,7 @@ impl Connection {
         }
         stream.expected_len = expected;
         self.streams.insert(id, stream);
-        self.events.push_back(Event::Request {
+        self.push_event(Event::Request {
             stream_id: id,
             head,
             end_stream: p.end_stream,
@@ -393,18 +402,26 @@ impl Connection {
     }
 
     /// Answers a request whose field section is too large with 431 and
-    /// resets it.
+    /// resets it if the peer may still send on it. The stream never
+    /// reaches the application.
     fn refuse_too_large(&mut self, id: StreamId) -> Result<(), ConnectionError> {
-        let head = hypertxt_core::ResponseHead::new(
-            hypertxt_core::StatusCode::from_u16(431).unwrap_or_default(),
-        );
-        let open = self.streams.get(&id).is_some_and(|s| s.recv == Half::Open);
+        let status = hypertxt_core::StatusCode::from_u16(431).unwrap_or_default();
+        let head = hypertxt_core::ResponseHead::new(status);
+        let before = self.send_buf.len();
+        let open = match self.streams.get_mut(&id) {
+            Some(s) => {
+                s.refused = true;
+                s.recv == Half::Open
+            }
+            None => return Ok(()),
+        };
         let _ = self.send_response(id, &head, true);
         if open {
-            return self.stream_error(id, ErrorCode::NO_ERROR);
+            let _ = frame::encode_rst_stream(&mut self.send_buf, id, ErrorCode::NO_ERROR);
+            self.close_reset(id);
         }
-        self.on_stream_progress(id);
-        Ok(())
+        let n = self.send_buf.len() - before;
+        self.note_control(n)
     }
 
     fn on_response(
@@ -424,7 +441,7 @@ impl Connection {
             if end_stream {
                 return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
             }
-            self.events.push_back(Event::Informational {
+            self.push_event(Event::Informational {
                 stream_id: id,
                 head,
             });
@@ -434,15 +451,15 @@ impl Connection {
             Ok(n) => n,
             Err(_) => return self.stream_error(id, ErrorCode::PROTOCOL_ERROR),
         };
-        let no_content = s.head_request || matches!(head.status.as_u16(), 204 | 304);
+        let no_content = s.no_content || matches!(head.status.as_u16(), 204 | 304);
         if end_stream && !no_content && expected.is_some_and(|n| n > 0) {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
         s.final_response = true;
         s.expected_len = expected;
-        s.head_request |= no_content;
+        s.no_content |= no_content;
         s.recv = if end_stream { Half::Closed } else { Half::Open };
-        self.events.push_back(Event::Response {
+        self.push_event(Event::Response {
             stream_id: id,
             head,
             end_stream,
@@ -462,7 +479,7 @@ impl Connection {
         let Some(s) = self.streams.get_mut(&id) else {
             return Ok(());
         };
-        let length_ok = s.head_request || s.expected_len.is_none_or(|n| n == s.received_len);
+        let length_ok = s.no_content || s.expected_len.is_none_or(|n| n == s.received_len);
         if !end_stream || !length_ok {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
@@ -470,7 +487,7 @@ impl Connection {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         };
         s.recv = Half::Closed;
-        self.events.push_back(Event::Trailers {
+        self.push_event(Event::Trailers {
             stream_id: id,
             trailers,
         });
@@ -505,12 +522,19 @@ impl Connection {
                 return Err(self.fail(ErrorCode::ENHANCE_YOUR_CALM, "too many cancelled streams"));
             }
         }
-        self.close_reset(id);
-        self.events.push_back(Event::Reset {
-            stream_id: id,
-            error_code: r.error_code,
-            remote: true,
-        });
+        // A client keeps a complete response that the server follows with
+        // a reset, to stop the request body (RFC 9113 §8.1). A server drops
+        // a request the application has not taken, and says nothing.
+        let (complete, taken) = (s.recv == Half::Closed, s.request_taken);
+        let client = self.role == Role::Client;
+        self.close_reset_keeping(id, client && complete);
+        if client || taken {
+            self.push_event(Event::Reset {
+                stream_id: id,
+                error_code: r.error_code,
+                remote: true,
+            });
+        }
         Ok(())
     }
 
@@ -555,7 +579,7 @@ impl Connection {
         if self.state == State::AwaitingSettings {
             self.state = State::Open;
         }
-        self.events.push_back(Event::SettingsChanged);
+        self.push_event(Event::SettingsChanged);
         self.note_control(frame::FRAME_HEADER_LEN)
     }
 
@@ -573,7 +597,7 @@ impl Connection {
 
     fn on_ping(&mut self, p: Ping) -> Result<(), ConnectionError> {
         if p.ack {
-            self.events.push_back(Event::PingAck { payload: p.payload });
+            self.push_event(Event::PingAck { payload: p.payload });
             return Ok(());
         }
         frame::encode_ping(&mut self.send_buf, p.payload, true);
@@ -591,7 +615,7 @@ impl Connection {
             .copied()
             .filter(|&id| self.is_local(id) && id > last)
             .collect();
-        self.events.push_back(Event::GoAway {
+        self.push_event(Event::GoAway {
             last_stream_id: last,
             error_code: g.error_code,
             debug_data: g.debug_data.to_vec(),
@@ -599,7 +623,7 @@ impl Connection {
         for id in refused {
             if self.streams.get(&id).is_some_and(|s| !s.reset) {
                 self.close_reset(id);
-                self.events.push_back(Event::Reset {
+                self.push_event(Event::Reset {
                     stream_id: id,
                     error_code: ErrorCode::REFUSED_STREAM,
                     remote: true,

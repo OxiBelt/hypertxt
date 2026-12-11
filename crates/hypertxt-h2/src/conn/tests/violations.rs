@@ -2,6 +2,8 @@
 //! for in each case.
 
 use super::*;
+use hypertxt_core::Method;
+
 use crate::frame::{FrameHeader, FrameType, Setting, SettingId, flags};
 
 #[test]
@@ -603,4 +605,193 @@ fn random_input_never_panics() {
             p.answer();
         }
     }
+}
+
+#[test]
+fn frames_in_flight_after_goaway_are_ignored() {
+    let mut p = Peer::server(Config::default());
+    p.request(1, false);
+    p.flush().unwrap();
+    events(&mut p.conn);
+    p.conn.go_away().unwrap();
+    p.answer();
+    // Sent before the peer saw GOAWAY: a new stream with a body, a reset,
+    // a window update.
+    p.request(3, false);
+    p.data(3, &[0; 1000], false);
+    frame::encode_window_update(&mut p.out, sid(3), 10).unwrap();
+    frame::encode_rst_stream(&mut p.out, sid(3), ErrorCode::CANCEL).unwrap();
+    p.data(1, b"body", true);
+    p.flush().unwrap();
+    let ev = events(&mut p.conn);
+    assert!(
+        ev.iter().all(|e| !matches!(e, Event::Request { .. })),
+        "{ev:?}"
+    );
+    assert!(matches!(
+        ev.last(),
+        Some(Event::Data {
+            end_stream: true,
+            ..
+        })
+    ));
+    // Stream 1 still completes.
+    let ok = hypertxt_core::ResponseHead::new(hypertxt_core::StatusCode::OK);
+    p.conn.send_response(sid(1), &ok, true).unwrap();
+    p.conn.release_capacity(sid(1), 4);
+    assert!(p.conn.is_closed());
+}
+
+#[test]
+fn complete_response_survives_a_reset() {
+    let mut p = Peer::client(Config::default());
+    p.headers(1, &[(":status", "413")], false);
+    p.data(1, b"too big", true);
+    frame::encode_rst_stream(&mut p.out, sid(1), ErrorCode::NO_ERROR).unwrap();
+    p.flush().unwrap();
+    let ev = events(&mut p.conn);
+    assert!(matches!(&ev[0], Event::Response { head, .. } if head.status.as_u16() == 413));
+    assert!(matches!(&ev[1], Event::Data { data, end_stream: true, .. } if data == b"too big"));
+    assert!(matches!(
+        ev[2],
+        Event::Reset {
+            error_code: ErrorCode::NO_ERROR,
+            remote: true,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn incomplete_response_is_dropped_on_reset() {
+    let mut p = Peer::client(Config::default());
+    p.headers(1, &[(":status", "200")], false);
+    p.data(1, b"partial", false);
+    frame::encode_rst_stream(&mut p.out, sid(1), ErrorCode::INTERNAL_ERROR).unwrap();
+    p.flush().unwrap();
+    let ev = events(&mut p.conn);
+    assert_eq!(ev.len(), 1, "{ev:?}");
+    assert!(matches!(
+        ev[0],
+        Event::Reset {
+            error_code: ErrorCode::INTERNAL_ERROR,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn oversized_requests_count_as_control_answers() {
+    let config = Config {
+        max_header_list_size: 100,
+        max_control_backlog: 2_000,
+        ..Config::default()
+    };
+    let mut p = Peer::server(config);
+    let big = "v".repeat(200);
+    let mut fields = REQUEST.to_vec();
+    fields.push(("x-big", &big));
+    let mut id = 1;
+    let mut result = Ok(());
+    for _ in 0..1_000 {
+        p.headers(id, &fields, true);
+        id += 2;
+        result = p.flush();
+        if result.is_err() {
+            break;
+        }
+    }
+    assert_eq!(result.unwrap_err().code, ErrorCode::ENHANCE_YOUR_CALM);
+    // Refused streams earn no cancellation budget.
+    assert_eq!(p.conn.completed_streams, 0);
+}
+
+#[test]
+fn no_content_responses_have_no_data() {
+    for status in ["204", "304"] {
+        let mut p = Peer::client(Config::default());
+        p.headers(1, &[(":status", status)], false);
+        p.data(1, b"smuggled", true);
+        p.expect_reset(1, ErrorCode::PROTOCOL_ERROR);
+    }
+    // A response to HEAD.
+    let mut p = Peer::client(Config::default());
+    let mut head = get("/");
+    head.method = Method::HEAD;
+    p.conn.send_request(&head, true).unwrap();
+    p.answer();
+    p.headers(3, &[(":status", "200"), ("content-length", "8")], false);
+    p.data(3, b"smuggled", true);
+    p.expect_reset(3, ErrorCode::PROTOCOL_ERROR);
+    // An empty DATA frame that ends it is fine.
+    let mut p = Peer::client(Config::default());
+    p.headers(1, &[(":status", "204")], false);
+    p.data(1, b"", true);
+    p.flush().unwrap();
+}
+
+#[test]
+fn control_backlog_counts_only_unsent_answers() {
+    let config = Config {
+        max_control_backlog: 1_000,
+        ..Config::default()
+    };
+    let mut p = Peer::server(config);
+    // The application always leaves one octet unsent.
+    for _ in 0..1_000 {
+        frame::encode_ping(&mut p.out, [1; 8], false);
+        p.flush().unwrap();
+        let n = p.conn.pending_transmit().len();
+        p.conn.consume_transmit(n - 1);
+    }
+}
+
+#[test]
+fn padding_is_announced() {
+    let config = Config {
+        initial_window_size: 1_000,
+        ..Config::default()
+    };
+    let mut p = Peer::server(config);
+    let mut ack = Vec::new();
+    frame::encode_settings_ack(&mut ack);
+    p.out.extend_from_slice(&ack);
+    p.request(1, false);
+    p.flush().unwrap();
+    p.answer();
+    // 600 octets of padding only, in three frames.
+    for _ in 0..3 {
+        let header = FrameHeader {
+            length: 200,
+            frame_type: FrameType::DATA,
+            flags: flags::PADDED,
+            stream_id: sid(1),
+        };
+        p.out.extend_from_slice(&header.encode());
+        p.out.push(199);
+        p.out.extend_from_slice(&[0; 199]);
+    }
+    p.flush().unwrap();
+    let answer = p.answer();
+    assert!(
+        frames(&answer)
+            .iter()
+            .any(|f| matches!(f, Frame::WindowUpdate(w) if w.stream_id == sid(1)))
+    );
+}
+
+#[test]
+fn larger_settings_apply_before_the_acknowledgement() {
+    let config = Config {
+        initial_window_size: 200_000,
+        ..Config::default()
+    };
+    let mut p = Peer::server(config);
+    p.request(1, false);
+    // 100,000 octets before acknowledging our settings: within the new
+    // window, beyond the old one.
+    for _ in 0..6 {
+        p.data(1, &[0; 16_384], false);
+    }
+    p.flush().unwrap();
 }

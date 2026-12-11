@@ -27,7 +27,7 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use hypertxt_core::{HeaderMap, RequestHead, ResponseHead};
@@ -164,7 +164,9 @@ pub enum Event {
         trailers: HeaderMap,
     },
     /// A stream was reset, by the peer or by this endpoint because the
-    /// peer broke the protocol on it. No more events come for it.
+    /// peer broke the protocol on it. No more events come for it, and
+    /// events of an incomplete message that were not taken yet are
+    /// dropped. A server gets none for a request it never took.
     Reset {
         /// The stream.
         stream_id: StreamId,
@@ -292,7 +294,7 @@ enum State {
 
 /// Recently closed streams this endpoint remembers, so that frames the
 /// peer sent before learning of the closure are ignored (RFC 9113 §5.1).
-const RECENTLY_CLOSED: usize = 128;
+const RECENTLY_CLOSED: usize = 1024;
 
 /// One endpoint of an HTTP/2 connection.
 #[derive(Debug)]
@@ -303,8 +305,8 @@ pub struct Connection {
     peer: PeerSettings,
     /// Whether the peer acknowledged our settings.
     settings_acked: bool,
-    /// The initial stream window the peer applies to what it sends:
-    /// 65,535 until it acknowledges our settings.
+    /// The initial stream window the peer applies to what it sends: until
+    /// it acknowledges our settings, the larger of 65,535 and ours.
     recv_initial_window: u32,
     encoder: Encoder,
     decoder: Decoder,
@@ -312,12 +314,18 @@ pub struct Connection {
     recv_buf: Vec<u8>,
     /// Bytes for the peer.
     send_buf: Vec<u8>,
-    /// Octets of answers to the peer queued since `send_buf` was last
-    /// empty.
+    /// Octets of answers to the peer queued and not yet sent.
     control_backlog: usize,
+    /// Where each answer to the peer ends in the output, counted from the
+    /// start of the connection, with its length.
+    control_marks: VecDeque<(u64, usize)>,
+    /// Octets of output sent so far.
+    sent_total: u64,
     streams: BTreeMap<StreamId, Stream>,
-    /// Streams this endpoint ended or reset lately, oldest first.
+    /// Streams this endpoint ended or reset lately, oldest first, and the
+    /// same as a set.
     recently_closed: VecDeque<StreamId>,
+    recently_closed_set: BTreeSet<StreamId>,
     /// The next stream this endpoint opens.
     next_local_id: u32,
     /// The highest stream the peer opened.
@@ -327,6 +335,10 @@ pub struct Connection {
     conn_unannounced: u32,
     partial: Option<PartialBlock>,
     events: VecDeque<Event>,
+    /// How many events of each stream are queued.
+    queued: BTreeMap<StreamId, u32>,
+    /// Streams whose queued events are dropped as they are polled.
+    dropped: BTreeSet<StreamId>,
     /// The last stream the peer may still open processing for, once we
     /// sent `GOAWAY`.
     goaway_sent: Option<StreamId>,
@@ -367,6 +379,14 @@ impl Connection {
             .connection_window_size
             .clamp(DEFAULT_INITIAL_WINDOW_SIZE, frame::MAX_WINDOW_SIZE);
         let encoder = Encoder::new(config.max_encoder_table_size);
+        // Increases of our settings apply at once, since the peer may use
+        // them before its acknowledgement reaches us; decreases apply on
+        // the acknowledgement.
+        let mut decoder = Decoder::new();
+        if config.header_table_size > DEFAULT_HEADER_TABLE_SIZE {
+            decoder.set_max_table_size(config.header_table_size as usize);
+        }
+        let recv_initial_window = config.initial_window_size.max(DEFAULT_INITIAL_WINDOW_SIZE);
         Self {
             role,
             state: State::AwaitingPreface,
@@ -377,14 +397,17 @@ impl Connection {
                 max_frame_size: DEFAULT_MAX_FRAME_SIZE,
             },
             settings_acked: false,
-            recv_initial_window: DEFAULT_INITIAL_WINDOW_SIZE,
+            recv_initial_window,
             encoder,
-            decoder: Decoder::new(),
+            decoder,
             recv_buf: Vec::new(),
             send_buf: Vec::new(),
             control_backlog: 0,
+            control_marks: VecDeque::new(),
+            sent_total: 0,
             streams: BTreeMap::new(),
             recently_closed: VecDeque::new(),
+            recently_closed_set: BTreeSet::new(),
             next_local_id: match role {
                 Role::Client => 1,
                 Role::Server => 2,
@@ -395,6 +418,8 @@ impl Connection {
             conn_unannounced: 0,
             partial: None,
             events: VecDeque::new(),
+            queued: BTreeMap::new(),
+            dropped: BTreeSet::new(),
             goaway_sent: None,
             goaway_received: None,
             cancelled_streams: 0,
@@ -450,8 +475,13 @@ impl Connection {
     pub fn consume_transmit(&mut self, n: usize) {
         let n = n.min(self.send_buf.len());
         self.send_buf.drain(..n);
-        if self.send_buf.is_empty() {
-            self.control_backlog = 0;
+        self.sent_total += n as u64;
+        while let Some(&(end, len)) = self.control_marks.front() {
+            if end > self.sent_total {
+                break;
+            }
+            self.control_marks.pop_front();
+            self.control_backlog -= len;
         }
     }
 
@@ -463,7 +493,42 @@ impl Connection {
     /// The next event, if any. Poll until `None` after each
     /// [`recv`](Self::recv).
     pub fn poll_event(&mut self) -> Option<Event> {
-        self.events.pop_front()
+        loop {
+            let event = self.events.pop_front()?;
+            let Some(id) = event_stream(&event) else {
+                return Some(event);
+            };
+            if let Some(count) = self.queued.get_mut(&id) {
+                *count -= 1;
+                if *count == 0 {
+                    self.queued.remove(&id);
+                }
+            }
+            if self.dropped.contains(&id) {
+                if !self.queued.contains_key(&id) {
+                    self.dropped.remove(&id);
+                }
+                continue;
+            }
+            if let (Event::Request { .. }, Some(s)) = (&event, self.streams.get_mut(&id)) {
+                s.request_taken = true;
+            }
+            return Some(event);
+        }
+    }
+
+    fn push_event(&mut self, event: Event) {
+        if let Some(id) = event_stream(&event) {
+            *self.queued.entry(id).or_default() += 1;
+        }
+        self.events.push_back(event);
+    }
+
+    /// Drops the queued events of a stream, as they come up.
+    fn drop_events(&mut self, id: StreamId) {
+        if self.queued.contains_key(&id) {
+            self.dropped.insert(id);
+        }
     }
 
     /// The error that ended the connection, if any.
@@ -525,7 +590,8 @@ impl Connection {
             remote: false,
         };
         if self.state != State::Closed {
-            let _ = frame::encode_goaway(&mut self.send_buf, self.last_peer_id, code, b"");
+            let last = self.goaway_sent.unwrap_or(self.last_peer_id);
+            let _ = frame::encode_goaway(&mut self.send_buf, last, code, b"");
             self.state = State::Closed;
             self.error = Some(err.clone());
         }
@@ -534,9 +600,11 @@ impl Connection {
         err
     }
 
-    /// Adds `n` octets of answers to the peer to the backlog, failing the
-    /// connection when the peer stops reading them.
+    /// Adds the last `n` octets queued, answers to the peer, to the
+    /// backlog, failing the connection when the peer stops reading them.
     fn note_control(&mut self, n: usize) -> Result<(), ConnectionError> {
+        let end = self.sent_total + self.send_buf.len() as u64;
+        self.control_marks.push_back((end, n));
         self.control_backlog += n;
         if self.control_backlog > self.config.max_control_backlog {
             return Err(self.fail(
@@ -549,8 +617,13 @@ impl Connection {
 
     /// Remembers a stream this endpoint closed, to ignore late frames.
     fn remember_closed(&mut self, id: StreamId) {
-        if self.recently_closed.len() == RECENTLY_CLOSED {
-            self.recently_closed.pop_front();
+        if !self.recently_closed_set.insert(id) {
+            return;
+        }
+        if self.recently_closed.len() == RECENTLY_CLOSED
+            && let Some(old) = self.recently_closed.pop_front()
+        {
+            self.recently_closed_set.remove(&old);
         }
         self.recently_closed.push_back(id);
     }
@@ -566,7 +639,7 @@ impl Connection {
     /// Resets a stream because of an error of the peer: queues `RST_STREAM`
     /// and reports it. Too many such resets end the connection.
     fn stream_error(&mut self, id: StreamId, code: ErrorCode) -> Result<(), ConnectionError> {
-        self.error_resets += 1;
+        self.error_resets = self.error_resets.saturating_add(1);
         if self.error_resets > self.config.max_error_resets {
             return Err(self.fail(ErrorCode::ENHANCE_YOUR_CALM, "too many stream errors"));
         }
@@ -575,7 +648,7 @@ impl Connection {
         let n = self.send_buf.len() - before;
         let known = self.close_reset(id);
         if known {
-            self.events.push_back(Event::Reset {
+            self.push_event(Event::Reset {
                 stream_id: id,
                 error_code: code,
                 remote: false,
@@ -584,9 +657,16 @@ impl Connection {
         self.note_control(n)
     }
 
-    /// Marks a stream reset and releases what the application will never
-    /// read; returns whether the stream was known.
+    /// Marks a stream reset, drops its queued events and releases what the
+    /// application will never read; returns whether the stream was known.
     fn close_reset(&mut self, id: StreamId) -> bool {
+        self.close_reset_keeping(id, false)
+    }
+
+    /// As `close_reset`, but with `keep`, the queued events stay: a
+    /// complete message received before the reset is still delivered
+    /// (RFC 9113 §8.1).
+    fn close_reset_keeping(&mut self, id: StreamId, keep: bool) -> bool {
         let Some(s) = self.streams.get_mut(&id) else {
             self.remember_closed(id);
             return false;
@@ -594,21 +674,38 @@ impl Connection {
         s.reset = true;
         let unreleased = core::mem::take(&mut s.unreleased);
         self.release_connection(unreleased);
-        // Drop the events the application has not taken yet.
-        self.events.retain(|e| event_stream(e) != Some(id));
+        if !keep {
+            self.drop_events(id);
+        }
         self.collect(id);
         true
     }
 
     /// Returns `n` octets of the connection window to the peer once enough
-    /// accumulated.
+    /// accumulated. The window grows when the update is sent, so that the
+    /// peer cannot overrun what it was told.
     fn release_connection(&mut self, n: u64) {
         let n = u32::try_from(n).unwrap_or(u32::MAX);
-        self.conn_recv_window += i64::from(n);
         self.conn_unannounced = self.conn_unannounced.saturating_add(n);
         if self.conn_unannounced >= self.config.connection_window_size / 2 {
             let inc = core::mem::take(&mut self.conn_unannounced);
+            self.conn_recv_window += i64::from(inc);
             let _ = frame::encode_window_update(&mut self.send_buf, StreamId::ZERO, inc);
+        }
+    }
+
+    /// Returns released octets of a stream window to the peer once enough
+    /// accumulated, while the peer may still send on the stream.
+    fn announce_stream(&mut self, id: StreamId) {
+        let threshold = (self.config.initial_window_size / 2).max(1);
+        if let Some(s) = self.streams.get_mut(&id)
+            && s.recv == stream::Half::Open
+            && !s.reset
+            && s.unannounced >= threshold
+        {
+            let inc = core::mem::take(&mut s.unannounced);
+            s.recv_window += i64::from(inc);
+            let _ = frame::encode_window_update(&mut self.send_buf, id, inc);
         }
     }
 
@@ -628,15 +725,10 @@ impl Connection {
             return;
         }
         s.unreleased -= n;
-        let small = u32::try_from(n).unwrap_or(u32::MAX);
-        if s.recv == stream::Half::Open && !s.reset {
-            s.recv_window += i64::from(small);
-            s.unannounced = s.unannounced.saturating_add(small);
-            if s.unannounced >= self.config.initial_window_size / 2 {
-                let inc = core::mem::take(&mut s.unannounced);
-                let _ = frame::encode_window_update(&mut self.send_buf, stream_id, inc);
-            }
-        }
+        s.unannounced = s
+            .unannounced
+            .saturating_add(u32::try_from(n).unwrap_or(u32::MAX));
+        self.announce_stream(stream_id);
         self.release_connection(n);
         self.collect(stream_id);
     }

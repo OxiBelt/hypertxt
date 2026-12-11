@@ -60,7 +60,7 @@ impl Connection {
         let list = fields::request_fields(head).map_err(SendError::InvalidHead)?;
         let mut stream = Stream::new(self.peer.initial_window_size, self.recv_initial_window);
         stream.send = if end_stream { Half::Closed } else { Half::Open };
-        stream.head_request = head.method == Method::HEAD;
+        stream.no_content = head.method == Method::HEAD;
         self.queue_fields(id, list, end_stream);
         self.streams.insert(id, stream);
         self.next_local_id += 2;

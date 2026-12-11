@@ -151,14 +151,15 @@ bytes.
 
 - Preface and settings: a client queues the preface and its settings when
   created, a server its settings; the peer's first frame must be `SETTINGS`.
-  Our settings apply to the peer once it acknowledges them: the initial
-  stream window of the peer's view and the HPACK table size switch then. A
+  Increases of our settings (initial stream window, HPACK table size)
+  apply at once, since the peer may use them before its acknowledgement
+  arrives; decreases apply once it acknowledges them. A
   client sends `SETTINGS_ENABLE_PUSH` 0 and refuses `PUSH_PROMISE` and a
   server enabling push; a server refuses `PUSH_PROMISE` and never pushes.
 - Streams (RFC 9113 §5.1): a frame on an idle stream other than `HEADERS`
   and `PRIORITY` is a connection error, as is a stream identifier that goes
   backwards or has the wrong parity. Frames on streams this endpoint closed
-  lately (the last 128) are ignored, since they may have been in flight;
+  lately (the last 1,024) are ignored, since they may have been in flight;
   `DATA` on an older closed stream resets it with `STREAM_CLOSED` and
   `HEADERS` there is a connection error. A field block must be followed by
   its `CONTINUATION` frames and nothing else. A new stream beyond
@@ -180,10 +181,13 @@ bytes.
   `:path` `*` only for `OPTIONS`, `host` agreeing with `:authority`, no 101,
   no `END_STREAM` on 1xx, trailers ending the stream without pseudo-header
   fields), and `content-length` must match the data except in responses to
-  `HEAD` and 204 and 304 responses. A malformed message resets its stream
-  with `PROTOCOL_ERROR`. Extended `CONNECT` (RFC 8441) is not supported.
-  Outgoing heads get their pseudo-header fields from the head, and
-  connection-specific fields are dropped.
+  `HEAD` and 204 and 304 responses, which must have no data at all. A
+  malformed message resets its stream with `PROTOCOL_ERROR`. A client keeps
+  a complete response that the server follows with `RST_STREAM`, which a
+  server sends to stop a request body it does not need (§8.1). Extended
+  `CONNECT` (RFC 8441) is not supported. Outgoing heads get their
+  pseudo-header fields from the head, and connection-specific fields are
+  dropped.
 - Limits (`conn::Config`): the field section size (`max_header_list_size`,
   answered with 431 by a server, with the HPACK state kept), the buffered
   field block (`max_field_block_size`, a connection error since the block
@@ -193,15 +197,22 @@ bytes.
   pings and settings the peer does not read (`max_control_backlog`), and
   runs of empty `DATA` or `CONTINUATION` frames (`max_empty_frames`). Each
   ends the connection with `ENHANCE_YOUR_CALM`. A request the peer cancels
-  before the application took it is dropped with its events.
+  before the application took it is dropped with its events and no
+  `Reset` event, and streams answered with 431 earn no cancellation budget.
+  Only answers that are still unsent count towards the control backlog,
+  and dropping the events of a reset stream costs no scan of the queue.
 - `GOAWAY` (§6.8): `go_away` lets open streams finish and ignores newer
-  ones; a received `GOAWAY` resets this endpoint's streams above its last
-  stream with `REFUSED_STREAM`, and no stream can be opened after either.
+  ones with every frame sent on them (their data still counts against the
+  connection window); a received `GOAWAY` resets this endpoint's streams
+  above its last stream with `REFUSED_STREAM`, and no stream can be opened
+  after either.
   `is_closed` tells when the transport can be closed.
 
 Not covered yet: server push, the `SETTINGS` acknowledgement timeout and
 other timers (the caller owns time), and starting from an HTTP/1.1
-`Upgrade`.
+`Upgrade`. `HEADERS` on a lower client stream identifier that was never
+used is reported as `STREAM_CLOSED`, not `PROTOCOL_ERROR`, since skipped
+identifiers are not tracked; both end the connection.
 
 ## Open design questions
 
