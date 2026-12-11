@@ -37,3 +37,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt-h2`: starting a connection from an HTTP/1.1 `Upgrade: h2c`
   (`Connection::client_upgraded`, `Connection::server_upgraded`,
   `Config::upgrade_settings`).
+- `hypertxt`: the server speaks HTTP/2 over cleartext (`h2c`) with prior
+  knowledge or after `Upgrade: h2c`, with concurrent streams, flow
+  control following the service's reads, and `Builder::http2` and
+  `Builder::http2_config`. `ErrorKind` gains `Http2`, `Http2Stream` and
+  `Http2Send`.

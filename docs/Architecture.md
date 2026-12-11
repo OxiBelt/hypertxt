@@ -37,7 +37,7 @@ unused ones).
 |---|---|---|---|---|
 | HTTP/1.1 | TCP or TLS | Default; ALPN `http/1.1` over TLS | `hypertxt-h1` | Implemented over TCP; TLS planned |
 | HTTP/2 (`h2`) | TLS | ALPN `h2` | `hypertxt-h2` | Planned |
-| HTTP/2 (`h2c`) | TCP | Prior knowledge of HTTP/2 support; HTTP/1.1 `Upgrade: h2c` | `hypertxt-h2` | Planned |
+| HTTP/2 (`h2c`) | TCP | Prior knowledge of HTTP/2 support; HTTP/1.1 `Upgrade: h2c` | `hypertxt-h2` | Server implemented; client in progress |
 | HTTP/3 | QUIC | ALPN `h3`, `Alt-Svc` / HTTPS records | `hypertxt-h3` | Waits for the QUIC library |
 
 `h2c` means prior knowledge first. RFC 9113 deprecates the HTTP/1.1
@@ -66,12 +66,21 @@ does for `browntls-core`:
   task per connection, with time limits on idle connections and slow
   request heads; `server::serve_connection` serves one connection over
   any transport, and connections that switch protocols are handed to an
-  `on_upgrade` hook;
+  `on_upgrade` hook. With HTTP/2 on, a connection that starts with the
+  HTTP/2 preface, or an HTTP/1.1 request without content that asks for
+  `Upgrade: h2c`, continues in HTTP/2: the connection task polls the
+  transport and, for each stream, a future that runs the service call
+  and then streams the response body, and moves what became ready
+  through the connection state machine. Request data is released to the
+  peer's flow control as it enters the body's channel of a few frames,
+  response data enters the connection only while little output waits to
+  be written, and input is not read while much output waits;
 - `Body` is a body in memory or streamed through a bounded channel, so a
   peer is read only as fast as its body is consumed.
 
-HTTP/1.1 is the first protocol of the high-level API; `h2c` joins it in
-the HTTP/2 milestone, and HTTPS and `h2` with the TLS integration.
+HTTP/1.1 is the first protocol of the high-level API, and the server also
+speaks `h2c`; the client follows in the HTTP/2 milestone, and HTTPS and
+`h2` with the TLS integration.
 
 ## HTTP/2 (`hypertxt-h2`)
 
@@ -184,19 +193,19 @@ bytes.
   arrives; decreases apply once it acknowledges them. A
   client sends `SETTINGS_ENABLE_PUSH` 0 and refuses `PUSH_PROMISE` and a
   server enabling push; a server refuses `PUSH_PROMISE` and never pushes.
-- Streams (RFC 9113 §5.1): a frame on an idle stream other than `HEADERS`
-  and `PRIORITY` is a connection error, as is a stream identifier that goes
+- Streams (RFC 9113 §5.1): a frame on an idle stream other than `HEADERS` and
+  `PRIORITY` is a connection error, as is a stream identifier that goes
   backwards or has the wrong parity. Frames on streams this endpoint reset
-  lately (the last 1,024) are ignored, since they may have been in flight;
-  on other closed streams (closed by the peer's `RST_STREAM` or
-  `END_STREAM`, or forgotten), `DATA` resets the stream with
-  `STREAM_CLOSED` and `HEADERS` is a connection error, while `PRIORITY`,
-  `WINDOW_UPDATE` and `RST_STREAM` are ignored. A `PRIORITY` frame that
-  is invalid on its own resets even an idle stream; other frames on idle
-  streams are connection errors. A field block must be followed by
-  its `CONTINUATION` frames and nothing else. A new stream beyond
-  `max_concurrent_streams` is refused with `REFUSED_STREAM`, which the peer
-  may retry.
+  lately (the last 1,024) are ignored, since they may have been in flight; on
+  other closed streams (closed by the peer's `RST_STREAM` or `END_STREAM`, or
+  forgotten), `DATA` resets the stream with `STREAM_CLOSED` and `HEADERS` is a
+  connection error, while `PRIORITY`, `WINDOW_UPDATE` and `RST_STREAM` are
+  ignored. A `PRIORITY` frame that is invalid on its own resets even an idle
+  stream, the stream error of RFC 7540 §5.3.1 that h2spec checks, although RFC
+  9113 §6.4 never resets idle streams; other frames on idle streams are
+  connection errors. A field block must be followed by its `CONTINUATION` frames
+  and nothing else. A new stream beyond `max_concurrent_streams` is refused with
+  `REFUSED_STREAM`, which the peer may retry.
 - Flow control (§5.2, §6.9): received data counts against the stream and
   connection windows until the application calls `release_capacity`;
   `WINDOW_UPDATE` frames are sent once half a window was released, and the

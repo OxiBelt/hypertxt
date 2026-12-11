@@ -7,6 +7,14 @@
 //! streamed bodies in both directions and time limits against idle and
 //! slow peers.
 //!
+//! With the `h2` feature, connections may also speak HTTP/2 over
+//! cleartext (`h2c`, see [`Builder::http2`]): a connection that starts
+//! with the HTTP/2 preface (prior knowledge), or an HTTP/1.1 request
+//! without content that asks for `Upgrade: h2c`, continues in HTTP/2,
+//! where requests are served concurrently on one connection. Bytes that
+//! are not the preface are served as HTTP/1.1, so a malformed preface
+//! gets an HTTP/1.1 answer rather than `GOAWAY`.
+//!
 //! A request that expects `100-continue` gets the 100 response only when
 //! the service starts reading its body; a service that answers without
 //! reading it refuses the body, and the connection then closes.
@@ -34,6 +42,8 @@
 //! ```
 
 mod conn;
+#[cfg(feature = "h2")]
+mod h2;
 
 use std::future::Future;
 use std::io;
@@ -91,6 +101,9 @@ pub struct Config {
     pub(crate) header_read_timeout: Option<Duration>,
     pub(crate) keep_alive_timeout: Option<Duration>,
     pub(crate) date_header: bool,
+    /// The HTTP/2 settings, when `h2c` is accepted.
+    #[cfg(feature = "h2")]
+    pub(crate) http2: Option<hypertxt_h2::Config>,
     on_upgrade: Option<UpgradeHook>,
 }
 
@@ -101,6 +114,8 @@ impl Default for Config {
             header_read_timeout: Some(Duration::from_secs(30)),
             keep_alive_timeout: Some(Duration::from_secs(60)),
             date_header: true,
+            #[cfg(feature = "h2")]
+            http2: Some(hypertxt_h2::Config::default()),
             on_upgrade: None,
         }
     }
@@ -108,13 +123,14 @@ impl Default for Config {
 
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Config")
-            .field("limits", &self.limits)
+        let mut f = f.debug_struct("Config");
+        f.field("limits", &self.limits)
             .field("header_read_timeout", &self.header_read_timeout)
             .field("keep_alive_timeout", &self.keep_alive_timeout)
-            .field("date_header", &self.date_header)
-            .field("on_upgrade", &self.on_upgrade.is_some())
-            .finish()
+            .field("date_header", &self.date_header);
+        #[cfg(feature = "h2")]
+        f.field("http2", &self.http2);
+        f.field("on_upgrade", &self.on_upgrade.is_some()).finish()
     }
 }
 
@@ -149,6 +165,26 @@ impl Builder {
     /// on, RFC 9110 §6.6.1).
     pub fn date_header(mut self, enabled: bool) -> Self {
         self.config.date_header = enabled;
+        self
+    }
+
+    /// Whether connections may speak HTTP/2 over cleartext (`h2c`), with
+    /// prior knowledge or after an HTTP/1.1 `Upgrade: h2c` (default on).
+    #[cfg(feature = "h2")]
+    pub fn http2(mut self, enabled: bool) -> Self {
+        let current = self.config.http2.take();
+        self.config.http2 = if enabled {
+            Some(current.unwrap_or_default())
+        } else {
+            None
+        };
+        self
+    }
+
+    /// The HTTP/2 settings and limits, and turns HTTP/2 on.
+    #[cfg(feature = "h2")]
+    pub fn http2_config(mut self, config: hypertxt_h2::Config) -> Self {
+        self.config.http2 = Some(config);
         self
     }
 
