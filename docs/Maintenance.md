@@ -36,11 +36,17 @@ before merging; there is no automatic merge.
 
 ## Dependencies
 
-The workspace has no external dependencies yet. `deny.toml` holds the policy
-that `cargo deny` applies to any that are added (advisories, licences, bans,
-sources). Review each new direct and transitive dependency for its features,
-sources, build scripts, licences, maintenance and `unsafe` code, and record
-the reason for it here.
+`deny.toml` holds the policy that `cargo deny` applies to the dependencies
+(advisories, licences, bans, sources). Review each new direct and transitive
+dependency for its features, sources, build scripts, licences, maintenance
+and `unsafe` code, and record the reason for it here.
+
+`hypertxt-core`, `hypertxt-h1` and `hypertxt-h2` have no external
+dependencies.
+
+| Dependency | Used by | Why | Review notes |
+|---|---|---|---|
+| `tokio` (`>= 1.53`, the newest LTS line, as in browntls) | `hypertxt` | The runtime of the high-level API: TCP sockets, I/O traits, tasks, channels and timers (features `net`, `io-util`, `rt`, `sync`, `time`, `macros`) | MIT; the de facto Rust async runtime, maintained by the Tokio project. Its transitive dependencies (`mio`, `socket2`, `libc` or `windows-sys`, `bytes`, `pin-project-lite`, and `tokio-macros` with `syn`, `quote`, `proc-macro2`, `unicode-ident` at build time) are MIT or Apache-2.0 (`unicode-ident` also Unicode-3.0) and come from crates.io. They contain `unsafe` code for system calls and buffers; no build scripts run beyond the proc-macro crates. |
 
 ## Releases
 

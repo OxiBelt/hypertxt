@@ -1,0 +1,253 @@
+//! The high-level HTTP server.
+//!
+//! A [`Server`] accepts TCP connections and answers each request with a
+//! [`Service`]: an async function from a [`Request`] to a [`Response`].
+//! Each connection runs in its own Tokio task and speaks HTTP/1.1 through
+//! the state machine of `hypertxt-h1`, with persistent connections,
+//! streamed bodies in both directions and time limits against idle and
+//! slow peers.
+//!
+//! A request that expects `100-continue` gets the 100 response only when
+//! the service starts reading its body; a service that answers without
+//! reading it refuses the body, and the connection then closes.
+//!
+//! Limits to keep in mind: there is no time limit on writing a response
+//! to a peer that stops reading, nor on receiving a request body, and no
+//! cap on the number of connections. A streamed response to an HTTP/1.0
+//! client is delimited by the connection close, so if its body fails the
+//! client cannot tell the response was cut short.
+//!
+//! ```no_run
+//! use hypertxt::server::Server;
+//! use hypertxt::{Body, Request, Response, ResponseHead, StatusCode};
+//!
+//! # async fn run() -> std::io::Result<()> {
+//! let server = Server::bind("127.0.0.1:8080").await?;
+//! server
+//!     .serve(|request: Request<Body>| async move {
+//!         let path = request.head.path.as_ref().map_or("", |p| p.path());
+//!         let body = Body::from(format!("hello from {path}\n"));
+//!         Response::new(ResponseHead::new(StatusCode::OK), body)
+//!     })
+//!     .await
+//! # }
+//! ```
+
+mod conn;
+
+use std::future::Future;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hypertxt_core::{Request, RequestHead, Response};
+use hypertxt_h1::Limits;
+use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
+
+use crate::body::Body;
+
+pub use conn::serve_connection;
+
+/// Answers requests.
+///
+/// Any `Fn(Request<Body>) -> impl Future<Output = Response<Body>>` closure
+/// that is `Send + Sync + 'static` is a service. A service handles its own
+/// errors by answering with an error status.
+pub trait Service: Send + Sync + 'static {
+    /// Answers `request`.
+    fn call(&self, request: Request<Body>) -> impl Future<Output = Response<Body>> + Send;
+}
+
+impl<F, Fut> Service for F
+where
+    F: Fn(Request<Body>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Response<Body>> + Send,
+{
+    fn call(&self, request: Request<Body>) -> impl Future<Output = Response<Body>> + Send {
+        self(request)
+    }
+}
+
+/// A connection that switched protocols: the service answered an
+/// `Upgrade` request with 101 (Switching Protocols), or a `CONNECT`
+/// request with 2xx.
+#[derive(Debug)]
+pub struct Upgraded<T> {
+    /// The request that asked for the switch.
+    pub request: RequestHead,
+    /// The transport, after the HTTP/1.1 response.
+    pub io: T,
+    /// Bytes already received from the peer in the new protocol.
+    pub read_buf: Vec<u8>,
+}
+
+type UpgradeHook = Arc<dyn Fn(Upgraded<TcpStream>) + Send + Sync>;
+
+/// Server settings.
+#[derive(Clone)]
+pub struct Config {
+    pub(crate) limits: Limits,
+    pub(crate) header_read_timeout: Option<Duration>,
+    pub(crate) keep_alive_timeout: Option<Duration>,
+    pub(crate) date_header: bool,
+    on_upgrade: Option<UpgradeHook>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            limits: Limits::DEFAULT,
+            header_read_timeout: Some(Duration::from_secs(30)),
+            keep_alive_timeout: Some(Duration::from_secs(60)),
+            date_header: true,
+            on_upgrade: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("limits", &self.limits)
+            .field("header_read_timeout", &self.header_read_timeout)
+            .field("keep_alive_timeout", &self.keep_alive_timeout)
+            .field("date_header", &self.date_header)
+            .field("on_upgrade", &self.on_upgrade.is_some())
+            .finish()
+    }
+}
+
+/// Builds a [`Server`] or the [`Config`] of [`serve_connection`].
+#[derive(Debug, Default)]
+pub struct Builder {
+    config: Config,
+}
+
+impl Builder {
+    /// The limits on what a peer can make a connection buffer.
+    pub fn limits(mut self, limits: Limits) -> Self {
+        self.config.limits = limits;
+        self
+    }
+
+    /// How long a peer may take to send a whole request head, from the
+    /// first byte (default 30 s; `None` for no limit).
+    pub fn header_read_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.config.header_read_timeout = timeout;
+        self
+    }
+
+    /// How long an idle persistent connection waits for the next request
+    /// (default 60 s; `None` for no limit).
+    pub fn keep_alive_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.config.keep_alive_timeout = timeout;
+        self
+    }
+
+    /// Whether responses get a `Date` field when they have none (default
+    /// on, RFC 9110 §6.6.1).
+    pub fn date_header(mut self, enabled: bool) -> Self {
+        self.config.date_header = enabled;
+        self
+    }
+
+    /// Takes over connections that switched protocols. Without a hook,
+    /// they are closed.
+    pub fn on_upgrade(
+        mut self,
+        hook: impl Fn(Upgraded<TcpStream>) + Send + Sync + 'static,
+    ) -> Self {
+        self.config.on_upgrade = Some(Arc::new(hook));
+        self
+    }
+
+    /// The settings, for [`serve_connection`].
+    pub fn config(self) -> Config {
+        self.config
+    }
+
+    /// A server that accepts connections from `listener`.
+    pub fn listener(self, listener: TcpListener) -> Server {
+        Server {
+            listener,
+            config: self.config,
+        }
+    }
+
+    /// A server listening on `addr`.
+    pub async fn bind(self, addr: impl ToSocketAddrs) -> io::Result<Server> {
+        Ok(self.listener(TcpListener::bind(addr).await?))
+    }
+}
+
+/// An HTTP server over TCP.
+#[derive(Debug)]
+pub struct Server {
+    listener: TcpListener,
+    config: Config,
+}
+
+impl Server {
+    /// A builder of a server with non-default settings.
+    pub fn builder() -> Builder {
+        Builder::default()
+    }
+
+    /// A server with the default settings listening on `addr`.
+    pub async fn bind(addr: impl ToSocketAddrs) -> io::Result<Self> {
+        Builder::default().bind(addr).await
+    }
+
+    /// A server with the default settings accepting from `listener`.
+    pub fn from_listener(listener: TcpListener) -> Self {
+        Builder::default().listener(listener)
+    }
+
+    /// The address the server listens on.
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+
+    /// Accepts connections and answers their requests with `service`,
+    /// until accepting fails. Each connection runs in its own task; errors
+    /// of a single connection close it and do not stop the server.
+    pub async fn serve(self, service: impl Service) -> io::Result<()> {
+        let service = Arc::new(service);
+        let config = Arc::new(self.config);
+        loop {
+            let (stream, _) = match self.listener.accept().await {
+                Ok(accepted) => accepted,
+                // Errors of one pending connection (RST before accept)
+                // and resource exhaustion are transient.
+                Err(error) if is_transient(&error) => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let _ = stream.set_nodelay(true);
+            let service = Arc::clone(&service);
+            let config = Arc::clone(&config);
+            tokio::spawn(async move {
+                if let Ok(Some(upgraded)) = serve_connection(stream, &*service, &config).await
+                    && let Some(hook) = &config.on_upgrade
+                {
+                    hook(upgraded);
+                }
+            });
+        }
+    }
+}
+
+fn is_transient(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::WouldBlock
+    ) || error
+        .raw_os_error()
+        .is_some_and(|code| code == 23 || code == 24)
+}

@@ -20,3 +20,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `ServerConnection` and `ClientConnection` state machines (persistent
   connections, pipelined requests answered in order, `100-continue`,
   `Upgrade` and `CONNECT`).
+- `hypertxt`: the high-level HTTP/1.1 API on Tokio: `client::Client` with
+  a connection pool, `server::Server` and `server::serve_connection` with
+  `server::Service`, streamed `Body`, time limits against idle and slow
+  peers, and an upgrade hook.
