@@ -29,7 +29,8 @@
 //! file system server; `patch` adds `hypertxt::patch` (RFC 5789);
 //! `early-data` adds `hypertxt::early_data` (RFC 8470) and a server
 //! wrapper that answers 425 (Too Early); `delta` adds `hypertxt::delta`,
-//! the negotiation of delta encoding (RFC 3229).
+//! the negotiation of delta encoding (RFC 3229); `tcn` adds
+//! `hypertxt::tcn`, transparent content negotiation (RFC 2295).
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]

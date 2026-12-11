@@ -29,6 +29,8 @@ patch = []
 early-data = []
 # Delta encoding in HTTP (RFC 3229), its negotiation only: `delta`.
 delta = []
+# Transparent content negotiation (RFC 2295): `tcn`.
+tcn = []
 
 [lints]
 workspace = true

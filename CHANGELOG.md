@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the `tcn` feature (passed on by `hypertxt`) with
+  `tcn`, transparent content negotiation (RFC 2295): `Negotiate`, `TCN`
+  and `Variant-Vary`, structured entity tags, list and choice responses,
+  and 506 (Variant Also Negotiates) for a variant that negotiates too.
 - `hypertxt-core`: the `delta` feature (passed on by `hypertxt`) with
   `delta`, the negotiation of delta encoding (RFC 3229): `A-IM`, `IM`,
   `Delta-Base`, delta requests and the 226 (IM Used) and 406 heads,
