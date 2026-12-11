@@ -109,6 +109,7 @@ cargo clippy -p hypertxt-security --all-targets --no-default-features --features
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features precis --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features signatures --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features scram --locked -- -D warnings
+cargo clippy -p hypertxt-security --all-targets --no-default-features --features hoba --locked -- -D warnings
 cargo test --workspace --all-features --locked
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --locked
 ```
