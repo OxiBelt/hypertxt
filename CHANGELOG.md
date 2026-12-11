@@ -15,6 +15,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   connection after a refused `CONNECT`; a request line whose method
   bytes cannot form a token, such as a TLS record sent before a refused
   `Upgrade`, fails at once instead of waiting for the end of a head.
+- `hypertxt`: the high-level client refuses a `CONNECT` request with a
+  body before connecting and documents that it takes no protocol switch,
+  so it never sends data optimistically (RFC 9931); integration tests
+  cover the high-level server against the RFC 9931 smuggling example.
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
   `.cargo/config.toml`.
