@@ -108,9 +108,9 @@ impl Exchange {
     /// Drives the exchange; `Ok(true)` when the connection can be reused.
     async fn run(&mut self) -> Result<bool, Error> {
         loop {
-            if self.pooled.conn.has_output() {
-                let output = self.pooled.conn.take_output();
-                self.pooled.io.write_all(&output).await?;
+            if self.pooled.conn.has_output() && !self.write_output().await? {
+                // The caller gave up while the peer was not reading.
+                return Ok(false);
             }
             if self.response_done {
                 if self.request_body.is_some() {
@@ -146,6 +146,42 @@ impl Exchange {
                 continue;
             }
             self.wait().await?;
+        }
+    }
+
+    /// Writes the connection's output; `Ok(false)` when the caller drops
+    /// the response future or body first, so a peer that stops reading
+    /// cannot hold the task.
+    async fn write_output(&mut self) -> Result<bool, Error> {
+        let output = self.pooled.conn.take_output();
+        let Self {
+            pooled,
+            head_tx,
+            response_body,
+            ..
+        } = self;
+        let abandoned = async {
+            tokio::select! {
+                () = async {
+                    match head_tx {
+                        Some(head_tx) => head_tx.closed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {}
+                () = async {
+                    match response_body {
+                        Some(sender) => sender.channel_sender().closed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {}
+            }
+        };
+        tokio::select! {
+            written = pooled.io.write_all(&output) => {
+                written?;
+                Ok(true)
+            }
+            () = abandoned => Ok(false),
         }
     }
 
