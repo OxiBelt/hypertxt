@@ -1,6 +1,6 @@
 //! The chunked transfer coding (RFC 9112 §7.1).
 
-use hypertxt_core::HeaderMap;
+use hypertxt_core::{HeaderMap, HeaderName};
 
 use crate::error::{Error, ErrorKind};
 use crate::limits::Limits;
@@ -185,9 +185,24 @@ pub fn encode_chunk(data: &[u8], out: &mut Vec<u8>) {
 
 /// Appends the last chunk and the trailer section to `out`. Nothing is
 /// appended when a trailer value is one HTTP/1.1 cannot carry
-/// ([`check_fields`](crate::write::check_fields)).
+/// ([`check_fields`](crate::write::check_fields)), or when the trailers
+/// hold a field that frames or routes the message (`Content-Length`,
+/// `Transfer-Encoding`, `Host`, `Connection`, `Trailer`, `TE`, `Upgrade`),
+/// which a trailer section must not carry (RFC 9110 §6.5.1).
 pub fn encode_end(trailers: &HeaderMap, out: &mut Vec<u8>) -> Result<(), Error> {
     crate::write::check_fields(trailers)?;
+    const FORBIDDEN: [HeaderName; 7] = [
+        HeaderName::CONTENT_LENGTH,
+        HeaderName::TRANSFER_ENCODING,
+        HeaderName::HOST,
+        HeaderName::CONNECTION,
+        HeaderName::TRAILER,
+        HeaderName::TE,
+        HeaderName::UPGRADE,
+    ];
+    if trailers.iter().any(|(name, _)| FORBIDDEN.contains(name)) {
+        return Err(Error::user(crate::UserError::InvalidHead));
+    }
     out.extend_from_slice(b"0\r\n");
     crate::write::write_fields(trailers, out);
     out.extend_from_slice(b"\r\n");
@@ -290,11 +305,19 @@ mod tests {
         encode_chunk(b"hello world, hi!", &mut out);
         let mut trailers = HeaderMap::new();
         trailers.append(
-            hypertxt_core::HeaderName::from_static("x-t"),
+            HeaderName::from_static("x-t"),
             hypertxt_core::HeaderValue::from_static("1"),
         );
         encode_end(&trailers, &mut out).unwrap();
         assert_eq!(out, b"10\r\nhello world, hi!\r\n0\r\nx-t: 1\r\n\r\n");
+        let mut framing = HeaderMap::new();
+        framing.append(
+            HeaderName::CONTENT_LENGTH,
+            hypertxt_core::HeaderValue::from_u64(5),
+        );
+        let mut refused = Vec::new();
+        assert!(encode_end(&framing, &mut refused).is_err());
+        assert!(refused.is_empty());
         let (body, decoded) = decode_all(&out, 3).unwrap();
         assert_eq!(
             (body.as_slice(), decoded),
