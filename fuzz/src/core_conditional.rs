@@ -1,19 +1,20 @@
 //! `core_conditional`: conditional requests with
 //! `hypertxt_core::conditional` (RFC 9110 §13).
 //!
-//! The first byte picks the method and the resource state; the rest is
+//! The first byte picks the method (`OPTIONS` among them, which
+//! preconditions never stop) and the resource state; the rest is
 //! field lines `name: value` split at line feeds, of which the
 //! precondition fields count. Evaluation never answers `304` for a method
 //! other than `GET` or `HEAD`, goes ahead without preconditions, refuses
 //! `If-Match` for a missing resource, and does not depend on fields other
 //! than the preconditions; `not_modified` keeps only the allowed fields.
 
-use hypertxt_core::conditional::{Outcome, Preconditions, Validators, not_modified};
+use hypertxt_core::conditional::{Condition, Outcome, Preconditions, Validators, not_modified};
 use hypertxt_core::date::HttpDate;
 use hypertxt_core::etag::EntityTag;
 use hypertxt_core::{HeaderMap, HeaderName, HeaderValue, Method, ResponseHead, StatusCode};
 
-const METHODS: [Method; 4] = [Method::GET, Method::HEAD, Method::PUT, Method::POST];
+const METHODS: [Method; 4] = [Method::GET, Method::HEAD, Method::PUT, Method::OPTIONS];
 
 /// The `core_conditional` fuzz target.
 pub fn core_conditional(data: &[u8]) {
@@ -51,15 +52,24 @@ pub fn core_conditional(data: &[u8]) {
     if selector & 0x20 != 0 {
         current = current.last_modified(HttpDate::from_unix_secs(784_111_777).unwrap());
     }
+    if selector & 0x40 != 0 {
+        current = current.date(HttpDate::from_unix_secs(784_111_778).unwrap());
+    }
     let outcome = preconditions.evaluate(method, &current);
     if outcome == Outcome::NotModified {
         assert!(*method == Method::GET || *method == Method::HEAD);
+    }
+    if *method == Method::OPTIONS {
+        assert_eq!(outcome, Outcome::Proceed);
+    }
+    if preconditions.if_match == Some(Condition::Invalid) && *method != Method::OPTIONS {
+        assert_eq!(outcome, Outcome::PreconditionFailed);
     }
     if preconditions.is_empty() {
         assert_eq!(outcome, Outcome::Proceed);
         assert!(preconditions.range_applies(&current));
     }
-    if preconditions.if_match.is_some() && !current.exists {
+    if preconditions.if_match.is_some() && !current.exists && *method != Method::OPTIONS {
         assert_eq!(outcome, Outcome::PreconditionFailed);
     }
     let mut only = HeaderMap::new();

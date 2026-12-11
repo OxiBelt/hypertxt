@@ -32,22 +32,21 @@ fn parsing() {
     let tag = |t: &str| EntityTag::strong(t).unwrap();
     assert_eq!(
         p.if_match,
-        Some(EntityTags::List(vec![
+        Some(Condition::Valid(EntityTags::List(vec![
             tag("a"),
             EntityTag::weak("b").unwrap(),
             tag("c")
-        ]))
+        ])))
     );
-    assert_eq!(p.if_none_match, Some(EntityTags::Any));
+    assert_eq!(p.if_none_match, Some(Condition::Valid(EntityTags::Any)));
     assert_eq!(
         (p.if_modified_since, p.if_unmodified_since),
         (Some(date(1)), Some(date(2)))
     );
-    assert_eq!(p.if_range, Some(Some(IfRange::Tag(tag("r")))));
+    assert_eq!(p.if_range, Some(Condition::Valid(IfRange::Tag(tag("r")))));
     assert!(Preconditions::from_headers(&HeaderMap::new()).is_empty());
 
-    // Invalid values: If-Match matches nothing, If-None-Match and dates are
-    // ignored, If-Range never matches.
+    // Invalid values are kept as such; dates are ignored.
     let p = Preconditions::from_headers(&headers(&[
         (HeaderName::IF_MATCH, "a"),
         (HeaderName::IF_NONE_MATCH, "*, \"x\""),
@@ -56,10 +55,10 @@ fn parsing() {
         (HeaderName::IF_UNMODIFIED_SINCE, DAY1),
         (HeaderName::IF_RANGE, "nope"),
     ]));
-    assert_eq!(p.if_match, Some(EntityTags::List(vec![])));
-    assert_eq!(p.if_none_match, None);
+    assert_eq!(p.if_match, Some(Condition::Invalid));
+    assert_eq!(p.if_none_match, Some(Condition::Invalid));
     assert_eq!((p.if_modified_since, p.if_unmodified_since), (None, None));
-    assert_eq!(p.if_range, Some(None));
+    assert_eq!(p.if_range, Some(Condition::Invalid));
     assert_eq!(IfRange::parse(DAY2.as_bytes()), Ok(IfRange::Date(date(2))));
     let lines = [&b"*"[..], b"*"];
     assert!(EntityTags::parse(lines).is_err());
@@ -118,8 +117,27 @@ fn evaluation_order() {
             Method::GET,
             PreconditionFailed,
         ),
-        // An invalid If-Match matches nothing.
+        // An invalid If-Match fails; an invalid If-None-Match fails a write,
+        // and for GET is ignored but keeps If-Modified-Since out.
         (&[(H::IF_MATCH, "v")], Method::PUT, PreconditionFailed),
+        (
+            &[(H::IF_NONE_MATCH, "*"), (H::IF_NONE_MATCH, "*")],
+            Method::PUT,
+            PreconditionFailed,
+        ),
+        (
+            &[(H::IF_NONE_MATCH, "*, \"x\"")],
+            Method::PUT,
+            PreconditionFailed,
+        ),
+        (
+            &[(H::IF_NONE_MATCH, "\"v0"), (H::IF_MODIFIED_SINCE, DAY2)],
+            Method::GET,
+            Proceed,
+        ),
+        // Not for CONNECT, OPTIONS and TRACE.
+        (&[(H::IF_MATCH, "\"w\"")], Method::OPTIONS, Proceed),
+        (&[(H::IF_NONE_MATCH, "*")], Method::TRACE, Proceed),
     ] {
         assert_eq!(
             eval(fields, method.clone(), &current),
@@ -164,7 +182,10 @@ fn evaluation_order() {
 fn if_range() {
     let etag = EntityTag::strong("v").unwrap();
     let weak = EntityTag::weak("v").unwrap();
-    let current = Validators::new().etag(&etag).last_modified(date(1));
+    let current = Validators::new()
+        .etag(&etag)
+        .last_modified(date(1))
+        .date(date(2));
     let applies = |value: &'static str, current: &Validators<'_>| {
         Preconditions::from_headers(&headers(&[(HeaderName::IF_RANGE, value)]))
             .range_applies(current)
@@ -177,6 +198,12 @@ fn if_range() {
     assert!(!applies(DAY2, &current));
     assert!(!applies("junk", &current));
     assert!(!applies("\"v\"", &Validators::new().etag(&weak)));
+    // A date only counts when the modification date is strong: at least a
+    // second before the response.
+    let unknown = Validators::new().last_modified(date(1));
+    let same_second = unknown.date(date(1));
+    assert!(!unknown.last_modified_is_strong() && !same_second.last_modified_is_strong());
+    assert!(!applies(DAY1, &unknown) && !applies(DAY1, &same_second));
 }
 
 #[test]
@@ -195,7 +222,14 @@ fn not_modified_head() {
     }
     let head = not_modified(&ok);
     assert_eq!(head.status, StatusCode::NOT_MODIFIED);
-    assert_eq!(head.headers.len(), 5);
+    assert_eq!(head.headers.len(), 4);
+    assert!(!head.headers.contains(HeaderName::LAST_MODIFIED));
+    ok.headers.remove(HeaderName::ETAG);
+    assert!(
+        not_modified(&ok)
+            .headers
+            .contains(HeaderName::LAST_MODIFIED)
+    );
     assert!(!head.headers.contains(HeaderName::CONTENT_TYPE));
     assert_eq!(head.headers.get_all(HeaderName::VARY).count(), 2);
 }

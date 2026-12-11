@@ -6,7 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use hypertxt::client::Client;
-use hypertxt::conditional::Validators;
+use hypertxt::conditional::{Preconditions, Validators};
 use hypertxt::date::HttpDate;
 use hypertxt::etag::EntityTag;
 use hypertxt::server::{Server, check_preconditions};
@@ -31,7 +31,8 @@ async fn start() -> String {
             HeaderValue::from_static("text/plain"),
         );
         let current = Validators::new().etag(&etag).last_modified(modified);
-        if let Some(response) = check_preconditions(&request.head, &current, &ok) {
+        let preconditions = Preconditions::from_headers(&request.head.headers);
+        if let Some(response) = check_preconditions(&request.head, &preconditions, &current, &ok) {
             return response;
         }
         Response::new(ok, Body::from("data"))
