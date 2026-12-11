@@ -4,8 +4,9 @@ hypertxt is a Rust HTTP library project with high-level and low-level APIs
 for HTTP/1.1, HTTP/2 (`h2` over TLS and `h2c` over cleartext TCP) and, once
 the project's own QUIC library exists, HTTP/3. Its architecture is described
 in [Architecture](docs/Architecture.md) and its status in
-[Roadmap](docs/Roadmap.md). The workspace is a scaffold: no protocol is
-implemented yet.
+[Roadmap](docs/Roadmap.md). HTTP/1.1 is implemented without TLS (shared
+types, the sans-I/O `hypertxt-h1` layer and the Tokio client and server);
+the other protocols are in progress or planned.
 
 ## Source of truth
 

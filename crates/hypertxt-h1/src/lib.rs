@@ -1,11 +1,58 @@
-//! The HTTP/1.1 low-level connection layer of hypertxt (RFC 9112).
+//! The HTTP/1.1 low-level layer of hypertxt (RFC 9112).
 //!
-//! This crate will hold the HTTP/1.1 message syntax and connection
-//! management: request and status lines, header fields, message body
-//! framing (`Content-Length` and chunked transfer coding), persistent
-//! connections and the `Upgrade` mechanism that `h2c` starts from. It is
-//! meant to be usable on its own by applications that drive the I/O
-//! themselves; the high-level API of the `hypertxt` crate builds on it.
+//! This crate implements the HTTP/1.1 message syntax without doing any
+//! I/O: it turns bytes into the message types of `hypertxt-core` and back.
+//! It is meant to be usable on its own by applications, proxies and test
+//! tools that drive the I/O themselves; the high-level API of the
+//! `hypertxt` crate builds on it.
 //!
-//! The crate is a scaffold: it has no items yet. See the
-//! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md).
+//! - [`parse`]: request and response heads and trailer sections;
+//! - [`write`](mod@write): the same, serialized;
+//! - [`framing`]: the body length of a received message, refusing the
+//!   ambiguous framings that enable request smuggling;
+//! - [`chunked`]: the chunked transfer coding;
+//! - [`Limits`]: bounds on what a peer can make the parser buffer;
+//! - [`conn`]: the client and server connection state machines built on
+//!   the above, which the caller drives with the bytes of any transport.
+//!
+//! ```
+//! use hypertxt_h1::conn::{ServerConnection, ServerEvent};
+//! use hypertxt_h1::{HeaderMap, ResponseHead, StatusCode};
+//!
+//! let mut conn = ServerConnection::new();
+//! // Bytes read from the transport.
+//! conn.receive(b"GET /hello HTTP/1.1\r\nHost: example.com\r\n\r\n");
+//! while let Some(event) = conn.poll_event()? {
+//!     if let ServerEvent::End(_) = event {
+//!         conn.send_response(ResponseHead::new(StatusCode::OK))?;
+//!         conn.send_data(b"hi")?;
+//!         conn.finish(&HeaderMap::new())?;
+//!     }
+//! }
+//! // Bytes to write to the transport.
+//! assert_eq!(
+//!     conn.take_output(),
+//!     b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n\
+//!       2\r\nhi\r\n0\r\n\r\n"
+//! );
+//! # Ok::<(), hypertxt_h1::Error>(())
+//! ```
+//!
+//! Every function that reads peer data returns an [`Error`] for invalid
+//! input and never panics on it.
+
+pub mod chunked;
+pub mod conn;
+mod error;
+pub mod framing;
+mod limits;
+pub mod parse;
+pub mod write;
+
+pub use error::{Error, ErrorKind, UserError};
+/// The shared HTTP types this crate reads and writes.
+#[doc(no_inline)]
+pub use hypertxt_core::{
+    HeaderMap, HeaderName, HeaderValue, Method, RequestHead, ResponseHead, StatusCode, Version,
+};
+pub use limits::Limits;
