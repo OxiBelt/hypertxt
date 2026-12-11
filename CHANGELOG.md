@@ -42,4 +42,6 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `Http2Send`.
 - `hypertxt`: the client speaks HTTP/2 over cleartext with prior
   knowledge (`client::Builder::http2_prior_knowledge`), with one shared
-  connection per host and a retry of refused requests.
+  connection per host; requests a closing connection did not send go to
+  a new one, and small in-memory requests the server refused unprocessed
+  are sent once more.

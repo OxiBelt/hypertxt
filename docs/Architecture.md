@@ -263,8 +263,10 @@ does for `browntls-core`:
   once when a pooled connection turns out to be closed. With HTTP/2 prior
   knowledge on, requests to a host share one `h2c` connection driven by a
   task of its own, which takes requests through a bounded channel, holds
-  those beyond the server's concurrency limit, and sends again once on a
-  new connection a request the server refused unprocessed;
+  those beyond the server's concurrency limit; requests a closing
+  connection did not send go to a new one, small in-memory requests the
+  server refused unprocessed are sent once more, and complete responses
+  are still delivered after the connection ends;
 - `server::Server` accepts connections and answers requests with a
   `server::Service` (an async function from request to response), one
   task per connection, with time limits on idle connections and slow

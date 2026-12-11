@@ -125,10 +125,11 @@ impl Builder {
     /// knowledge (default off): the client sends the HTTP/2 preface at
     /// once, so every server it talks to must speak HTTP/2. Requests to a
     /// host share one connection, as many at a time as the server allows.
-    /// `limits`, `max_idle_per_host` and the HTTP/1.1 retry do not apply;
-    /// a request the server refused unprocessed (`REFUSED_STREAM`, or
-    /// above the last stream of `GOAWAY`) is sent again once on a new
-    /// connection if its body is in memory.
+    /// `limits`, `max_idle_per_host` and the HTTP/1.1 retry do not apply.
+    /// A request that a closing connection did not send goes to a new one,
+    /// and a request the server refused unprocessed (`REFUSED_STREAM`, or
+    /// above the last stream of `GOAWAY`) is sent once more if its body is
+    /// in memory and at most 64 KiB.
     #[cfg(feature = "h2")]
     pub fn http2_prior_knowledge(mut self, enabled: bool) -> Self {
         let current = self.config.http2.take();
@@ -214,7 +215,12 @@ impl Client {
         let key = self.prepare(&mut head, &body)?;
         #[cfg(feature = "h2")]
         if let Some(config) = &self.inner.config.http2 {
-            return self.request_h2(key, head, body, config).await;
+            let connector = h2::Connector {
+                connect_timeout: self.inner.config.connect_timeout,
+                config: config.clone(),
+                idle_timeout: self.inner.config.idle_timeout,
+            };
+            return self.inner.h2.send(&key, head, body, &connector).await;
         }
         let retry = if head.method.is_idempotent() {
             body.try_clone()
@@ -233,34 +239,6 @@ impl Client {
                 exchange::run(pooled, Request::new(head, body), self.pool_slot(&key)).await
             }
             (result, _, _) => result,
-        }
-    }
-
-    #[cfg(feature = "h2")]
-    async fn request_h2(
-        &self,
-        key: Key,
-        head: RequestHead,
-        body: Body,
-        config: &hypertxt_h2::Config,
-    ) -> Result<Response<Body>, Error> {
-        let retry = body.try_clone().map(|body| (head.clone(), body));
-        let connect = || async {
-            let io = self.connect_tcp(&key).await?;
-            Ok((io, config.clone(), self.inner.config.idle_timeout))
-        };
-        match self.inner.h2.send(&key, head, body, connect).await {
-            Err(error) if h2::is_refused(&error) => match retry {
-                Some((head, body)) => {
-                    let connect = || async {
-                        let io = self.connect_tcp(&key).await?;
-                        Ok((io, config.clone(), self.inner.config.idle_timeout))
-                    };
-                    self.inner.h2.send(&key, head, body, connect).await
-                }
-                None => Err(error),
-            },
-            result => result,
         }
     }
 
@@ -319,7 +297,7 @@ impl Client {
         Ok(key)
     }
 
-    async fn connect_tcp(&self, key: &Key) -> Result<TcpStream, Error> {
+    async fn connect(&self, key: &Key) -> Result<pool::Pooled, Error> {
         let connect = TcpStream::connect((key.host.as_str(), key.port));
         let stream = match self.inner.config.connect_timeout {
             Some(timeout) => tokio::time::timeout(timeout, connect)
@@ -328,11 +306,6 @@ impl Client {
             None => connect.await?,
         };
         let _ = stream.set_nodelay(true);
-        Ok(stream)
-    }
-
-    async fn connect(&self, key: &Key) -> Result<pool::Pooled, Error> {
-        let stream = self.connect_tcp(key).await?;
         Ok(pool::Pooled {
             io: stream,
             conn: ClientConnection::with_options(

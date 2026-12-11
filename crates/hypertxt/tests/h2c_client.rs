@@ -7,6 +7,7 @@
 // `hypertxt::h2::Config` is non-exhaustive.
 #![allow(clippy::field_reassign_with_default)]
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -78,7 +79,7 @@ async fn get_and_post() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn requests_share_one_connection_concurrently() {
     // Every handler waits for all the others: they complete only if the
     // requests run at the same time.
@@ -257,4 +258,202 @@ async fn http1_only_servers_fail_cleanly() {
         ),
         "{error:?}"
     );
+}
+
+/// Accepts connections on a new listener and runs `script` on the first,
+/// then serves the next ones with `echo` in HTTP/2; returns the base URI
+/// and the count of accepted connections.
+async fn scripted<F, Fut>(script: F) -> (String, Arc<std::sync::atomic::AtomicUsize>)
+where
+    F: FnOnce(tokio::net::TcpStream) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&accepted);
+    tokio::spawn(async move {
+        let (io, _) = listener.accept().await.unwrap();
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        tokio::spawn(script(io));
+        loop {
+            let (io, _) = listener.accept().await.unwrap();
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::spawn(async move {
+                let config = Server::builder().config();
+                let _ = hypertxt::server::serve_connection(io, &echo, &config).await;
+            });
+        }
+    });
+    (format!("http://{addr}"), accepted)
+}
+
+/// A scripted HTTP/2 server connection.
+struct Raw {
+    io: tokio::net::TcpStream,
+    conn: hypertxt::h2::Connection,
+}
+
+impl Raw {
+    fn new(io: tokio::net::TcpStream, config: hypertxt::h2::Config) -> Self {
+        Self {
+            io,
+            conn: hypertxt::h2::Connection::server(config),
+        }
+    }
+
+    async fn flush(&mut self) {
+        use tokio::io::AsyncWriteExt;
+        let out = self.conn.pending_transmit().to_vec();
+        self.io.write_all(&out).await.unwrap();
+        self.conn.consume_transmit(out.len());
+    }
+
+    /// The next request's stream; `None` at the end of input.
+    async fn request(&mut self) -> Option<hypertxt::h2::frame::StreamId> {
+        use tokio::io::AsyncReadExt;
+        loop {
+            while let Some(event) = self.conn.poll_event() {
+                if let hypertxt::h2::Event::Request { stream_id, .. } = event {
+                    return Some(stream_id);
+                }
+            }
+            self.flush().await;
+            let mut buf = vec![0; 16 * 1024];
+            let n = self.io.read(&mut buf).await.unwrap_or(0);
+            if n == 0 {
+                return None;
+            }
+            self.conn.recv(&buf[..n]).ok()?;
+        }
+    }
+}
+
+async fn complete_response_then_close(goaway: bool, keep_open: bool) {
+    let (base, _) = scripted(move |io| async move {
+        let mut raw = Raw::new(io, hypertxt::h2::Config::default());
+        let id = raw.request().await.unwrap();
+        let head = ResponseHead::new(StatusCode::OK);
+        raw.conn.send_response(id, &head, false).unwrap();
+        for _ in 0..8 {
+            raw.conn.send_data(id, &[7; 8000], false).unwrap();
+        }
+        raw.conn.send_data(id, &[], true).unwrap();
+        if goaway {
+            raw.conn.go_away().unwrap();
+        }
+        raw.flush().await;
+        if keep_open {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    })
+    .await;
+    let response = client().get(&format!("{base}/")).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(response.body.collect().await.unwrap().len(), 64_000);
+}
+
+#[tokio::test]
+async fn complete_responses_survive_the_connection_end() {
+    complete_response_then_close(true, false).await;
+    complete_response_then_close(false, false).await;
+    complete_response_then_close(true, true).await;
+}
+
+#[tokio::test]
+async fn failed_request_bodies_let_the_connection_go_idle() {
+    let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
+    let (base, _) = scripted(move |io| async move {
+        let mut raw = Raw::new(io, hypertxt::h2::Config::default());
+        raw.request().await.unwrap();
+        // The client resets the stream, then closes when idle.
+        while raw.request().await.is_some() {}
+        let _ = closed_tx.send(());
+    })
+    .await;
+    let client = Client::builder()
+        .http2_prior_knowledge(true)
+        .idle_timeout(Duration::from_millis(100))
+        .build();
+    let (mut tx, body) = Body::channel(1);
+    tx.send_data("start").await.unwrap();
+    let request = request(Method::POST, &format!("{base}/"), body);
+    let pending = tokio::spawn(async move { client.request(request).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(tx);
+    let result = pending.await.unwrap();
+    assert!(matches!(
+        result.unwrap_err().kind(),
+        ErrorKind::BodyIncomplete
+    ));
+    tokio::time::timeout(Duration::from_secs(3), closed_rx)
+        .await
+        .expect("the client kept the connection")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn queued_requests_move_on_at_goaway() {
+    let (base, accepted) = scripted(move |io| async move {
+        let mut config = hypertxt::h2::Config::default();
+        config.max_concurrent_streams = 1;
+        let mut raw = Raw::new(io, config);
+        let id = raw.request().await.unwrap();
+        raw.conn
+            .send_response(id, &ResponseHead::new(StatusCode::OK), false)
+            .unwrap();
+        raw.flush().await;
+        // Requests queue up behind the never-ending stream.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        raw.conn.go_away().unwrap();
+        raw.flush().await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    })
+    .await;
+    let client = client();
+    let first = client.get(&format!("{base}/first")).await.unwrap();
+    let mut tasks = Vec::new();
+    for n in 0..100 {
+        let client = client.clone();
+        let uri = format!("{base}/{n}");
+        tasks.push(tokio::spawn(async move {
+            client
+                .get(&uri)
+                .await
+                .unwrap()
+                .body
+                .collect()
+                .await
+                .unwrap()
+        }));
+    }
+    for (n, task) in tasks.into_iter().enumerate() {
+        let body = tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("a queued request hung")
+            .unwrap();
+        assert_eq!(body, format!("GET /{n} Http2 ").as_bytes());
+    }
+    drop(first);
+    assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn first_requests_share_one_connection() {
+    let (base, accepted) = scripted(|io| async move {
+        let config = Server::builder().config();
+        let _ = hypertxt::server::serve_connection(io, &echo, &config).await;
+    })
+    .await;
+    let client = client();
+    let mut tasks = Vec::new();
+    for _ in 0..20 {
+        let client = client.clone();
+        let uri = format!("{base}/");
+        tasks.push(tokio::spawn(async move { client.get(&uri).await.unwrap() }));
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+    assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

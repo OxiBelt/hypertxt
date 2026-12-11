@@ -26,17 +26,38 @@ use crate::body::Body;
 use crate::error::{Error, ErrorKind};
 use crate::http2::{self, BODY_CHANNEL, Inbox, Outbox, Pushed, Transport};
 
-type Reply = oneshot::Sender<Result<Response<Body>, Error>>;
+type Reply = oneshot::Sender<Outcome>;
 type Pump = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// Requests queued for a connection task.
 const COMMANDS: usize = 64;
+/// How many connections a request tries when they close before taking it.
+const ATTEMPTS: usize = 3;
+/// In-memory request bodies up to this size are copied, to send the
+/// request again if the server refuses its stream unprocessed.
+const RETRY_COPY: u64 = 64 * 1024;
 
 /// A request for a connection task.
 pub(super) struct Command {
     head: RequestHead,
     body: Body,
     reply: Reply,
+}
+
+/// What became of a request.
+enum Outcome {
+    Done(Result<Response<Body>, Error>),
+    /// The connection closed before the request went out: it can go to
+    /// another connection as it is.
+    Unsent(RequestHead, Body),
+}
+
+/// How to open a connection.
+#[derive(Clone, Debug)]
+pub(super) struct Connector {
+    pub(super) connect_timeout: Option<Duration>,
+    pub(super) config: hypertxt_h2::Config,
+    pub(super) idle_timeout: Duration,
 }
 
 /// The HTTP/2 connections of a client, one per host.
@@ -46,63 +67,124 @@ pub(super) struct Connections {
 }
 
 impl Connections {
-    /// Sends `head` and `body` on the connection to `key`, opened with
-    /// `connect` when there is none or it is closing, and returns the
-    /// response once its head arrives.
-    pub(super) async fn send<F, Fut>(
+    /// Sends `head` and `body` on the connection to `key`, opening one when
+    /// there is none or it is closing, and returns the response once its
+    /// head arrives. A request that the server refused unprocessed is sent
+    /// once more if its body is small and in memory.
+    pub(super) async fn send(
         &self,
         key: &Key,
         head: RequestHead,
         body: Body,
-        connect: F,
-    ) -> Result<Response<Body>, Error>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<(TcpStream, hypertxt_h2::Config, Duration), Error>>,
-    {
-        let (reply, response) = oneshot::channel();
-        let mut command = Command { head, body, reply };
-        let live = self.get(key);
-        if let Some(tx) = live {
-            match tx.send(command).await {
-                Ok(()) => return wait(response).await,
-                Err(mpsc::error::SendError(back)) => command = back,
+        connector: &Connector,
+    ) -> Result<Response<Body>, Error> {
+        let copy = body
+            .length()
+            .is_some_and(|n| n <= RETRY_COPY)
+            .then(|| body.try_clone())
+            .flatten()
+            .map(|body| (head.clone(), body));
+        match self.send_once(key, head, body, connector).await {
+            Err(error) if is_refused(&error) => match copy {
+                Some((head, body)) => self.send_once(key, head, body, connector).await,
+                None => Err(error),
+            },
+            result => result,
+        }
+    }
+
+    async fn send_once(
+        &self,
+        key: &Key,
+        mut head: RequestHead,
+        mut body: Body,
+        connector: &Connector,
+    ) -> Result<Response<Body>, Error> {
+        for _ in 0..ATTEMPTS {
+            let tx = self.connection(key, connector);
+            let (reply, outcome) = oneshot::channel();
+            if let Err(mpsc::error::SendError(command)) =
+                tx.send(Command { head, body, reply }).await
+            {
+                self.forget(key, &tx);
+                (head, body) = (command.head, command.body);
+                continue;
+            }
+            match outcome.await {
+                Ok(Outcome::Done(result)) => return result,
+                Ok(Outcome::Unsent(h, b)) => {
+                    self.forget(key, &tx);
+                    (head, body) = (h, b);
+                }
+                Err(_) => return Err(Error::new(ErrorKind::ConnectionClosed)),
             }
         }
-        let (io, config, idle) = connect().await?;
-        let (tx, rx) = mpsc::channel(COMMANDS);
-        tokio::spawn(drive(io, Connection::client(config), rx, idle));
-        self.lock().insert(key.clone(), tx.clone());
-        if tx.send(command).await.is_err() {
-            return Err(refused());
-        }
-        wait(response).await
+        Err(refused())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Key, mpsc::Sender<Command>>> {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The connection to `key`, if one takes requests.
-    fn get(&self, key: &Key) -> Option<mpsc::Sender<Command>> {
+    /// The connection to `key` that takes requests, started when there is
+    /// none: requests sent meanwhile wait for it to connect, so there is
+    /// one connection per host (RFC 9113 §9.1).
+    fn connection(&self, key: &Key, connector: &Connector) -> mpsc::Sender<Command> {
         let mut live = self.lock();
-        match live.get(key) {
-            Some(tx) if !tx.is_closed() => Some(tx.clone()),
-            Some(_) => {
-                live.remove(key);
-                None
-            }
-            None => None,
+        if let Some(tx) = live.get(key)
+            && !tx.is_closed()
+        {
+            return tx.clone();
+        }
+        live.retain(|_, tx| !tx.is_closed());
+        let (tx, rx) = mpsc::channel(COMMANDS);
+        live.insert(key.clone(), tx.clone());
+        tokio::spawn(start(key.clone(), connector.clone(), rx));
+        tx
+    }
+
+    /// Forgets the connection to `key` if it is still `tx`.
+    fn forget(&self, key: &Key, tx: &mpsc::Sender<Command>) {
+        let mut live = self.lock();
+        if live.get(key).is_some_and(|live| live.same_channel(tx)) {
+            live.remove(key);
         }
     }
 }
 
-async fn wait(
-    response: oneshot::Receiver<Result<Response<Body>, Error>>,
-) -> Result<Response<Body>, Error> {
-    response
-        .await
-        .map_err(|_| Error::new(ErrorKind::ConnectionClosed))?
+/// Connects, then drives the connection; requests that came meanwhile
+/// fail with the connection error.
+async fn start(key: Key, connector: Connector, mut commands: mpsc::Receiver<Command>) {
+    let connect = TcpStream::connect((key.host.as_str(), key.port));
+    let io = match connector.connect_timeout {
+        Some(timeout) => match tokio::time::timeout(timeout, connect).await {
+            Ok(io) => io.map_err(Error::from),
+            Err(_) => Err(Error::new(ErrorKind::Timeout)),
+        },
+        None => connect.await.map_err(Error::from),
+    };
+    let io = match io {
+        Ok(io) => io,
+        Err(error) => {
+            commands.close();
+            while let Ok(command) = commands.try_recv() {
+                let _ = command.reply.send(Outcome::Done(Err(copy_error(&error))));
+            }
+            return;
+        }
+    };
+    let _ = io.set_nodelay(true);
+    let mut driver = Driver {
+        transport: Transport::new(io),
+        conn: Connection::client(connector.config),
+        commands,
+        waiting: VecDeque::new(),
+        streams: BTreeMap::new(),
+        idle_timeout: connector.idle_timeout,
+        idle: None,
+        closing: false,
+    };
+    driver.run().await;
 }
 
 /// The error of a request the server did not process, which can be sent
@@ -112,11 +194,24 @@ fn refused() -> Error {
 }
 
 /// Whether `error` means the request was not processed.
-pub(super) fn is_refused(error: &Error) -> bool {
+fn is_refused(error: &Error) -> bool {
     matches!(
         error.kind(),
         ErrorKind::Http2Stream(code) if *code == ErrorCode::REFUSED_STREAM
     )
+}
+
+/// An error like `error`, for each request it ends.
+fn copy_error(error: &Error) -> Error {
+    match error.kind() {
+        ErrorKind::Http2(error) => Error::new(ErrorKind::Http2(error.clone())),
+        ErrorKind::Io(error) => Error::new(ErrorKind::Io(std::io::Error::new(
+            error.kind(),
+            error.to_string(),
+        ))),
+        ErrorKind::Timeout => Error::new(ErrorKind::Timeout),
+        _ => Error::new(ErrorKind::ConnectionClosed),
+    }
 }
 
 /// One request and its response on a stream.
@@ -129,6 +224,8 @@ struct Exchange {
     pump: Option<Pump>,
     /// Whether the response has no content whatever it says.
     no_content: bool,
+    /// Why the request body failed, for `advance` to act on.
+    failed: Option<Error>,
 }
 
 struct Driver {
@@ -144,20 +241,6 @@ struct Driver {
     closing: bool,
 }
 
-async fn drive(io: TcpStream, conn: Connection, commands: mpsc::Receiver<Command>, idle: Duration) {
-    let mut driver = Driver {
-        transport: Transport::new(io),
-        conn,
-        commands,
-        waiting: VecDeque::new(),
-        streams: BTreeMap::new(),
-        idle_timeout: idle,
-        idle: None,
-        closing: false,
-    };
-    driver.run().await;
-}
-
 impl Driver {
     async fn run(&mut self) {
         loop {
@@ -165,42 +248,75 @@ impl Driver {
             self.open_streams();
             self.advance();
             if self.conn.is_closed() || self.transport.is_read_closed() {
-                return self.finish().await;
+                return self.finish(None).await;
             }
             if self.closing && self.streams.is_empty() && self.waiting.is_empty() {
                 let _ = self.conn.go_away();
-                return self.finish().await;
+                return self.finish(None).await;
             }
             self.update_idle();
-            if poll_fn(|cx| self.poll(cx)).await.is_err() {
-                return self.finish().await;
+            if let Err(error) = poll_fn(|cx| self.poll(cx)).await {
+                return self.finish(Some(error)).await;
             }
         }
     }
 
-    /// Ends the connection: what is left fails.
-    async fn finish(&mut self) {
-        self.commands.close();
-        let error = match self.conn.error() {
-            Some(error) if error.code != ErrorCode::NO_ERROR => {
+    /// Ends the connection: requests not sent go elsewhere, responses in
+    /// progress fail, and complete responses are still delivered.
+    async fn finish(&mut self, error: Option<Error>) {
+        self.stop_taking();
+        let error = match (error, self.conn.error()) {
+            (Some(error), _) => error,
+            (None, Some(error)) if error.code != ErrorCode::NO_ERROR => {
                 Error::new(ErrorKind::Http2(error.clone()))
             }
             _ => Error::new(ErrorKind::ConnectionClosed),
         };
-        for (_, mut exchange) in std::mem::take(&mut self.streams) {
-            fail_exchange(&mut exchange, clone_error(&error));
-        }
-        // Requests that never got a stream can be sent elsewhere.
-        while let Ok(command) = self.commands.try_recv() {
-            self.waiting.push_back(command);
-        }
-        for command in self.waiting.drain(..) {
-            let _ = command.reply.send(Err(refused()));
+        let mut complete = BTreeMap::new();
+        for (id, mut exchange) in std::mem::take(&mut self.streams) {
+            match exchange.response.take() {
+                Some(inbox) if inbox.has_ended() => {
+                    complete.insert(id, inbox);
+                }
+                response => {
+                    exchange.response = response;
+                    fail_exchange(&mut exchange, copy_error(&error));
+                }
+            }
         }
         if !self.conn.is_closed() {
             self.conn.abort(ErrorCode::NO_ERROR, "closing");
         }
         let _ = self.transport.close(&mut self.conn).await;
+        // The rest of complete responses goes to their readers.
+        let conn = &mut self.conn;
+        poll_fn(|cx| {
+            complete.retain(|&id, inbox| {
+                while inbox.deliver(conn, id) | inbox.poll_room(conn, id, cx) {}
+                !inbox.is_done()
+            });
+            if complete.is_empty() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+    }
+
+    /// Takes no new request: those queued or waiting go to another
+    /// connection.
+    fn stop_taking(&mut self) {
+        self.closing = true;
+        self.commands.close();
+        while let Ok(command) = self.commands.try_recv() {
+            self.waiting.push_back(command);
+        }
+        for command in self.waiting.drain(..) {
+            let _ = command
+                .reply
+                .send(Outcome::Unsent(command.head, command.body));
+        }
     }
 
     fn process_events(&mut self) {
@@ -239,11 +355,8 @@ impl Driver {
                     error_code,
                     ..
                 } => self.on_reset(stream_id, error_code),
-                Event::GoAway { .. } => {
-                    // New requests go to a new connection.
-                    self.closing = true;
-                    self.commands.close();
-                }
+                // New requests go to a new connection.
+                Event::GoAway { .. } => self.stop_taking(),
                 _ => {}
             }
         }
@@ -269,7 +382,7 @@ impl Driver {
         }
         exchange.response = Some(inbox);
         if let Some(reply) = exchange.reply.take() {
-            let _ = reply.send(Ok(Response::new(head, body)));
+            let _ = reply.send(Outcome::Done(Ok(Response::new(head, body))));
         }
     }
 
@@ -287,10 +400,9 @@ impl Driver {
         }
     }
 
-    /// Takes new requests and opens streams for them while the server
-    /// allows.
+    /// Opens streams for waiting requests while the server allows.
     fn open_streams(&mut self) {
-        while !self.closing && self.conn.can_open_stream() {
+        while !self.closing {
             let Some(command) = self.waiting.pop_front() else {
                 break;
             };
@@ -310,12 +422,12 @@ impl Driver {
                     break;
                 }
                 Err(SendError::Closed | SendError::StreamIdsExhausted) => {
-                    self.closing = true;
                     self.waiting.push_front(Command { head, body, reply });
+                    self.stop_taking();
                     break;
                 }
                 Err(error) => {
-                    let _ = reply.send(Err(error.into()));
+                    let _ = reply.send(Outcome::Done(Err(error.into())));
                     continue;
                 }
             };
@@ -335,14 +447,9 @@ impl Driver {
                     body: outbox,
                     pump,
                     no_content: head.method == Method::HEAD,
+                    failed: None,
                 },
             );
-        }
-        if self.closing {
-            // Requests for a closing connection go to a new one.
-            for command in self.waiting.drain(..) {
-                let _ = command.reply.send(Err(refused()));
-            }
         }
     }
 
@@ -354,7 +461,6 @@ impl Driver {
             if let Some(inbox) = &mut exchange.response {
                 inbox.deliver(&mut self.conn, id);
             }
-            let mut failed = None;
             if let Some(outbox) = &mut exchange.body {
                 loop {
                     match outbox.push(&mut self.conn, id) {
@@ -365,10 +471,23 @@ impl Driver {
                             break;
                         }
                         Err(error) => {
-                            failed = Some(error);
+                            exchange.failed = Some(error);
                             break;
                         }
                     }
+                }
+            }
+            let complete = exchange.response.as_ref().is_some_and(Inbox::has_ended);
+            if let Some(error) = exchange.failed.take() {
+                // The request body failed: the server must not take the
+                // request as complete. A complete response still stands.
+                let _ = self.conn.reset_stream(id, ErrorCode::CANCEL);
+                exchange.body = None;
+                exchange.pump = None;
+                if !complete {
+                    fail_exchange(exchange, error);
+                    over.push(id);
+                    continue;
                 }
             }
             let abandoned = exchange
@@ -376,17 +495,13 @@ impl Driver {
                 .as_ref()
                 .is_some_and(oneshot::Sender::is_closed)
                 || exchange.response.as_ref().is_some_and(Inbox::is_abandoned);
-            if let Some(error) = failed {
-                // The request body failed: the server must not take the
-                // request as complete.
-                let _ = self.conn.reset_stream(id, ErrorCode::CANCEL);
-                fail_exchange(exchange, error);
-                over.push(id);
-            } else if abandoned {
+            let answered = exchange.reply.is_none() && exchange.response.is_none();
+            if abandoned {
                 let _ = self.conn.reset_stream(id, ErrorCode::CANCEL);
                 over.push(id);
-            } else if exchange.response.as_ref().is_some_and(Inbox::is_done)
-                && exchange.body.is_none()
+            } else if answered
+                || (exchange.response.as_ref().is_some_and(Inbox::is_done)
+                    && exchange.body.is_none())
             {
                 over.push(id);
             }
@@ -419,6 +534,7 @@ impl Driver {
                     progress = true;
                 }
                 Poll::Ready(None) => {
+                    // The client is gone.
                     self.closing = true;
                     progress = true;
                 }
@@ -436,9 +552,7 @@ impl Driver {
                 match outbox.poll_next(cx) {
                     Ok(moved) => progress |= moved,
                     Err(error) => {
-                        let _ = self.conn.reset_stream(id, ErrorCode::CANCEL);
-                        exchange.body = None;
-                        fail_exchange(exchange, error);
+                        exchange.failed = Some(error);
                         progress = true;
                     }
                 }
@@ -453,13 +567,17 @@ impl Driver {
                 progress |= inbox.poll_abandoned(cx);
             }
         }
+        // Callers that gave up while waiting for a stream leave.
+        let before = self.waiting.len();
+        self.waiting
+            .retain_mut(|command| command.reply.poll_closed(cx).is_pending());
+        progress |= self.waiting.len() != before;
         if let Some(idle) = &mut self.idle
             && idle.as_mut().poll(cx).is_ready()
         {
             // Idle: new requests go to a new connection.
             self.idle = None;
-            self.closing = true;
-            self.commands.close();
+            self.stop_taking();
             progress = true;
         }
         if progress {
@@ -473,15 +591,10 @@ impl Driver {
 /// Reports `error` to whoever waits for the exchange.
 fn fail_exchange(exchange: &mut Exchange, error: Error) {
     if let Some(reply) = exchange.reply.take() {
-        let _ = reply.send(Err(error));
-    } else if let Some(inbox) = &mut exchange.response {
+        let _ = reply.send(Outcome::Done(Err(error)));
+    } else if let Some(inbox) = &mut exchange.response
+        && !inbox.has_ended()
+    {
         inbox.fail(error);
-    }
-}
-
-fn clone_error(error: &Error) -> Error {
-    match error.kind() {
-        ErrorKind::Http2(error) => Error::new(ErrorKind::Http2(error.clone())),
-        _ => Error::new(ErrorKind::ConnectionClosed),
     }
 }
