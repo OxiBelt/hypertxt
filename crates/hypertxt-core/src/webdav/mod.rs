@@ -40,7 +40,7 @@ pub use header::{
     ComplianceClass, SimpleRef, dav_value, lock_token_value, parse_dav, parse_destination,
     parse_lock_token,
 };
-pub use if_header::{IfCondition, IfHeader, IfList, IfResolver, IfState};
+pub use if_header::{IfCondition, IfGroup, IfHeader, IfResolver, IfState};
 pub use lock::{ActiveLock, LockDiscovery, LockInfo, LockScope, SupportedLock};
 pub use multistatus::{MultiStatus, Outcome, PropStat, Response};
 pub use propfind::{PropFind, PropPatch, property};

@@ -66,18 +66,63 @@ fn is_uri_text(bytes: &[u8], brackets: bool) -> bool {
     true
 }
 
-/// Whether `bytes` is an `absolute-URI` (RFC 3986 §4.3): a scheme, `:`
-/// and URI characters, without a fragment.
-pub(super) fn is_absolute_uri(bytes: &[u8]) -> bool {
-    let Some(colon) = bytes.iter().position(|&b| b == b':') else {
-        return false;
-    };
+/// Splits an `absolute-URI` (RFC 3986 §4.3) into its authority, if it
+/// has one, and the path and query after it; `None` if `bytes` is not one.
+///
+/// The scheme is checked, every other byte is a URI character, there is
+/// no fragment, and `[` and `]` appear only in the authority, where an
+/// IP literal needs them.
+fn split_absolute_uri(bytes: &[u8]) -> Option<(Option<&[u8]>, &[u8])> {
+    let colon = bytes.iter().position(|&b| b == b':')?;
     let (scheme, rest) = (&bytes[..colon], &bytes[colon + 1..]);
-    scheme.first().is_some_and(u8::is_ascii_alphabetic)
+    let scheme_ok = scheme.first().is_some_and(u8::is_ascii_alphabetic)
         && scheme
             .iter()
-            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-        && is_uri_text(rest, true)
+            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+    if !scheme_ok {
+        return None;
+    }
+    let (authority, path) = match rest.strip_prefix(b"//") {
+        Some(rest) => {
+            let end = rest
+                .iter()
+                .position(|&b| b == b'/' || b == b'?')
+                .unwrap_or(rest.len());
+            (Some(&rest[..end]), &rest[end..])
+        }
+        None => (None, rest),
+    };
+    let authority_ok = authority.is_none_or(|a| is_uri_text(a, true));
+    (authority_ok && is_uri_text(path, false)).then_some((authority, path))
+}
+
+/// Whether `bytes` is an `absolute-URI` (RFC 3986 §4.3).
+pub(super) fn is_absolute_uri(bytes: &[u8]) -> bool {
+    split_absolute_uri(bytes).is_some()
+}
+
+/// Whether the path of `path_and_query` has a `.` or `..` segment,
+/// written as it is or percent-encoded.
+fn has_dot_segment(path_and_query: &[u8]) -> bool {
+    let end = path_and_query
+        .iter()
+        .position(|&b| b == b'?')
+        .unwrap_or(path_and_query.len());
+    path_and_query[..end].split(|&b| b == b'/').any(|segment| {
+        let mut rest = segment;
+        let mut dots = 0;
+        while !rest.is_empty() {
+            if rest[0] == b'.' {
+                rest = &rest[1..];
+            } else if rest.len() >= 3 && rest[0] == b'%' && rest[1..3].eq_ignore_ascii_case(b"2e") {
+                rest = &rest[3..];
+            } else {
+                return false;
+            }
+            dots += 1;
+        }
+        dots == 1 || dots == 2
+    })
 }
 
 /// Whether `bytes` is `path-absolute [ "?" query ]` (RFC 3986 §3.3,
@@ -90,16 +135,30 @@ fn is_absolute_path(bytes: &[u8]) -> bool {
 /// with an optional query, the forms of `Destination` and of the
 /// resource tags of `If`.
 ///
-/// A path is relative to the request's scheme and authority. Neither
-/// form carries a fragment, and a path never starts with `//`, which
-/// would name another authority.
+/// A path is relative to the request's scheme and authority; a path
+/// reference never starts with `//`, which would name another authority.
+/// Neither form carries a fragment, and neither has a `.` or `..`
+/// segment, written as it is or percent-encoded, which RFC 4918 §8.3
+/// forbids senders to use.
+///
+/// The reference is not decoded or normalized. A server that maps it to
+/// its resources compares the scheme and authority of an absolute URI
+/// with its own (another server's resource is a 502 (Bad Gateway) for
+/// `Destination`, RFC 4918 §9.8.4), decodes the path once, and refuses
+/// segments that decode to `/` or NUL before it uses them as file names.
+/// The path of an absolute URI may still start with `//`.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SimpleRef(String);
 
 impl SimpleRef {
     /// Parses a `Simple-ref`, without surrounding whitespace.
     pub fn parse(bytes: &[u8]) -> Result<Self, InvalidValue> {
-        if !(is_absolute_path(bytes) || is_absolute_uri(bytes)) {
+        let path = if is_absolute_path(bytes) {
+            bytes
+        } else {
+            split_absolute_uri(bytes).ok_or(InvalidValue)?.1
+        };
+        if has_dot_segment(path) {
             return Err(InvalidValue);
         }
         // Only ASCII passed the checks.
@@ -208,12 +267,23 @@ impl fmt::Display for ComplianceClass {
 /// and an empty list is valid.
 pub fn parse_dav(value: &[u8]) -> Result<Vec<ComplianceClass>, InvalidValue> {
     let mut classes = Vec::new();
-    for item in value.split(|&b| b == b',') {
-        let item = item.trim_ascii();
-        if item.is_empty() {
+    let mut rest = value;
+    loop {
+        rest = rest.trim_ascii_start();
+        let Some(&first) = rest.first() else {
+            return Ok(classes);
+        };
+        if first == b',' {
+            rest = &rest[1..];
             continue;
         }
-        if item.first() == Some(&b'<') {
+        // A `Coded-URL` may contain commas, so it ends at `>`.
+        let end = match first {
+            b'<' => rest.iter().position(|&b| b == b'>').ok_or(InvalidValue)? + 1,
+            _ => rest.iter().position(|&b| b == b',').unwrap_or(rest.len()),
+        };
+        let item = rest[..end].trim_ascii_end();
+        if first == b'<' {
             classes.push(ComplianceClass::CodedUrl(parse_coded_url(item)?));
         } else if crate::token::is_token(item) {
             let token = core::str::from_utf8(item).map_err(|_| InvalidValue)?;
@@ -221,8 +291,13 @@ pub fn parse_dav(value: &[u8]) -> Result<Vec<ComplianceClass>, InvalidValue> {
         } else {
             return Err(InvalidValue);
         }
+        rest = rest[end..].trim_ascii_start();
+        match rest.first() {
+            None => return Ok(classes),
+            Some(b',') => rest = &rest[1..],
+            Some(_) => return Err(InvalidValue),
+        }
     }
-    Ok(classes)
 }
 
 /// The `DAV` field value for `classes`. Fails if a token is not a token
@@ -259,6 +334,9 @@ mod tests {
             b"/~user/:@!$&'()*+,;=",
             b"http://www.example.com/resource2",
             b"http://[::1]:8080/a",
+            b"http://h//a",
+            b"/a/.../b",
+            b"/a/.b/c./%2E%2Ex",
             b"urn:uuid:181d4fae-7d8c-11d0-a765-00a0c91e6bf2",
             b"DAV:no-lock",
         ] {
@@ -278,6 +356,16 @@ mod tests {
             b":x",
             b"http://x/<",
             b"/\xc3\xa9",
+            b"http://x/[a]",
+            b"urn:[x]",
+            b"http://h/a?b[c]",
+            b"/a/../b",
+            b"/a/./b",
+            b"/a/..",
+            b"/.",
+            b"/a/%2e%2E/b",
+            b"/a/.%2e?x",
+            b"http://h/a/../b",
         ] {
             assert_eq!(SimpleRef::parse(bad), Err(InvalidValue), "{bad:?}");
         }
@@ -332,6 +420,16 @@ mod tests {
     #[test]
     fn dav() {
         let classes = parse_dav(b"1, 2, , 3,<http://example.com/ext>,bind").unwrap();
+        let comma = parse_dav(b"1, <http://example.com/a,b> ,2").unwrap();
+        assert_eq!(
+            comma,
+            vec![
+                ComplianceClass::ONE,
+                ComplianceClass::CodedUrl("http://example.com/a,b".into()),
+                ComplianceClass::TWO,
+            ]
+        );
+        assert_eq!(parse_dav(dav_value(&comma).unwrap().as_bytes()), Ok(comma));
         assert_eq!(
             classes,
             vec![
@@ -347,7 +445,15 @@ mod tests {
             "1, 2, 3, <http://example.com/ext>, bind"
         );
         assert_eq!(parse_dav(b"").unwrap(), vec![]);
-        for bad in [&b"1 2"[..], b"<x>", b"\"1\"", b"<urn:x"] {
+        for bad in [
+            &b"1 2"[..],
+            b"<x>",
+            b"\"1\"",
+            b"<urn:x",
+            b"<urn:x> 1",
+            b"<urn:x>>",
+            b"< urn:x>",
+        ] {
             assert_eq!(parse_dav(bad), Err(InvalidValue), "{bad:?}");
         }
         assert_eq!(
