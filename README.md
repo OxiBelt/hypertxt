@@ -30,8 +30,10 @@ See [Architecture](docs/Architecture.md) for the design and
 releases or production-readiness claims.
 
 Rust 1.100.0 is required (the MSRV, pinned in `rust-toolchain.toml`).
-x86-64 builds of this repository target x86-64-v3 (AVX2 and BMI2, among
-others) as their minimum CPU ([CPU baseline](docs/Maintenance.md#cpu-baseline)).
+On x86-64, hypertxt requires the x86-64-v3 CPU level (AVX2 and BMI2,
+among others) and does not compile below it: builds pass
+`-C target-cpu=x86-64-v3`, which this repository's `.cargo/config.toml`
+does ([CPU baseline](docs/Maintenance.md#cpu-baseline)).
 
 ## Contributing
 

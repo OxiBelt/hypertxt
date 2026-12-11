@@ -47,6 +47,20 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --all-features --no-deps --locked
 
+      # hypertxt-core refuses x86-64 builds below x86-64-v3
+      # (docs/Maintenance.md#cpu-baseline). RUSTFLAGS replaces the flags of
+      # .cargo/config.toml, so this build targets x86-64-v2 and must fail
+      # with the guard's message.
+      - name: Check that x86-64 builds below x86-64-v3 are refused
+        run: |
+          log="${RUNNER_TEMP}/cpu-baseline.log"
+          if RUSTFLAGS='-C target-cpu=x86-64-v2' cargo check -p hypertxt --locked \
+              --target-dir "${RUNNER_TEMP}/cpu-baseline-target" 2> "${log}"; then
+            echo 'hypertxt compiled for x86-64-v2' >&2
+            exit 1
+          fi
+          grep -F 'requires the x86-64-v3 CPU level' "${log}"
+
   # The MSRV is `rust-version` in Cargo.toml. This job installs exactly that
   # version, independently of the pin in rust-toolchain.toml, so the two
   # cannot drift apart unnoticed.
