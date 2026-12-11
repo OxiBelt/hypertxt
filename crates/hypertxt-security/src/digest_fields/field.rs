@@ -199,7 +199,9 @@ impl WantDigest {
     }
 
     /// Sets the preference for `algorithm`, returning the previous one. A
-    /// new algorithm is appended. Fails above [`MAX_PREFERENCE`].
+    /// new algorithm is appended. Fails above [`MAX_PREFERENCE`]. A
+    /// deprecated algorithm is accepted, as RFC 9530 allows, but only `0`
+    /// (not acceptable) is a useful preference for it.
     pub fn insert(&mut self, algorithm: Algorithm, preference: u8) -> Result<Option<u8>, Error> {
         if preference > MAX_PREFERENCE {
             return Err(Error::InvalidPreference(preference));
@@ -242,7 +244,7 @@ impl WantDigest {
     /// (`sha-512`). `None` when no supported algorithm is acceptable: the
     /// sender may then use any algorithm or omit the field.
     pub fn preferred(&self) -> Option<Algorithm> {
-        self.preferred_among(&Algorithm::SUPPORTED)
+        self.preferred_among(Algorithm::SUPPORTED)
     }
 
     /// As [`Self::preferred`], among `candidates` only (for example the
