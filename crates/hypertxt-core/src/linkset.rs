@@ -86,7 +86,9 @@ pub fn to_text(links: &[Link]) -> String {
 /// the wrong type, leaves out what it describes, and the rest is read;
 /// other members of the top-level object are ignored (§4.2.5). An
 /// extension attribute given as a string instead of an array, as in the
-/// example of §7.2, is read as one value.
+/// example of §7.2, is read as one value; so is a relation type whose
+/// value is one link target object or one target URI instead of an array,
+/// as in the example of RFC 9727 §5.1.
 pub fn parse_json(input: &[u8]) -> Result<Vec<Link>, ParseError> {
     let Value::Object(doc) = Value::parse(input).map_err(ParseError::Json)? else {
         return Err(ParseError::NoLinkset);
@@ -109,24 +111,41 @@ pub fn parse_json(input: &[u8]) -> Result<Vec<Link>, ParseError> {
             if rel == "anchor" || !Link::is_valid_rel(rel) {
                 continue;
             }
-            for target in targets.as_array().unwrap_or_default() {
-                if let Some(link) = target.as_object().and_then(|t| link(anchor, rel, t)) {
-                    links.push(link);
-                }
+            let one = core::slice::from_ref(targets);
+            let targets = match targets {
+                Value::Array(targets) => targets.as_slice(),
+                Value::Object(_) | Value::String(_) => one,
+                _ => continue,
+            };
+            for target in targets {
+                let link = match target {
+                    Value::Object(t) => link(anchor, rel, t),
+                    // A bare target URI, as in the example of RFC 9727
+                    // §5.1.
+                    Value::String(href) => bare_link(anchor, rel, href),
+                    _ => None,
+                };
+                links.extend(link);
             }
         }
     }
     Ok(links)
 }
 
-/// The link of a link target object (§4.2.3), or `None` if it breaks the
-/// rules of §4.2.3 and §4.2.4.
-fn link(anchor: Option<&str>, rel: &str, target: &Object) -> Option<Link> {
-    let mut link = Link::new(target.get("href")?.as_str()?).ok()?;
+/// The link to `href` without target attributes.
+fn bare_link(anchor: Option<&str>, rel: &str, href: &str) -> Option<Link> {
+    let mut link = Link::new(href).ok()?;
     if let Some(anchor) = anchor {
         link = link.with_anchor(anchor).ok()?;
     }
     link.push_rel(rel);
+    Some(link)
+}
+
+/// The link of a link target object (§4.2.3), or `None` if it breaks the
+/// rules of §4.2.3 and §4.2.4.
+fn link(anchor: Option<&str>, rel: &str, target: &Object) -> Option<Link> {
+    let mut link = bare_link(anchor, rel, target.get("href")?.as_str()?)?;
     for (name, value) in target.iter() {
         match (name, value) {
             ("href", _) => {}

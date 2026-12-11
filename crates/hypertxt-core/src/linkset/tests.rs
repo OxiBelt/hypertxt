@@ -158,7 +158,8 @@ fn skips_what_breaks_the_rules() {
     let json = br#"{"linkset":[
         1,
         {"anchor": 5, "item": [{"href": "/lost"}]},
-        {"item": {"href": "/not-in-array"}},
+        {"item": {"href": "/single-object"}},
+        {"item": "/bare-uri", "next": 7, "prev": [7]},
         {"Bad Rel": [{"href": "/x"}], "next": [
             {"type": "text/html"},
             {"href": 3},
@@ -177,8 +178,8 @@ fn skips_what_breaks_the_rules() {
     ], "extra": true}"#;
     let links = parse_json(json).unwrap();
     let targets: Vec<_> = links.iter().map(Link::target).collect();
-    assert_eq!(targets, ["/ok", "/str", ""]);
-    assert_eq!(links[0].attribute("foo").map(|a| a.value()), Some("v"));
+    assert_eq!(targets, ["/single-object", "/bare-uri", "/ok", "/str", ""]);
+    assert_eq!(links[2].attribute("foo").map(|a| a.value()), Some("v"));
     for bad in [&b"[]"[..], b"{}", b"{\"linkset\": {}}", b"{\"linkset\": [}"] {
         assert!(parse_json(bad).is_err());
     }
