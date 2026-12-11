@@ -30,7 +30,7 @@ type Handler<'a> = Pin<Box<dyn Future<Output = Response<Body>> + Send + 'a>>;
 /// answered with the status [`hypertxt_h1::Error::status`] suggests
 /// before the connection closes, and also returned.
 pub async fn serve_connection<'a, T, S>(
-    io: T,
+    #[cfg_attr(not(feature = "h2"), allow(unused_mut))] mut io: T,
     service: &'a S,
     config: &'a Config,
 ) -> Result<Option<Upgraded<T>>, Error>
@@ -38,7 +38,25 @@ where
     T: AsyncRead + AsyncWrite + Unpin,
     S: Service + ?Sized,
 {
-    Driver {
+    #[cfg(feature = "h2")]
+    let prefix = match &config.http2 {
+        Some(h2_config) => match sniff(&mut io, config).await? {
+            Sniffed::Http2(input) => {
+                let conn = hypertxt_h2::Connection::server(h2_config.clone());
+                super::h2::serve(io, service, config, conn, &input).await?;
+                return Ok(None);
+            }
+            Sniffed::Http1(input) => input,
+            Sniffed::Closed => {
+                let _ = io.shutdown().await;
+                return Ok(None);
+            }
+        },
+        None => Vec::new(),
+    };
+    #[cfg(not(feature = "h2"))]
+    let prefix = Vec::new();
+    let mut driver = Driver {
         io,
         conn: ServerConnection::with_limits(config.limits),
         config,
@@ -52,9 +70,58 @@ where
         deadline: None,
         awaiting_demand: false,
         error: None,
+        #[cfg(feature = "h2")]
+        h2_upgrade: None,
+    };
+    if !prefix.is_empty() {
+        driver.conn.receive(&prefix);
     }
-    .run(service)
-    .await
+    driver.run(service).await
+}
+
+#[cfg(feature = "h2")]
+enum Sniffed {
+    /// The connection starts with the HTTP/2 preface (prior knowledge);
+    /// the input read so far, preface included.
+    Http2(Vec<u8>),
+    /// HTTP/1.1, and the input read so far.
+    Http1(Vec<u8>),
+    /// The peer sent nothing in time, or closed.
+    Closed,
+}
+
+/// Reads until the input is known to start with the HTTP/2 connection
+/// preface or not. The wait for the first byte is the keep-alive timeout,
+/// and for the rest of the preface the head timeout.
+#[cfg(feature = "h2")]
+async fn sniff<T: AsyncRead + Unpin>(io: &mut T, config: &Config) -> Result<Sniffed, Error> {
+    let preface = hypertxt_h2::frame::PREFACE;
+    let mut input = Vec::new();
+    let mut chunk = vec![0; READ_BUF];
+    let mut deadline = config.keep_alive_timeout.map(|t| Instant::now() + t);
+    loop {
+        let n = match deadline {
+            Some(deadline) => match tokio::time::timeout_at(deadline, io.read(&mut chunk)).await {
+                Ok(read) => read?,
+                Err(_) => return Ok(Sniffed::Closed),
+            },
+            None => io.read(&mut chunk).await?,
+        };
+        if n == 0 {
+            return Ok(Sniffed::Closed);
+        }
+        if input.is_empty() {
+            deadline = config.header_read_timeout.map(|t| Instant::now() + t);
+        }
+        input.extend_from_slice(&chunk[..n]);
+        let m = input.len().min(preface.len());
+        if input[..m] != preface[..m] {
+            return Ok(Sniffed::Http1(input));
+        }
+        if m == preface.len() {
+            return Ok(Sniffed::Http2(input));
+        }
+    }
 }
 
 struct Driver<'a, T> {
@@ -77,6 +144,10 @@ struct Driver<'a, T> {
     /// reads it.
     awaiting_demand: bool,
     error: Option<Error>,
+    /// The HTTP/2 connection that takes over once the 101 response to an
+    /// `Upgrade: h2c` request is sent.
+    #[cfg(feature = "h2")]
+    h2_upgrade: Option<hypertxt_h2::Connection>,
 }
 
 enum Pending {
@@ -96,6 +167,12 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             if let Some(upgraded) = self.conn.take_upgraded() {
                 self.io.write_all(&upgraded.output).await?;
                 self.io.flush().await?;
+                #[cfg(feature = "h2")]
+                if let Some(conn) = self.h2_upgrade.take() {
+                    let config = self.config;
+                    super::h2::serve(self.io, service, config, conn, &upgraded.input).await?;
+                    return Ok(None);
+                }
                 let Some(request) = self.upgrade_request.take() else {
                     return Ok(None);
                 };
@@ -146,6 +223,10 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
 
     fn start_request<S: Service + ?Sized>(&mut self, service: &'a S, head: RequestHead) {
         self.deadline = None;
+        #[cfg(feature = "h2")]
+        if self.upgrade_to_h2(&head) {
+            return;
+        }
         self.request_method = head.method.clone();
         let length = match request_framing(&head) {
             Ok(Framing::Length(n)) => Some(n),
@@ -164,6 +245,37 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         let (sender, body) = Body::channel_with_length(BODY_CHANNEL, length);
         self.request_body = Some(sender);
         self.handler = Some(Box::pin(service.call(Request::new(head, body))));
+    }
+
+    /// Answers an acceptable `Upgrade: h2c` request with 101 (Switching
+    /// Protocols) instead of passing it to the service, which then sees it
+    /// in HTTP/2. Other requests that ask for it are served in HTTP/1.1,
+    /// ignoring the upgrade.
+    #[cfg(feature = "h2")]
+    fn upgrade_to_h2(&mut self, head: &RequestHead) -> bool {
+        let Some(h2_config) = &self.config.http2 else {
+            return false;
+        };
+        if !head.headers.contains(HeaderName::UPGRADE) {
+            return false;
+        }
+        let Ok(conn) = hypertxt_h2::Connection::server_upgraded(h2_config.clone(), head.clone())
+        else {
+            return false;
+        };
+        let mut response = ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS);
+        response
+            .headers
+            .append(HeaderName::CONNECTION, HeaderValue::from_static("upgrade"));
+        response
+            .headers
+            .append(HeaderName::UPGRADE, HeaderValue::from_static("h2c"));
+        if self.conn.send_response(response).is_err() {
+            return false;
+        }
+        self.request_method = head.method.clone();
+        self.h2_upgrade = Some(conn);
+        true
     }
 
     /// Delivers the pending piece of body without waiting when its reader

@@ -44,6 +44,8 @@ pub mod client;
 #[cfg(feature = "h1")]
 mod date;
 mod error;
+#[cfg(all(feature = "h1", feature = "h2"))]
+mod http2;
 #[cfg(feature = "h1")]
 pub mod server;
 

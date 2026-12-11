@@ -1,0 +1,367 @@
+//! Serving one connection in HTTP/2 over cleartext (`h2c`).
+//!
+//! Each request runs its service call, then streams its response body,
+//! in a future of its own that the connection task polls together with
+//! the transport; the connection moves what became ready. Request bodies
+//! are released to the peer's flow control as the service reads them.
+
+use std::collections::BTreeMap;
+use std::future::{Future, poll_fn};
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use std::time::SystemTime;
+
+use hypertxt_core::{
+    HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
+    StatusCode,
+};
+use hypertxt_h2::frame::{ErrorCode, StreamId};
+use hypertxt_h2::{Connection, Event};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::oneshot;
+use tokio::time::{Instant, Sleep, sleep_until};
+
+use super::{Config, Service};
+use crate::body::Body;
+use crate::error::{Error, ErrorKind};
+use crate::http2::{self, BODY_CHANNEL, Inbox, Outbox, Pushed, Transport};
+
+/// The head of a response and the length of its body, if known.
+type Head = (ResponseHead, Option<u64>);
+type Handler<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+
+/// Serves `conn` over `io` with `service` until the connection ends.
+/// `input` is what was already read from the peer.
+pub(super) async fn serve<'a, T, S>(
+    io: T,
+    service: &'a S,
+    config: &'a Config,
+    conn: Connection,
+    input: &[u8],
+) -> Result<(), Error>
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+    S: Service + ?Sized,
+{
+    let mut driver = Driver {
+        transport: Transport::new(io),
+        conn,
+        config,
+        streams: BTreeMap::new(),
+        idle: None,
+    };
+    if !input.is_empty() {
+        let _ = driver.conn.recv(input);
+    }
+    driver.run(service).await
+}
+
+struct Driver<'a, T> {
+    transport: Transport<T>,
+    conn: Connection,
+    config: &'a Config,
+    streams: BTreeMap<StreamId, Exchange<'a>>,
+    /// Ends the connection when no request comes for a while.
+    idle: Option<Pin<Box<Sleep>>>,
+}
+
+/// One request and its response.
+struct Exchange<'a> {
+    method: Method,
+    request: Inbox,
+    /// The service call, then the streaming of its response body.
+    handler: Option<Handler<'a>>,
+    response: Answer,
+    body: Outbox,
+}
+
+enum Answer {
+    /// The service has not answered yet.
+    Waiting(oneshot::Receiver<Head>),
+    /// The head is ready to be sent.
+    Ready(Head),
+    /// The head was sent; the body follows.
+    Sending,
+    /// The response was sent completely.
+    Done,
+    /// The service gave up without an answer.
+    Failed,
+}
+
+impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
+    async fn run<S: Service + ?Sized>(mut self, service: &'a S) -> Result<(), Error> {
+        loop {
+            self.process_events(service);
+            self.advance();
+            if self.conn.is_closed() || self.transport.is_read_closed() {
+                return self.finish().await;
+            }
+            self.update_idle();
+            poll_fn(|cx| self.poll(cx)).await?;
+        }
+    }
+
+    /// Ends the connection: the streams left fail, and what the connection
+    /// has for the peer (such as `GOAWAY`) is sent.
+    async fn finish(mut self) -> Result<(), Error> {
+        for (_, mut exchange) in std::mem::take(&mut self.streams) {
+            exchange
+                .request
+                .fail(Error::new(ErrorKind::ConnectionClosed));
+        }
+        if !self.conn.is_closed() {
+            // The peer ended its input: nothing more can be answered.
+            self.conn.abort(ErrorCode::NO_ERROR, "peer closed");
+        }
+        let closed = self.transport.close(&mut self.conn).await;
+        match self.conn.error() {
+            Some(error) if error.code != ErrorCode::NO_ERROR => Err(error.clone().into()),
+            _ => closed,
+        }
+    }
+
+    fn process_events<S: Service + ?Sized>(&mut self, service: &'a S) {
+        while let Some(event) = self.conn.poll_event() {
+            match event {
+                Event::Request {
+                    stream_id,
+                    head,
+                    end_stream,
+                } => self.start(service, stream_id, head, end_stream),
+                Event::Data {
+                    stream_id,
+                    data,
+                    end_stream,
+                } => match self.streams.get_mut(&stream_id) {
+                    Some(exchange) => exchange.request.push(data, end_stream),
+                    None => self.conn.release_capacity(stream_id, data.len()),
+                },
+                Event::Trailers {
+                    stream_id,
+                    trailers,
+                } => {
+                    if let Some(exchange) = self.streams.get_mut(&stream_id) {
+                        exchange.request.push_end(trailers);
+                    }
+                }
+                Event::Reset {
+                    stream_id,
+                    error_code,
+                    ..
+                } => {
+                    if let Some(mut exchange) = self.streams.remove(&stream_id) {
+                        exchange.request.fail(http2::reset_error(error_code));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn start<S: Service + ?Sized>(
+        &mut self,
+        service: &'a S,
+        id: StreamId,
+        head: RequestHead,
+        end_stream: bool,
+    ) {
+        // The HTTP/2 layer checked the value.
+        let length = if end_stream {
+            Some(0)
+        } else {
+            head.headers
+                .get(HeaderName::CONTENT_LENGTH)
+                .and_then(|v| std::str::from_utf8(v.as_bytes()).ok()?.parse().ok())
+        };
+        let (sender, body) = Body::channel_with_length(BODY_CHANNEL, length);
+        let mut request = Inbox::new(sender);
+        if end_stream {
+            request.push_end(HeaderMap::new());
+        }
+        let (head_tx, head_rx) = oneshot::channel();
+        let (body_tx, outbox) = http2::outbox();
+        let method = head.method.clone();
+        let call = service.call(Request::new(head, body));
+        let handler = Box::pin(async move {
+            let response: Response<Body> = call.await;
+            let (head, body) = response.into_parts();
+            if head_tx.send((head, body.length())).is_ok() {
+                http2::forward(body, body_tx).await;
+            }
+        });
+        self.streams.insert(
+            id,
+            Exchange {
+                method,
+                request,
+                handler: Some(handler),
+                response: Answer::Waiting(head_rx),
+                body: outbox,
+            },
+        );
+    }
+
+    /// Moves what is ready on every stream through the connection, and
+    /// forgets the exchanges that are over.
+    fn advance(&mut self) {
+        let mut over = Vec::new();
+        for (&id, exchange) in &mut self.streams {
+            exchange.request.deliver(&mut self.conn, id);
+            if let Answer::Ready(_) = exchange.response
+                && let Answer::Ready(head) =
+                    std::mem::replace(&mut exchange.response, Answer::Sending)
+            {
+                let answer = send_head(&mut self.conn, self.config, id, &exchange.method, head);
+                exchange.response = answer;
+            }
+            if let Answer::Sending = exchange.response {
+                loop {
+                    match exchange.body.push(&mut self.conn, id) {
+                        Ok(Pushed::Some) => continue,
+                        Ok(Pushed::Nothing) => break,
+                        Ok(Pushed::Done) => {
+                            exchange.response = Answer::Done;
+                            break;
+                        }
+                        Err(_) => {
+                            exchange.response = Answer::Failed;
+                            break;
+                        }
+                    }
+                }
+            }
+            match exchange.response {
+                Answer::Failed => {
+                    // The peer sees the response cut short.
+                    let _ = self.conn.reset_stream(id, ErrorCode::INTERNAL_ERROR);
+                    exchange
+                        .request
+                        .fail(Error::new(ErrorKind::ConnectionClosed));
+                    over.push(id);
+                }
+                Answer::Done if exchange.request.is_done() || exchange.request.is_abandoned() => {
+                    if !exchange.request.has_ended() {
+                        // The rest of the request is not needed (RFC 9113
+                        // §8.1).
+                        let _ = self.conn.reset_stream(id, ErrorCode::NO_ERROR);
+                    }
+                    over.push(id);
+                }
+                _ => {}
+            }
+        }
+        for id in over {
+            self.streams.remove(&id);
+        }
+    }
+
+    /// Arms the idle timer while no request is in progress.
+    fn update_idle(&mut self) {
+        if !self.streams.is_empty() {
+            self.idle = None;
+        } else if self.idle.is_none()
+            && let Some(timeout) = self.config.keep_alive_timeout
+        {
+            self.idle = Some(Box::pin(sleep_until(Instant::now() + timeout)));
+        }
+    }
+
+    fn poll(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
+        let mut progress = match self.transport.poll(&mut self.conn, cx) {
+            Poll::Ready(Ok(())) => true,
+            Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
+            Poll::Pending => false,
+        };
+        for (&id, exchange) in &mut self.streams {
+            if let Some(handler) = &mut exchange.handler
+                && handler.as_mut().poll(cx).is_ready()
+            {
+                exchange.handler = None;
+                progress = true;
+            }
+            if let Answer::Waiting(rx) = &mut exchange.response
+                && let Poll::Ready(head) = Pin::new(rx).poll(cx)
+            {
+                exchange.response = match head {
+                    Ok(head) => Answer::Ready(head),
+                    Err(_) => Answer::Failed,
+                };
+                progress = true;
+            }
+            if let Answer::Sending = exchange.response {
+                match exchange.body.poll_next(cx) {
+                    Ok(moved) => progress |= moved,
+                    Err(_) => {
+                        exchange.response = Answer::Failed;
+                        progress = true;
+                    }
+                }
+            }
+            progress |= exchange.request.poll_room(&mut self.conn, id, cx);
+        }
+        if let Some(idle) = &mut self.idle
+            && idle.as_mut().poll(cx).is_ready()
+        {
+            // Idle: no new request is accepted, and the connection closes
+            // once the peer saw `GOAWAY`.
+            self.idle = None;
+            let _ = self.conn.go_away();
+            progress = true;
+        }
+        if progress {
+            Poll::Ready(Ok(()))
+        } else {
+            Poll::Pending
+        }
+    }
+}
+
+/// Sends the head of a response and returns where the response stands.
+fn send_head(
+    conn: &mut Connection,
+    config: &Config,
+    id: StreamId,
+    method: &Method,
+    (mut head, length): Head,
+) -> Answer {
+    if head.status.is_informational() {
+        // A service answers with its final response; HTTP/2 has no 101.
+        return internal_error(conn, id);
+    }
+    let status = head.status.as_u16();
+    let tunnel = *method == Method::CONNECT && head.status.is_success();
+    let has_body = *method != Method::HEAD && status != 204 && status != 304;
+    if has_body
+        && !tunnel
+        && !head.headers.contains(HeaderName::CONTENT_LENGTH)
+        && let Some(length) = length
+    {
+        head.headers
+            .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(length));
+    }
+    if config.date_header && !head.headers.contains(HeaderName::DATE) {
+        let date = crate::date::imf_fixdate(SystemTime::now());
+        if let Ok(value) = HeaderValue::try_from(date) {
+            head.headers.append(HeaderName::DATE, value);
+        }
+    }
+    let end = !has_body || length == Some(0);
+    match conn.send_response(id, &head, end) {
+        Ok(()) if end => Answer::Done,
+        Ok(()) => Answer::Sending,
+        // The head cannot be sent in HTTP/2.
+        Err(_) => internal_error(conn, id),
+    }
+}
+
+/// Answers with 500 and no content, or resets the stream when even that
+/// cannot be sent.
+fn internal_error(conn: &mut Connection, id: StreamId) -> Answer {
+    let mut head = ResponseHead::new(StatusCode::INTERNAL_SERVER_ERROR);
+    head.headers
+        .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(0));
+    match conn.send_response(id, &head, true) {
+        Ok(()) => Answer::Done,
+        Err(_) => Answer::Failed,
+    }
+}

@@ -19,6 +19,18 @@ pub enum ErrorKind {
     /// message.
     #[cfg(feature = "h1")]
     Http1(hypertxt_h1::Error),
+    /// The HTTP/2 connection failed: the peer broke the protocol, or ended
+    /// the connection with an error.
+    #[cfg(feature = "h2")]
+    Http2(hypertxt_h2::ConnectionError),
+    /// The HTTP/2 stream of the exchange was reset with this error code,
+    /// by the peer or because it broke the protocol on the stream. A
+    /// request refused with `REFUSED_STREAM` was not processed.
+    #[cfg(feature = "h2")]
+    Http2Stream(hypertxt_h2::frame::ErrorCode),
+    /// The HTTP/2 layer refused to send the caller's message.
+    #[cfg(feature = "h2")]
+    Http2Send(hypertxt_h2::SendError),
     /// The target URI is invalid or has no authority.
     InvalidUri,
     /// The URI scheme is not supported: only `http` is, until TLS support
@@ -70,12 +82,32 @@ impl From<hypertxt_h1::Error> for Error {
     }
 }
 
+#[cfg(feature = "h2")]
+impl From<hypertxt_h2::ConnectionError> for Error {
+    fn from(error: hypertxt_h2::ConnectionError) -> Self {
+        Self::new(ErrorKind::Http2(error))
+    }
+}
+
+#[cfg(feature = "h2")]
+impl From<hypertxt_h2::SendError> for Error {
+    fn from(error: hypertxt_h2::SendError) -> Self {
+        Self::new(ErrorKind::Http2Send(error))
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
             ErrorKind::Io(error) => write!(f, "I/O error: {error}"),
             #[cfg(feature = "h1")]
             ErrorKind::Http1(error) => write!(f, "HTTP/1.1 error: {error}"),
+            #[cfg(feature = "h2")]
+            ErrorKind::Http2(error) => error.fmt(f),
+            #[cfg(feature = "h2")]
+            ErrorKind::Http2Stream(code) => write!(f, "HTTP/2 stream reset: {code}"),
+            #[cfg(feature = "h2")]
+            ErrorKind::Http2Send(error) => error.fmt(f),
             ErrorKind::InvalidUri => f.write_str("invalid target URI"),
             ErrorKind::UnsupportedScheme => f.write_str("unsupported URI scheme"),
             ErrorKind::Timeout => f.write_str("timed out"),
@@ -94,6 +126,10 @@ impl std::error::Error for Error {
             ErrorKind::Io(error) => Some(error),
             #[cfg(feature = "h1")]
             ErrorKind::Http1(error) => Some(error),
+            #[cfg(feature = "h2")]
+            ErrorKind::Http2(error) => Some(error),
+            #[cfg(feature = "h2")]
+            ErrorKind::Http2Send(error) => Some(error),
             _ => None,
         }
     }
