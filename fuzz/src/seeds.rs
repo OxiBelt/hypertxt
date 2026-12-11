@@ -84,6 +84,7 @@ fn json_formats() -> Vec<Vec<u8>> {
         br#"{"linkset":[{"anchor":"https://example.net/bar","next":[{"href":"https://example.com/foo","type":"text/html","hreflang":["en","de"],"title*":[{"value":"n\u00e4chstes","language":"de"}],"foo":["a","b"]}]}]}"#,
         br#"{"linkset":[{"anchor":"https://www.example.com/.well-known/api-catalog","item":[{"href":"https://developer.example.com/apis/foo_api"}],"api-catalog":"https://www.example.net/.well-known/api-catalog"}]}"#,
         b"<https://example.org/a>\n; rel=\"author\"\n; anchor=\"https://example.org/r\",\n<https://example.org/b>; rel=memento",
+        br#"{"linkset":[{"next":[{"href":"/a","type":"a","type*":[{"value":"b"},{"value":"c"}],"media*":[{"value":"m"},{"value":"n","language":"en"}]}]}]}"#,
     ]
     .iter()
     .map(|s| s.to_vec())

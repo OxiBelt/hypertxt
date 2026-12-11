@@ -38,7 +38,7 @@ pub fn uri_templates(data: &[u8]) {
     for t in &templates {
         if let Ok(l) = t.expand(&vars, MAX_LEN) {
             let value = link::to_header_value(core::slice::from_ref(&l));
-            assert_eq!(link::Link::parse(value.as_bytes()).len(), 1);
+            assert_eq!(link::Link::parse(value.as_bytes()), [l]);
         }
     }
 }

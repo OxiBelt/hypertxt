@@ -89,7 +89,9 @@ sources = [
   "crates/hypertxt-core/src/link/**",
   "crates/hypertxt-core/src/client_hints.rs",
   "crates/hypertxt-core/src/deprecation.rs",
+  "crates/hypertxt-core/src/header.rs",
   "crates/hypertxt-core/src/header/**",
+  "crates/hypertxt-core/src/token.rs",
 ]
 
 [targets.uri_templates]
@@ -99,6 +101,10 @@ sources = [
   "crates/hypertxt-core/src/link_template.rs",
   "crates/hypertxt-core/src/sf/**",
   "crates/hypertxt-core/src/link/**",
+  "crates/hypertxt-core/src/ext_value.rs",
+  "crates/hypertxt-core/src/header.rs",
+  "crates/hypertxt-core/src/header/**",
+  "crates/hypertxt-core/src/token.rs",
 ]
 
 [targets.json_formats]
@@ -111,4 +117,7 @@ sources = [
   "crates/hypertxt-core/src/api_catalog.rs",
   "crates/hypertxt-core/src/link/**",
   "crates/hypertxt-core/src/ext_value.rs",
+  "crates/hypertxt-core/src/header.rs",
+  "crates/hypertxt-core/src/header/**",
+  "crates/hypertxt-core/src/token.rs",
 ]

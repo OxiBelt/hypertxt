@@ -7,9 +7,9 @@
 //! serialize to a valid field value that parses again to an equal value.
 
 use hypertxt_core::client_hints::AcceptCh;
-use hypertxt_core::content_disposition::ContentDisposition;
+use hypertxt_core::content_disposition::{ContentDisposition, ParamValue};
 use hypertxt_core::deprecation::Deprecation;
-use hypertxt_core::ext_value::ExtValue;
+use hypertxt_core::ext_value::{Charset, ExtValue};
 use hypertxt_core::link::{self, Link};
 use hypertxt_core::sf::{Dictionary, Item, List};
 
@@ -44,13 +44,11 @@ fn ext_value(data: &[u8]) {
     let Ok(value) = ExtValue::parse(data) else {
         return;
     };
-    // Encoding always uses UTF-8, so only the value and language survive.
+    // Encoding always uses UTF-8 and keeps the value and language.
     let again = ExtValue::parse(value.encode().as_bytes()).unwrap();
+    assert_eq!(again.charset(), Charset::Utf8);
     assert_eq!(again.value(), value.value());
-    assert_eq!(
-        again.language().map(str::to_ascii_lowercase),
-        value.language().map(str::to_ascii_lowercase)
-    );
+    assert_eq!(again.language(), value.language());
 }
 
 fn content_disposition(data: &[u8]) {
@@ -60,6 +58,20 @@ fn content_disposition(data: &[u8]) {
     let again = ContentDisposition::parse(cd.to_header_value().as_bytes()).unwrap();
     assert_eq!(again.disposition(), cd.disposition());
     assert_eq!(again.filename(), cd.filename());
+    // Every parameter survives, as text and language; an extended value
+    // is written in UTF-8 whatever its charset was.
+    let params = |cd: &ContentDisposition| -> Vec<(String, String, Option<String>)> {
+        cd.params()
+            .map(|(name, v)| {
+                let language = match v {
+                    ParamValue::Ext(e) => e.language().map(String::from),
+                    _ => None,
+                };
+                (String::from(name), String::from(v.as_str()), language)
+            })
+            .collect()
+    };
+    assert_eq!(params(&again), params(&cd));
     if let Some(name) = cd.safe_filename() {
         assert!(!name.is_empty() && name != "." && name != "..");
         assert!(!name.contains(['/', '\\', ':', '\0']), "{name:?}");

@@ -26,6 +26,11 @@ pub fn json_formats(data: &[u8]) {
     }
     if let Ok(links) = linkset::parse_json(data) {
         let text = linkset::to_json(&links);
+        // Written as text, the links read back equal.
+        assert_eq!(
+            linkset::parse_text(linkset::to_text(&links).as_bytes()),
+            links
+        );
         match linkset::parse_json(text.as_bytes()) {
             Ok(again) => assert_eq!(linkset::to_json(&again), text),
             // Links with long shared anchors can be accepted from a large
@@ -40,6 +45,12 @@ pub fn json_formats(data: &[u8]) {
         links
     );
     if let Ok(catalog) = ApiCatalog::parse(data) {
-        assert!(catalog.apis().count() <= catalog.links().len());
+        assert_eq!(catalog.links(), linkset::parse_json(data).unwrap());
+        assert_eq!(catalog.to_json(), linkset::to_json(catalog.links()));
+        if let Some(anchor) = catalog.anchor() {
+            for link in catalog.apis().chain(catalog.catalogs()) {
+                assert_eq!(link.anchor(), Some(anchor));
+            }
+        }
     }
 }
