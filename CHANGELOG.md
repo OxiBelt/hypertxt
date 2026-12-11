@@ -17,7 +17,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
   451, 506, 507, 508 and 511 (RFC 4918, 5842, 3229, 8470, 7725, 2295 and
   6585); and the field names of PATCH, Early-Data, WebDAV, delta encoding
   and transparent content negotiation. 102 (Processing) gets no constant,
-  since RFC 4918 removed it.
+  since RFC 4918 removed it. The HTTP/1.1 client now sends the idempotent
+  WebDAV methods again, once, when a pooled connection turns out to be
+  closed, as it does for `PUT` and `DELETE`; a repeated `COPY` or `MOVE`
+  may then report a different status, such as 404 when the first attempt
+  had moved the source.
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
   `.cargo/config.toml`.

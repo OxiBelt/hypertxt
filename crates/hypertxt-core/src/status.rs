@@ -11,7 +11,7 @@ use core::num::NonZeroU16;
 ///
 /// The codes of RFC 9110 and of the extensions that hypertxt implements
 /// have constants. 102 (Processing) has none: RFC 2518 defined it and
-/// RFC 4918, which obsoletes RFC 2518, removed it (RFC 4918 §21.4), so it
+/// RFC 4918, which obsoletes RFC 2518, removed it (RFC 4918 §21.4 and Appendix F.3), so it
 /// is handled as any other unknown 1xx code.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StatusCode(NonZeroU16);

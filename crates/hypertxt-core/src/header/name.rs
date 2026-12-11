@@ -92,13 +92,13 @@ header_names! {
     DEPTH = "depth";
     /// `destination` (RFC 4918 §10.3).
     DESTINATION = "destination";
-    /// `if` (RFC 4918 §10.4).
+    /// `if`, the WebDAV state and entity-tag conditions (RFC 4918 §10.4).
     IF = "if";
     /// `lock-token` (RFC 4918 §10.5).
     LOCK_TOKEN = "lock-token";
     /// `overwrite` (RFC 4918 §10.6).
     OVERWRITE = "overwrite";
-    /// `timeout` (RFC 4918 §10.7).
+    /// `timeout`, the WebDAV lock timeout (RFC 4918 §10.7).
     TIMEOUT = "timeout";
     /// `delta-base` (RFC 3229 §10.5.1).
     DELTA_BASE = "delta-base";
