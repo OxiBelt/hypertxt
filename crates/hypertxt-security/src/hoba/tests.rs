@@ -118,14 +118,34 @@ fn to_be_signed_refuses_bad_fields() {
 
 #[test]
 fn origins() {
-    for ok in [
-        "https://www.example.com:8080",
-        "http://example.com:80",
-        "web+app://h:1",
-        "https://[::1]:443",
-        "https://192.0.2.1:65535",
+    for (input, normalized) in [
+        (
+            "https://www.example.com:8080",
+            "https://www.example.com:8080",
+        ),
+        ("http://example.com:80", "http://example.com:80"),
+        ("web+app://h:1", "web+app://h:1"),
+        ("https://[::1]:443", "https://[::1]:443"),
+        ("https://192.0.2.1:65535", "https://192.0.2.1:65535"),
+        ("https://example.com:0", "https://example.com:0"),
+        // RFC 6454 §6.2: the scheme and host are lowercase.
+        ("HTTPS://WWW.Example.COM:443", "https://www.example.com:443"),
+        ("Web+App://H:1", "web+app://h:1"),
+        ("https://[2001:DB8::A]:443", "https://[2001:db8::a]:443"),
+        (
+            "https://[::ffff:192.0.2.1]:443",
+            "https://[::ffff:192.0.2.1]:443",
+        ),
+        (
+            "https://xn--bcher-kva.example:443",
+            "https://xn--bcher-kva.example:443",
+        ),
     ] {
-        assert_eq!(check_origin(ok), Ok(()), "{ok}");
+        assert_eq!(
+            normalize_origin(input).as_deref(),
+            Ok(normalized),
+            "{input}"
+        );
     }
     for bad in [
         "https://example.com",
@@ -141,11 +161,40 @@ fn origins() {
         "https://example.com:44a",
         "https://example.com:123456",
         "https://example.com?:443",
+        // Leading zeros, or above 65535.
+        "https://example.com:0443",
+        "https://example.com:00",
+        "https://example.com:65536",
+        "https://example.com:99999",
+        // A `:` in the host outside an IPv6 literal.
+        "https://::1:443",
+        "https://a:b:443",
+        "https://example.com:443:443",
+        // IPv6 literals: brackets, hexadecimal, and a port.
+        "https://[::1]",
+        "https://[::1]443",
+        "https://[::1]:",
+        "https://[::g]:443",
+        "https://[]:443",
+        "https://[example.com]:443",
+        "https://[::1:443",
+        "https://::1]:443",
+        "https://a[::1]:443",
+        // Non-ASCII hosts go as A-labels.
+        "https://b\u{fc}cher.example:443",
     ] {
-        assert_eq!(check_origin(bad), Err(Error::InvalidOrigin), "{bad}");
+        assert_eq!(normalize_origin(bad), Err(Error::InvalidOrigin), "{bad}");
     }
     let long = format!("https://{}:443", "a".repeat(MAX_FIELD_LEN));
-    assert_eq!(check_origin(&long), Err(Error::TooLong));
+    assert_eq!(normalize_origin(&long), Err(Error::TooLong));
+}
+
+#[test]
+fn to_be_signed_normalizes_the_origin() {
+    let blob = |origin| to_be_signed("n", Algorithm::RsaSha256, origin, None, "kid", "abc");
+    let canonical = blob("https://example.com:443").unwrap();
+    assert_eq!(blob("HTTPS://Example.Com:443").unwrap(), canonical);
+    assert_eq!(blob("https://example.com:0443"), Err(Error::InvalidOrigin));
 }
 
 #[test]
@@ -298,6 +347,15 @@ fn getchal_body() {
     assert_eq!(parse_getchal_body(b"\xffab"), Err(Error::Malformed));
     let long = vec![b'a'; MAX_FIELD_LEN + 1];
     assert_eq!(parse_getchal_body(&long), Err(Error::TooLong));
+    let mut fits = vec![b'a'; MAX_FIELD_LEN];
+    assert_eq!(parse_getchal_body(&fits).unwrap().len(), MAX_FIELD_LEN);
+    // Non-ASCII octets are refused at once, even at the length limit.
+    fits.truncate(MAX_FIELD_LEN - 1);
+    fits.push(0xc3);
+    assert_eq!(parse_getchal_body(&fits), Err(Error::Malformed));
+    fits.pop();
+    fits.extend_from_slice("\u{e9}".as_bytes());
+    assert_eq!(parse_getchal_body(&fits), Err(Error::Malformed));
     assert_eq!(WELL_KNOWN_GETCHAL, "/.well-known/hoba/getchal");
     assert_eq!(WELL_KNOWN_REGISTER, "/.well-known/hoba/register");
     assert_eq!(WELL_KNOWN_LOGOUT, "/.well-known/hoba/logout");

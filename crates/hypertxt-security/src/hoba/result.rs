@@ -11,7 +11,7 @@ use hypertxt_core::encoding::{BASE64URL, BASE64URL_NOPAD};
 
 use super::{
     Algorithm, CHALLENGE_LEN, Error, MAX_FIELD_LEN, MAX_RESULT_LEN, MAX_SIGNATURE_LEN, NONCE_LEN,
-    SCHEME, check_field, check_origin, is_base64url, is_challenge,
+    SCHEME, check_field, is_base64url, is_challenge, normalize_origin,
 };
 use crate::crypto::{CryptoProvider, SigningKey, VerifyingKey, constant_time_eq};
 
@@ -102,7 +102,9 @@ impl HobaChallenge {
     }
 
     /// How long a signature of the challenge is accepted, in seconds from
-    /// when the response was sent; 0 means one signature only.
+    /// when the response was sent; 0 means one signature only, within the
+    /// `single_use_lifetime` the server gives
+    /// [`IssuedChallenge::verify`].
     pub fn max_age(&self) -> u32 {
         self.max_age
     }
@@ -128,6 +130,11 @@ fn max_age_value(value: &[u8]) -> Result<u32, Error> {
 /// algorithm number, the origin, the realm (empty if none), the `kid` and
 /// the challenge, preceded by its length in octets in decimal and a colon.
 ///
+/// The origin is normalized first, as the ASCII serialization of RFC 6454
+/// §6.2 does, so that both sides sign the same octets: the scheme and
+/// host are lowercased, and the port is kept (HOBA always writes it, §2)
+/// without leading zeros.
+///
 /// Fails with [`Error::Malformed`] when the nonce or `kid` is not
 /// base64url, or the challenge not a challenge; with
 /// [`Error::InvalidOrigin`] for an origin that is not `scheme "://" host
@@ -142,7 +149,7 @@ pub fn to_be_signed(
     challenge: &str,
 ) -> Result<Vec<u8>, Error> {
     check_field(nonce, is_base64url)?;
-    check_origin(origin)?;
+    let origin = normalize_origin(origin)?;
     check_field(kid, is_base64url)?;
     check_field(challenge, is_challenge)?;
     let realm = realm.unwrap_or_default();
@@ -324,44 +331,106 @@ impl ClientResult {
     pub fn signature(&self) -> &[u8] {
         &self.signature
     }
+}
 
-    /// Verifies the result on the server (RFC 7486 §3): the challenge must
-    /// be `issued`, issued at `issued_at` and, unless its `max-age` is 0,
-    /// not older than `max-age` seconds at `now` (both in seconds since
-    /// the same epoch, a `now` before `issued_at` counting as no time
-    /// elapsed); the signature must verify with `key`, the public
-    /// key registered for [`kid`](Self::kid), over the blob built with
-    /// the server's `origin` and the issued challenge's realm.
+/// A challenge the server issued, with the time it issued it: the state
+/// to keep until a client result for the challenge arrives.
+///
+/// It is not `Clone`: [`verify`](Self::verify) consumes it and gives it
+/// back only when the challenge may sign again, so that a challenge with
+/// `max-age=0` cannot verify a second result by mistake. A server that
+/// keeps its challenges elsewhere (a shared store) builds one with
+/// [`new`](Self::new) when a result arrives, and must then remove the
+/// challenge from its store itself.
+#[derive(Debug, PartialEq, Eq)]
+pub struct IssuedChallenge {
+    challenge: HobaChallenge,
+    issued_at: u64,
+}
+
+impl IssuedChallenge {
+    /// `challenge`, sent at `issued_at` (seconds since an epoch the caller
+    /// chooses, the same as the `now` of [`verify`](Self::verify)).
+    pub fn new(challenge: HobaChallenge, issued_at: u64) -> Self {
+        Self {
+            challenge,
+            issued_at,
+        }
+    }
+
+    /// The challenge.
+    pub fn challenge(&self) -> &HobaChallenge {
+        &self.challenge
+    }
+
+    /// When it was issued.
+    pub fn issued_at(&self) -> u64 {
+        self.issued_at
+    }
+
+    /// Verifies `result` on the server (RFC 7486 §3), consuming the
+    /// challenge.
+    ///
+    /// The result's challenge must be this one (compared in constant
+    /// time) and not expired at `now`: a challenge with a `max-age` lasts
+    /// `max-age` seconds after `issued_at`, and one with `max-age=0`, for
+    /// which RFC 7486 §3 limits the number of signatures (one) but not
+    /// the time, lasts `single_use_lifetime` seconds, a bound the caller
+    /// chooses (a few seconds to a few minutes, §8), so that no challenge
+    /// lives forever. A `now` before
+    /// `issued_at` counts as no time elapsed. The signature must verify
+    /// with `key`, the public key registered for
+    /// [`ClientResult::kid`], over the blob built with the server's
+    /// `origin` (normalized as [`to_be_signed`] does) and the challenge's
+    /// realm.
+    ///
+    /// # Single use and replay
+    ///
+    /// On success, a challenge with `max-age=0` is spent (`Ok(None)`): RFC
+    /// 7486 §3 accepts one signature only. A challenge with a `max-age`
+    /// is given back (`Ok(Some(challenge))`), since RFC 7486 §3 accepts
+    /// its signatures, and replays of them, until it expires (§8: the
+    /// result is then like a bearer token); a server that wants single use
+    /// drops it, and one that keeps challenges in its own store removes
+    /// the challenge there before it verifies, putting it back only if
+    /// this gives it back. On failure the challenge is spent too: the
+    /// server answers with a new `401` and a new challenge (§3).
     ///
     /// Fails with [`Error::ChallengeMismatch`], [`Error::Expired`],
     /// [`Error::UnsupportedAlgorithm`] (a key of another algorithm),
     /// [`Error::InvalidOrigin`] or [`Error::InvalidSignature`].
     pub fn verify(
-        &self,
+        self,
+        result: &ClientResult,
         key: &dyn VerifyingKey,
         origin: &str,
-        issued: &HobaChallenge,
-        issued_at: u64,
         now: u64,
-    ) -> Result<(), Error> {
-        if !constant_time_eq(self.challenge.as_bytes(), issued.challenge.as_bytes()) {
+        single_use_lifetime: u64,
+    ) -> Result<Option<Self>, Error> {
+        let issued = &self.challenge;
+        if !constant_time_eq(result.challenge.as_bytes(), issued.challenge.as_bytes()) {
             return Err(Error::ChallengeMismatch);
         }
-        if issued.max_age > 0 && now.saturating_sub(issued_at) > u64::from(issued.max_age) {
+        let lifetime = match issued.max_age {
+            0 => single_use_lifetime,
+            max_age => u64::from(max_age),
+        };
+        if now.saturating_sub(self.issued_at) > lifetime {
             return Err(Error::Expired);
         }
         let algorithm = Algorithm::from_signature_algorithm(key.algorithm())
             .ok_or(Error::UnsupportedAlgorithm)?;
         let tbs = to_be_signed(
-            &self.nonce,
+            &result.nonce,
             algorithm,
             origin,
             issued.realm(),
-            &self.kid,
-            &self.challenge,
+            &result.kid,
+            &result.challenge,
         )?;
-        key.verify(&tbs, &self.signature)
-            .map_err(|_| Error::InvalidSignature)
+        key.verify(&tbs, &result.signature)
+            .map_err(|_| Error::InvalidSignature)?;
+        Ok((issued.max_age > 0).then_some(self))
     }
 }
 

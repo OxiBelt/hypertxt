@@ -13,16 +13,17 @@
 //! 3. the server looks up the public key registered for the `kid`, checks
 //!    that the challenge is one it issued and is still fresh, and verifies
 //!    the signature over the blob rebuilt with its own origin
-//!    ([`ClientResult::verify`]).
+//!    ([`IssuedChallenge::verify`]).
 //!
 //! The challenge is not kept by this module: the caller stores the
-//! challenges it issues with the time it issued them, looks the one of a
-//! result up, and passes the time to the verification. A signature is
-//! valid for `max-age` seconds after the challenge was sent and can be
-//! replayed within that window (RFC 7486 §3, §8); a `max-age` of zero
-//! means that only one signature is accepted for the challenge, so the
-//! caller removes a challenge from its store once a signature for it
-//! verifies (always, unless it accepts replays within `max-age`).
+//! challenges it issues with the time it issued them
+//! ([`IssuedChallenge`]), looks the one of a result up, and verifies the
+//! result with it ([`IssuedChallenge::verify`], which consumes it and
+//! documents single use and replay). A signature is valid for `max-age`
+//! seconds after the challenge was sent and can be replayed within that
+//! window (RFC 7486 §3, §8); a `max-age` of zero means that only one
+//! signature is accepted for the challenge, within a lifetime the server
+//! chooses.
 //!
 //! The example of RFC 7486 Appendix B, verified by the server; a client
 //! signs with [`ClientResult::sign`]:
@@ -33,7 +34,7 @@
 //! use hypertxt_core::encoding::BASE64URL_NOPAD;
 //! use hypertxt_security::crypto::rustcrypto::provider;
 //! use hypertxt_security::crypto::{PublicKeyFormat, SignatureAlgorithm};
-//! use hypertxt_security::hoba::{ClientResult, HobaChallenge};
+//! use hypertxt_security::hoba::{ClientResult, HobaChallenge, IssuedChallenge};
 //!
 //! // The key registered for the kid, an SPKI (in base64url in the RFC).
 //! let spki = BASE64URL_NOPAD.decode(concat!(
@@ -49,8 +50,9 @@
 //! let key = rsa.verifying_key(PublicKeyFormat::SpkiDer, &spki)?;
 //!
 //! // The challenge the server issued at time 1000, valid for 10 seconds.
-//! let issued =
+//! let challenge =
 //!     HobaChallenge::with_challenge("pUE77w0LylHypHKhBqAiQHuGC751GiOVv4/7pSlo9jc=", 10)?;
+//! let issued = IssuedChallenge::new(challenge, 1000);
 //! let authorization = concat!(
 //!     r#"HOBA result="vesscamS2Kze4FFOg3e2UyCJPhuQ6_3_gzN-k_L6t3w."#,
 //!     "pUE77w0LylHypHKhBqAiQHuGC751GiOVv4/7pSlo9jc=.Pm3yUW-sW5Q.",
@@ -63,8 +65,11 @@
 //! );
 //! let result = ClientResult::from_credentials(&Credentials::parse(authorization.as_bytes())?)?;
 //! assert_eq!(result.kid(), "vesscamS2Kze4FFOg3e2UyCJPhuQ6_3_gzN-k_L6t3w");
-//! // Verified at time 1005 against the server's own origin.
-//! result.verify(&*key, "https://example.com:443", &issued, 1000, 1005)?;
+//! // Verified at time 1005 against the server's own origin; a challenge
+//! // with `max-age=0` would be good for one signature within 60 seconds.
+//! let again = issued.verify(&result, &*key, "https://example.com:443", 1005, 60)?;
+//! // RFC 7486 accepts more signatures until `max-age`; drop it for single use.
+//! assert!(again.is_some());
 //! # }
 //! # Ok::<(), Box<dyn core::error::Error>>(())
 //! ```
@@ -76,8 +81,10 @@
 //! [`Algorithm::RsaSha1`] (number 1) optional (RFC 7486 §7, §9.3), both
 //! RSASSA-PKCS1-v1_5 through the provider's signature schemes. RSA-SHA1 is
 //! weak (SHA-1 collisions) and kept only because the registry lists it.
-//! RFC 7486 §7 asks for moduli of at least 2048 bits; the key size is the
-//! caller's to check when it registers a key.
+//! RFC 7486 §7 asks for moduli of at least 2048 bits. The RustCrypto
+//! provider enforces 2048-bit moduli or more when it reads a key; other
+//! providers may not, and with them the key size is the caller's to check
+//! when it registers a key.
 //!
 //! # What this module does not do
 //!
@@ -111,7 +118,9 @@
 //! strictly. Appendix B of RFC 7486 signs a challenge in the standard
 //! base64 alphabet (with `/`), so a challenge may also hold `+` and `/`;
 //! the challenges this module issues are base64url. The origin is
-//! `scheme "://" host ":" port`, with the port always present (§2). A
+//! `scheme "://" host ":" port`, with the port always present (§2),
+//! normalized as RFC 6454 §6.2 serializes origins (lowercase scheme and
+//! host, a port without leading zeros, an IPv6 host in brackets). A
 //! client result is at most [`MAX_RESULT_LEN`] octets, a challenge, `kid`
 //! or nonce at most [`MAX_FIELD_LEN`], an origin or realm at most
 //! [`MAX_FIELD_LEN`] and a signature at most [`MAX_SIGNATURE_LEN`] octets
@@ -130,7 +139,7 @@ mod sign_tests;
 #[cfg(test)]
 mod tests;
 
-pub use result::{ClientResult, HobaChallenge, to_be_signed};
+pub use result::{ClientResult, HobaChallenge, IssuedChallenge, to_be_signed};
 
 /// The authentication scheme name.
 pub const SCHEME: &str = "HOBA";
@@ -295,7 +304,12 @@ impl Hobareg {
 pub fn parse_getchal_body(body: &[u8]) -> Result<String, Error> {
     let mut out = String::new();
     for &b in body.iter().filter(|b| !b.is_ascii_whitespace()) {
-        if out.len() == MAX_FIELD_LEN {
+        // A challenge is ASCII: refuse other octets at once, so that each
+        // pushed octet is one octet of `out`.
+        if !b.is_ascii() {
+            return Err(Error::Malformed);
+        }
+        if out.len() >= MAX_FIELD_LEN {
             return Err(Error::TooLong);
         }
         out.push(char::from(b));
@@ -333,26 +347,66 @@ fn check_field(s: &str, valid: fn(&str) -> bool) -> Result<(), Error> {
     }
 }
 
-/// Checks an origin: `scheme "://" host ":" port` (RFC 7486 §2), with a
-/// scheme of RFC 3986 §3.1, a host without `/`, `?`, `#`, `@`, spaces or
-/// controls, and a decimal port that is always present.
-fn check_origin(origin: &str) -> Result<(), Error> {
+/// Normalizes an origin, `scheme "://" host ":" port` (RFC 7486 §2), as
+/// the ASCII serialization of RFC 6454 §6.2 does: the scheme (of RFC 3986
+/// §3.1) and the host are lowercased, and the port, always present, is a
+/// decimal number up to 65535 without leading zeros. The host is a name
+/// or IPv4 address of ASCII characters other than `/`, `?`, `#`, `@`,
+/// `[`, `]`, `:`, spaces and controls, or an IPv6 literal in brackets
+/// (hexadecimal digits, `:` and `.`). An internationalized name is passed
+/// in its A-label form, as RFC 6454 §6.2 serializes it.
+fn normalize_origin(origin: &str) -> Result<String, Error> {
     if origin.len() > MAX_FIELD_LEN {
         return Err(Error::TooLong);
     }
     let (scheme, rest) = origin.split_once("://").ok_or(Error::InvalidOrigin)?;
-    let scheme_ok = scheme.bytes().enumerate().all(|(i, b)| {
-        b.is_ascii_alphabetic()
-            || (i > 0 && (b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.')))
-    });
-    let (host, port) = rest.rsplit_once(':').ok_or(Error::InvalidOrigin)?;
-    let host_ok = !host.is_empty()
-        && host
-            .bytes()
-            .all(|b| b.is_ascii_graphic() && !matches!(b, b'/' | b'?' | b'#' | b'@'));
-    let port_ok = !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit());
-    if scheme.is_empty() || !scheme_ok || !host_ok || !port_ok {
+    let scheme_ok = !scheme.is_empty()
+        && scheme.bytes().enumerate().all(|(i, b)| {
+            b.is_ascii_alphabetic()
+                || (i > 0 && (b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.')))
+        });
+    let (host, port) = match rest.strip_prefix('[') {
+        Some(literal) => {
+            let (address, port) = literal.split_once(']').ok_or(Error::InvalidOrigin)?;
+            let ok = address.contains(':')
+                && address
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'));
+            let port = port.strip_prefix(':').ok_or(Error::InvalidOrigin)?;
+            if !ok {
+                return Err(Error::InvalidOrigin);
+            }
+            (
+                rest.get(..address.len() + 2).ok_or(Error::InvalidOrigin)?,
+                port,
+            )
+        }
+        None => {
+            let (host, port) = rest.split_once(':').ok_or(Error::InvalidOrigin)?;
+            let ok = !host.is_empty()
+                && host.bytes().all(|b| {
+                    b.is_ascii_graphic() && !matches!(b, b'/' | b'?' | b'#' | b'@' | b'[' | b']')
+                });
+            if !ok {
+                return Err(Error::InvalidOrigin);
+            }
+            (host, port)
+        }
+    };
+    let port_ok = !port.is_empty()
+        && port.len() <= 5
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && (port.len() == 1 || !port.starts_with('0'))
+        && port.parse::<u32>().is_ok_and(|p| p <= 65535);
+    if !scheme_ok || !port_ok {
         return Err(Error::InvalidOrigin);
     }
-    Ok(())
+    let mut out = String::with_capacity(origin.len());
+    out.push_str(scheme);
+    out.push_str("://");
+    out.push_str(host);
+    out.push(':');
+    out.push_str(port);
+    out.make_ascii_lowercase();
+    Ok(out)
 }

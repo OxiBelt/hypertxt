@@ -18,6 +18,23 @@ use crate::test_keys::{
     TEST_KEY_RSA_PSS_PUBLIC, b64,
 };
 
+/// The lifetime the tests give a challenge with `max-age=0`.
+const SINGLE_USE_LIFETIME: u64 = 60;
+
+/// Verifies `result` with `challenge`, issued at `issued_at`, at `now`.
+fn verify(
+    result: &ClientResult,
+    key: &dyn VerifyingKey,
+    origin: &str,
+    challenge: &HobaChallenge,
+    issued_at: u64,
+    now: u64,
+) -> Result<(), Error> {
+    IssuedChallenge::new(challenge.clone(), issued_at)
+        .verify(result, key, origin, now, SINGLE_USE_LIFETIME)
+        .map(|_| ())
+}
+
 /// The public key of RFC 7486 Appendix B, an SPKI written in base64url.
 const APPENDIX_B_KEY: &str = concat!(
     "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAviE8fMrGIPZN9up94M28",
@@ -84,25 +101,37 @@ fn appendix_b_verifies() {
         result.to_credentials().unwrap().to_header_value(),
         APPENDIX_B_AUTHORIZATION
     );
-    result
-        .verify(&*key, APPENDIX_B_ORIGIN, &issued, 1000, 1000)
-        .unwrap();
+    verify(&result, &*key, APPENDIX_B_ORIGIN, &issued, 1000, 1000).unwrap();
     // Not with another origin, a realm, or after max-age.
     assert_eq!(
-        result.verify(&*key, "https://example.com:8443", &issued, 1000, 1000),
+        verify(
+            &result,
+            &*key,
+            "https://example.com:8443",
+            &issued,
+            1000,
+            1000
+        ),
         Err(Error::InvalidSignature)
     );
     assert_eq!(
-        result.verify(&*key, "http://example.com:443", &issued, 1000, 1000),
+        verify(
+            &result,
+            &*key,
+            "http://example.com:443",
+            &issued,
+            1000,
+            1000
+        ),
         Err(Error::InvalidSignature)
     );
     let with_realm = issued.clone().with_realm(b"realm").unwrap();
     assert_eq!(
-        result.verify(&*key, APPENDIX_B_ORIGIN, &with_realm, 1000, 1000),
+        verify(&result, &*key, APPENDIX_B_ORIGIN, &with_realm, 1000, 1000),
         Err(Error::InvalidSignature)
     );
     assert_eq!(
-        result.verify(&*key, APPENDIX_B_ORIGIN, &issued, 1000, 1011),
+        verify(&result, &*key, APPENDIX_B_ORIGIN, &issued, 1000, 1011),
         Err(Error::Expired)
     );
 }
@@ -172,9 +201,15 @@ fn deterministic_signatures() {
         let parsed =
             ClientResult::from_credentials(&Credentials::parse(header.as_bytes()).unwrap())
                 .unwrap();
-        parsed
-            .verify(&*rsa_verifying_key(algorithm), origin, &challenge, 0, 60)
-            .unwrap();
+        verify(
+            &parsed,
+            &*rsa_verifying_key(algorithm),
+            origin,
+            &challenge,
+            0,
+            60,
+        )
+        .unwrap();
     }
 }
 
@@ -198,12 +233,8 @@ fn random_round_trip() {
     assert_ne!(first.nonce(), second.nonce());
     assert_eq!(first.nonce().len(), 22);
     let public = key.verifying_key();
-    first
-        .verify(&*public, origin, &challenge, 100, 130)
-        .unwrap();
-    second
-        .verify(&*public, origin, &challenge, 100, 100)
-        .unwrap();
+    verify(&first, &*public, origin, &challenge, 100, 130).unwrap();
+    verify(&second, &*public, origin, &challenge, 100, 100).unwrap();
 }
 
 #[test]
@@ -213,41 +244,62 @@ fn verification_failures() {
     let public = key.verifying_key();
     let challenge = HobaChallenge::with_challenge("abc", 10).unwrap();
     let result = ClientResult::sign_with_nonce(&*key, "kid", origin, &challenge, "n").unwrap();
-    result
-        .verify(&*public, origin, &challenge, 100, 110)
-        .unwrap();
+    verify(&result, &*public, origin, &challenge, 100, 110).unwrap();
 
     // Wrong origin.
     assert_eq!(
-        result.verify(&*public, "https://evil.example:443", &challenge, 100, 100),
+        verify(
+            &result,
+            &*public,
+            "https://evil.example:443",
+            &challenge,
+            100,
+            100
+        ),
         Err(Error::InvalidSignature)
     );
     assert_eq!(
-        result.verify(&*public, "https://www.example.com", &challenge, 100, 100),
+        verify(
+            &result,
+            &*public,
+            "https://www.example.com",
+            &challenge,
+            100,
+            100
+        ),
         Err(Error::InvalidOrigin)
     );
     // Expired challenge; a clock before the issue time is not expiry.
     assert_eq!(
-        result.verify(&*public, origin, &challenge, 100, 111),
+        verify(&result, &*public, origin, &challenge, 100, 111),
         Err(Error::Expired)
     );
     assert_eq!(
-        result.verify(&*public, origin, &challenge, 100, u64::MAX),
+        verify(&result, &*public, origin, &challenge, 100, u64::MAX),
         Err(Error::Expired)
     );
-    assert!(result.verify(&*public, origin, &challenge, 100, 0).is_ok());
-    // max-age 0: one signature, no time limit.
+    assert!(verify(&result, &*public, origin, &challenge, 100, 0).is_ok());
+    // max-age 0: one signature, within the caller's lifetime.
     let once = HobaChallenge::with_challenge("abc", 0).unwrap();
-    assert!(result.verify(&*public, origin, &once, 0, u64::MAX).is_ok());
+    assert!(verify(&result, &*public, origin, &once, 0, SINGLE_USE_LIFETIME).is_ok());
+    assert_eq!(
+        verify(&result, &*public, origin, &once, 0, SINGLE_USE_LIFETIME + 1),
+        Err(Error::Expired)
+    );
+    assert_eq!(
+        verify(&result, &*public, origin, &once, 0, u64::MAX),
+        Err(Error::Expired)
+    );
     // Another challenge.
     let other = HobaChallenge::with_challenge("abd", 10).unwrap();
     assert_eq!(
-        result.verify(&*public, origin, &other, 100, 100),
+        verify(&result, &*public, origin, &other, 100, 100),
         Err(Error::ChallengeMismatch)
     );
     // Wrong algorithm: the key registered as RSA-SHA1.
     assert_eq!(
-        result.verify(
+        verify(
+            &result,
             &*rsa_verifying_key(Algorithm::RsaSha1),
             origin,
             &challenge,
@@ -262,7 +314,7 @@ fn verification_failures() {
         .verifying_key(PublicKeyFormat::SpkiDer, &b64(TEST_KEY_ED25519_PUBLIC))
         .unwrap();
     assert_eq!(
-        result.verify(&*ed_public, origin, &challenge, 100, 100),
+        verify(&result, &*ed_public, origin, &challenge, 100, 100),
         Err(Error::UnsupportedAlgorithm)
     );
     let ed_private = ed25519
@@ -275,7 +327,7 @@ fn verification_failures() {
     // Another key.
     let (other_key, ..) = appendix_b();
     assert_eq!(
-        result.verify(&*other_key, origin, &challenge, 100, 100),
+        verify(&result, &*other_key, origin, &challenge, 100, 100),
         Err(Error::InvalidSignature)
     );
     // Tampered fields: the kid, the nonce, the signature.
@@ -287,14 +339,14 @@ fn verification_failures() {
     ] {
         let tampered = ClientResult::parse(tampered.as_bytes()).unwrap();
         assert_eq!(
-            tampered.verify(&*public, origin, &challenge, 100, 100),
+            verify(&tampered, &*public, origin, &challenge, 100, 100),
             Err(Error::InvalidSignature)
         );
     }
     // A truncated signature.
     let truncated = ClientResult::parse(b"kid.abc.n.AAAA").unwrap();
     assert_eq!(
-        truncated.verify(&*public, origin, &challenge, 100, 100),
+        verify(&truncated, &*public, origin, &challenge, 100, 100),
         Err(Error::InvalidSignature)
     );
     // Bad base64url in the signature (standard base64 characters).
@@ -316,4 +368,46 @@ fn signing_refuses_bad_fields() {
     assert_eq!(sign("kid", "https://h:1", "n.n"), Err(Error::Malformed));
     assert_eq!(sign("k/d", "https://h:1", "n"), Err(Error::Malformed));
     assert_eq!(sign("kid", "https://h", "n"), Err(Error::InvalidOrigin));
+}
+
+#[test]
+fn single_use_is_structural() {
+    let origin = "https://www.example.com:443";
+    let key = rsa_signing_key(Algorithm::RsaSha256);
+    let public = key.verifying_key();
+    // max-age=0: the challenge is spent by the first signature.
+    let once = HobaChallenge::with_challenge("abc", 0).unwrap();
+    let result = ClientResult::sign_with_nonce(&*key, "kid", origin, &once, "n").unwrap();
+    let issued = IssuedChallenge::new(once.clone(), 100);
+    assert_eq!(issued.challenge(), &once);
+    assert_eq!(issued.issued_at(), 100);
+    let spent = issued.verify(&result, &*public, origin, 130, 30).unwrap();
+    assert!(spent.is_none());
+    // A zero lifetime allows the issue second only.
+    let issued = IssuedChallenge::new(once.clone(), 100);
+    assert_eq!(
+        issued.verify(&result, &*public, origin, 101, 0),
+        Err(Error::Expired)
+    );
+    // max-age=10: given back while it may sign again.
+    let challenge = HobaChallenge::with_challenge("abc", 10).unwrap();
+    let issued = IssuedChallenge::new(challenge, 100);
+    let again = issued
+        .verify(&result, &*public, origin, 105, 0)
+        .unwrap()
+        .unwrap();
+    let again = again
+        .verify(&result, &*public, origin, 110, 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        again.verify(&result, &*public, origin, 111, 0),
+        Err(Error::Expired)
+    );
+    // The origin is normalized on both sides.
+    let upper =
+        ClientResult::sign_with_nonce(&*key, "kid", "HTTPS://WWW.Example.COM:443", &once, "n")
+            .unwrap();
+    assert_eq!(upper.signature(), result.signature());
+    assert!(verify(&upper, &*public, "https://www.EXAMPLE.com:443", &once, 0, 0).is_ok());
 }
