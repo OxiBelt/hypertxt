@@ -69,7 +69,8 @@ use in `hypertxt` where one is needed:
 | Deprecation and sunset | RFC 9745 (`deprecation`), RFC 8594 | `Deprecation` done; `Sunset` waits for the shared HTTP-date type |
 | JSON | RFC 8259 (`json`), the base of the next row | Done |
 | Problem details | RFC 9457 (`problem-details`), JSON format | Done |
-| Link sets, API catalogs | RFC 9264, RFC 9727 | Planned |
+| Link sets | RFC 9264 (`linkset`) | Done |
+| API catalogs | RFC 9727 | Planned |
 
 ## HTTP/3
 

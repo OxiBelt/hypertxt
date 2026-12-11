@@ -39,6 +39,7 @@
 //! | `deprecation` (default) | `hypertxt::deprecation` | The `Deprecation` field (RFC 9745) |
 //! | `json` (default) | `hypertxt::json` | JSON (RFC 8259) |
 //! | `problem-details` (default) | `hypertxt::problem_details` | Problem Details for HTTP APIs (RFC 9457) |
+//! | `linkset` (default) | `hypertxt::linkset` | Link sets (RFC 9264) |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]

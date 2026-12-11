@@ -1,0 +1,276 @@
+//! Link sets (RFC 9264): documents that carry a set of links, as
+//! `application/linkset` (the `Link` field syntax, with newlines) or as
+//! `application/linkset+json`.
+//!
+//! ```
+//! use hypertxt_core::link::Link;
+//! use hypertxt_core::linkset;
+//!
+//! let json = br#"{ "linkset": [
+//!     { "anchor": "https://example.net/bar",
+//!       "item": [ {"href": "https://example.com/foo1"},
+//!                 {"href": "https://example.com/foo2", "type": "text/html"} ] } ] }"#;
+//! let links = linkset::parse_json(json)?;
+//! assert_eq!(links.len(), 2);
+//! assert_eq!(links[1].anchor(), Some("https://example.net/bar"));
+//! assert!(links[1].has_rel("item"));
+//! assert_eq!(links[1].media_type(), Some("text/html"));
+//!
+//! assert_eq!(
+//!     linkset::to_text(&links),
+//!     "<https://example.com/foo1>; rel=\"item\"; anchor=\"https://example.net/bar\",\n\
+//!      <https://example.com/foo2>; rel=\"item\"; anchor=\"https://example.net/bar\"; type=\"text/html\""
+//! );
+//! assert_eq!(linkset::parse_json(linkset::to_json(&links).as_bytes())?, links);
+//! # Ok::<(), Box<dyn core::error::Error>>(())
+//! ```
+//!
+//! Both formats read into the [`Link`]s of the `link` module, one per
+//! relation type, and are written from them, so a set converts between
+//! the formats and the `Link` field (§4.2.5). RFC 8187 values, such as
+//! `title*`, are decoded and encoded on the way (§4.2.4.2).
+//!
+//! Anchors and targets are returned as sent. A link set may be used
+//! outside of the HTTP exchange it came in, so a relative reference must
+//! be resolved against a context the application determines, and links
+//! whose context it cannot determine should be ignored (§4, §6). A user
+//! agent must process each link independently (§6).
+
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt;
+
+use crate::json::{self, Object, Value};
+use crate::link::Link;
+
+/// The media type of the `Link` field syntax format (§4.1).
+pub const MEDIA_TYPE: &str = "application/linkset";
+
+/// The media type of the JSON format (§4.2).
+pub const JSON_MEDIA_TYPE: &str = "application/linkset+json";
+
+/// Parses an `application/linkset` document (§4.1): the `Link` field
+/// syntax, in which newlines may also separate. It is parsed as RFC 8288
+/// Appendix B parses a field, so parsing stops at the first link that
+/// does not parse.
+pub fn parse_text(input: &[u8]) -> Vec<Link> {
+    let field: Vec<u8> = input
+        .iter()
+        .map(|&b| if matches!(b, b'\r' | b'\n') { b' ' } else { b })
+        .collect();
+    Link::parse(&field)
+}
+
+/// Writes an `application/linkset` document (§4.1): the links as a `Link`
+/// field value, one link per line.
+pub fn to_text(links: &[Link]) -> String {
+    let mut out = String::new();
+    for (i, link) in links.iter().enumerate() {
+        if i > 0 {
+            out.push_str(",\n");
+        }
+        out.push_str(&link.to_string());
+    }
+    out
+}
+
+/// Parses an `application/linkset+json` document (§4.2): an object whose
+/// `linkset` member is an array of link context objects. The links come
+/// in document order, one per relation type and target.
+///
+/// A document that is not JSON (it must be UTF-8, §4.2) or has no
+/// `linkset` array is an error. Inside it, a member that breaks the rules
+/// of §4.2.2 to §4.2.4, such as a link target object without `href`, a
+/// relation type or target that is not a URI reference or an attribute of
+/// the wrong type, leaves out what it describes, and the rest is read;
+/// other members of the top-level object are ignored (§4.2.5). An
+/// extension attribute given as a string instead of an array, as in the
+/// example of §7.2, is read as one value.
+pub fn parse_json(input: &[u8]) -> Result<Vec<Link>, ParseError> {
+    let Value::Object(doc) = Value::parse(input).map_err(ParseError::Json)? else {
+        return Err(ParseError::NoLinkset);
+    };
+    let contexts = doc
+        .get("linkset")
+        .and_then(Value::as_array)
+        .ok_or(ParseError::NoLinkset)?;
+    let mut links = Vec::new();
+    for context in contexts {
+        let Some(context) = context.as_object() else {
+            continue;
+        };
+        let anchor = match context.get("anchor") {
+            None => None,
+            Some(Value::String(anchor)) => Some(anchor.as_str()),
+            Some(_) => continue,
+        };
+        for (rel, targets) in context.iter() {
+            if rel == "anchor" || !Link::is_valid_rel(rel) {
+                continue;
+            }
+            for target in targets.as_array().unwrap_or_default() {
+                if let Some(link) = target.as_object().and_then(|t| link(anchor, rel, t)) {
+                    links.push(link);
+                }
+            }
+        }
+    }
+    Ok(links)
+}
+
+/// The link of a link target object (§4.2.3), or `None` if it breaks the
+/// rules of §4.2.3 and §4.2.4.
+fn link(anchor: Option<&str>, rel: &str, target: &Object) -> Option<Link> {
+    let mut link = Link::new(target.get("href")?.as_str()?).ok()?;
+    if let Some(anchor) = anchor {
+        link = link.with_anchor(anchor).ok()?;
+    }
+    link.push_rel(rel);
+    for (name, value) in target.iter() {
+        match (name, value) {
+            ("href", _) => {}
+            // Not repeatable, so a string (§4.2.4.1).
+            ("media" | "title" | "type", Value::String(v)) => {
+                link.push_attribute_in(name, v, None).ok()?;
+            }
+            ("media" | "title" | "type", _) => return None,
+            // §4.2.4.3 wants an array, but the example of §7.2 gives
+            // `datetime` as a string: read it as one value.
+            (_, Value::String(v)) if !name.ends_with('*') => {
+                link.push_attribute_in(name, v, None).ok()?;
+            }
+            // Every other attribute is an array (§4.2.4.1, §4.2.4.3) of
+            // strings, or of objects for a name with `*` (§4.2.4.2).
+            (_, Value::Array(values)) => {
+                let (name, ext) = match name.strip_suffix('*') {
+                    Some(base) => (base, true),
+                    None => (name, false),
+                };
+                for value in values {
+                    let (value, language) = if ext {
+                        let o = value.as_object()?;
+                        let language = match o.get("language") {
+                            None => None,
+                            Some(l) => Some(l.as_str()?),
+                        };
+                        (o.get("value")?.as_str()?, language)
+                    } else {
+                        (value.as_str()?, None)
+                    };
+                    link.push_attribute_in(name, value, language).ok()?;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(link)
+}
+
+/// Writes an `application/linkset+json` document (§4.2). Links with the
+/// same anchor share a link context object, in the order of their first
+/// link, and links with the same relation type in it share its array. A
+/// link without relation types cannot be represented and is left out.
+///
+/// `hreflang` and extension attributes become arrays, `media`, `title`
+/// and `type` strings; an attribute with a language becomes `name*` with
+/// `value` and `language` (§4.2.4). An attribute named `href` cannot be
+/// represented either and is left out.
+pub fn to_json(links: &[Link]) -> String {
+    let mut contexts: Vec<Context<'_>> = Vec::new();
+    let mut context_index: BTreeMap<Option<&str>, usize> = BTreeMap::new();
+    let mut rel_index: BTreeMap<(usize, &str), usize> = BTreeMap::new();
+    for link in links {
+        let c = *context_index.entry(link.anchor()).or_insert_with(|| {
+            contexts.push((link.anchor(), Vec::new()));
+            contexts.len() - 1
+        });
+        let target = Value::Object(target_object(link));
+        for rel in link.rel() {
+            let rels = &mut contexts[c].1;
+            let r = *rel_index.entry((c, rel.as_str())).or_insert_with(|| {
+                rels.push((rel.as_str(), Vec::new()));
+                rels.len() - 1
+            });
+            rels[r].1.push(target.clone());
+        }
+    }
+    let mut array = Vec::new();
+    for (anchor, rels) in contexts {
+        if rels.is_empty() {
+            continue;
+        }
+        let mut context = Object::new();
+        if let Some(anchor) = anchor {
+            context.insert("anchor", anchor);
+        }
+        for (rel, targets) in rels {
+            context.insert(rel, targets);
+        }
+        array.push(Value::Object(context));
+    }
+    let mut doc = Object::new();
+    doc.insert("linkset", array);
+    Value::Object(doc).to_json()
+}
+
+/// A link context object being built: its anchor and, per relation type,
+/// its link target objects.
+type Context<'a> = (Option<&'a str>, Vec<(&'a str, Vec<Value>)>);
+
+/// The link target object of `link` (§4.2.3, §4.2.4).
+fn target_object(link: &Link) -> Object {
+    let mut o = Object::new();
+    o.insert("href", link.target());
+    for a in link.attributes() {
+        let name = a.name();
+        match (name, a.language()) {
+            // The target's own member; JSON cannot carry such an attribute.
+            ("href", _) => {}
+            ("media" | "title" | "type", None) => {
+                o.insert(name, a.value());
+            }
+            (_, None) => push(&mut o, String::from(name), Value::from(a.value())),
+            (_, Some(language)) => {
+                let mut v = Object::new();
+                v.insert("value", a.value());
+                v.insert("language", language);
+                push(&mut o, alloc::format!("{name}*"), Value::Object(v));
+            }
+        }
+    }
+    o
+}
+
+/// Appends `value` to the array member `name` of `o`.
+fn push(o: &mut Object, name: String, value: Value) {
+    match o.get_mut(&name) {
+        Some(Value::Array(values)) => values.push(value),
+        _ => {
+            o.insert(name, alloc::vec![value]);
+        }
+    }
+}
+
+/// An `application/linkset+json` document that cannot be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParseError {
+    /// The document is not JSON.
+    Json(json::ParseError),
+    /// The document is not an object with a `linkset` array (§4.2.1).
+    NoLinkset,
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Json(e) => e.fmt(f),
+            Self::NoLinkset => f.write_str("document has no linkset array"),
+        }
+    }
+}
+
+impl core::error::Error for ParseError {}
+
+#[cfg(test)]
+mod tests;
