@@ -81,7 +81,8 @@ jobs:
   # release, and on Linux with beta and nightly to see upcoming toolchain
   # changes early. Nightly failures are reported without failing the run.
   # macOS runs on macOS 27 arm64 only; GitHub labels that image `xcode-27`
-  # (there is no `macos-27` label).
+  # (there is no `macos-27` label). Windows runs on x86-64 and on Windows 11
+  # arm64.
   test:
     name: Test (${{ matrix.toolchain }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -97,6 +98,7 @@ jobs:
           - ubuntu-26.04-arm
           - xcode-27
           - windows-latest
+          - windows-11-arm
         toolchain:
           - msrv
           - stable
