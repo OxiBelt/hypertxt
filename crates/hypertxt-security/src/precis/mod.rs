@@ -62,6 +62,12 @@
 //! dropped, since the strings may be passwords; the strings the
 //! operations return belong to the caller. [`Error`] does not show the
 //! code point it names, for the same reason.
+//!
+//! Work and memory are linear in the input, with a constant factor: the
+//! working buffers take up to some tens of octets per input octet, and
+//! enforcement may run up to four times. The profiles set no length
+//! limit; callers bound the strings they take from a peer (HTTP field size
+//! limits do so for credentials in fields).
 
 use alloc::vec::Vec;
 use core::fmt;
@@ -85,8 +91,10 @@ pub use profile::{OpaqueString, UsernameCaseMapped, UsernameCasePreserved};
 /// point to one) for preparation and for the first checks of enforcement,
 /// and the mapped and normalised string for the later checks.
 ///
-/// Neither `Display` nor `Debug` shows the code point, which may belong to
-/// a password; it is in the fields of the variant.
+/// The code point of a variant is the one the rule was checked on, after
+/// the width mapping: a fullwidth letter is reported as the letter it maps
+/// to. Neither `Display` nor `Debug` shows it, since it may belong to a
+/// password; it is in the fields of the variant.
 #[non_exhaustive]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Error {

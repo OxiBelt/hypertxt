@@ -32,6 +32,9 @@ security = ["dep:hypertxt-security"]
 # The RustCrypto provider of `hypertxt::security`
 # (`hypertxt::security::crypto::rustcrypto`); nothing without `security`.
 rustcrypto = ["hypertxt-security?/rustcrypto"]
+# The mechanisms of `hypertxt::security`, each with its module; see the
+# manifest of `hypertxt-security`.
+precis = ["security", "hypertxt-security/precis"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
