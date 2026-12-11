@@ -107,8 +107,35 @@ fn refuses_invalid_text() {
     assert_eq!(e.offset(), 6);
     let e = Value::parse(b"{\"a\": 1, \"a\": 2}").unwrap_err();
     assert_eq!((e.offset(), e.reason()), (9, "duplicate member name"));
+    for nonchar in [
+        "\u{fdd0}",
+        "\u{fdef}",
+        "\u{fffe}",
+        "\u{ffff}",
+        "\u{10ffff}",
+        "\u{1fffe}",
+    ] {
+        let raw = alloc::format!("[\"a{nonchar}\"]");
+        assert_eq!(
+            Value::parse(raw.as_bytes()).unwrap_err().reason(),
+            "noncharacter in string"
+        );
+        let escaped = Value::from(nonchar)
+            .to_json()
+            .replace(nonchar, &escape_utf16(nonchar));
+        assert!(Value::parse(escaped.as_bytes()).is_err(), "{escaped}");
+        let name = alloc::format!("{{\"{nonchar}\":1}}");
+        assert!(Value::parse(name.as_bytes()).is_err());
+    }
+    assert!(Value::parse("\"\u{fdcf}\u{fdf0}\u{fffd}\"".as_bytes()).is_ok());
     let e = Value::parse(b"\"\xff\"").unwrap_err();
     assert_eq!((e.offset(), e.reason()), (1, "not UTF-8"));
+}
+
+fn escape_utf16(s: &str) -> String {
+    s.encode_utf16()
+        .map(|u| alloc::format!("\\u{u:04x}"))
+        .collect()
 }
 
 #[test]
@@ -156,12 +183,36 @@ fn builds_objects() {
         *v = Value::from(500u64);
     }
     assert_eq!(Value::from(o).to_json(), r#"{"status":500,"title":"Gone"}"#);
+
+    // Past the size from which objects keep an index, and back.
+    let mut big: Object = (0..20u64).map(|i| (alloc::format!("k{i}"), i)).collect();
+    assert_eq!(big.get("k19").and_then(Value::as_u64), Some(19));
+    for i in (0..20).step_by(2) {
+        assert!(big.remove(&alloc::format!("k{i}")).is_some());
+    }
+    assert_eq!(big.len(), 10);
+    assert_eq!(big.get("k19").and_then(Value::as_u64), Some(19));
+    assert_eq!(big.get("k1").and_then(Value::as_u64), Some(1));
+    assert_eq!(big.insert("k1", 100u64), Some(Value::from(1u64)));
+    assert!(!big.contains_key("k0"));
+}
+
+#[test]
+fn values_are_small() {
+    assert!(size_of::<Value>() <= 32);
 }
 
 #[test]
 fn numbers_from_floats() {
     assert_eq!(Number::from_f64(1.5).unwrap().as_str(), "1.5");
     assert_eq!(Number::from_f64(-0.0).unwrap().as_str(), "0");
+    assert_eq!(Number::from_f64(1e21).unwrap().as_str(), "1e21");
+    assert_eq!(Number::from_f64(123456.0).unwrap().as_str(), "123456");
+    assert_eq!(Number::from_f64(-1.5e-8).unwrap().as_str(), "-1.5e-8");
+    assert_eq!(Number::from_f64(1e-7).unwrap().as_str(), "0.0000001");
+    let max = Number::from_f64(f64::MAX).unwrap();
+    assert!(max.as_str().len() < 30);
+    assert_eq!(parse(max.as_str()).as_f64(), Some(f64::MAX));
     assert_eq!(Number::from_f64(f64::NAN), None);
     assert_eq!(Number::from_f64(f64::INFINITY), None);
     let tiny = Number::from_f64(5e-324).unwrap();
