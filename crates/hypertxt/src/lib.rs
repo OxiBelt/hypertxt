@@ -37,6 +37,7 @@
 //! | Feature | Module | Specification |
 //! |---|---|---|
 //! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
+//! | `ext-value` (default) | `hypertxt::ext_value` | Extended parameter values (RFC 8187) |
 //!
 //! Optional HTTP semantics are features too, each the sans-I/O module of
 //! `hypertxt-core` with the same name plus what the client and server do

@@ -41,6 +41,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   as the sans-I/O `ece` module (feature `ece`): a streaming `Encoder` and
   `Decoder` with key lookup by key ID, `encrypt` and `decrypt`, and a
   record size limit for the decoder (1 MiB by default).
+- `hypertxt-core`: extended parameter values (RFC 8187) in the
+  `ext_value` module, behind the `ext-value` feature (on by default in
+  `hypertxt`): decoding of UTF-8 and ISO-8859-1 values with their language
+  tag, and UTF-8 encoding.
 - `hypertxt-core`: Structured Field Values for HTTP (RFC 9651) in the
   `sf` module, behind the `sf` feature (on by default in `hypertxt`, which
   re-exports it as `hypertxt::sf`): parsing of Items, Lists and
