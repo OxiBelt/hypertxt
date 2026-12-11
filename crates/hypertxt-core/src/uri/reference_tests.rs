@@ -25,7 +25,7 @@ fn components() {
     assert_eq!(uri.to_string(), "https://user:pw@[::1]:8080/a/b?q=1/?#f/?");
     assert_eq!(
         format!("{uri:?}"),
-        "\"https://user:<redacted>@[::1]:8080/a/b?q=1/?#f/?\""
+        "\"https://<redacted>@[::1]:8080/a/b?q=1/?#f/?\""
     );
     assert!(!uri.is_absolute() && !uri.is_relative());
 
@@ -168,6 +168,9 @@ fn normalization() {
         ("http://example.com", "http://example.com/"),
         ("http://example.com:/", "http://example.com/"),
         ("http://example.com:80/", "http://example.com/"),
+        ("http://example.com:080/", "http://example.com/"),
+        ("urn:example:a/../b", "urn:example:a/../b"),
+        ("foo:/a/../b", "foo:/b"),
         ("https://example.com:443?q", "https://example.com/?q"),
         ("https://example.com:80/", "https://example.com:80/"),
         (
@@ -216,6 +219,17 @@ fn request_targets() {
 }
 
 #[test]
+fn lenient() {
+    let uri = Reference::parse_lenient("http://h/a b/\u{e9}?x=<1>%zz#f#g".as_bytes()).unwrap();
+    assert_eq!(
+        uri.to_string(),
+        "http://h/a%20b/%C3%A9?x=%3C1%3E%25zz#f%23g"
+    );
+    assert_eq!(Reference::parse_lenient(b"/a%41"), Ok(r("/a%41")));
+    assert!(Reference::parse_lenient(b"//h:x").is_err());
+}
+
+#[test]
 fn hosts() {
     assert_eq!(
         Host::parse(b"192.0.2.1"),
@@ -247,6 +261,10 @@ fn percent_encoding() {
     assert_eq!(percent::encode(b"a b/c?d", &percent::QUERY), "a%20b/c?d");
     assert_eq!(percent::encode(b"u@h:p", &percent::USERINFO), "u%40h:p");
     assert_eq!(
+        percent::encode(b"u@h:p", &percent::USERINFO_PART),
+        "u%40h%3Ap"
+    );
+    assert_eq!(
         percent::encode("\u{e9}~".as_bytes(), &percent::NON_UNRESERVED),
         "%C3%A9~"
     );
@@ -254,7 +272,7 @@ fn percent_encoding() {
         percent::encode(b"a\"b c", &percent::CONTROLS_AND_SPACE),
         "a%22b%20c"
     );
-    let set = percent::AsciiSet::EMPTY.add(b'x').remove(b'%');
+    let set = percent::AsciiSet::MINIMAL.add(b'x').remove(b'%');
     assert!(set.contains(b'x') && set.contains(b'%') && set.contains(0x80) && !set.contains(b'y'));
     assert_eq!(percent::encode(b"x%y", &set), "%78%25y");
     assert_eq!(

@@ -7,22 +7,28 @@
 //! against it. What parses writes text that parses equal; normalization
 //! is idempotent and its result parses equal; resolution against a base
 //! with a scheme succeeds with a reference that has that scheme and parses
-//! equal; percent-encoding round-trips through decoding for every set.
+//! equal; percent-encoding round-trips through decoding for every set. Lenient
+//! parsing accepts whatever strict parsing does, with the same result.
 
 use hypertxt_core::uri::{Host, Reference, Uri, percent, remove_dot_segments};
 
-const SETS: [percent::AsciiSet; 6] = [
+const SETS: [percent::AsciiSet; 7] = [
     percent::NON_UNRESERVED,
     percent::CONTROLS_AND_SPACE,
     percent::PATH_SEGMENT,
     percent::PATH,
     percent::QUERY,
     percent::USERINFO,
+    percent::USERINFO_PART,
 ];
 
 /// The `core_uri` fuzz target.
 pub fn core_uri(data: &[u8]) {
     if let Ok(reference) = Reference::parse(data) {
+        check(&reference);
+        assert_eq!(Reference::parse_lenient(data), Ok(reference));
+    }
+    if let Ok(reference) = Reference::parse_lenient(data) {
         check(&reference);
     }
     if let Some(newline) = data.iter().position(|&b| b == b'\n') {
@@ -30,7 +36,7 @@ pub fn core_uri(data: &[u8]) {
         if let (Ok(base), Ok(reference)) = (Reference::parse(base), Reference::parse(reference)) {
             match reference.resolve(&base) {
                 Ok(target) => {
-                    assert_eq!(target.scheme(), base.scheme().or(reference.scheme()));
+                    assert_eq!(target.scheme(), reference.scheme().or(base.scheme()));
                     assert_eq!(target.fragment(), reference.fragment());
                     check(&target);
                 }

@@ -1,7 +1,6 @@
 //! URI references (RFC 3986 §4.1): parsing, resolution and normalization.
 
 use alloc::string::{String, ToString};
-use alloc::vec::Vec;
 use core::fmt;
 use core::str::FromStr;
 
@@ -168,6 +167,31 @@ impl Reference {
         })
     }
 
+    /// Parses a URI reference as found in the wild, such as in a
+    /// `Location` field: spaces, controls, non-ASCII bytes and the other
+    /// bytes that RFC 3986 never allows (`"`, `<`, `>`, `\`, `^`, `` ` ``,
+    /// `{`, `|`, `}`) are percent-encoded, as are a `%` that does not start
+    /// a valid encoding and every `#` after the first; the result is then
+    /// parsed strictly. A non-ASCII host is percent-encoded too (no IDNA
+    /// mapping), and `\` is data, not a path separator.
+    pub fn parse_lenient(bytes: &[u8]) -> Result<Self, InvalidUri> {
+        let mut text = String::with_capacity(bytes.len());
+        let mut seen_hash = false;
+        for (i, &b) in bytes.iter().enumerate() {
+            let keep = match b {
+                b'%' => percent::pct_at(bytes, i).is_some(),
+                b'#' => !core::mem::replace(&mut seen_hash, true),
+                _ => !percent::CONTROLS_AND_SPACE.contains(b),
+            };
+            if keep {
+                text.push(char::from(b));
+            } else {
+                percent::encode_to(&[b], &percent::NON_UNRESERVED, &mut text);
+            }
+        }
+        Self::parse(text.as_bytes())
+    }
+
     /// The reference of a request target. The target's path and query may
     /// hold bytes that RFC 3986 does not allow, which are percent-encoded,
     /// and an origin-form path that starts with `//` gets a `/.` prefix so
@@ -323,9 +347,10 @@ impl Reference {
     /// Normalizes the reference in place (§6.2.2, §6.2.3): the host is
     /// folded to lowercase; percent-encodings of unreserved characters are
     /// decoded and the others get uppercase digits; dot segments are
-    /// removed from the path; an empty port is dropped (§3.2.3); and for
-    /// `http` and `https`, an empty path becomes `/` and the default port
-    /// is dropped. A relative path keeps its dot segments.
+    /// removed from a path that starts with `/`; an empty port is dropped
+    /// (§3.2.3); and for `http` and `https`, an empty path becomes `/` and
+    /// the default port (by value, so `:080` too) is dropped. Relative and
+    /// rootless paths keep their dot segments.
     pub fn normalize(&mut self) {
         if let Some(auth) = &mut self.authority {
             if let Some(userinfo) = &mut auth.userinfo {
@@ -334,17 +359,18 @@ impl Reference {
             auth.host = percent::normalize(&auth.host, true);
         }
         self.path = percent::normalize(&self.path, false);
-        // Only a path that starts with `/` holds dot segments to remove
-        // (§6.2.2.3); in a relative path they are meaningful.
-        if self.scheme.is_some() || self.path.starts_with('/') {
+        // Only a path that starts with `/` loses its dot segments
+        // (§6.2.2.3): in a relative path they are meaningful, and removing
+        // them from a rootless path (`urn:a/../b`) would make it absolute.
+        if self.path.starts_with('/') {
             self.path = remove_dot_segments(&self.path);
         }
         for text in [&mut self.query, &mut self.fragment].into_iter().flatten() {
             *text = percent::normalize(text, false);
         }
         let default = match self.scheme.as_deref() {
-            Some("http") => Some("80"),
-            Some("https") => Some("443"),
+            Some("http") => Some(80),
+            Some("https") => Some(443),
             _ => None,
         };
         if let Some(auth) = &mut self.authority {
@@ -352,7 +378,7 @@ impl Reference {
             if auth
                 .port
                 .as_deref()
-                .is_some_and(|p| p.is_empty() || Some(p) == default)
+                .is_some_and(|p| p.is_empty() || p.parse::<u16>().ok() == default)
             {
                 auth.port = None;
             }
@@ -371,9 +397,10 @@ impl Reference {
     }
 
     /// The request target for an absolute reference: scheme, authority,
-    /// path and query. The fragment is dropped (it is never sent). An
-    /// authority with user information, a reference without a scheme or a
-    /// host, and a port above 65535 are refused.
+    /// path and query. The fragment is dropped (it is never sent). A
+    /// reference without a scheme or an authority, user information, an
+    /// empty host, a host with percent-encoded control characters and a
+    /// port above 65535 are refused, as [`Authority`] refuses them.
     pub fn to_uri(&self) -> Result<Uri, InvalidUri> {
         let scheme = Scheme::from_bytes(self.scheme.as_deref().unwrap_or("").as_bytes())?;
         let auth = self
@@ -414,11 +441,10 @@ impl Reference {
         }
         if let Some(auth) = &self.authority {
             f.write_str("//")?;
-            if let Some(userinfo) = &auth.userinfo {
-                match userinfo.split_once(':') {
-                    Some((user, _)) if redact => write!(f, "{user}:<redacted>@")?,
-                    _ => write!(f, "{userinfo}@")?,
-                }
+            match &auth.userinfo {
+                Some(_) if redact => f.write_str("<redacted>@")?,
+                Some(userinfo) => write!(f, "{userinfo}@")?,
+                None => {}
             }
             f.write_str(&auth.host)?;
             if let Some(port) = &auth.port {
@@ -453,41 +479,41 @@ fn merge(base: &Reference, path: &str) -> String {
 
 /// Removes the `.` and `..` segments of `path` (§5.2.4).
 pub fn remove_dot_segments(path: &str) -> String {
-    let mut input = path.as_bytes();
-    let mut output: Vec<u8> = Vec::with_capacity(input.len());
-    let pop = |output: &mut Vec<u8>| {
-        let at = output.iter().rposition(|&b| b == b'/').unwrap_or(0);
+    let mut input = path;
+    let mut output = String::with_capacity(input.len());
+    let pop = |output: &mut String| {
+        let at = output.rfind('/').unwrap_or(0);
         output.truncate(at);
     };
     while !input.is_empty() {
-        if let Some(rest) = input.strip_prefix(b"../") {
+        if let Some(rest) = input.strip_prefix("../") {
             input = rest;
-        } else if let Some(rest) = input.strip_prefix(b"./") {
+        } else if let Some(rest) = input.strip_prefix("./") {
             input = rest;
-        } else if input.starts_with(b"/./") {
+        } else if input.starts_with("/./") {
             input = &input[2..];
-        } else if input == b"/." {
-            input = b"/";
-        } else if input.starts_with(b"/../") {
+        } else if input == "/." {
+            input = "/";
+        } else if input.starts_with("/../") {
             input = &input[3..];
             pop(&mut output);
-        } else if input == b"/.." {
-            input = b"/";
+        } else if input == "/.." {
+            input = "/";
             pop(&mut output);
-        } else if input == b"." || input == b".." {
-            input = b"";
+        } else if input == "." || input == ".." {
+            input = "";
         } else {
-            let start = usize::from(input[0] == b'/');
+            // The first segment, with its leading `/`; `/` is ASCII, so the
+            // split falls on character boundaries.
+            let start = usize::from(input.starts_with('/'));
             let end = input[start..]
-                .iter()
-                .position(|&b| b == b'/')
+                .find('/')
                 .map_or(input.len(), |at| at + start);
-            output.extend_from_slice(&input[..end]);
+            output.push_str(&input[..end]);
             input = &input[end..];
         }
     }
-    // The input was ASCII, and only whole segments moved.
-    String::from_utf8(output).unwrap_or_default()
+    output
 }
 
 impl fmt::Display for Reference {
@@ -498,8 +524,9 @@ impl fmt::Display for Reference {
 }
 
 impl fmt::Debug for Reference {
-    /// The reference in quotes, with any password in the user information
-    /// (`user:password@`, deprecated by §3.2.1) redacted.
+    /// The reference in quotes, with the user information redacted: it may
+    /// hold a password (`user:password@`, deprecated by §3.2.1) or a token
+    /// in place of the user name.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("\"")?;
         self.write(f, true)?;

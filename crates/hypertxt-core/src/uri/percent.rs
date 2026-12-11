@@ -28,9 +28,9 @@ use super::{InvalidUri, UriError, hex_value, is_sub_delim, is_unreserved};
 pub struct AsciiSet(u128);
 
 impl AsciiSet {
-    /// No byte: only `%` and non-ASCII bytes are encoded by sets built from
-    /// it, since [`add`](Self::add) cannot remove `%`.
-    pub const EMPTY: Self = Self(1 << b'%');
+    /// Only `%` (with the non-ASCII bytes every set encodes): the start for
+    /// building a set with [`add`](Self::add). `%` cannot be removed.
+    pub const MINIMAL: Self = Self(1 << b'%');
 
     /// The set with `byte` added (ignored if it is not ASCII).
     pub const fn add(self, byte: u8) -> Self {
@@ -64,7 +64,7 @@ impl AsciiSet {
 /// Everything but the unreserved characters (RFC 3986 §2.3): the safe
 /// choice for data put into any component, such as one query parameter.
 pub const NON_UNRESERVED: AsciiSet = {
-    let mut set = AsciiSet::EMPTY;
+    let mut set = AsciiSet::MINIMAL;
     let mut b = 0u8;
     while b < 128 {
         let unreserved =
@@ -81,7 +81,7 @@ pub const NON_UNRESERVED: AsciiSet = {
 /// `>`, `\`, `^`, `` ` ``, `{`, `|`, `}`), keeping all delimiters as they
 /// are.
 pub const CONTROLS_AND_SPACE: AsciiSet = {
-    let mut set = AsciiSet::EMPTY;
+    let mut set = AsciiSet::MINIMAL;
     let mut b = 0u8;
     while b < 0x21 {
         set = set.add(b);
@@ -124,8 +124,13 @@ pub const PATH: AsciiSet = PATH_SEGMENT.remove(b'/');
 pub const QUERY: AsciiSet = PATH.remove(b'?');
 
 /// Bytes that user information (§3.2.1) cannot hold: [`PATH_SEGMENT`] with
-/// `@`.
+/// `@`. `:` is kept, as it separates the user name from the (deprecated)
+/// password: encode each of them with [`USERINFO_PART`].
 pub const USERINFO: AsciiSet = PATH_SEGMENT.add(b'@');
+
+/// Bytes that a user name or a password on its own cannot hold:
+/// [`USERINFO`] with `:`.
+pub const USERINFO_PART: AsciiSet = USERINFO.add(b':');
 
 /// Percent-encodes the bytes of `bytes` that are in `set` (and every
 /// non-ASCII byte), with uppercase hexadecimal digits (§2.1).
