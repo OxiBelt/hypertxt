@@ -18,6 +18,8 @@ functionality yet.
   ([README](crates/hypertxt-h1/README.md)).
 - `crates/hypertxt-h2`: the HTTP/2 low-level connection layer, for `h2` and
   `h2c` ([README](crates/hypertxt-h2/README.md)).
+- `crates/hypertxt-e2e`: the unpublished HTTP peer of the
+  [Docker end-to-end tests](tests/e2e/README.md).
 - `crates/hypertxt-h3`: a placeholder for HTTP/3, unpublished. HTTP/3 runs
   over QUIC and will be implemented once the QUIC library it builds on exists
   ([README](crates/hypertxt-h3/README.md)).

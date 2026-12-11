@@ -10,7 +10,8 @@ document is the source of truth for contributor workflow;
 
 Root documents describe the project and its policies. Rust crates live in
 `crates/`, technical documentation in `docs/`, CI helpers in `scripts/ci/`,
-and GitHub automation in `.github/`. Do not create empty runtime directories
+the Docker end-to-end harness in `tests/e2e/`, and GitHub automation in
+`.github/`. Do not create empty runtime directories
 or modules to imply an architecture: [Architecture](docs/Architecture.md)
 records the intended structure until code lands.
 
@@ -59,8 +60,20 @@ Repository checks (Python 3.11 or newer, and
 
 ```sh
 python3 -B scripts/ci/check_msrv.py --repo-root .
+python3 -B -m unittest discover -s tests/e2e -p 'test_*.py'
 actionlint -shellcheck= -pyflakes=
 ```
+
+The Docker end-to-end matrix needs Docker and the musl target of the host;
+see [Docker end-to-end tests](tests/e2e/README.md):
+
+```sh
+python3 -B tests/e2e/e2e.py run --arch amd64 --suite nginx
+```
+
+Docker checks must be reproducible locally and in CI. Use run-specific names
+or labels, clean up only the resources a run created, and never use broad
+prune commands.
 
 ## Continuous integration
 
@@ -76,6 +89,10 @@ request and weekly:
   do not fail the run);
 - packaging of every crate (`cargo package --workspace`);
 - `cargo deny` with a checksum-pinned binary.
+
+The [Docker E2E workflow](.github/workflows/e2e.yml) runs the
+[end-to-end matrix](tests/e2e/README.md) (nginx and Apache httpd with curl,
+on x86-64 and aarch64 runners).
 
 The [repository checks](.github/workflows/check.yml) run actionlint and the
 MSRV consistency check and look for whitespace errors. Third-party Actions
