@@ -230,3 +230,14 @@ fn repeated_names_with_non_ascii_values_parse_back() {
     );
     assert_eq!(Link::parse(value.as_bytes()), links);
 }
+
+#[test]
+fn an_undecodable_once_only_attribute_leaves_its_place() {
+    // Only an attribute that is kept counts as the one `type*` allowed.
+    let links = Link::parse(b"</x>; rel=next; type*=bogus; type*=UTF-8''x; type=y");
+    let types: Vec<_> = links[0].attributes().iter().map(|a| a.value()).collect();
+    assert_eq!(types, ["x"]);
+    let links = Link::parse(b"</x>; rel=next; type*=bogus; type=y; type=z");
+    let types: Vec<_> = links[0].attributes().iter().map(|a| a.value()).collect();
+    assert_eq!(types, ["y"]);
+}
