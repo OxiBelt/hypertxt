@@ -18,12 +18,13 @@
 //! | [`BASE32HEX_NOPAD`] | base32hex (§7) | none |
 //! | [`BASE16`] | base16 (§8) | not used |
 //!
-//! Decoding is strict, as §3.3 and §3.5 ask unless a specification that
-//! refers to RFC 4648 says otherwise: bytes outside the alphabet (line
-//! breaks and whitespace included) are refused, padding must be exactly
-//! what the encoding produces (required with padding, refused without),
-//! and the unused bits of the last character must be zero, so that every
-//! encoded text decodes to exactly one sequence of bytes and back. Base16
+//! Decoding is strict: bytes outside the alphabet (line breaks and
+//! whitespace included) are refused, as §3.3 asks unless a specification
+//! that refers to RFC 4648 says otherwise; padding must be exactly what the
+//! encoding produces (required with padding, refused without); and the
+//! unused bits of the last character must be zero, which §3.5 allows a
+//! decoder to require, so that every encoded text decodes to exactly one
+//! sequence of bytes and back. Base16
 //! decoding accepts both letter cases (§8); the other alphabets are
 //! case-sensitive. A caller that must accept more (whitespace, missing
 //! padding) normalizes the text before decoding, with the grammar of the
@@ -244,8 +245,13 @@ impl Encoding {
         }
     }
 
-    /// The length of the decoding of `input`, after checking its length and
-    /// padding but not its characters.
+    /// The length of the strict decoding of `input`, after checking its
+    /// length, its padding and that every byte is in the alphabet or `=`.
+    ///
+    /// It does not check where `=` appears or the unused bits, so
+    /// [`decode`](Self::decode) can still refuse a text this accepts; and
+    /// it applies the strict padding rules, so it refuses texts that
+    /// [`decode_lenient`](Self::decode_lenient) accepts.
     pub fn decoded_len(&self, input: &[u8]) -> Result<usize, DecodeError> {
         self.data_len(input, self.pad)
             .map(|chars| chars * self.alphabet.bits() as usize / 8)
