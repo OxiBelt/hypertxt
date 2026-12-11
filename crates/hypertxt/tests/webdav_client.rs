@@ -334,11 +334,8 @@ async fn bindings() {
         href: "http://example.com/a".into(),
     };
     script.answer(201, &[], "");
-    assert!(
-        dav.bind(&format!("{base}/c/"), &bind, false, None)
-            .await
-            .unwrap()
-    );
+    let outcome = dav.bind(&format!("{base}/c/"), &bind, false, None).await;
+    assert_eq!(outcome.unwrap(), Transfer::Created);
     let seen = script.last();
     assert_eq!(seen.method, Method::BIND);
     assert_eq!(seen.field("overwrite"), Some("F"));
@@ -348,11 +345,8 @@ async fn bindings() {
     );
 
     script.answer(200, &[], "");
-    assert!(
-        !dav.rebind(&format!("{base}/c/"), &bind, true, None)
-            .await
-            .unwrap()
-    );
+    let outcome = dav.rebind(&format!("{base}/c/"), &bind, true, None).await;
+    assert_eq!(outcome.unwrap(), Transfer::Replaced);
     assert_eq!(
         Bind::parse_rebind(&script.last().body, &Limits::DEFAULT).unwrap(),
         bind
@@ -363,6 +357,69 @@ async fn bindings() {
     let seen = script.last();
     assert_eq!(seen.method, Method::UNBIND);
     assert_eq!(parse_unbind(&seen.body, &Limits::DEFAULT).unwrap(), "b");
+
+    // Segments are checked before anything is sent.
+    let bad = Bind {
+        segment: "../x".into(),
+        href: "http://example.com/a".into(),
+    };
+    let error = dav.bind(&format!("{base}/c/"), &bad, false, None).await;
+    assert!(matches!(error, Err(DavError::Invalid("segment"))));
+    for segment in ["../x/y", "a/b", "", ".."] {
+        let error = dav.unbind(&format!("{base}/c/"), segment, None).await;
+        assert!(
+            matches!(error, Err(DavError::Invalid("segment"))),
+            "{segment}"
+        );
+    }
+    assert!(script.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn lock_tokens_cannot_change_the_if_field() {
+    for bad in ["urn:a>) (Not <urn:b", "relative", "urn:a b", ""] {
+        assert!(DavClient::lock_if(bad).is_err(), "{bad}");
+    }
+    let condition = DavClient::lock_if(TOKEN).unwrap();
+    assert_eq!(condition.to_string(), format!("(<{TOKEN}>)"));
+}
+
+#[tokio::test]
+async fn failed_proppatch_is_an_error() {
+    let (dav, script, base) = start().await;
+    let failed = r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/a</D:href>
+      <D:propstat><D:prop><D:getetag/></D:prop><D:status>HTTP/1.1 403 Forbidden</D:status></D:propstat>
+      </D:response></D:multistatus>"#;
+    script.answer(207, &[], failed);
+    let name = Name::new("http://ns.example.com/", "author");
+    let error = dav
+        .proppatch(&format!("{base}/a"), &[PropPatch::Remove(name)], None)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, DavError::Partial(answer) if answer.responses.len() == 1));
+}
+
+#[tokio::test]
+async fn large_error_bodies_keep_the_status() {
+    let (dav, script, base) = start().await;
+    let dav = dav.with_max_body(64);
+    script.answer(404, &[], &"x".repeat(1000));
+    let error = dav.delete(&format!("{base}/a"), None).await.unwrap_err();
+    assert!(matches!(error, DavError::Status { status, .. } if status.as_u16() == 404));
+}
+
+#[tokio::test]
+async fn destinations_are_sent_without_whitespace() {
+    let (dav, script, base) = start().await;
+    script.answer(201, &[], "");
+    let destination = format!(" {base}/b\t");
+    dav.move_to(&format!("{base}/a"), &destination, false, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        script.last().field("destination"),
+        Some(format!("{base}/b").as_str())
+    );
 }
 
 #[tokio::test]

@@ -4,9 +4,10 @@ use std::fmt;
 
 use hypertxt_core::webdav::xml::{Element, Limits};
 use hypertxt_core::webdav::{
-    Bind, BodyError, ComplianceClass, Condition, Depth, IfHeader, LockDiscovery, LockInfo,
-    MultiStatus, PropFind, PropPatch, Resource, Timeout, lock_token_value, overwrite_value,
-    parse_dav, parse_destination, parse_lock_token, unbind_element,
+    Bind, BodyError, ComplianceClass, Condition, Depth, IfCondition, IfGroup, IfHeader, IfState,
+    LockDiscovery, LockInfo, MultiStatus, Outcome, PropFind, PropPatch, Resource, Timeout,
+    is_segment, lock_token_value, overwrite_value, parse_dav, parse_destination, parse_lock_token,
+    unbind_element,
 };
 
 use crate::client::Client;
@@ -23,6 +24,7 @@ const MAX_BODY: usize = 16 * 1024 * 1024;
 
 /// Why a WebDAV request failed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum DavError {
     /// The request could not be sent or the response not read.
     Http(Error),
@@ -36,8 +38,9 @@ pub enum DavError {
         conditions: Vec<Condition>,
     },
     /// The server answered 207 (Multi-Status) to a request on several
-    /// resources, such as `DELETE` of a collection: some failed, and the
-    /// body says which (RFC 4918 §9.6.1, §9.8.5).
+    /// resources, such as `DELETE` of a collection, and some failed; or
+    /// a `PROPPATCH` failed for some property, and so for all (RFC 4918
+    /// §9.2, §9.6.1, §9.8.5). The body says which.
     Partial(MultiStatus),
     /// The response body is not the XML the method answers with.
     Body(BodyError),
@@ -79,12 +82,13 @@ impl From<BodyError> for DavError {
     }
 }
 
-/// The outcome of `COPY` or `MOVE`.
+/// The outcome of `COPY`, `MOVE`, `BIND` or `REBIND`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transfer {
     /// 201 (Created): nothing was at the destination.
     Created,
-    /// 204 (No Content): the destination was overwritten.
+    /// 204 (No Content), or 200 (OK) for a binding: the destination was
+    /// overwritten.
     Replaced,
 }
 
@@ -109,6 +113,17 @@ pub struct Granted {
 /// that submits lock tokens and makes the request conditional
 /// ([`IfHeader`]); [`DavClient::lock_if`] builds the usual one. Response
 /// bodies are read up to a size limit and parsed with XML limits.
+///
+/// [`Client`] sends a request again, once, when a pooled connection
+/// turns out to be closed before any response, if its method is
+/// idempotent (RFC 9110 §9.2.2). The registry counts `PROPPATCH`,
+/// `MKCOL`, `DELETE`, `COPY`, `MOVE`, `UNLOCK`, `BIND`, `UNBIND` and
+/// `REBIND` as idempotent, but not `LOCK`. If the server acted on the
+/// first attempt, the second reports what it finds instead: 404 (Not
+/// Found) for a `DELETE` or `MOVE` that succeeded, 405 (Method Not
+/// Allowed) for a `MKCOL`, [`Transfer::Replaced`] for a `COPY` that
+/// created its destination. Applications that need to tell these apart
+/// check the resource after such an error.
 ///
 /// ```no_run
 /// # async fn run() -> Result<(), hypertxt::webdav::DavError> {
@@ -153,11 +168,18 @@ impl DavClient {
         self
     }
 
-    /// The `If` field that submits `token` for the request target:
-    /// `(<token>)`.
+    /// The `If` field that submits `token`, an absolute URI, for the
+    /// request target: `(<token>)`.
     pub fn lock_if(token: &str) -> Result<IfHeader, DavError> {
-        let value = format!("(<{token}>)");
-        IfHeader::parse(value.as_bytes()).map_err(|_| DavError::Invalid("lock token"))
+        let condition = IfCondition {
+            negated: false,
+            state: IfState::Token(token.to_owned()),
+        };
+        let group = IfGroup {
+            resource: None,
+            lists: vec![vec![condition]],
+        };
+        IfHeader::new(vec![group]).map_err(|_| DavError::Invalid("lock token"))
     }
 
     /// The compliance classes of the `DAV` fields of an `OPTIONS` response
@@ -201,25 +223,38 @@ impl DavClient {
     }
 
     /// `PROPPATCH` (RFC 4918 §9.2): sets and removes properties, all or
-    /// none. The answer has the status of each property.
+    /// none. A property that fails makes them all fail, and the answer,
+    /// which the server sends with 207 either way, becomes
+    /// [`DavError::Partial`]; otherwise it is returned.
     pub async fn proppatch(
         &self,
         uri: &str,
         instructions: &[PropPatch],
         condition: Option<&IfHeader>,
     ) -> Result<MultiStatus, DavError> {
-        let headers = if_headers(condition);
+        let headers = if_headers(condition)?;
         let body = PropPatch::to_element(instructions);
         let response = self
             .send(Method::PROPPATCH, uri, headers, Some(body))
             .await?;
-        self.multistatus(response).await
+        let answer = self.multistatus(response).await?;
+        let failed = answer
+            .responses
+            .iter()
+            .any(|response| match &response.outcome {
+                Outcome::PropStat(propstats) => propstats.iter().any(|p| !p.status.is_success()),
+                Outcome::Status(status) => !status.is_success(),
+            });
+        if failed {
+            return Err(DavError::Partial(answer));
+        }
+        Ok(answer)
     }
 
     /// `MKCOL` (RFC 4918 §9.3): creates a collection.
     pub async fn mkcol(&self, uri: &str, condition: Option<&IfHeader>) -> Result<(), DavError> {
         let response = self
-            .send(Method::MKCOL, uri, if_headers(condition), None)
+            .send(Method::MKCOL, uri, if_headers(condition)?, None)
             .await?;
         self.expect(response, &[201]).await.map(drop)
     }
@@ -228,7 +263,7 @@ impl DavClient {
     /// collection, its members.
     pub async fn delete(&self, uri: &str, condition: Option<&IfHeader>) -> Result<(), DavError> {
         let response = self
-            .send(Method::DELETE, uri, if_headers(condition), None)
+            .send(Method::DELETE, uri, if_headers(condition)?, None)
             .await?;
         self.expect(response, &[200, 202, 204]).await.map(drop)
     }
@@ -283,7 +318,7 @@ impl DavClient {
         if depth == Depth::One {
             return Err(DavError::Invalid("lock depth"));
         }
-        let mut headers = if_headers(condition);
+        let mut headers = if_headers(condition)?;
         headers.insert(HeaderName::DEPTH, HeaderValue::from_static(depth.as_str()));
         timeout_header(&mut headers, timeouts)?;
         let response = self
@@ -312,7 +347,7 @@ impl DavClient {
         token: &str,
         timeouts: &[Timeout],
     ) -> Result<LockDiscovery, DavError> {
-        let mut headers = if_headers(Some(&Self::lock_if(token)?));
+        let mut headers = if_headers(Some(&Self::lock_if(token)?))?;
         timeout_header(&mut headers, timeouts)?;
         let response = self.send(Method::LOCK, uri, headers, None).await?;
         let response = self.expect(response, &[200]).await?;
@@ -331,25 +366,24 @@ impl DavClient {
     }
 
     /// `BIND` (RFC 5842 §4): binds `bind.segment` in the collection `uri`
-    /// to the resource at `bind.href`. Returns whether a binding was
-    /// created (201) rather than replaced (200).
+    /// to the resource at `bind.href`.
     pub async fn bind(
         &self,
         uri: &str,
         bind: &Bind,
         overwrite: bool,
         condition: Option<&IfHeader>,
-    ) -> Result<bool, DavError> {
-        let mut headers = if_headers(condition);
+    ) -> Result<Transfer, DavError> {
+        let mut headers = if_headers(condition)?;
         headers.insert(
             HeaderName::OVERWRITE,
             HeaderValue::from_static(overwrite_value(overwrite)),
         );
         let response = self
-            .send(Method::BIND, uri, headers, Some(bind.to_bind()))
+            .send(Method::BIND, uri, headers, Some(binding(bind)?.to_bind()))
             .await?;
         let response = self.expect(response, &[200, 201]).await?;
-        Ok(response.status().as_u16() == 201)
+        Ok(created_or_replaced(&response))
     }
 
     /// `UNBIND` (RFC 5842 §5): removes the binding `segment` from the
@@ -360,33 +394,40 @@ impl DavClient {
         segment: &str,
         condition: Option<&IfHeader>,
     ) -> Result<(), DavError> {
+        if !is_segment(segment) {
+            return Err(DavError::Invalid("segment"));
+        }
         let body = unbind_element(segment);
         let response = self
-            .send(Method::UNBIND, uri, if_headers(condition), Some(body))
+            .send(Method::UNBIND, uri, if_headers(condition)?, Some(body))
             .await?;
         self.expect(response, &[200, 204]).await.map(drop)
     }
 
     /// `REBIND` (RFC 5842 §6): moves the binding at `bind.href` to
-    /// `bind.segment` in the collection `uri`. Returns whether a binding
-    /// was created (201) rather than replaced (200).
+    /// `bind.segment` in the collection `uri`.
     pub async fn rebind(
         &self,
         uri: &str,
         bind: &Bind,
         overwrite: bool,
         condition: Option<&IfHeader>,
-    ) -> Result<bool, DavError> {
-        let mut headers = if_headers(condition);
+    ) -> Result<Transfer, DavError> {
+        let mut headers = if_headers(condition)?;
         headers.insert(
             HeaderName::OVERWRITE,
             HeaderValue::from_static(overwrite_value(overwrite)),
         );
         let response = self
-            .send(Method::REBIND, uri, headers, Some(bind.to_rebind()))
+            .send(
+                Method::REBIND,
+                uri,
+                headers,
+                Some(binding(bind)?.to_rebind()),
+            )
             .await?;
         let response = self.expect(response, &[200, 201]).await?;
-        Ok(response.status().as_u16() == 201)
+        Ok(created_or_replaced(&response))
     }
 
     async fn transfer(
@@ -398,9 +439,13 @@ impl DavClient {
         overwrite: bool,
         condition: Option<&IfHeader>,
     ) -> Result<Transfer, DavError> {
-        let mut headers = if_headers(condition);
-        parse_destination(destination.as_bytes()).map_err(|_| DavError::Invalid("destination"))?;
-        headers.insert(HeaderName::DESTINATION, header_value(destination.into())?);
+        let mut headers = if_headers(condition)?;
+        let destination = parse_destination(destination.as_bytes())
+            .map_err(|_| DavError::Invalid("destination"))?;
+        headers.insert(
+            HeaderName::DESTINATION,
+            header_value(destination.as_str().into())?,
+        );
         headers.insert(
             HeaderName::OVERWRITE,
             HeaderValue::from_static(overwrite_value(overwrite)),
@@ -410,10 +455,7 @@ impl DavClient {
         }
         let response = self.send(method, uri, headers, None).await?;
         let response = self.expect(response, &[201, 204]).await?;
-        Ok(match response.status().as_u16() {
-            201 => Transfer::Created,
-            _ => Transfer::Replaced,
-        })
+        Ok(created_or_replaced(&response))
     }
 
     async fn send(
@@ -452,13 +494,17 @@ impl DavClient {
         if expected.contains(&status.as_u16()) {
             return Ok(response);
         }
-        let body = self.read(response).await?;
         if status.as_u16() == 207 {
+            let body = self.read(response).await?;
             return Err(DavError::Partial(MultiStatus::parse(&body, &self.limits)?));
         }
-        // An error body is optional and often HTML: read conditions only
-        // from a `DAV:error` element.
-        let conditions = Condition::parse_error(&body, &self.limits).unwrap_or_default();
+        // An error body is optional and often a large HTML page: read
+        // conditions only from a `DAV:error` element that fits the limit,
+        // and report the status whatever the body.
+        let conditions = match self.read(response).await {
+            Ok(body) => Condition::parse_error(&body, &self.limits).unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
         Err(DavError::Status { status, conditions })
     }
 
@@ -483,14 +529,28 @@ impl DavClient {
     }
 }
 
-fn if_headers(condition: Option<&IfHeader>) -> HeaderMap {
+fn if_headers(condition: Option<&IfHeader>) -> Result<HeaderMap, DavError> {
     let mut headers = HeaderMap::new();
-    if let Some(condition) = condition
-        && let Ok(value) = HeaderValue::from_vec(condition.to_string().into_bytes())
-    {
-        headers.insert(HeaderName::IF, value);
+    if let Some(condition) = condition {
+        headers.insert(HeaderName::IF, header_value(condition.to_string())?);
     }
-    headers
+    Ok(headers)
+}
+
+fn created_or_replaced(response: &Response<Body>) -> Transfer {
+    match response.status().as_u16() {
+        201 => Transfer::Created,
+        _ => Transfer::Replaced,
+    }
+}
+
+/// `bind`, if its segment is a valid path segment.
+fn binding(bind: &Bind) -> Result<&Bind, DavError> {
+    if is_segment(&bind.segment) {
+        Ok(bind)
+    } else {
+        Err(DavError::Invalid("segment"))
+    }
 }
 
 fn timeout_header(headers: &mut HeaderMap, timeouts: &[Timeout]) -> Result<(), DavError> {
