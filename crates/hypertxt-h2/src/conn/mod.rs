@@ -610,6 +610,12 @@ impl Connection {
             if let (Event::Request { .. }, Some(s)) = (&event, self.streams.get_mut(&id)) {
                 s.request_taken = true;
             }
+            #[cfg(feature = "priority")]
+            let mut event = event;
+            #[cfg(feature = "priority")]
+            if let Event::PriorityUpdate { priority, .. } = &mut event {
+                self.polled_priority(id, priority);
+            }
             return Some(event);
         }
     }

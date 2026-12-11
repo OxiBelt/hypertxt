@@ -416,14 +416,14 @@ impl Connection {
         stream.connect = tunnel;
         self.streams.insert(id, stream);
         #[cfg(feature = "priority")]
-        let request_fields = head.clone();
+        let field = hypertxt_core::priority::Priority::of_request(&head.headers);
         self.push_event(Event::Request {
             stream_id: id,
             head,
             end_stream: p.end_stream,
         });
         #[cfg(feature = "priority")]
-        self.init_priority(id, &request_fields, update);
+        self.init_priority(id, field, update);
         Ok(())
     }
 

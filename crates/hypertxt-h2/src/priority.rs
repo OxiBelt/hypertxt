@@ -2,11 +2,12 @@
 //! `hypertxt-core` and a [`Scheduler`] that orders responses by them.
 //!
 //! The connection layer tracks the priority of each request a server
-//! receives ([`Connection::stream_priority`](crate::Connection::stream_priority)):
-//! the request's `Priority` field, replaced by the client's
+//! receives, which
+//! [`Connection::stream_priority`](crate::Connection::stream_priority)
+//! returns: the request's `Priority` field, replaced by the client's
 //! `PRIORITY_UPDATE` frames. Which response sends next is the caller's
-//! choice, since the caller moves the data; the scheduler gives the order
-//! RFC 9218 §10 recommends.
+//! choice, since the caller moves the data; the scheduler gives a simple
+//! order that follows the recommendations of RFC 9218 §10.
 
 use crate::frame::StreamId;
 pub use hypertxt_core::priority::{Priority, PriorityParams};
@@ -19,6 +20,10 @@ pub use hypertxt_core::priority::{Priority, PriorityParams};
 ///   client sent the requests;
 /// - then the incremental ones, sharing the bandwidth: their order turns
 ///   by one at each call, so each leads in turn.
+///
+/// At one urgency, incremental responses wait for the non-incremental
+/// ones, which §10 notes can delay a client that could use them early;
+/// callers that know better can reorder.
 #[derive(Clone, Debug, Default)]
 pub struct Scheduler {
     round: usize,

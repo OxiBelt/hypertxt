@@ -59,6 +59,9 @@ pub(super) struct Stream {
     /// On a server stream, the priority of the response (RFC 9218).
     #[cfg(feature = "priority")]
     pub(super) priority: hypertxt_core::priority::Priority,
+    /// Whether an `Event::PriorityUpdate` of the stream is queued.
+    #[cfg(feature = "priority")]
+    pub(super) priority_queued: bool,
 }
 
 impl Stream {
@@ -82,6 +85,8 @@ impl Stream {
             tunnel: false,
             #[cfg(feature = "priority")]
             priority: hypertxt_core::priority::Priority::DEFAULT,
+            #[cfg(feature = "priority")]
+            priority_queued: false,
         }
     }
 

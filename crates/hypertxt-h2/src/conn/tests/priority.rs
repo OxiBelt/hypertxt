@@ -184,3 +184,47 @@ fn the_setting_cannot_change() {
     frame::encode_settings(&mut out, &[no(0)]).unwrap();
     assert!(c.recv(&out).is_err());
 }
+
+#[test]
+fn a_flood_of_updates_queues_one_event_per_stream() {
+    let mut p = Peer::server(Config::default());
+    p.request(1, false);
+    p.flush().unwrap();
+    events(&mut p.conn);
+    for i in 0..10_000u32 {
+        let value = format!("u={}", i % 8);
+        raw_update(&mut p.out, 0, 1, value.as_bytes());
+    }
+    p.flush().unwrap();
+    // The one event reports the latest priority: 9,999 % 8 = 7.
+    assert_eq!(
+        events(&mut p.conn),
+        [Event::PriorityUpdate {
+            stream_id: sid(1),
+            priority: Priority::new(7, false).unwrap(),
+        }]
+    );
+    raw_update(&mut p.out, 0, 1, b"u=2");
+    p.flush().unwrap();
+    assert_eq!(events(&mut p.conn).len(), 1);
+}
+
+#[test]
+fn updates_for_streams_not_open_are_kept_up_to_a_bound() {
+    let config = Config {
+        max_concurrent_streams: 1000,
+        ..Config::default()
+    };
+    let mut p = Peer::server(config);
+    for id in (1..=401).step_by(2) {
+        raw_update(&mut p.out, 0, id, b"u=0");
+    }
+    p.flush().unwrap();
+    // Stream 255 is the 128th: kept. Stream 257 is beyond the bound.
+    p.request(255, true);
+    p.flush().unwrap();
+    assert_eq!(p.conn.stream_priority(sid(255)), Priority::new(0, false));
+    p.request(257, true);
+    p.flush().unwrap();
+    assert_eq!(p.conn.stream_priority(sid(257)), Some(Priority::DEFAULT));
+}

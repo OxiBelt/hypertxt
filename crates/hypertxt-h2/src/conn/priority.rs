@@ -4,12 +4,16 @@
 
 use std::collections::BTreeMap;
 
-use hypertxt_core::RequestHead;
 use hypertxt_core::priority::{Priority, PriorityParams};
 
 use super::stream::Half;
 use super::{Connection, ConnectionError, Event, Role, SendError};
 use crate::frame::{self, ErrorCode, FrameError, PriorityUpdate, StreamId, Unknown};
+
+/// The most `PRIORITY_UPDATE` frames kept for streams not open yet: a
+/// local bound below `max_concurrent_streams`, which may be large (RFC
+/// 9218 §7 leaves it to implementations). Updates beyond it are dropped.
+const MAX_IDLE_UPDATES: usize = 128;
 
 /// What a connection keeps for priorities.
 #[derive(Debug, Default)]
@@ -56,16 +60,16 @@ impl Connection {
         if let Some(s) = self.streams.get_mut(&id) {
             // Streams whose response is sent can be ignored (§7.1).
             if !s.reset && s.send != Half::Closed {
-                s.priority = priority;
-                self.push_event(Event::PriorityUpdate {
-                    stream_id: id,
-                    priority,
-                });
+                self.update_priority(id, priority);
             }
             return Ok(());
         }
         if id <= self.last_peer_id {
             // Closed.
+            return Ok(());
+        }
+        if self.priorities.idle.len() >= MAX_IDLE_UPDATES && !self.priorities.idle.contains_key(&id)
+        {
             return Ok(());
         }
         self.priorities.idle.insert(id, priority);
@@ -87,24 +91,46 @@ impl Connection {
         found
     }
 
-    /// Sets the priority of a stream that a request opened: the request's
-    /// `Priority` field, unless a `PRIORITY_UPDATE` came first (§7), which
-    /// is then reported after the request.
+    /// Sets the priority of a stream that a request opened: `field`, the
+    /// request's `Priority` field, unless a `PRIORITY_UPDATE` came first
+    /// (§7), which is then reported after the request.
     pub(super) fn init_priority(
         &mut self,
         id: StreamId,
-        head: &RequestHead,
+        field: Priority,
         update: Option<Priority>,
     ) {
+        if let Some(s) = self.streams.get_mut(&id) {
+            s.priority = field;
+        }
+        if let Some(priority) = update {
+            self.update_priority(id, priority);
+        }
+    }
+
+    /// Sets the priority of an open stream and reports it. A stream has at
+    /// most one `Event::PriorityUpdate` queued, which reports its latest
+    /// priority when polled, so a flood of updates costs no memory.
+    fn update_priority(&mut self, id: StreamId, priority: Priority) {
         let Some(s) = self.streams.get_mut(&id) else {
             return;
         };
-        s.priority = update.unwrap_or_else(|| Priority::of_request(&head.headers));
-        if let Some(priority) = update {
+        s.priority = priority;
+        if !s.priority_queued {
+            s.priority_queued = true;
             self.push_event(Event::PriorityUpdate {
                 stream_id: id,
                 priority,
             });
+        }
+    }
+
+    /// Completes a polled `Event::PriorityUpdate` with the stream's latest
+    /// priority.
+    pub(super) fn polled_priority(&mut self, id: StreamId, priority: &mut Priority) {
+        if let Some(s) = self.streams.get_mut(&id) {
+            s.priority_queued = false;
+            *priority = s.priority;
         }
     }
 

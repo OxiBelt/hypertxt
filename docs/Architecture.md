@@ -332,18 +332,22 @@ feature of `hypertxt-h2`:
   its first `SETTINGS` ends the connection with `PROTOCOL_ERROR` (§2.1);
 - a server keeps the priority of each request, from its `Priority` field
   and then from each `PRIORITY_UPDATE` (`Connection::stream_priority`,
-  `Event::PriorityUpdate`). An update for a stream the client has not
-  opened yet is kept, the latest one per stream, and applied when the
-  stream opens; those buffered updates and the open streams together
-  may not exceed `max_concurrent_streams` (§7.1). Updates for closed
-  streams, or streams whose response was sent, are ignored, as are values
-  that do not parse;
+  `Event::PriorityUpdate`, at most one queued per stream, which reports
+  the latest priority, so a flood of updates costs no memory). An update
+  for a stream the client has not opened yet is kept, the latest one per
+  stream and at most 128 streams, and applied when the stream opens; those
+  buffered updates and the open streams together may not exceed
+  `max_concurrent_streams` (§7.1). Updates for closed streams, or streams
+  whose response was sent, are ignored, as are values that do not parse.
+  A change of `SETTINGS_NO_RFC7540_PRIORITIES` between the `HTTP2-Settings`
+  of an h2c upgrade and the first `SETTINGS` frame is accepted;
 - `PRIORITY_UPDATE` on a stream other than 0, for stream 0, for a push
   stream, or received by a client is a connection error (§7.1);
 - a client sends one with `Connection::send_priority_update`;
-- `priority::Scheduler` orders responses as §10 recommends: urgency first,
-  then non-incremental responses in request order, then incremental ones
-  in turn.
+- `priority::Scheduler` orders responses after §10: urgency first, then
+  non-incremental responses in request order, then incremental ones in
+  turn. Incremental responses thus wait for non-incremental ones of the
+  same urgency, a case §10 says can be suboptimal.
 
 ### Upgrade from HTTP/1.1
 
