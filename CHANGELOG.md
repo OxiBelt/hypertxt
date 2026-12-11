@@ -11,7 +11,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   parameters, with secrets kept out of `Debug`.
 - `hypertxt`: the `auth` feature, with `client::Authenticator` (given
   the request, the `401` head and its challenges) for sending a request
-  credentials.
+  again with credentials.
 - `hypertxt-core`: HTTP dates (`date::HttpDate`) in the three formats of
   RFC 9110 §5.6.7 with two-digit years read relative to a given time,
   `Retry-After` values, media types (`media_type::MediaType`) and entity
