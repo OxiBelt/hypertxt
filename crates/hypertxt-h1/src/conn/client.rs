@@ -321,7 +321,10 @@ impl ClientConnection {
     }
 
     /// Whether the connection is done: the caller writes the remaining
-    /// output and closes the transport.
+    /// output and closes the transport. An idle connection notices that
+    /// the server closed it, or sent unsolicited bytes, at the next
+    /// [`poll_event`](Self::poll_event); until then [`is_ready`](Self::is_ready)
+    /// is already false.
     pub fn is_closed(&self) -> bool {
         self.write == WriteState::Closed
     }

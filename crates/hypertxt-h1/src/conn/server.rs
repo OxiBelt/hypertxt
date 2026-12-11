@@ -321,12 +321,16 @@ impl ServerConnection {
                 // HTTP/1.0 clients do not expect interim responses.
                 return Ok(());
             }
+            write_response_head(&head, &mut self.output)?;
             exchange.continue_sent |= status == StatusCode::CONTINUE;
-            return write_response_head(&head, &mut self.output);
+            return Ok(());
         }
         let switching = (status == StatusCode::SWITCHING_PROTOCOLS && exchange.upgrade)
             || (exchange.method == Method::CONNECT && status.is_success());
-        if status == StatusCode::SWITCHING_PROTOCOLS && !switching {
+        // No switch for a request that was refused (its framing failed).
+        if (status == StatusCode::SWITCHING_PROTOCOLS && !switching)
+            || (switching && matches!(self.read, ReadState::Failed))
+        {
             return Err(Error::user(UserError::InvalidHead));
         }
 
@@ -350,19 +354,18 @@ impl ServerConnection {
         // A client waiting for 100 (Continue) that gets a final response
         // instead may never send the body (RFC 9110 §10.1.1); a refused
         // CONNECT may be followed by tunnel bytes sent early. Both close.
-        if (exchange.expects_continue
+        // The decision is committed only once the head is written.
+        let refused_body = (exchange.expects_continue
             && !exchange.continue_sent
             && matches!(self.read, ReadState::Body(_)))
-            || (exchange.method == Method::CONNECT && !switching)
-        {
-            self.closing = true;
-        }
+            || (exchange.method == Method::CONNECT && !switching);
         let keep_alive = exchange.keep_alive
             && !self.closing
+            && !refused_body
             && writer != BodyWriter::Close
             && !has_connection_option(&head.headers, "close");
-        if !keep_alive && !switching {
-            self.closing = true;
+        let closing = !keep_alive && !switching;
+        if closing {
             if !has_connection_option(&head.headers, "close") {
                 append_connection_option(&mut head.headers, "close");
             }
@@ -374,6 +377,7 @@ impl ServerConnection {
         }
 
         write_response_head(&head, &mut self.output)?;
+        self.closing |= closing;
         self.write = if switching {
             WriteState::Switching
         } else {
@@ -488,7 +492,13 @@ impl ServerConnection {
         self.write == WriteState::Upgraded
     }
 
-    /// Whether no request is in progress.
+    /// Whether no request is in progress, whatever input is buffered: the
+    /// connection waits for (the rest of) the next request head.
+    pub fn is_awaiting_request(&self) -> bool {
+        self.write == WriteState::Idle && matches!(self.read, ReadState::Head)
+    }
+
+    /// Whether no request is in progress and no input is buffered.
     pub fn is_idle(&self) -> bool {
         self.write == WriteState::Idle
             && matches!(self.read, ReadState::Head)
