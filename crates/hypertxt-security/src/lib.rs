@@ -9,8 +9,8 @@
 //! The cryptography sits behind a provider interface, as in browntls:
 //!
 //! - [`crypto`]: the [`crypto::CryptoProvider`] interface (hashes, AEADs,
-//!   random numbers), and HMAC (RFC 2104), HKDF (RFC 5869), PBKDF2 (RFC
-//!   8018) and constant-time comparison built on it;
+//!   signature algorithms, random numbers), and HMAC (RFC 2104), HKDF (RFC
+//!   5869), PBKDF2 (RFC 8018) and constant-time comparison built on it;
 //! - `crypto::rustcrypto` (feature `rustcrypto`, on by default): a
 //!   provider built on the RustCrypto crates.
 //!
@@ -42,3 +42,5 @@ pub mod digest_fields;
 pub mod ece;
 #[cfg(feature = "precis")]
 pub mod precis;
+#[cfg(test)]
+mod test_keys;

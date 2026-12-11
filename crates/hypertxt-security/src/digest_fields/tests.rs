@@ -521,6 +521,7 @@ mod rustcrypto {
         let partial = CryptoProvider {
             hashes,
             aeads: &[],
+            signatures: &[],
             random: provider().random,
         };
         assert_eq!(

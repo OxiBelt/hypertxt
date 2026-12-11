@@ -445,6 +445,7 @@ fn needs_sha256_and_aes128gcm() {
     static EMPTY: CryptoProvider = CryptoProvider {
         hashes: &[],
         aeads: &[],
+        signatures: &[],
         random: &NoRandom,
     };
     #[derive(Debug)]
