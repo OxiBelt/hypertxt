@@ -40,6 +40,8 @@ fn formats_imf_fixdate() {
         alloc::format!("{date:?}"),
         "HttpDate(Sun, 06 Nov 1994 08:49:37 GMT)"
     );
+    assert_eq!("Sun, 06 Nov 1994 08:49:37 GMT".parse(), Ok(date));
+    assert_eq!(HttpDate::try_from(&date.to_header_value()), Ok(date));
 }
 
 #[test]
@@ -139,8 +141,13 @@ fn two_digit_years_relative_to_now() {
         civil_from_days(date.unix_secs().div_euclid(SECS_PER_DAY)).0,
         2100
     );
-    // 29 February exists in 2000 but not in 2100 or 1900.
-    let date = HttpDate::parse_at(b"Tuesday, 29-Feb-00 00:00:00 GMT", late).unwrap();
+    // In 2099, `00` is 2100, which has no 29 February: the date is
+    // refused rather than moved to 2000.
+    assert_eq!(
+        HttpDate::parse_at(b"Tuesday, 29-Feb-00 00:00:00 GMT", late),
+        Err(InvalidDate)
+    );
+    let date = HttpDate::parse_at(b"Tuesday, 29-Feb-00 00:00:00 GMT", now).unwrap();
     assert_eq!(
         civil_from_days(date.unix_secs().div_euclid(SECS_PER_DAY)).0,
         2000
@@ -168,6 +175,14 @@ fn retry_after() {
     let date = RetryAfter::parse(b"Fri, 31 Dec 1999 23:59:59 GMT").unwrap();
     assert_eq!(date.to_string(), "Fri, 31 Dec 1999 23:59:59 GMT");
     assert_eq!(RetryAfter::Delay(5).to_string(), "5");
+    let now = HttpDate::parse(b"Fri, 11 Dec 2026 00:00:00 GMT").unwrap();
+    let rfc850 = b"Monday, 06-Nov-76 08:49:37 GMT";
+    let Ok(RetryAfter::Date(date)) = RetryAfter::parse_at(rfc850, now) else {
+        panic!("not a date");
+    };
+    assert_eq!(date, HttpDate::parse_at(rfc850, now).unwrap());
+    assert_ne!(Ok(RetryAfter::Date(date)), RetryAfter::parse(rfc850));
+    assert_eq!(RetryAfter::parse_at(b"7", now), Ok(RetryAfter::Delay(7)));
     for bad in [&b""[..], b"-1", b"1.5", b" 120", b"12 0"] {
         assert_eq!(RetryAfter::parse(bad), Err(InvalidDate), "{bad:?}");
     }

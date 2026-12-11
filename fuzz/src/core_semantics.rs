@@ -3,7 +3,8 @@
 //!
 //! The whole input is given to every parser. A date that parses formats as
 //! an IMF-fixdate that parses to the same time, and reading two-digit years
-//! relative to a fuzzed time never lands more than 50 years after it. A
+//! relative to a fuzzed time lands within the century that ends 50 years
+//! after it. A
 //! media type or entity tag that parses writes a field value that parses
 //! to an equal one, and entity tag lists agree with parsing each element.
 
@@ -35,7 +36,8 @@ fn date(data: &[u8]) {
             if rest.get(3).is_some_and(|b| *b != b',' && *b != b' ') {
                 let limit = now.unix_secs() + 50 * 366 * 86_400;
                 assert!(date.unix_secs() <= limit);
-                assert!(date.unix_secs() > now.unix_secs() - 51 * 366 * 86_400);
+                // The year is chosen among a century of candidates.
+                assert!(date.unix_secs() > now.unix_secs() - 101 * 366 * 86_400);
             }
         }
     }

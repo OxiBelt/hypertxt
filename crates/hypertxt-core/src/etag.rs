@@ -92,7 +92,9 @@ impl EntityTag {
     }
 
     /// Parses a comma-separated list of entity tags (RFC 9110 §5.6.1), as
-    /// in `If-Match` and `If-None-Match`, skipping empty elements.
+    /// in `If-Match` and `If-None-Match`, skipping empty elements. The `*`
+    /// those fields may hold instead of a list is not an entity tag and is
+    /// refused; conditional requests check for it first.
     pub fn parse_list(bytes: &[u8]) -> Result<Vec<Self>, InvalidField> {
         let mut tags = Vec::new();
         let mut rest = bytes;
@@ -159,9 +161,10 @@ impl EntityTag {
 }
 
 impl fmt::Display for EntityTag {
-    /// Formats the entity tag as sent; `obs-text` is written escaped.
+    /// Formats the entity tag as sent, with `obs-text` written as `\xNN`
+    /// and a backslash as `\\`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        crate::token::write_escaped(f, &self.to_bytes())
+        crate::token::write_escaped(f, &self.to_bytes(), true)
     }
 }
 
@@ -197,6 +200,11 @@ mod tests {
         // A backslash is a character, not an escape.
         let tag = EntityTag::parse(br#""a\""#).unwrap();
         assert_eq!(tag.tag(), br"a\");
+        assert_eq!(tag.to_string(), r#""a\\""#);
+        assert_ne!(
+            EntityTag::strong(*br"\xe9").unwrap().to_string(),
+            EntityTag::strong(*b"\xe9").unwrap().to_string()
+        );
         let tag = EntityTag::parse(b"\"\xe9,\"").unwrap();
         assert_eq!(tag.tag(), b"\xe9,");
         assert_eq!(tag.to_string(), r#""\xe9,""#);

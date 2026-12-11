@@ -85,7 +85,10 @@ impl HttpDate {
     /// to 2069. Callers that know the current time use
     /// [`parse_at`](Self::parse_at) instead.
     pub fn parse(bytes: &[u8]) -> Result<Self, InvalidDate> {
-        Self::parse_inner(bytes, |yy| if yy < 70 { 2000 + yy } else { 1900 + yy })
+        Self::parse_inner(
+            bytes,
+            |yy, _, _, _| if yy < 70 { 2000 + yy } else { 1900 + yy },
+        )
     }
 
     /// Parses an HTTP-date in any of the three formats of §5.6.7, reading
@@ -98,29 +101,28 @@ impl HttpDate {
             return Self::parse(bytes);
         }
         let days = now.secs.div_euclid(SECS_PER_DAY);
-        let (year_now, month, day) = civil_from_days(days);
+        let (year_now, month_now, day_now) = civil_from_days(days);
         let century = year_now - year_now.rem_euclid(100);
         // The same day and time 50 calendar years later.
-        let limit = days_from_civil(year_now + 50, month, day) * SECS_PER_DAY
+        let limit = days_from_civil(year_now + 50, month_now, day_now) * SECS_PER_DAY
             + now.secs.rem_euclid(SECS_PER_DAY);
-        // The latest of the candidate years that is not more than 50 years
-        // ahead of `now`. A date such as 29 February may exist in only some
-        // of them.
-        let mut result = Err(InvalidDate);
-        for offset in [100, 0, -100] {
-            result = parse_rfc850(bytes, |yy| century + offset + yy);
-            if let Ok(date) = result
-                && date.secs <= limit
-            {
-                return result;
-            }
-        }
-        // Only an invalid date or year gets here: a year a century before
-        // `now`'s century is never ahead of it.
-        result.and(Err(InvalidDate))
+        // The latest year with these last two digits that is not more than
+        // 50 years ahead of `now`. The year is chosen before the date is
+        // checked, so 29 February in a year that has none is refused rather
+        // than moved to another century.
+        parse_rfc850(bytes, |yy, month, day, secs| {
+            [100, 0]
+                .into_iter()
+                .map(|offset| century + offset + yy)
+                .find(|&year| days_from_civil(year, month, day) * SECS_PER_DAY + secs <= limit)
+                .unwrap_or(century - 100 + yy)
+        })
     }
 
-    fn parse_inner(bytes: &[u8], two_digit_year: impl Fn(i64) -> i64) -> Result<Self, InvalidDate> {
+    fn parse_inner(
+        bytes: &[u8],
+        two_digit_year: impl Fn(i64, i64, i64, i64) -> i64,
+    ) -> Result<Self, InvalidDate> {
         match bytes.get(3) {
             Some(b',') => parse_imf_fixdate(bytes),
             Some(b' ') => parse_asctime(bytes),
@@ -161,6 +163,22 @@ fn ascii(bytes: &[u8]) -> &str {
     core::str::from_utf8(bytes).unwrap_or_default()
 }
 
+impl core::str::FromStr for HttpDate {
+    type Err = InvalidDate;
+
+    fn from_str(s: &str) -> Result<Self, InvalidDate> {
+        Self::parse(s.as_bytes())
+    }
+}
+
+impl TryFrom<&HeaderValue> for HttpDate {
+    type Error = InvalidDate;
+
+    fn try_from(value: &HeaderValue) -> Result<Self, InvalidDate> {
+        Self::parse(value.as_bytes())
+    }
+}
+
 impl fmt::Debug for HttpDate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "HttpDate({self})")
@@ -184,7 +202,12 @@ fn parse_imf_fixdate(b: &[u8]) -> Result<HttpDate, InvalidDate> {
 }
 
 /// `Sunday, 06-Nov-94 08:49:37 GMT`
-fn parse_rfc850(b: &[u8], two_digit_year: impl Fn(i64) -> i64) -> Result<HttpDate, InvalidDate> {
+/// `two_digit_year` chooses the year from its last two digits, the month,
+/// the day and the time of day.
+fn parse_rfc850(
+    b: &[u8],
+    two_digit_year: impl Fn(i64, i64, i64, i64) -> i64,
+) -> Result<HttpDate, InvalidDate> {
     let comma = b.iter().position(|&c| c == b',').ok_or(InvalidDate)?;
     day_name(&b[..comma], &DAY_NAMES_LONG)?;
     let b = &b[comma..];
@@ -193,12 +216,12 @@ fn parse_rfc850(b: &[u8], two_digit_year: impl Fn(i64) -> i64) -> Result<HttpDat
     }
     let day = number(&b[2..4])?;
     let month = month(&b[5..8])?;
-    let year = two_digit_year(number(&b[9..11])?);
+    let yy = number(&b[9..11])?;
     let secs = time_of_day(&b[12..20])?;
-    if &b[20..] != b" GMT" {
+    if &b[20..] != b" GMT" || !(1..=31).contains(&day) {
         return Err(InvalidDate);
     }
-    build(year, month, day, secs)
+    build(two_digit_year(yy, month, day, secs), month, day, secs)
 }
 
 /// `Sun Nov  6 08:49:37 1994`
@@ -316,6 +339,15 @@ impl RetryAfter {
             return Ok(Self::Delay(delay.unwrap_or(u64::MAX)));
         }
         HttpDate::parse(bytes).map(Self::Date)
+    }
+
+    /// Parses a `Retry-After` value, reading the two-digit years of the RFC
+    /// 850 date format relative to `now` (see [`HttpDate::parse_at`]).
+    pub fn parse_at(bytes: &[u8], now: HttpDate) -> Result<Self, InvalidDate> {
+        match Self::parse(bytes)? {
+            Self::Date(_) => HttpDate::parse_at(bytes, now).map(Self::Date),
+            delay => Ok(delay),
+        }
     }
 }
 
