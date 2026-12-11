@@ -38,6 +38,7 @@
 //! | Feature | Module | Specification |
 //! |---|---|---|
 //! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
+//! | `alt-svc` | `hypertxt::alt_svc` | The `Alt-Svc` field of alternative services (RFC 7838) |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]

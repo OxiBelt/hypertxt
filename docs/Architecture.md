@@ -280,7 +280,7 @@ as RFC 9113 alone says.
 |---|---|---|---|---|
 | Extended `CONNECT` (RFC 8441) | `extended-connect` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
 | Extensible priorities (RFC 9218) | `priority` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
-| Alternative services (RFC 7838) | `alt-svc` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Planned |
+| Alternative services (RFC 7838) | `alt-svc` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Field and cache done |
 | `ORIGIN` frame (RFC 8336) | `origin-frame` | `hypertxt-h2` | waits for `h2` | Planned |
 
 #### Extended CONNECT (RFC 8441)
@@ -366,6 +366,37 @@ for only some; a response without data in hand does not hold
 back the ones after it. The client sends the `Priority` field like any
 other, and the HTTP/1.1 server, which sends one response at a time, does
 not schedule.
+
+#### Alternative services (RFC 7838)
+
+`hypertxt_core::alt_svc` (feature `alt-svc`) parses and writes the
+`Alt-Svc` field (§3) on the field syntax of RFC 9110 (`field`):
+
+- `AltSvc` is `clear` or a list of `Alternative`s, the most preferred
+  first. A value that holds `clear` among alternatives is `Clear`, since
+  `clear` invalidates them too; a malformed element makes the whole value
+  invalid, and `AltSvc::from_headers` ignores it.
+- An `Alternative` is an ALPN protocol name, decoded from its percent
+  encoding (lowercase hex digits accepted, uppercase written), an
+  optional URI host and a port, `ma` (24 hours by default, at most 2^31
+  as for any `delta-seconds`, RFC 9111 §1.2.2) and `persist`. Other
+  parameters, `persist` values other than `1` and `ma` values that are
+  not `delta-seconds` are ignored.
+- `AltSvc::from_response` ignores the field of a 421 (Misdirected
+  Request) response (§6).
+- `alt_svc::Cache` keeps what each origin advertised (keyed by
+  `alt_svc::origin`, the ASCII serialization of RFC 6454 §6.2), on a
+  clock in seconds that the caller chooses: an advertisement replaces the
+  origin's entries, its freshness shortened by the response's age
+  (§3.1); `clear` removes them; `Cache::remove` drops an alternative that
+  answered 421; `Cache::network_changed` keeps only the `persist` ones
+  (§2.2). It holds at most 16 alternatives per origin and the number of
+  origins it was created with, evicting the origin that expires first.
+
+A client may use an alternative only with reasonable assurance that it
+speaks for the origin, such as a TLS certificate (§2.1), so nothing in
+hypertxt connects to alternatives before TLS exists. The `Alt-Used`
+request field (§5) has the syntax of `Authority`.
 
 ### Upgrade from HTTP/1.1
 

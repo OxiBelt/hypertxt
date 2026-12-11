@@ -25,6 +25,9 @@ sf = []
 # Extensible priorities (RFC 9218): `hypertxt_core::priority`, the
 # `Priority` field on Structured Fields.
 priority = ["sf"]
+# Alternative services (RFC 7838): `hypertxt_core::alt_svc`, the `Alt-Svc`
+# field and a cache of advertised alternatives.
+alt-svc = []
 
 [[test]]
 name = "sf_suite"

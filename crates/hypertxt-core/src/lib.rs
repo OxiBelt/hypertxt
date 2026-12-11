@@ -63,6 +63,8 @@ compile_error!(
      `[target.'cfg(target_arch = \"x86_64\")']` in `.cargo/config.toml`)"
 );
 
+#[cfg(feature = "alt-svc")]
+pub mod alt_svc;
 pub mod encoding;
 pub mod field;
 pub mod header;
