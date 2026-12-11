@@ -5,10 +5,11 @@
 //! `Origin` field value; split at the first line feed, its two parts are a
 //! base IRI and a reference to resolve against it. An IRI that parses
 //! writes text that parses equal and maps to a URI that parses; the IRI of
-//! a URI maps back to it and parses as an IRI; ASCII text is an IRI
-//! exactly when it is a URI; the resolved IRI maps to the resolved URI.
-//! Origins serialize to text that parses to the same origin, and `Origin`
-//! field values write back to values that parse equal.
+//! a URI maps back to it (up to the case of hexadecimal digits) and parses
+//! as an IRI; ASCII text is an IRI exactly when it is a URI; the resolved
+//! IRI maps to the resolved URI. Origins serialize to text that parses to
+//! the same origin and do not change when the URI is normalized, and
+//! `Origin` field values write back to values that parse equal.
 
 use hypertxt_core::iri::Iri;
 use hypertxt_core::origin::{Origin, OriginList};
@@ -26,12 +27,30 @@ pub fn iri_origin(data: &[u8]) {
     }
     if let Ok(uri) = Reference::parse(data) {
         let iri = Iri::from_uri(&uri);
-        assert_eq!(iri.to_uri(), uri);
+        // Decoded encodings come back with uppercase digits.
+        assert!(
+            iri.to_uri()
+                .to_string()
+                .eq_ignore_ascii_case(&uri.to_string())
+        );
+        assert_eq!(iri.to_uri().normalized(), uri.normalized());
         let again = Iri::parse(iri.to_string().as_bytes()).unwrap();
         assert_eq!(again, iri);
         assert!(again.is_equivalent(&iri));
         check_iri(&iri);
-        check_origin(&Origin::of(&uri));
+        let origin = Origin::of(&uri);
+        check_origin(&origin);
+        // `Reference::normalize` drops a port above 65535 for a scheme
+        // without a default port, which changes an opaque origin into a
+        // tuple one; only ports that fit are compared.
+        if uri
+            .port()
+            .is_none_or(|p| p.is_empty() || p.parse::<u16>().is_ok())
+        {
+            let normalized = Origin::of(&uri.normalized());
+            assert_eq!(normalized.is_opaque(), origin.is_opaque());
+            assert!(origin.is_opaque() || normalized.same_origin(&origin));
+        }
     }
     if let Some(newline) = data.iter().position(|&b| b == b'\n') {
         let (base, reference) = (&data[..newline], &data[newline + 1..]);
@@ -70,7 +89,14 @@ fn check_iri(iri: &Iri) {
     let _ = format!("{iri:?}");
     let uri = iri.to_uri();
     assert!(uri.to_string().is_ascii());
-    assert_eq!(Iri::from_uri(&uri).to_uri(), uri);
+    assert_eq!(again.to_uri(), uri);
+    let back = Iri::from_uri(&uri);
+    assert!(
+        back.to_uri()
+            .to_string()
+            .eq_ignore_ascii_case(&uri.to_string())
+    );
+    check_origin(&Origin::of(iri.as_uri()));
     assert_eq!(iri.scheme(), uri.scheme());
     assert_eq!(iri.port(), uri.port());
     assert_eq!(iri.has_authority(), uri.has_authority());

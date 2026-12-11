@@ -25,7 +25,7 @@
 //! percent-encoded UTF-8. The Unicode serialization of §6.1 is not
 //! provided either.
 
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -66,11 +66,18 @@ pub fn default_port(scheme: &str) -> Option<u16> {
 
 /// A host in the form origins compare (§4 step 5, RFC 3986 §6.2.2): a
 /// registered name in lowercase, with percent-encodings of unreserved
-/// characters decoded and the others in uppercase.
-fn normalize_host(host: Host) -> Host {
+/// characters decoded and the others in uppercase, and then classified
+/// again (`%31.2.3.4` is the IPv4 address `1.2.3.4`); an IPvFuture
+/// address in lowercase. `None` if the host is not valid: [`Host`] can be
+/// built with any text.
+fn normalize_host(host: &Host) -> Option<Host> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let Host::Name(name) = host else {
-        return host;
+    let text = host.to_string();
+    let host = Host::parse(text.as_bytes()).ok()?;
+    let name = match host {
+        Host::Name(name) => name,
+        Host::Future(text) => return Some(Host::Future(text.to_ascii_lowercase())),
+        other => return Some(other),
     };
     let bytes = name.as_bytes();
     let mut out = String::with_capacity(name.len());
@@ -97,7 +104,7 @@ fn normalize_host(host: Host) -> Host {
             }
         }
     }
-    Host::Name(out)
+    Host::parse(out.as_bytes()).ok()
 }
 
 fn hex(b: u8) -> Option<u8> {
@@ -107,19 +114,18 @@ fn hex(b: u8) -> Option<u8> {
 }
 
 impl Origin {
-    /// The tuple origin of `scheme`, `host` and `port`. A registered name
-    /// is normalized (lowercase, percent-encodings as in RFC 3986
-    /// §6.2.2); an empty one gives an opaque origin, as no URI with it
-    /// names a host.
-    pub fn new(scheme: Scheme, host: Host, port: u16) -> Self {
+    /// The tuple origin of `scheme`, `host` and `port`. The host is
+    /// normalized: lowercase, percent-encodings as in RFC 3986 §6.2.2, and
+    /// a registered name that decodes to an IPv4 address becomes one. A
+    /// host that [`Host::parse`] would refuse (such as one built with
+    /// non-ASCII text) and an empty registered name, which names no host,
+    /// are refused.
+    pub fn new(scheme: Scheme, host: Host, port: u16) -> Result<Self, InvalidOrigin> {
+        let host = normalize_host(&host).ok_or(InvalidOrigin)?;
         if matches!(&host, Host::Name(name) if name.is_empty()) {
-            return Self::opaque();
+            return Err(InvalidOrigin);
         }
-        Self(Some(Tuple {
-            scheme,
-            host: normalize_host(host),
-            port,
-        }))
+        Ok(Self(Some(Tuple { scheme, host, port })))
     }
 
     /// An opaque origin.
@@ -142,7 +148,7 @@ impl Origin {
                 Some(port) => port.parse().ok()?,
                 None => default_port(scheme.as_str())?,
             };
-            Some(Self::new(scheme, host, port))
+            Self::new(scheme, host, port).ok()
         };
         tuple().unwrap_or_else(Self::opaque)
     }
@@ -180,11 +186,7 @@ impl Origin {
             }
             None => default_port(scheme.as_str()).ok_or(InvalidOrigin)?,
         };
-        let origin = Self::new(scheme, host, port);
-        if origin.is_opaque() {
-            return Err(InvalidOrigin);
-        }
-        Ok(origin)
+        Self::new(scheme, host, port)
     }
 
     /// Whether the origin is opaque.
@@ -308,7 +310,13 @@ impl OriginList {
     /// separated by single spaces. Spaces and tabs around the value are
     /// ignored.
     pub fn parse(value: &[u8]) -> Result<Self, ParseError> {
-        let value = value.trim_ascii();
+        let is_ows = |b: &u8| matches!(b, b' ' | b'\t');
+        let start = value.iter().position(|b| !is_ows(b)).unwrap_or(value.len());
+        let end = value
+            .iter()
+            .rposition(|b| !is_ows(b))
+            .map_or(start, |i| i + 1);
+        let value = &value[start..end];
         if value == b"null" {
             return Ok(Self::null());
         }

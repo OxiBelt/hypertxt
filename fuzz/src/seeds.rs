@@ -119,6 +119,8 @@ fn iri_origin() -> Vec<Vec<u8>> {
         "https://a.example http://[::1]:81",
         "null",
         "foo://h:1",
+        "http://%31.2.3.4/%D8%9C",
+        "http://[V1.A]:80",
     ]
     .iter()
     .map(|s| s.as_bytes().to_vec())

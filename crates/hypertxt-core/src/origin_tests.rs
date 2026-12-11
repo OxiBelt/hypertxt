@@ -35,6 +35,9 @@ fn computes_tuple_origins() {
         of("http://%41%2f%7E.Example/").to_string(),
         "http://a%2F~.example"
     );
+    // Normalization can turn a registered name into an IPv4 address.
+    assert!(of("http://%31.2.3.4/").same_origin(&of("http://1.2.3.4/")));
+    assert!(of("http://[V1.A]/").same_origin(&of("http://[v1.a]/")));
 }
 
 #[test]
@@ -88,10 +91,26 @@ fn compares_origins() {
 
 #[test]
 fn builds_origins() {
-    let o = Origin::new(Scheme::HTTPS, Host::Name("Example.COM".into()), 443);
+    let o = Origin::new(Scheme::HTTPS, Host::Name("Example.COM".into()), 443).unwrap();
     assert_eq!(o.to_string(), "https://example.com");
-    assert!(Origin::new(Scheme::HTTP, Host::Name("".into()), 80).is_opaque());
-    let v4 = Origin::new(Scheme::HTTP, Host::Ipv4([192, 0, 2, 1].into()), 8080);
+    let v4 = Origin::new(Scheme::HTTP, Host::Name("%31.2.3.4".into()), 80).unwrap();
+    assert_eq!(v4.host(), Some(&Host::Ipv4([1, 2, 3, 4].into())));
+    let future = Origin::new(Scheme::HTTP, Host::Future("V1.AB".into()), 80).unwrap();
+    assert_eq!(future.to_string(), "http://[v1.ab]");
+    for bad in [
+        Host::Name("".into()),
+        Host::Name("\u{e9}x".into()),
+        Host::Name("a b/c".into()),
+        Host::Name("a\r\nb".into()),
+        Host::Future("v1.x]:9 http://evil".into()),
+    ] {
+        assert_eq!(
+            Origin::new(Scheme::HTTP, bad.clone(), 80).err(),
+            Some(InvalidOrigin),
+            "{bad:?}"
+        );
+    }
+    let v4 = Origin::new(Scheme::HTTP, Host::Ipv4([192, 0, 2, 1].into()), 8080).unwrap();
     assert_eq!(v4.to_string(), "http://192.0.2.1:8080");
     assert_eq!(v4.to_header_value().as_bytes(), b"http://192.0.2.1:8080");
     assert_eq!(Origin::opaque().to_header_value().as_bytes(), b"null");
@@ -148,6 +167,7 @@ fn parses_and_writes_the_origin_field() {
         b"https://a.example http://b.example:81"
     );
 
+    assert!(OriginList::parse(b"\r\nnull").is_err());
     let null = OriginList::parse(b"null").unwrap();
     assert!(null.is_null());
     assert!(null.origins().is_empty());
