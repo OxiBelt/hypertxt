@@ -14,7 +14,8 @@ impl Connection {
     /// stream with an origin, one for a stream that is not open (reset,
     /// or with its response complete), and one whose origin or field value
     /// does not parse. The event keeps the first alternatives, as many as
-    /// a [`Cache`] keeps, so it costs no more than the frame.
+    /// a [`Cache`] keeps, so a queued event costs at most that many
+    /// alternatives, whatever the size of the frame.
     pub(super) fn on_altsvc(&mut self, u: Unknown<'_>) -> Result<(), ConnectionError> {
         if self.role == Role::Server {
             return Ok(());
@@ -55,6 +56,7 @@ impl Connection {
         if let Ok(mut alt_svc) = AltSvc::parse(frame.field_value) {
             if let AltSvc::Alternatives(list) = &mut alt_svc {
                 list.truncate(Cache::MAX_ALTERNATIVES);
+                list.shrink_to_fit();
             }
             self.push_event(Event::AltSvc {
                 stream_id,

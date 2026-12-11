@@ -231,6 +231,7 @@ fn events_keep_as_many_alternatives_as_a_cache() {
         panic!("{events:?}");
     };
     assert_eq!(list.len(), hypertxt_core::alt_svc::Cache::MAX_ALTERNATIVES);
+    assert!(list.capacity() <= hypertxt_core::alt_svc::Cache::MAX_ALTERNATIVES);
     assert_eq!(list[0].port(), 1);
 }
 
