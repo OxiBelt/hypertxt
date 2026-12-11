@@ -203,7 +203,7 @@ struct Root {
 }
 
 impl Root {
-    fn tokens(&self) -> impl Iterator<Item = &String> {
+    fn tokens(&self) -> impl Iterator<Item = &String> + Clone {
         self.exclusive
             .iter()
             .chain(&self.shared_zero)
@@ -218,10 +218,10 @@ impl Root {
 /// The write locks a server granted.
 ///
 /// Every operation costs time logarithmic in the number of locks for
-/// each segment of its path and each lock it returns, except where it
-/// looks at the resources below a path (a depth infinity lock, a
-/// [`Write::Remove`], [`remove_tree`](Self::remove_tree)), which also
-/// visits each locked path below.
+/// each segment of its path and each lock it returns or asks about,
+/// except where it looks at the resources below a path (a depth infinity
+/// lock, a [`Write::Remove`], [`remove_tree`](Self::remove_tree)), which
+/// also visits each locked path below once.
 #[derive(Clone, Debug)]
 pub struct LockTable {
     locks: BTreeMap<String, Lock>,
@@ -448,7 +448,7 @@ impl LockTable {
         &'a self,
         path: &'p str,
         now: u64,
-    ) -> impl Iterator<Item = &'a Lock> + use<'a, 'p> {
+    ) -> impl Iterator<Item = &'a Lock> + Clone + use<'a, 'p> {
         let path_key = key(path);
         ancestors(path_key).flat_map(move |ancestor| {
             let root = self.by_root.get(ancestor);
@@ -478,9 +478,15 @@ impl LockTable {
     /// from the lock's principal (§6.4). A resource covered by several
     /// shared locks needs one of their tokens.
     ///
+    /// A [`Write::Remove`] also removes the members of the resource. The
+    /// table does not know which members exist, so it takes the resource
+    /// to have some: a lock of depth infinity on it or above it needs a
+    /// token, as does each lock rooted below it (§7.4, §9.6.1).
+    ///
     /// Returns the locks of the resources that lack a token, which a
     /// server reports with 423 (Locked) and `DAV:lock-token-submitted`
-    /// listing their roots.
+    /// listing their roots. The check stops looking at a resource's locks
+    /// at the first submitted token.
     pub fn check_write<'a>(
         &'a self,
         path: &str,
@@ -488,38 +494,67 @@ impl LockTable {
         now: u64,
         mut submitted: impl FnMut(&Lock) -> bool,
     ) -> Result<(), Vec<&'a Lock>> {
-        let mut missing: Vec<&Lock> = Vec::new();
-        let mut require = |locks: Vec<&'a Lock>, missing: &mut Vec<&'a Lock>| {
-            if !locks.is_empty() && !locks.iter().any(|lock| submitted(lock)) {
-                missing.extend(locks);
-            }
-        };
         let path_key = key(path);
-        require(self.covering(path_key, now).collect(), &mut missing);
+        let mut missing = BTreeSet::new();
+        require(self.covering(path_key, now), &mut submitted, &mut missing);
         if write != Write::Content
             && let Some(parent) = parent(path_key)
         {
-            require(self.covering(parent, now).collect(), &mut missing);
+            require(self.covering(parent, now), &mut submitted, &mut missing);
         }
         if write == Write::Remove {
-            let keys: Vec<&String> = self.below_keys(path_key).map(|(k, _)| k).collect();
-            for below in keys {
-                let locked = self.locks_at(below).any(|lock| lock.is_live(now));
-                if locked {
-                    require(self.covering(below, now).collect(), &mut missing);
+            // The locks of depth infinity on the resource or above cover
+            // every member; one token for them covers all members.
+            let inherited = self
+                .covering(path_key, now)
+                .filter(|lock| lock.depth == Depth::Infinity);
+            let inherited_submitted = inherited.clone().next().is_some()
+                && require(inherited, &mut submitted, &mut missing);
+            // Whether the depth infinity locks rooted at a path below have
+            // a submitted token, by path, worked out once.
+            let mut deep_submitted: BTreeMap<&str, bool> = BTreeMap::new();
+            let mut deep = |at: &'a str, submitted: &mut dyn FnMut(&Lock) -> bool| {
+                *deep_submitted.entry(at).or_insert_with(|| {
+                    self.locks_at(at)
+                        .filter(|lock| lock.is_live(now) && lock.depth == Depth::Infinity)
+                        .any(&mut *submitted)
+                })
+            };
+            for (below, _) in self.below_keys(path_key) {
+                let own = self.locks_at(below).filter(|lock| lock.is_live(now));
+                if inherited_submitted || own.clone().next().is_none() {
+                    continue;
+                }
+                // A token of a depth infinity lock between the resource
+                // and this path covers this path and its members.
+                let covered = ancestors(below)
+                    .filter(|ancestor| *ancestor != below && is_below(ancestor, path_key))
+                    .any(|ancestor| deep(ancestor, &mut submitted));
+                if covered {
+                    continue;
+                }
+                // This path, then its members, which only its own depth
+                // infinity locks cover besides those above.
+                require(own, &mut submitted, &mut missing);
+                let own_deep = self
+                    .locks_at(below)
+                    .filter(|lock| lock.is_live(now) && lock.depth == Depth::Infinity);
+                if own_deep.clone().next().is_some() && !deep(below, &mut submitted) {
+                    missing.extend(own_deep.map(|lock| lock.token.as_str()));
                 }
             }
         }
-        missing.sort_by(|a, b| a.token.cmp(&b.token));
-        missing.dedup_by(|a, b| a.token == b.token);
         if missing.is_empty() {
             Ok(())
         } else {
-            Err(missing)
+            Err(missing
+                .into_iter()
+                .filter_map(|t| self.locks.get(t))
+                .collect())
         }
     }
 
-    fn locks_at<'a>(&'a self, root_key: &str) -> impl Iterator<Item = &'a Lock> + use<'a> {
+    fn locks_at<'a>(&'a self, root_key: &str) -> impl Iterator<Item = &'a Lock> + Clone + use<'a> {
         self.by_root
             .get(root_key)
             .into_iter()
@@ -566,6 +601,24 @@ impl LockTable {
     }
 }
 
+/// Whether one of `locks` was submitted, or there are none; otherwise
+/// adds their tokens to `missing`.
+fn require<'a>(
+    locks: impl Iterator<Item = &'a Lock> + Clone,
+    submitted: &mut impl FnMut(&Lock) -> bool,
+    missing: &mut BTreeSet<&'a str>,
+) -> bool {
+    let mut any = false;
+    for lock in locks.clone() {
+        if submitted(lock) {
+            return true;
+        }
+        any = true;
+    }
+    missing.extend(locks.map(|lock| lock.token.as_str()));
+    !any
+}
+
 fn expiry(timeout: Timeout, now: u64) -> Option<u64> {
     match timeout {
         Timeout::Seconds(seconds) => Some(now.saturating_add(u64::from(seconds))),
@@ -599,7 +652,7 @@ fn parent(path: &str) -> Option<&str> {
 
 /// The keys from the root to `path`, `path` included. The root comes
 /// first even for a path that does not start with `/`.
-fn ancestors(path: &str) -> impl Iterator<Item = &str> {
+fn ancestors(path: &str) -> impl Iterator<Item = &str> + Clone {
     let inner = path
         .match_indices('/')
         .map(|(i, _)| &path[..i])

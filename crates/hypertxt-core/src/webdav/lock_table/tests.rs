@@ -429,6 +429,21 @@ fn model() {
         state
     };
     let names = ["a", "b", "ab"];
+    let mut universe: Vec<Vec<&str>> = vec![vec![]];
+    for depth in 0..4 {
+        let deeper: Vec<Vec<&str>> = universe
+            .iter()
+            .filter(|p| p.len() == depth)
+            .flat_map(|p| {
+                names.iter().map(move |n| {
+                    let mut p = p.clone();
+                    p.push(n);
+                    p
+                })
+            })
+            .collect();
+        universe.extend(deeper);
+    }
     for _ in 0..300 {
         let mut table = LockTable::new(1000);
         let mut now = 0;
@@ -505,10 +520,11 @@ fn model() {
                 resources.push(own[..own.len() - 1].to_vec());
             }
             if write == Write::Remove {
-                for l in &live {
-                    let root = segments(&l.root);
-                    if root.starts_with(&own) && root.len() > own.len() {
-                        resources.push(root);
+                // Every path one segment deeper than the generated ones
+                // exists, so every resource has members.
+                for member in &universe {
+                    if member.starts_with(&own) && member.len() > own.len() {
+                        resources.push(member.clone());
                     }
                 }
             }
@@ -526,16 +542,92 @@ fn model() {
                 .check_write(&path, write, now, submitted)
                 .err()
                 .unwrap_or_default();
-            assert_eq!(tokens(got), expected, "{path} {write:?}");
-            if rng() % 5 == 0 {
-                let _ = table.remove_tree(&path);
+            // The write is refused exactly when a changed resource lacks a
+            // token. A refusal reports locks of such resources, but for
+            // members below only those rooted at the member itself.
+            let got = tokens(got);
+            assert_eq!(
+                got.is_empty(),
+                expected.is_empty(),
+                "{path} {write:?} {expected:?} {:?}",
+                live.iter()
+                    .map(|l| (&l.token, &l.root, l.scope, l.depth, submitted(l)))
+                    .collect::<Vec<_>>()
+            );
+            assert!(got.iter().all(|t| expected.contains(t)), "{path} {write:?}");
+            if write != Write::Remove {
+                assert_eq!(got, expected, "{path} {write:?}");
             }
+            match rng() % 8 {
+                0 => {
+                    let _ = table.remove_tree(&path);
+                }
+                1 | 2 => {
+                    let token = live
+                        .get((rng() as usize) % live.len().max(1))
+                        .map(|l| l.token.clone());
+                    if let Some(token) = token {
+                        if rng() % 2 == 0 {
+                            table.unlock(&token, &path, now).ok();
+                        } else {
+                            let timeout = Timeout::Seconds((rng() % 50) as u32);
+                            table.refresh(&token, &path, timeout, now).ok();
+                        }
+                    }
+                }
+                _ => {}
+            }
+            // The indexes agree with the locks.
+            let mut indexed: Vec<&String> = table.by_root.values().flat_map(Root::tokens).collect();
+            indexed.sort();
+            assert_eq!(indexed, table.locks.keys().collect::<Vec<_>>());
+            assert!(table.by_root.values().all(|root| !root.is_empty()));
+            let deadlines: BTreeSet<(u64, String)> = table
+                .locks
+                .values()
+                .filter_map(|l| Some((l.expires?, l.token.clone())))
+                .collect();
+            assert_eq!(table.deadlines, deadlines);
         }
-        // The indexes agree with the locks.
-        let mut indexed: Vec<&String> = table.by_root.values().flat_map(Root::tokens).collect();
-        indexed.sort();
-        assert_eq!(indexed, table.locks.keys().collect::<Vec<_>>());
-        let deadlines = table.locks.values().filter(|l| l.expires.is_some()).count();
-        assert_eq!(table.deadlines.len(), deadlines);
     }
+}
+
+#[test]
+fn removing_needs_inherited_tokens() {
+    // A shared lock of depth infinity on a collection protects its
+    // members, so another client's depth 0 lock on the collection does
+    // not let it remove them.
+    let mut table = LockTable::new(10);
+    table.lock(shared("1", "/a/b", Depth::Infinity), 0).unwrap();
+    table.lock(shared("2", "/a/b", Depth::Zero), 0).unwrap();
+    let only_2 = |l: &Lock| l.token == "urn:uuid:2";
+    assert!(table.check_write("/a/b", Write::Content, 0, only_2).is_ok());
+    let missing = table
+        .check_write("/a/b", Write::Remove, 0, only_2)
+        .unwrap_err();
+    assert_eq!(tokens(missing), ["urn:uuid:1"]);
+    let only_1 = |l: &Lock| l.token == "urn:uuid:1";
+    assert!(table.check_write("/a/b", Write::Remove, 0, only_1).is_ok());
+}
+
+#[test]
+fn removing_many_locked_members() {
+    // Inherited locks are looked at once, not for each member.
+    let mut table = LockTable::new(10_000);
+    for i in 0..4000 {
+        let token = alloc::format!("s{i}");
+        table
+            .lock(shared(&token, "/a", Depth::Infinity), 0)
+            .unwrap();
+        let member = alloc::format!("/a/b/{i}");
+        table
+            .lock(shared(&alloc::format!("m{i}"), &member, Depth::Zero), 0)
+            .unwrap();
+    }
+    let missing = table
+        .check_write("/a/b", Write::Remove, 0, |_| false)
+        .unwrap_err();
+    assert_eq!(missing.len(), 8000);
+    let some = |l: &Lock| l.token.ends_with("3999");
+    assert!(table.check_write("/a/b", Write::Remove, 0, some).is_ok());
 }
