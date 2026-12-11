@@ -83,6 +83,25 @@ impl Fixture {
         self.client.request(request).await.unwrap().status()
     }
 
+    /// Sends `method` with `fields` and no body; returns the status.
+    async fn send(&self, method: Method, path: &str, fields: &[(&str, &str)]) -> u16 {
+        let uri = Uri::from_bytes(self.url(path).as_bytes()).unwrap();
+        let mut head = RequestHead::from_uri(method, uri);
+        for (name, value) in fields {
+            head.headers.insert(
+                hypertxt::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                hypertxt::HeaderValue::from_vec(value.as_bytes().to_vec()).unwrap(),
+            );
+        }
+        let request = Request::new(head, Body::empty());
+        self.client
+            .request(request)
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    }
+
     async fn lock(&self, path: &str, scope: LockScope, depth: Depth) -> Result<String, DavError> {
         let info = LockInfo { scope, owner: None };
         let granted = self
@@ -313,4 +332,119 @@ async fn limits_and_expiry() {
     fx.lock("/g", LockScope::Exclusive, Depth::Zero)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn requests_the_rules_refuse() {
+    let fx = start().await;
+    fx.dav.mkcol(&fx.url("/c/"), None).await.unwrap();
+    fx.put("/c/f", None).await;
+    let token = fx
+        .lock("/c/", LockScope::Exclusive, Depth::Zero)
+        .await
+        .unwrap();
+    // The root of a collection's lock ends with `/`.
+    let answer = fx
+        .dav
+        .propfind(
+            &fx.url("/c/"),
+            Depth::Zero,
+            &PropFind::AllProp {
+                include: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    let resource = Resource::from_response(&answer.responses[0]).unwrap();
+    let discovery = resource
+        .property(&hypertxt::webdav::property::LOCKDISCOVERY)
+        .unwrap();
+    let discovery = hypertxt::webdav::LockDiscovery::from_element(discovery).unwrap();
+    assert_eq!(discovery.0[0].root.as_deref(), Some("/c/"));
+
+    // A depth 0 lock protects the membership and the properties of the
+    // collection, not its members' content.
+    assert_eq!(fx.send(Method::MKCOL, "/c/d/", &[]).await, 423);
+    let name = hypertxt::webdav::xml::Name::new("urn:x", "p");
+    let set = [hypertxt::webdav::PropPatch::Set(
+        hypertxt::webdav::xml::Element::new(name).with_text("1"),
+    )];
+    let error = fx
+        .dav
+        .proppatch(&fx.url("/c/"), &set, None)
+        .await
+        .unwrap_err();
+    assert_eq!(refused(error).0, 423);
+    assert_eq!(fx.put("/c/f", None).await, StatusCode::NO_CONTENT);
+
+    // A refresh needs `If`, and a lock on the target.
+    assert_eq!(fx.send(Method::LOCK, "/c/", &[]).await, 400);
+    let submitted = format!("(<{token}>)");
+    assert_eq!(
+        fx.send(Method::LOCK, "/none", &[("if", &submitted)]).await,
+        412
+    );
+    assert_eq!(
+        fx.send(Method::LOCK, "/c/", &[("if", &submitted)]).await,
+        200
+    );
+    // Depth 1 locks do not exist; a `Lock-Token` must be a Coded-URL.
+    let info = LockInfo {
+        scope: LockScope::Shared,
+        owner: None,
+    };
+    let uri = Uri::from_bytes(fx.url("/c/f").as_bytes()).unwrap();
+    let mut head = RequestHead::from_uri(Method::LOCK, uri);
+    head.headers.insert(
+        hypertxt::HeaderName::DEPTH,
+        hypertxt::HeaderValue::from_static("1"),
+    );
+    let body = info.to_element().to_document().unwrap();
+    let response = fx
+        .client
+        .request(Request::new(head, Body::full(body)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        fx.send(Method::UNLOCK, "/c/", &[("lock-token", &token)])
+            .await,
+        400
+    );
+    assert_eq!(fx.send(Method::UNLOCK, "/c/", &[]).await, 400);
+}
+
+#[tokio::test]
+async fn replaced_destinations_lose_their_locks() {
+    let fx = start().await;
+    fx.put("/a", None).await;
+    fx.put("/b", None).await;
+    let token = fx
+        .lock("/b", LockScope::Exclusive, Depth::Zero)
+        .await
+        .unwrap();
+    let tagged = format!("<{}> (<{token}>)", fx.url("/b"));
+    let tagged = IfHeader::parse(tagged.as_bytes()).unwrap();
+    let error = fx
+        .dav
+        .copy(&fx.url("/a"), &fx.url("/b"), Depth::Infinity, true, None)
+        .await
+        .unwrap_err();
+    assert_eq!(refused(error).0, 423);
+    let copied = fx
+        .dav
+        .copy(
+            &fx.url("/a"),
+            &fx.url("/b"),
+            Depth::Infinity,
+            true,
+            Some(&tagged),
+        )
+        .await
+        .unwrap();
+    assert_eq!(copied, Transfer::Replaced);
+    // The new `/b` is not locked.
+    assert_eq!(fx.put("/b", None).await, StatusCode::NO_CONTENT);
+    let error = fx.dav.unlock(&fx.url("/b"), &token).await.unwrap_err();
+    assert_eq!(refused(error).0, 409);
 }

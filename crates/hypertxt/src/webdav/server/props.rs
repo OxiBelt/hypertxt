@@ -4,7 +4,7 @@ use std::fs::Metadata;
 
 use hypertxt_core::webdav::xml::{Element, Name};
 use hypertxt_core::webdav::{
-    Condition, Depth, MultiStatus, PropFind, PropPatch, PropStat, Response as DavResponse,
+    Condition, Depth, MultiStatus, PropFind, PropPatch, PropStat, Response as DavResponse, Write,
     condition, property,
 };
 
@@ -124,10 +124,7 @@ impl Inner {
         };
         let collection = metadata.is_dir();
         let submitted = self.check_if(&exchange).await?;
-        self.check_locks(
-            submitted.as_ref(),
-            &[(&exchange.path, hypertxt_core::webdav::Write::Content)],
-        )?;
+        self.check_locks(submitted.as_ref(), &[(&exchange.path, Write::Content)])?;
         let path = exchange.path.clone();
         let body = self.xml_body(exchange.body).await?;
         let instructions =

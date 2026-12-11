@@ -124,7 +124,12 @@ impl Inner {
         // Removed if the request fails or is dropped before the rename.
         let mut temporary = Temporary(Some(file.clone()));
         let written = match self.write(out, exchange.body).await {
-            Ok(()) => tokio::fs::rename(&file, &target).await.map_err(io_error),
+            // Checked again, since a lock may have come while the body
+            // arrived.
+            Ok(()) => match self.check_locks(conditions.as_ref(), &[(&exchange.path, write)]) {
+                Ok(()) => tokio::fs::rename(&file, &target).await.map_err(io_error),
+                Err(response) => Err(response),
+            },
             Err(response) => Err(response),
         };
         temporary.0 = None;
@@ -184,6 +189,7 @@ impl Inner {
             // takes the name, which drops them.
             if matches!(self.find(&exchange.path).await, Ok(Found::Missing)) {
                 self.dead().remove_tree(&exchange.path);
+                self.drop_locks(&exchange.path);
             }
             return Err(io_error(error));
         }

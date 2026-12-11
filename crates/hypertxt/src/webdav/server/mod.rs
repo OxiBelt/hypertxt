@@ -58,7 +58,12 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// `urn:uuid:` URIs, unique but not secret: `DAV:lockdiscovery` shows
 /// them to every client (RFC 4918 §6.5). Locks protect request paths: on
 /// a file system that ignores case, another spelling of a locked path is
-/// not locked.
+/// not locked. The server checks locks before a write and, for `PUT`,
+/// again before the new content replaces the old, but does not hold them
+/// during the file operation: a `LOCK` that arrives meanwhile is granted
+/// on what the write leaves. As clients expect, an `If` state token of an
+/// unmapped path inside a depth infinity lock matches that lock, though
+/// RFC 4918 §10.4.4 gives unmapped paths no state.
 ///
 /// The server does not authenticate: an application that needs it wraps
 /// the service and checks requests before passing them on. Without

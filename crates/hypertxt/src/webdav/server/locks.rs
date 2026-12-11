@@ -7,8 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hypertxt_core::webdav::xml::Element;
 use hypertxt_core::webdav::{
-    Condition, Depth, IfHeader, LockDiscovery, LockError, LockInfo, NewLock, SupportedLock,
-    Timeout, Write, condition, parse_lock_token, urn_uuid,
+    ActiveLock, Condition, Depth, IfHeader, LockDiscovery, LockError, LockInfo, NewLock,
+    SupportedLock, Timeout, Write, condition, parse_lock_token, urn_uuid,
 };
 
 use super::path::DavPath;
@@ -37,10 +37,13 @@ impl Inner {
         let body = self.xml_body(exchange.body).await?;
         let now = self.now();
         if body.is_empty() {
-            // A refresh names its lock in `If`; the resource must exist.
-            let Some(header) = header.filter(|_| found.exists()) else {
+            // A refresh names its lock in `If`.
+            let Some(header) = header else {
                 return Err(status(StatusCode::BAD_REQUEST));
             };
+            if !found.exists() {
+                return Err(status(StatusCode::PRECONDITION_FAILED));
+            }
             let mut locks = self.locks();
             let key = path.href(false);
             let refreshed = header
@@ -50,9 +53,9 @@ impl Inner {
                 .into_iter()
                 .find_map(|token| {
                     locks
-                        .refresh(&token, &key, timeout, now)
+                        .refresh(&token, &key, grant(timeout), now)
                         .ok()
-                        .map(|lock| lock.to_active_lock(now))
+                        .map(|lock| active(lock, now))
                 });
             return match refreshed {
                 Some(active) => Ok(xml(
@@ -79,16 +82,18 @@ impl Inner {
             depth,
             owner: info.owner,
             principal: None,
-            timeout,
+            timeout: grant(timeout),
         };
         let active = match self.locks().lock(lock, now) {
-            Ok(lock) => lock.to_active_lock(now),
+            Ok(lock) => active(lock, now),
             Err(LockError::Conflict(roots)) => {
                 let condition = Condition::with_hrefs(condition::NO_CONFLICTING_LOCK, roots);
                 return Err(error(StatusCode::LOCKED, &[condition]));
             }
             Err(LockError::Full) => return Err(status(StatusCode::SERVICE_UNAVAILABLE)),
-            Err(_) => return Err(status(StatusCode::BAD_REQUEST)),
+            Err(LockError::InvalidDepth) => return Err(status(StatusCode::BAD_REQUEST)),
+            // The server made the token and the path.
+            Err(_) => return Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
         };
         if created {
             let file = tokio::fs::OpenOptions::new()
@@ -194,13 +199,33 @@ impl Inner {
         let active = self
             .locks()
             .covering(&path.href(false), now)
-            .map(|lock| lock.to_active_lock(now))
+            .map(|lock| active(lock, now))
             .collect();
         [
             LockDiscovery(active).to_element(),
             SupportedLock::all().to_element(),
         ]
     }
+}
+
+/// The timeout to give the lock table for `timeout`, one second longer:
+/// the lock clock counts whole seconds since the server started, so a
+/// lock granted partway through a second would otherwise end up to a
+/// second early. [`active`] takes the second off again.
+fn grant(timeout: Timeout) -> Timeout {
+    match timeout {
+        Timeout::Seconds(seconds) => Timeout::Seconds(seconds.saturating_add(1)),
+        Timeout::Infinite => Timeout::Infinite,
+    }
+}
+
+/// The lock as `DAV:lockdiscovery` reports it, with the time left.
+fn active(lock: &hypertxt_core::webdav::Lock, now: u64) -> ActiveLock {
+    let mut active = lock.to_active_lock(now);
+    if let Some(Timeout::Seconds(left)) = &mut active.timeout {
+        *left = left.saturating_sub(1);
+    }
+    active
 }
 
 /// A new `urn:uuid:` lock token. The 122 random bits come from the keyed
