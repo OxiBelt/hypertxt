@@ -285,6 +285,40 @@ impl Link {
         self.rel.push(rel.to_ascii_lowercase());
     }
 
+    /// Sets target attribute `name`, replacing any of that name, after the
+    /// checks of [`Link::push_attribute_in`].
+    #[cfg_attr(not(feature = "linkset"), allow(dead_code))]
+    pub(crate) fn set_attribute_in(
+        &mut self,
+        name: &str,
+        value: &str,
+        language: Option<&str>,
+    ) -> Result<(), InvalidLink> {
+        let mut probe = Self::default();
+        probe.push_attribute_in(name, value, language)?;
+        let attribute = probe.attributes.remove(0);
+        self.set_attribute(attribute);
+        Ok(())
+    }
+
+    /// Whether the target and anchor pass the checks of [`Link::new`] and
+    /// [`Link::with_anchor`]: links read from a field are not checked.
+    #[cfg_attr(not(feature = "linkset"), allow(dead_code))]
+    pub(crate) fn is_buildable(&self) -> bool {
+        is_uri_reference_chars(&self.target)
+            && self.anchor.as_deref().is_none_or(is_uri_reference_chars)
+    }
+
+    /// Whether `attribute` passes the checks of [`Link::push_attribute_in`].
+    #[cfg_attr(not(feature = "linkset"), allow(dead_code))]
+    pub(crate) fn is_buildable_attribute(attribute: &TargetAttribute) -> bool {
+        Self::checked_attribute(&attribute.name, &attribute.value).is_ok()
+            && attribute
+                .language
+                .as_deref()
+                .is_none_or(|l| ExtValue::new("").with_language(l).is_ok())
+    }
+
     fn checked_attribute(name: &str, value: &str) -> Result<TargetAttribute, InvalidLink> {
         let name = name.to_ascii_lowercase();
         if !is_token(name.as_bytes())
