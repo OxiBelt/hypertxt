@@ -2,26 +2,49 @@
 
 use core::fmt;
 
-use super::settings::Setting;
+use super::settings::{Setting, SettingId};
 use super::{
-    DEFAULT_MAX_FRAME_SIZE, ErrorCode, FrameHeader, FrameType, MAX_MAX_FRAME_SIZE, StreamId, flags,
+    DEFAULT_MAX_FRAME_SIZE, ErrorCode, FrameHeader, FrameType, MAX_MAX_FRAME_SIZE, MAX_WINDOW_SIZE,
+    StreamId, flags,
 };
 
-/// A payload longer than any frame can carry (2^24 - 1 octets).
+/// A frame the encoders refuse to write because the peer would have to
+/// reject it. Nothing is appended to the output when an encoder fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PayloadTooLarge;
+#[non_exhaustive]
+pub enum EncodeError {
+    /// The payload is longer than any frame can carry (2^24 - 1 octets).
+    PayloadTooLarge,
+    /// A frame type that belongs to a stream was given stream 0.
+    StreamZero,
+    /// A `PUSH_PROMISE` promised stream 0 or a client-initiated stream.
+    InvalidPromisedStream,
+    /// A `WINDOW_UPDATE` increment of 0 or above 2^31 - 1.
+    InvalidIncrement,
+    /// A setting value out of the range its identifier allows.
+    InvalidSetting(SettingId),
+}
 
-impl fmt::Display for PayloadTooLarge {
+impl fmt::Display for EncodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("HTTP/2 frame payload longer than 2^24 - 1 octets")
+        match self {
+            Self::PayloadTooLarge => {
+                f.write_str("HTTP/2 frame payload longer than 2^24 - 1 octets")
+            }
+            Self::StreamZero => f.write_str("HTTP/2 stream frame on stream 0"),
+            Self::InvalidPromisedStream => f.write_str("invalid HTTP/2 promised stream"),
+            Self::InvalidIncrement => f.write_str("HTTP/2 window increment out of range"),
+            Self::InvalidSetting(id) => write!(f, "HTTP/2 setting {id:?} out of range"),
+        }
     }
 }
 
-impl core::error::Error for PayloadTooLarge {}
+impl core::error::Error for EncodeError {}
 
+/// Appends a frame header. Every caller checks `length` with `check_len`
+/// (or bounds it by a clamped maximum frame size) first.
 fn put_header(out: &mut Vec<u8>, length: usize, frame_type: FrameType, flags: u8, id: StreamId) {
-    // Callers bound `length` by MAX_MAX_FRAME_SIZE, which fits in u32.
-    let length = u32::try_from(length).unwrap_or(MAX_MAX_FRAME_SIZE);
+    let length = u32::try_from(length).unwrap_or(u32::MAX);
     let header = FrameHeader {
         length,
         frame_type,
@@ -31,9 +54,17 @@ fn put_header(out: &mut Vec<u8>, length: usize, frame_type: FrameType, flags: u8
     out.extend_from_slice(&header.encode());
 }
 
-fn check_len(len: usize) -> Result<(), PayloadTooLarge> {
+fn check_len(len: usize) -> Result<(), EncodeError> {
     if len > MAX_MAX_FRAME_SIZE as usize {
-        Err(PayloadTooLarge)
+        Err(EncodeError::PayloadTooLarge)
+    } else {
+        Ok(())
+    }
+}
+
+fn check_stream(id: StreamId) -> Result<(), EncodeError> {
+    if id.is_zero() {
+        Err(EncodeError::StreamZero)
     } else {
         Ok(())
     }
@@ -42,13 +73,15 @@ fn check_len(len: usize) -> Result<(), PayloadTooLarge> {
 /// Appends a `DATA` frame without padding.
 ///
 /// The caller keeps `data` within the peer's `SETTINGS_MAX_FRAME_SIZE` and
-/// its flow-control windows.
+/// its flow-control windows. Fails on stream 0 and on data longer than
+/// 2^24 - 1 octets.
 pub fn encode_data(
     out: &mut Vec<u8>,
     stream_id: StreamId,
     data: &[u8],
     end_stream: bool,
-) -> Result<(), PayloadTooLarge> {
+) -> Result<(), EncodeError> {
+    check_stream(stream_id)?;
     check_len(data.len())?;
     let f = if end_stream { flags::END_STREAM } else { 0 };
     put_header(out, data.len(), FrameType::DATA, f, stream_id);
@@ -81,14 +114,16 @@ fn put_continuations(out: &mut Vec<u8>, stream_id: StreamId, mut rest: &[u8], ma
 
 /// Appends a `HEADERS` frame carrying the encoded field block `block`,
 /// followed by as many `CONTINUATION` frames as `max_frame_size` (the
-/// peer's `SETTINGS_MAX_FRAME_SIZE`) requires.
+/// peer's `SETTINGS_MAX_FRAME_SIZE`, clamped to the valid range) requires.
+/// Fails on stream 0.
 pub fn encode_headers(
     out: &mut Vec<u8>,
     stream_id: StreamId,
     block: &[u8],
     end_stream: bool,
     max_frame_size: u32,
-) {
+) -> Result<(), EncodeError> {
+    check_stream(stream_id)?;
     let (first, rest, max) = split_block(block, 0, max_frame_size);
     let mut f = if end_stream { flags::END_STREAM } else { 0 };
     if rest.is_empty() {
@@ -97,17 +132,23 @@ pub fn encode_headers(
     put_header(out, first.len(), FrameType::HEADERS, f, stream_id);
     out.extend_from_slice(first);
     put_continuations(out, stream_id, rest, max);
+    Ok(())
 }
 
 /// Appends a `PUSH_PROMISE` frame reserving `promised_stream_id`, followed
-/// by as many `CONTINUATION` frames as `max_frame_size` requires.
+/// by as many `CONTINUATION` frames as `max_frame_size` requires. Fails on
+/// stream 0 and unless the promised stream is server-initiated.
 pub fn encode_push_promise(
     out: &mut Vec<u8>,
     stream_id: StreamId,
     promised_stream_id: StreamId,
     block: &[u8],
     max_frame_size: u32,
-) {
+) -> Result<(), EncodeError> {
+    check_stream(stream_id)?;
+    if !promised_stream_id.is_server_initiated() {
+        return Err(EncodeError::InvalidPromisedStream);
+    }
     let (first, rest, max) = split_block(block, 4, max_frame_size);
     let f = if rest.is_empty() {
         flags::END_HEADERS
@@ -118,15 +159,18 @@ pub fn encode_push_promise(
     out.extend_from_slice(&promised_stream_id.value().to_be_bytes());
     out.extend_from_slice(first);
     put_continuations(out, stream_id, rest, max);
+    Ok(())
 }
 
-/// Appends a single `CONTINUATION` frame.
+/// Appends a single `CONTINUATION` frame. Fails on stream 0 and on a
+/// fragment longer than 2^24 - 1 octets.
 pub fn encode_continuation(
     out: &mut Vec<u8>,
     stream_id: StreamId,
     fragment: &[u8],
     end_headers: bool,
-) -> Result<(), PayloadTooLarge> {
+) -> Result<(), EncodeError> {
+    check_stream(stream_id)?;
     check_len(fragment.len())?;
     let f = if end_headers { flags::END_HEADERS } else { 0 };
     put_header(out, fragment.len(), FrameType::CONTINUATION, f, stream_id);
@@ -134,24 +178,32 @@ pub fn encode_continuation(
     Ok(())
 }
 
-/// Appends a `RST_STREAM` frame.
-pub fn encode_rst_stream(out: &mut Vec<u8>, stream_id: StreamId, error_code: ErrorCode) {
+/// Appends a `RST_STREAM` frame. Fails on stream 0.
+pub fn encode_rst_stream(
+    out: &mut Vec<u8>,
+    stream_id: StreamId,
+    error_code: ErrorCode,
+) -> Result<(), EncodeError> {
+    check_stream(stream_id)?;
     put_header(out, 4, FrameType::RST_STREAM, 0, stream_id);
     out.extend_from_slice(&error_code.0.to_be_bytes());
+    Ok(())
 }
 
-/// Appends a `SETTINGS` frame with `settings`, in order.
-pub fn encode_settings(out: &mut Vec<u8>, settings: &[Setting]) {
-    put_header(
-        out,
-        settings.len().saturating_mul(Setting::LEN),
-        FrameType::SETTINGS,
-        0,
-        StreamId::ZERO,
-    );
+/// Appends a `SETTINGS` frame with `settings`, in order. Fails if a value
+/// is out of its range ([`Setting::validate`]) or the frame would be longer
+/// than 2^24 - 1 octets.
+pub fn encode_settings(out: &mut Vec<u8>, settings: &[Setting]) -> Result<(), EncodeError> {
+    let len = settings.len().saturating_mul(Setting::LEN);
+    check_len(len)?;
+    if let Some(bad) = settings.iter().find(|s| s.validate().is_err()) {
+        return Err(EncodeError::InvalidSetting(bad.id));
+    }
+    put_header(out, len, FrameType::SETTINGS, 0, StreamId::ZERO);
     for setting in settings {
         out.extend_from_slice(&setting.encode());
     }
+    Ok(())
 }
 
 /// Appends a `SETTINGS` frame that acknowledges the peer's settings.
@@ -172,7 +224,7 @@ pub fn encode_goaway(
     last_stream_id: StreamId,
     error_code: ErrorCode,
     debug_data: &[u8],
-) -> Result<(), PayloadTooLarge> {
+) -> Result<(), EncodeError> {
     check_len(debug_data.len().saturating_add(8))?;
     put_header(
         out,
@@ -187,9 +239,17 @@ pub fn encode_goaway(
     Ok(())
 }
 
-/// Appends a `WINDOW_UPDATE` frame. `increment` must be between 1 and
-/// 2^31 - 1; its reserved high bit is cleared.
-pub fn encode_window_update(out: &mut Vec<u8>, stream_id: StreamId, increment: u32) {
+/// Appends a `WINDOW_UPDATE` frame for a stream, or for the connection on
+/// stream 0. Fails unless `increment` is between 1 and 2^31 - 1.
+pub fn encode_window_update(
+    out: &mut Vec<u8>,
+    stream_id: StreamId,
+    increment: u32,
+) -> Result<(), EncodeError> {
+    if increment == 0 || increment > MAX_WINDOW_SIZE {
+        return Err(EncodeError::InvalidIncrement);
+    }
     put_header(out, 4, FrameType::WINDOW_UPDATE, 0, stream_id);
-    out.extend_from_slice(&(increment & 0x7fff_ffff).to_be_bytes());
+    out.extend_from_slice(&increment.to_be_bytes());
+    Ok(())
 }

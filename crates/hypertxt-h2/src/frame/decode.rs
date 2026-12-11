@@ -1,7 +1,10 @@
 //! Decoding of frames from a byte buffer.
 
 use super::settings::{SettingsFrame, validate_settings};
-use super::{ErrorCode, FRAME_HEADER_LEN, FrameError, FrameHeader, FrameType, StreamId, flags};
+use super::{
+    DEFAULT_MAX_FRAME_SIZE, ErrorCode, FRAME_HEADER_LEN, FrameError, FrameHeader, FrameType,
+    StreamId, flags,
+};
 
 /// A decoded frame, borrowing its payload from the input buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,9 +64,10 @@ pub struct Data<'a> {
     pub flow_controlled_len: u32,
 }
 
-/// The priority fields of `HEADERS` and `PRIORITY` (RFC 9113 §5.3.2). RFC
-/// 9113 deprecates this scheme; it is parsed so that a stream depending on
-/// itself can be rejected, and otherwise ignored.
+/// The priority fields of `HEADERS` and `PRIORITY` (RFC 7540 §5.3). RFC
+/// 9113 §5.3.2 deprecates this scheme; it is parsed so that a stream
+/// depending on itself can be rejected as RFC 7540 §5.3.1 requires, and
+/// otherwise ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Priority {
     /// The exclusive flag.
@@ -178,9 +182,10 @@ pub struct Unknown<'a> {
 /// Returns `None` if `buf` does not hold a whole frame yet. Otherwise
 /// returns the number of bytes the frame takes and the frame, or the error
 /// RFC 9113 requires for it. `max_frame_size` is the
-/// `SETTINGS_MAX_FRAME_SIZE` this endpoint advertised; a longer frame is a
-/// `FRAME_SIZE_ERROR` connection error, reported as soon as its header is
-/// in `buf`.
+/// `SETTINGS_MAX_FRAME_SIZE` this endpoint advertised, raised to 16,384 if
+/// lower (while a smaller value awaits acknowledgement, pass the larger of
+/// the old and new values); a longer frame is a `FRAME_SIZE_ERROR`
+/// connection error, reported as soon as its header is in `buf`.
 ///
 /// After a [`FrameError::Stream`] the frame is consumed and decoding can go
 /// on with the next one; after a [`FrameError::Connection`] the connection
@@ -191,7 +196,7 @@ pub fn decode_frame(
 ) -> Option<(usize, Result<Frame<'_>, FrameError>)> {
     let header_bytes: &[u8; FRAME_HEADER_LEN] = buf.get(..FRAME_HEADER_LEN)?.try_into().ok()?;
     let header = FrameHeader::parse(header_bytes);
-    if header.length > max_frame_size {
+    if header.length > max_frame_size.max(DEFAULT_MAX_FRAME_SIZE) {
         return Some((
             FRAME_HEADER_LEN,
             Err(FrameError::connection(
@@ -385,8 +390,8 @@ fn strip_padding(header: FrameHeader, payload: &[u8]) -> Result<&[u8], FrameErro
     let Some((&pad_len, rest)) = payload.split_first() else {
         return frame_size("padded frame without a Pad Length field");
     };
-    // RFC 9113 §6.1 and §6.2: padding that is not shorter than the rest of
-    // the payload is a PROTOCOL_ERROR.
+    // RFC 9113 §6.1, §6.2 and §6.6: padding at least as long as the whole
+    // payload (Pad Length field included) is a PROTOCOL_ERROR.
     match rest.len().checked_sub(usize::from(pad_len)) {
         Some(len) => Ok(&rest[..len]),
         None => protocol("padding longer than the frame payload"),

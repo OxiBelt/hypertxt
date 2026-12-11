@@ -154,7 +154,7 @@ fn headers_with_priority_and_padding() {
 fn headers_split_into_continuations() {
     let block: Vec<u8> = (0..40_000u32).map(|i| i as u8).collect();
     let mut out = Vec::new();
-    encode_headers(&mut out, sid(1), &block, true, 0);
+    encode_headers(&mut out, sid(1), &block, true, 0).unwrap();
     let mut rest = &out[..];
     let mut joined = Vec::new();
     let mut count = 0;
@@ -180,7 +180,7 @@ fn headers_split_into_continuations() {
     assert_eq!(joined, block);
 
     let mut out = Vec::new();
-    encode_headers(&mut out, sid(3), b"", false, 16_384);
+    encode_headers(&mut out, sid(3), b"", false, 16_384).unwrap();
     assert!(matches!(
         decode(&out),
         Ok(Frame::Headers(h)) if h.end_headers && !h.end_stream && h.fragment.is_empty()
@@ -190,7 +190,7 @@ fn headers_split_into_continuations() {
 #[test]
 fn push_promise_round_trip() {
     let mut out = Vec::new();
-    encode_push_promise(&mut out, sid(1), sid(2), b"\x82", 16_384);
+    encode_push_promise(&mut out, sid(1), sid(2), b"\x82", 16_384).unwrap();
     assert_eq!(
         decode(&out).unwrap(),
         Frame::PushPromise(PushPromise {
@@ -202,7 +202,7 @@ fn push_promise_round_trip() {
     );
     let block = vec![0u8; 16_384];
     let mut out = Vec::new();
-    encode_push_promise(&mut out, sid(1), sid(2), &block, 16_384);
+    encode_push_promise(&mut out, sid(1), sid(2), &block, 16_384).unwrap();
     let (len, first) = decode_frame(&out, 16_384).unwrap();
     assert!(matches!(first, Ok(Frame::PushPromise(p)) if !p.end_headers));
     assert!(matches!(decode(&out[len..]), Ok(Frame::Continuation(c)) if c.end_headers));
@@ -235,7 +235,7 @@ fn priority_frame() {
 #[test]
 fn rst_stream() {
     let mut out = Vec::new();
-    encode_rst_stream(&mut out, sid(5), ErrorCode::CANCEL);
+    encode_rst_stream(&mut out, sid(5), ErrorCode::CANCEL).unwrap();
     assert_eq!(
         decode(&out).unwrap(),
         Frame::RstStream(RstStream {
@@ -262,7 +262,7 @@ fn settings() {
         Setting::new(SettingId::MAX_FRAME_SIZE, MAX_MAX_FRAME_SIZE),
     ];
     let mut out = Vec::new();
-    encode_settings(&mut out, &params);
+    encode_settings(&mut out, &params).unwrap();
     match decode(&out).unwrap() {
         Frame::Settings(s) => {
             assert!(!s.is_ack());
@@ -277,8 +277,12 @@ fn settings() {
 
     let bad = |id: SettingId, value: u32| {
         let mut out = Vec::new();
-        encode_settings(&mut out, &[Setting::new(id, value)]);
-        conn_code(&out)
+        assert_eq!(
+            encode_settings(&mut out, &[Setting::new(id, value)]),
+            Err(EncodeError::InvalidSetting(id))
+        );
+        assert!(out.is_empty());
+        conn_code(&raw(6, 4, 0, 0, &Setting::new(id, value).encode()))
     };
     assert_eq!(bad(SettingId::ENABLE_PUSH, 2), ErrorCode::PROTOCOL_ERROR);
     assert_eq!(
@@ -361,7 +365,7 @@ fn goaway() {
 #[test]
 fn window_update() {
     let mut out = Vec::new();
-    encode_window_update(&mut out, StreamId::ZERO, MAX_WINDOW_SIZE);
+    encode_window_update(&mut out, StreamId::ZERO, MAX_WINDOW_SIZE).unwrap();
     assert_eq!(
         decode(&out).unwrap(),
         Frame::WindowUpdate(WindowUpdate {
@@ -440,11 +444,161 @@ fn payload_limits() {
     let big = vec![0u8; MAX_MAX_FRAME_SIZE as usize + 1];
     assert_eq!(
         encode_data(&mut out, sid(1), &big, false),
-        Err(PayloadTooLarge)
+        Err(EncodeError::PayloadTooLarge)
     );
     assert_eq!(
         encode_goaway(&mut out, sid(1), ErrorCode::NO_ERROR, &big),
-        Err(PayloadTooLarge)
+        Err(EncodeError::PayloadTooLarge)
     );
     assert!(out.is_empty());
+}
+
+#[test]
+fn encoders_refuse_invalid_frames() {
+    let mut out = Vec::new();
+    let z = StreamId::ZERO;
+    assert_eq!(
+        encode_data(&mut out, z, b"", true),
+        Err(EncodeError::StreamZero)
+    );
+    assert_eq!(
+        encode_headers(&mut out, z, b"", true, 0),
+        Err(EncodeError::StreamZero)
+    );
+    assert_eq!(
+        encode_continuation(&mut out, z, b"", true),
+        Err(EncodeError::StreamZero)
+    );
+    assert_eq!(
+        encode_rst_stream(&mut out, z, ErrorCode::CANCEL),
+        Err(EncodeError::StreamZero)
+    );
+    assert_eq!(
+        encode_push_promise(&mut out, z, sid(2), b"", 0),
+        Err(EncodeError::StreamZero)
+    );
+    for promised in [0, 3] {
+        assert_eq!(
+            encode_push_promise(&mut out, sid(1), sid(promised), b"", 0),
+            Err(EncodeError::InvalidPromisedStream)
+        );
+    }
+    for inc in [0, MAX_WINDOW_SIZE + 1] {
+        assert_eq!(
+            encode_window_update(&mut out, sid(1), inc),
+            Err(EncodeError::InvalidIncrement)
+        );
+    }
+    let many = vec![Setting::new(SettingId(0xff), 0); 2_796_203];
+    assert_eq!(
+        encode_settings(&mut out, &many),
+        Err(EncodeError::PayloadTooLarge)
+    );
+    assert!(out.is_empty());
+}
+
+#[test]
+fn padding_overlapping_mandatory_fields() {
+    // PADDED and PRIORITY with padding that eats the priority fields.
+    let f = raw(
+        6,
+        1,
+        flags::PADDED | flags::PRIORITY,
+        1,
+        &[5, 0, 0, 0, 0, 0],
+    );
+    assert_eq!(conn_code(&f), ErrorCode::FRAME_SIZE_ERROR);
+    let f = raw(
+        6,
+        1,
+        flags::PADDED | flags::PRIORITY,
+        1,
+        &[6, 0, 0, 0, 0, 0],
+    );
+    assert_eq!(conn_code(&f), ErrorCode::PROTOCOL_ERROR);
+    let f = raw(1, 1, flags::PADDED | flags::PRIORITY, 1, &[0]);
+    assert_eq!(conn_code(&f), ErrorCode::FRAME_SIZE_ERROR);
+    // Exactly the priority fields after the padding is removed.
+    let f = raw(
+        7,
+        1,
+        flags::PADDED | flags::PRIORITY,
+        1,
+        &[1, 0, 0, 0, 3, 9, 0],
+    );
+    assert!(matches!(decode(&f), Ok(Frame::Headers(h)) if h.fragment.is_empty()));
+    // PUSH_PROMISE whose padding overlaps the promised stream.
+    let f = raw(5, 5, flags::PADDED, 1, &[2, 0, 0, 0, 2]);
+    assert_eq!(conn_code(&f), ErrorCode::FRAME_SIZE_ERROR);
+    let f = raw(6, 5, flags::PADDED, 1, &[1, 0, 0, 0, 2, 0]);
+    assert!(matches!(decode(&f), Ok(Frame::PushPromise(p)) if p.promised_stream_id == sid(2)));
+}
+
+#[test]
+fn maximum_frame_size_bounds() {
+    let exact = raw(16_384, 0, 0, 1, &[0; 16_384]);
+    assert!(matches!(decode_frame(&exact, 16_384), Some((_, Ok(_)))));
+    // Values below the protocol minimum are raised to it.
+    assert!(matches!(decode_frame(&exact, 0), Some((_, Ok(_)))));
+    let over = raw(16_385, 0, 0, 1, &[]);
+    assert!(matches!(decode_frame(&over, 1), Some((9, Err(_)))));
+}
+
+#[test]
+fn field_block_split_boundaries() {
+    for (max, len) in [
+        (16_384, 32_768),
+        (16_384, 16_385),
+        (16_384, 16_384),
+        (20_000, 1),
+    ] {
+        let block = vec![7u8; len];
+        let mut out = Vec::new();
+        encode_headers(&mut out, sid(1), &block, false, max).unwrap();
+        let mut rest = &out[..];
+        let mut joined = Vec::new();
+        let mut frames = 0;
+        while let Some((n, frame)) = decode_frame(rest, max) {
+            let (fragment, end) = match frame.unwrap() {
+                Frame::Headers(h) => (h.fragment, h.end_headers),
+                Frame::Continuation(c) => (c.fragment, c.end_headers),
+                other => panic!("{other:?}"),
+            };
+            assert!(!fragment.is_empty() || len == 0);
+            rest = &rest[n..];
+            assert_eq!(end, rest.is_empty());
+            joined.extend_from_slice(fragment);
+            frames += 1;
+        }
+        assert_eq!(joined, block);
+        assert_eq!(frames, len.div_ceil(max as usize));
+    }
+}
+
+/// Decodes many pseudo-random frames, which must never panic and must
+/// consume between a header and the whole buffer.
+#[test]
+fn random_frames_do_not_panic() {
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..200_000 {
+        let r = next();
+        let len = (r % 24) as u32;
+        let ty = ((r >> 8) % 12) as u8;
+        let fl = (r >> 16) as u8;
+        let id = ((r >> 24) as u32 % 8) | ((r >> 32) as u32 & 0x8000_0000);
+        let payload: Vec<u8> = (0..len + (r >> 40) as u32 % 3)
+            .map(|_| next() as u8)
+            .collect();
+        let mut buf = raw(len, ty, fl, id, &payload);
+        buf.truncate(buf.len() - (r >> 44) as usize % 2);
+        if let Some((n, _)) = decode_frame(&buf, DEFAULT_MAX_FRAME_SIZE) {
+            assert!((FRAME_HEADER_LEN..=buf.len()).contains(&n));
+        }
+    }
 }

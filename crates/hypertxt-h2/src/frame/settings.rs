@@ -141,9 +141,15 @@ impl<'a> SettingsFrame<'a> {
 
 impl fmt::Debug for SettingsFrame<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        struct Params<'a>(SettingsIter<'a>);
+        impl fmt::Debug for Params<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.debug_list().entries(self.0.clone()).finish()
+            }
+        }
         f.debug_struct("SettingsFrame")
             .field("ack", &self.ack)
-            .field("params", &self.iter().collect::<Vec<_>>())
+            .field("params", &Params(self.iter()))
             .finish()
     }
 }

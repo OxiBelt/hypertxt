@@ -56,20 +56,32 @@ each usable on its own:
 | `frame` | Frame header, the ten RFC 9113 frame types and unknown ones, decoding with the checks a frame needs on its own, encoding | Done |
 
 `frame::decode_frame` reads one frame from the front of a buffer and returns
-the frame, borrowing its payload, or the error RFC 9113 prescribes for it:
-a connection error (`GOAWAY`) or a stream error (`RST_STREAM`) after which
-decoding goes on. It checks the length against the advertised
+the frame, borrowing its payload, or the error RFC 9113 §4 and §6 call for
+on a frame of its own: a connection error (`GOAWAY`) or a stream error after
+which decoding goes on. How a stream error is answered depends on the
+stream's state, which only the connection layer knows: an idle stream cannot
+be reset (§6.4), and a `WINDOW_UPDATE` on an idle stream is a connection
+error (§5.1). The decoder checks the length against the advertised
 `SETTINGS_MAX_FRAME_SIZE` as soon as the header is there, the stream
-identifier each type allows, fixed payload sizes, padding (padding that is
-not shorter than the payload is a `PROTOCOL_ERROR`) and the ranges of the
-known settings. The reserved bits of stream identifiers and window
-increments are ignored. A `HEADERS` frame whose stream depends on itself is
+identifier each type allows, fixed payload sizes, padding (padding at least
+as long as the payload is a `PROTOCOL_ERROR`) and the ranges of the known
+settings. The reserved bits of stream identifiers and window increments are
+ignored. The deprecated priority fields are parsed only to reject a stream
+that depends on itself (RFC 7540 §5.3.1). A `HEADERS` frame that does is
 returned as is: its field block must still be decoded to keep the HPACK
-state in step, so the connection layer resets the stream. What depends on
-connection or stream state (which frames a stream may receive, field block
-continuation, flow control) belongs to the connection layer. The encoders
-write no padding and no priority fields, and split a field block that does
-not fit one frame into `CONTINUATION` frames.
+state in step, so the connection layer resets the stream.
+
+The connection layer checks what depends on connection or stream state or
+on the endpoint's role: which frames a stream may receive, field block
+continuation, flow control, a client receiving `SETTINGS_ENABLE_PUSH` set to
+1, and a `PUSH_PROMISE` received by a server, with push disabled or with an
+invalid promised stream.
+
+The encoders write no padding and no priority fields, split a field block
+that does not fit one frame into `CONTINUATION` frames, and refuse
+(`EncodeError`) a frame the peer would have to reject: a stream frame on
+stream 0, a promised stream that is not server-initiated, a window increment
+out of range, a setting value out of range or an oversized payload.
 
 ## Open design questions
 

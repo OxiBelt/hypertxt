@@ -25,7 +25,7 @@ pub use decode::{
     RstStream, Unknown, WindowUpdate, decode_frame,
 };
 pub use encode::{
-    PayloadTooLarge, encode_continuation, encode_data, encode_goaway, encode_headers, encode_ping,
+    EncodeError, encode_continuation, encode_data, encode_goaway, encode_headers, encode_ping,
     encode_push_promise, encode_rst_stream, encode_settings, encode_settings_ack,
     encode_window_update,
 };
@@ -314,9 +314,11 @@ pub enum FrameError {
         /// What was wrong.
         reason: &'static str,
     },
-    /// A stream error (RFC 9113 §5.4.2): the stream must be reset with
-    /// `RST_STREAM` and this code. The frame was consumed and the
-    /// connection can go on.
+    /// A stream error (RFC 9113 §5.4.2) with this code. The frame was
+    /// consumed and the connection can go on. The connection layer decides
+    /// the response from the state of the stream: a stream that is still
+    /// idle cannot be reset (RFC 9113 §6.4), and a `WINDOW_UPDATE` on an
+    /// idle stream is a connection error (§5.1).
     Stream {
         /// The stream of the frame.
         stream_id: StreamId,
