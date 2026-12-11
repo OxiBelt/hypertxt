@@ -17,7 +17,7 @@ the [roadmap](Roadmap.md) tracks progress.
 
 | Crate | Level | Contents | Published |
 |---|---|---|---|
-| `hypertxt-core` | shared | Methods, status codes, header fields, request and response heads, bodies, errors (RFC 9110) | yes |
+| `hypertxt-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads (RFC 9110); `no_std` with `alloc` | yes |
 | `hypertxt-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
 | `hypertxt-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
 | `hypertxt-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
@@ -25,10 +25,11 @@ the [roadmap](Roadmap.md) tracks progress.
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
 The dependency graph points one way: `hypertxt` depends on the protocol
-crates, and the protocol crates will depend on `hypertxt-core` once it has
-items. No protocol crate depends on another, and the shared types do not
-depend on any protocol. Dependencies are declared when the first item that
-uses them lands (Cargo warns about unused ones).
+crates and re-exports `hypertxt-core` at its root, and each protocol crate
+depends on `hypertxt-core` once it has items. No protocol crate depends on
+another, and the shared types do not depend on any protocol. Dependencies
+are declared when the first item that uses them lands (Cargo warns about
+unused ones).
 
 ## Protocols
 
