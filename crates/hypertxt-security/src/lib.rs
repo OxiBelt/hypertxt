@@ -19,7 +19,9 @@
 //! records:
 //!
 //! - `precis` (feature `precis`): the PRECIS username and password
-//!   profiles (RFC 8265, RFC 8264).
+//!   profiles (RFC 8265, RFC 8264);
+//! - `ece` (feature `ece`): the `aes128gcm` encrypted content coding (RFC
+//!   8188).
 //!
 //! The crate needs only `alloc`.
 
@@ -32,5 +34,7 @@ extern crate alloc;
 use hypertxt_core as _;
 
 pub mod crypto;
+#[cfg(feature = "ece")]
+pub mod ece;
 #[cfg(feature = "precis")]
 pub mod precis;
