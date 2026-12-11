@@ -15,7 +15,10 @@
 //! digits, without dot segments or empty segments), since the table
 //! compares them as text, segment by segment. A trailing `/` is ignored,
 //! so a collection may be named with or without it. The root path of a
-//! lock is reported as written in `DAV:lockroot`.
+//! lock is reported as written in `DAV:lockroot`. The table protects
+//! paths, so it assumes one binding per resource: a server with several
+//! bindings of a resource (RFC 5842 §9), or a file system with links,
+//! checks the locks of each path that reaches the resource.
 //!
 //! ```
 //! use hypertxt_core::webdav::{Depth, LockScope, LockTable, NewLock, Timeout, Write};
@@ -27,6 +30,7 @@
 //!     scope: LockScope::Exclusive,
 //!     depth: Depth::Infinity,
 //!     owner: None,
+//!     principal: Some("alice".into()),
 //!     timeout: Timeout::Seconds(600),
 //! };
 //! locks.lock(lock, 0).unwrap();
@@ -63,8 +67,15 @@ pub struct NewLock {
     pub depth: Depth,
     /// The `DAV:owner` the client gave.
     pub owner: Option<Element>,
+    /// The authenticated principal that creates the lock, in the server's
+    /// own terms. Only the lock creator may use the lock token (RFC 4918
+    /// §6.4): the server compares it with the principal of later
+    /// requests, and may limit the locks of each principal with
+    /// [`LockTable::count_of`].
+    pub principal: Option<String>,
     /// The timeout the server grants, which may differ from the one the
-    /// client asked for (RFC 4918 §10.7).
+    /// client asked for (RFC 4918 §10.7). `Second-0` gives a lock that
+    /// has already expired.
     pub timeout: Timeout,
 }
 
@@ -81,6 +92,8 @@ pub struct Lock {
     pub depth: Depth,
     /// The `DAV:owner` the client gave.
     pub owner: Option<Element>,
+    /// The principal that created the lock.
+    pub principal: Option<String>,
     /// The timeout last granted.
     pub timeout: Timeout,
     /// When the lock expires, or `None` for an infinite timeout.
@@ -121,33 +134,34 @@ impl Lock {
 }
 
 /// What a write does to the resource at its path, which decides the locks
-/// whose tokens it must submit (RFC 4918 §7).
+/// it must submit a token of (RFC 4918 §7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Write {
     /// Changes the content or properties of a mapped resource, such as
-    /// `PUT` to an existing resource or `PROPPATCH`: the locks covering
-    /// the resource.
+    /// `PUT` to an existing resource or `PROPPATCH`: the resource.
     Content,
     /// Adds a binding at an unmapped path, such as `PUT` of a new
-    /// resource, `MKCOL`, `BIND`, or the destination of `COPY` or `MOVE`
-    /// when nothing is there: the locks covering the path and the locks
-    /// on the parent collection, whose membership changes (§7.4, §7.5).
+    /// resource, `MKCOL`, `LOCK` of an unmapped URL (which creates an
+    /// empty resource, §9.10.4), `BIND`, or the destination of `COPY` or
+    /// `MOVE` when nothing is there: the path and the parent collection,
+    /// whose membership changes (§7.4, §7.5).
     Create,
     /// Removes the binding at the path and with it everything below, such
     /// as `DELETE`, the source of `MOVE`, `UNBIND`, or a destination that
-    /// `COPY` or `MOVE` overwrites: the locks covering the resource, the
-    /// locks on resources below it, and the locks on the parent
-    /// collection.
+    /// `COPY` or `MOVE` overwrites: the resource, each locked resource
+    /// below it, and the parent collection.
     Remove,
 }
 
 /// Why [`LockTable`] refused a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LockError {
-    /// The new lock conflicts with the locks whose roots are given: 423
-    /// (Locked) with `DAV:no-conflicting-lock` (RFC 4918 §9.10.6).
+    /// The new lock conflicts with the locks whose roots are given, one
+    /// for each locked resource: 423 (Locked) with
+    /// `DAV:no-conflicting-lock` (RFC 4918 §9.10.6).
     Conflict(Vec<String>),
-    /// The table holds as many locks as it may.
+    /// The table holds as many locks as it may: 503 (Service
+    /// Unavailable).
     Full,
     /// The token is not an absolute URI, or is in use.
     InvalidToken,
@@ -179,14 +193,44 @@ impl fmt::Display for LockError {
 
 impl core::error::Error for LockError {}
 
-/// The write locks a server granted.
+/// The tokens of the locks rooted at one path. Exclusive locks exclude
+/// all others on the path, so there is at most one.
 #[derive(Clone, Debug, Default)]
+struct Root {
+    exclusive: Option<String>,
+    shared_zero: BTreeSet<String>,
+    shared_infinity: BTreeSet<String>,
+}
+
+impl Root {
+    fn tokens(&self) -> impl Iterator<Item = &String> {
+        self.exclusive
+            .iter()
+            .chain(&self.shared_zero)
+            .chain(&self.shared_infinity)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.exclusive.is_none() && self.shared_zero.is_empty() && self.shared_infinity.is_empty()
+    }
+}
+
+/// The write locks a server granted.
+///
+/// Every operation costs time logarithmic in the number of locks for
+/// each segment of its path and each lock it returns, except where it
+/// looks at the resources below a path (a depth infinity lock, a
+/// [`Write::Remove`], [`remove_tree`](Self::remove_tree)), which also
+/// visits each locked path below.
+#[derive(Clone, Debug)]
 pub struct LockTable {
     locks: BTreeMap<String, Lock>,
     /// Tokens by the key of their root.
-    by_root: BTreeMap<String, Vec<String>>,
+    by_root: BTreeMap<String, Root>,
     /// Expiry times and tokens, earliest first.
     deadlines: BTreeSet<(u64, String)>,
+    /// The number of locks of each principal.
+    principals: BTreeMap<String, usize>,
     max_locks: usize,
 }
 
@@ -194,8 +238,11 @@ impl LockTable {
     /// An empty table that holds at most `max_locks` locks.
     pub fn new(max_locks: usize) -> Self {
         Self {
+            locks: BTreeMap::new(),
+            by_root: BTreeMap::new(),
+            deadlines: BTreeSet::new(),
+            principals: BTreeMap::new(),
             max_locks,
-            ..Self::default()
         }
     }
 
@@ -210,20 +257,32 @@ impl LockTable {
         self.locks.is_empty()
     }
 
+    /// The number of locks of `principal`, expired ones included until
+    /// they are removed.
+    pub fn count_of(&self, principal: &str) -> usize {
+        self.principals.get(principal).copied().unwrap_or(0)
+    }
+
     /// The live lock with `token`.
     pub fn get(&self, token: &str, now: u64) -> Option<&Lock> {
         self.locks.get(token).filter(|lock| lock.is_live(now))
     }
 
-    /// Removes the locks that have expired by `now`.
-    pub fn expire(&mut self, now: u64) {
+    /// Removes the locks that have expired by `now` and returns them.
+    /// [`lock`](Self::lock), [`refresh`](Self::refresh) and
+    /// [`unlock`](Self::unlock) also remove expired locks.
+    pub fn expire(&mut self, now: u64) -> Vec<Lock> {
+        let mut expired = Vec::new();
         while let Some((expires, _)) = self.deadlines.first()
             && *expires <= now
         {
-            if let Some((_, token)) = self.deadlines.pop_first() {
-                self.remove(&token);
+            if let Some((_, token)) = self.deadlines.pop_first()
+                && let Some(lock) = self.remove(&token)
+            {
+                expired.push(lock);
             }
         }
+        expired
     }
 
     /// Creates a lock (RFC 4918 §9.10.3), unless it conflicts with
@@ -241,29 +300,33 @@ impl LockTable {
         if new.depth == Depth::One {
             return Err(LockError::InvalidDepth);
         }
-        let mut conflicts: Vec<&Lock> = self.covering(&new.root, now).collect();
-        if new.depth == Depth::Infinity {
-            conflicts.extend(self.below(&new.root, now));
-        }
-        conflicts
-            .retain(|lock| new.scope == LockScope::Exclusive || lock.scope == LockScope::Exclusive);
+        let conflicts = self.conflicts(&new);
         if !conflicts.is_empty() {
-            let mut roots: Vec<String> = conflicts.iter().map(|l| l.root.clone()).collect();
-            roots.sort();
-            roots.dedup();
-            return Err(LockError::Conflict(roots));
+            return Err(LockError::Conflict(conflicts));
         }
         if self.locks.len() >= self.max_locks {
             return Err(LockError::Full);
         }
         let expires = expiry(new.timeout, now);
         let token = new.token.clone();
-        self.by_root
+        let root = self
+            .by_root
             .entry(String::from(key(&new.root)))
-            .or_default()
-            .push(token.clone());
+            .or_default();
+        match (new.scope, new.depth) {
+            (LockScope::Exclusive, _) => root.exclusive = Some(token.clone()),
+            (LockScope::Shared, Depth::Infinity) => {
+                root.shared_infinity.insert(token.clone());
+            }
+            (LockScope::Shared, _) => {
+                root.shared_zero.insert(token.clone());
+            }
+        }
         if let Some(expires) = expires {
             self.deadlines.insert((expires, token.clone()));
+        }
+        if let Some(principal) = &new.principal {
+            *self.principals.entry(principal.clone()).or_default() += 1;
         }
         let lock = Lock {
             token: new.token,
@@ -271,14 +334,62 @@ impl LockTable {
             scope: new.scope,
             depth: new.depth,
             owner: new.owner,
+            principal: new.principal,
             timeout: new.timeout,
             expires,
         };
         Ok(self.locks.entry(token).or_insert(lock))
     }
 
+    /// The roots of the live locks `new` conflicts with, one for each
+    /// locked path.
+    fn conflicts(&self, new: &NewLock) -> Vec<String> {
+        let new_key = key(&new.root);
+        let exclusive = new.scope == LockScope::Exclusive;
+        // A path conflicts if it holds an exclusive lock, or any lock when
+        // `new` is exclusive; `deep` says whether only locks of depth
+        // infinity count, as for the paths above the new root.
+        let conflicting = |root: &Root, deep: bool| -> Option<String> {
+            let exclusive_lock = root
+                .exclusive
+                .iter()
+                .filter_map(|t| self.locks.get(t))
+                .find(|lock| !deep || lock.depth == Depth::Infinity);
+            let shared = (!deep)
+                .then(|| root.shared_zero.iter().next())
+                .flatten()
+                .into_iter()
+                .chain(root.shared_infinity.iter().next())
+                .filter(|_| exclusive);
+            exclusive_lock.map(|lock| lock.root.clone()).or_else(|| {
+                shared
+                    .filter_map(|t| self.locks.get(t))
+                    .map(|l| l.root.clone())
+                    .next()
+            })
+        };
+        let mut roots = Vec::new();
+        for ancestor in ancestors(new_key) {
+            if let Some(root) = self.by_root.get(ancestor)
+                && let Some(conflict) = conflicting(root, ancestor != new_key)
+            {
+                roots.push(conflict);
+            }
+        }
+        if new.depth == Depth::Infinity {
+            for (_, root) in self.below_keys(&new.root) {
+                if let Some(conflict) = conflicting(root, false) {
+                    roots.push(conflict);
+                }
+            }
+        }
+        roots
+    }
+
     /// Refreshes the lock with `token`, which must cover `path`, the
     /// request target, with a new granted timeout (RFC 4918 §9.10.2).
+    /// The server checks first that the request comes from the lock's
+    /// principal.
     pub fn refresh(
         &mut self,
         token: &str,
@@ -303,7 +414,9 @@ impl LockTable {
     }
 
     /// Removes the lock with `token`, which must cover `path`, the request
-    /// target (RFC 4918 §9.11), and returns it.
+    /// target (RFC 4918 §9.11), and returns it. The server checks first
+    /// that the request comes from the lock's principal, or from one
+    /// allowed to remove others' locks.
     pub fn unlock(&mut self, token: &str, path: &str, now: u64) -> Result<Lock, LockError> {
         self.expire(now);
         let lock = self.locks.get(token).ok_or(LockError::NoSuchLock)?;
@@ -315,16 +428,17 @@ impl LockTable {
 
     /// Removes the locks whose roots are `path` or below it, as a server
     /// does once it deleted or moved away the resources there, and
-    /// returns them. Locks on the parents are kept.
+    /// returns them, expired ones included. Locks on the parents are
+    /// kept.
     pub fn remove_tree(&mut self, path: &str) -> Vec<Lock> {
         let mut tokens: Vec<String> = self
             .by_root
             .get(key(path))
             .into_iter()
-            .flatten()
+            .flat_map(Root::tokens)
             .cloned()
             .collect();
-        tokens.extend(self.below_keys(path).flat_map(|(_, t)| t.iter().cloned()));
+        tokens.extend(self.below_keys(path).flat_map(|(_, r)| r.tokens().cloned()));
         tokens.into_iter().filter_map(|t| self.remove(&t)).collect()
     }
 
@@ -337,9 +451,18 @@ impl LockTable {
     ) -> impl Iterator<Item = &'a Lock> + use<'a, 'p> {
         let path_key = key(path);
         ancestors(path_key).flat_map(move |ancestor| {
-            self.locks_at(ancestor).filter(move |lock| {
-                lock.is_live(now) && (ancestor == path_key || lock.depth == Depth::Infinity)
-            })
+            let root = self.by_root.get(ancestor);
+            let own = ancestor == path_key;
+            root.into_iter()
+                .flat_map(move |root| {
+                    let zero = own.then_some(&root.shared_zero).into_iter().flatten();
+                    root.exclusive
+                        .iter()
+                        .chain(zero)
+                        .chain(&root.shared_infinity)
+                })
+                .filter_map(|token| self.locks.get(token))
+                .filter(move |lock| lock.is_live(now) && (own || lock.depth == Depth::Infinity))
         })
     }
 
@@ -349,12 +472,15 @@ impl LockTable {
         self.get(token, now).is_some_and(|lock| lock.covers(path))
     }
 
-    /// Checks that a write to `path` submits the tokens of the locks it
-    /// needs (RFC 4918 §7): `submitted` says whether the request submitted
-    /// a lock's token, for example in its `If` header, and may also check
-    /// that the request comes from the lock's creator (§6.4). Returns the
-    /// locks whose tokens are missing, which a server reports with 423
-    /// (Locked) and `DAV:lock-token-submitted` listing their roots.
+    /// Checks that a write to `path` submits a lock token for each locked
+    /// resource it changes (RFC 4918 §7): `submitted` says whether the
+    /// request submitted a lock's token, for example in its `If` header,
+    /// from the lock's principal (§6.4). A resource covered by several
+    /// shared locks needs one of their tokens.
+    ///
+    /// Returns the locks of the resources that lack a token, which a
+    /// server reports with 423 (Locked) and `DAV:lock-token-submitted`
+    /// listing their roots.
     pub fn check_write<'a>(
         &'a self,
         path: &str,
@@ -362,30 +488,42 @@ impl LockTable {
         now: u64,
         mut submitted: impl FnMut(&Lock) -> bool,
     ) -> Result<(), Vec<&'a Lock>> {
-        let mut needed: Vec<&Lock> = self.covering(path, now).collect();
+        let mut missing: Vec<&Lock> = Vec::new();
+        let mut require = |locks: Vec<&'a Lock>, missing: &mut Vec<&'a Lock>| {
+            if !locks.is_empty() && !locks.iter().any(|lock| submitted(lock)) {
+                missing.extend(locks);
+            }
+        };
+        let path_key = key(path);
+        require(self.covering(path_key, now).collect(), &mut missing);
         if write != Write::Content
-            && let Some(parent) = parent(key(path))
+            && let Some(parent) = parent(path_key)
         {
-            needed.extend(self.covering(parent, now));
+            require(self.covering(parent, now).collect(), &mut missing);
         }
         if write == Write::Remove {
-            needed.extend(self.below(path, now));
+            let keys: Vec<&String> = self.below_keys(path_key).map(|(k, _)| k).collect();
+            for below in keys {
+                let locked = self.locks_at(below).any(|lock| lock.is_live(now));
+                if locked {
+                    require(self.covering(below, now).collect(), &mut missing);
+                }
+            }
         }
-        needed.sort_by(|a, b| a.token.cmp(&b.token));
-        needed.dedup_by(|a, b| a.token == b.token);
-        needed.retain(|lock| !submitted(lock));
-        if needed.is_empty() {
+        missing.sort_by(|a, b| a.token.cmp(&b.token));
+        missing.dedup_by(|a, b| a.token == b.token);
+        if missing.is_empty() {
             Ok(())
         } else {
-            Err(needed)
+            Err(missing)
         }
     }
 
-    fn locks_at<'a>(&'a self, root_key: &str) -> impl Iterator<Item = &'a Lock> {
+    fn locks_at<'a>(&'a self, root_key: &str) -> impl Iterator<Item = &'a Lock> + use<'a> {
         self.by_root
             .get(root_key)
             .into_iter()
-            .flatten()
+            .flat_map(Root::tokens)
             .filter_map(|token| self.locks.get(token))
     }
 
@@ -393,31 +531,36 @@ impl LockTable {
     fn below_keys<'a>(
         &'a self,
         path: &str,
-    ) -> impl Iterator<Item = (&'a String, &'a Vec<String>)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a String, &'a Root)> + use<'a> {
         let prefix = alloc::format!("{}/", key(path));
         self.by_root
             .range(prefix.clone()..)
             .take_while(move |(k, _)| k.starts_with(&prefix))
     }
 
-    /// The live locks whose roots are strictly below `path`.
-    fn below<'a>(&'a self, path: &str, now: u64) -> impl Iterator<Item = &'a Lock> + use<'a> {
-        self.below_keys(path)
-            .flat_map(|(_, tokens)| tokens.iter().filter_map(|t| self.locks.get(t)))
-            .filter(move |lock| lock.is_live(now))
-    }
-
     fn remove(&mut self, token: &str) -> Option<Lock> {
         let lock = self.locks.remove(token)?;
         let root_key = key(&lock.root);
-        if let Some(tokens) = self.by_root.get_mut(root_key) {
-            tokens.retain(|t| t != token);
-            if tokens.is_empty() {
+        if let Some(root) = self.by_root.get_mut(root_key) {
+            if root.exclusive.as_deref() == Some(token) {
+                root.exclusive = None;
+            }
+            root.shared_zero.remove(token);
+            root.shared_infinity.remove(token);
+            if root.is_empty() {
                 self.by_root.remove(root_key);
             }
         }
         if let Some(expires) = lock.expires {
             self.deadlines.remove(&(expires, String::from(token)));
+        }
+        if let Some(principal) = &lock.principal
+            && let Some(count) = self.principals.get_mut(principal)
+        {
+            *count -= 1;
+            if *count == 0 {
+                self.principals.remove(principal);
+            }
         }
         Some(lock)
     }
@@ -435,25 +578,34 @@ fn key(path: &str) -> &str {
     path.trim_end_matches('/')
 }
 
-/// Whether the key `path` is strictly below the key `root`.
+/// Whether the key `path` is strictly below the key `root`. Every path
+/// but the root is below the root, even one that does not start with
+/// `/`, so that locks on the root also protect malformed paths.
 fn is_below(path: &str, root: &str) -> bool {
+    if root.is_empty() {
+        return !path.is_empty();
+    }
     path.len() > root.len() && path.starts_with(root) && path.as_bytes()[root.len()] == b'/'
 }
 
-/// The key of the parent of the key `path`, if it has one.
+/// The key of the parent of the key `path`, if it has one: the root for
+/// a path without another `/`.
 fn parent(path: &str) -> Option<&str> {
-    path.rfind('/').map(|slash| &path[..slash])
+    match path.rfind('/') {
+        Some(slash) => Some(&path[..slash]),
+        None => (!path.is_empty()).then_some(""),
+    }
 }
 
-/// The keys from the root to `path`, `path` included.
+/// The keys from the root to `path`, `path` included. The root comes
+/// first even for a path that does not start with `/`.
 fn ancestors(path: &str) -> impl Iterator<Item = &str> {
-    let slashes = path
+    let inner = path
         .match_indices('/')
         .map(|(i, _)| &path[..i])
-        .filter(|ancestor| ancestor.is_empty() || !ancestor.ends_with('/'));
-    // The root's key is `""`, which the first `/` gives for other paths.
-    let own = path;
-    slashes.chain(core::iter::once(own))
+        .filter(|ancestor| !ancestor.is_empty() && !ancestor.ends_with('/'));
+    let own = (!path.is_empty()).then_some(path);
+    core::iter::once("").chain(inner).chain(own)
 }
 
 /// A `urn:uuid:` lock token (RFC 4918 §6.5, RFC 9562) from 16 random

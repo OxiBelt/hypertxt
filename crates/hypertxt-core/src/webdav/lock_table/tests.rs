@@ -9,6 +9,7 @@ fn new(token: &str, root: &str, scope: LockScope, depth: Depth) -> NewLock {
         scope,
         depth,
         owner: None,
+        principal: None,
         timeout: Timeout::Seconds(100),
     }
 }
@@ -34,6 +35,9 @@ fn paths() {
     assert_eq!(ancestors("/a/b").collect::<Vec<_>>(), ["", "/a", "/a/b"]);
     assert_eq!(ancestors("").collect::<Vec<_>>(), [""]);
     assert_eq!(ancestors("/a//b").collect::<Vec<_>>(), ["", "/a", "/a//b"]);
+    assert_eq!(ancestors("a/b").collect::<Vec<_>>(), ["", "a", "a/b"]);
+    assert_eq!(parent("a"), Some(""));
+    assert!(is_below("a", ""));
     assert_eq!(parent("/a/b"), Some("/a"));
     assert_eq!(parent("/a"), Some(""));
     assert_eq!(parent(""), None);
@@ -128,7 +132,8 @@ fn expiry() {
     assert_eq!(tokens(table.covering("/a", 150)), Vec::<&str>::new());
     assert!(!table.has_token("/a", "urn:uuid:1", 150));
     assert_eq!(table.len(), 2);
-    table.expire(150);
+    let expired = table.expire(150);
+    assert_eq!(tokens(&expired), ["urn:uuid:1"]);
     assert_eq!(table.len(), 1);
     assert!(table.get("urn:uuid:2", u64::MAX).is_some());
 
@@ -303,4 +308,234 @@ fn uuids() {
         "urn:uuid:00000000-0000-4000-8000-000000000000"
     );
     assert!(is_absolute_uri(token.as_bytes()));
+}
+
+#[test]
+fn one_shared_token_is_enough() {
+    let mut table = LockTable::new(10);
+    table.lock(shared("1", "/s", Depth::Zero), 0).unwrap();
+    table.lock(shared("2", "/s", Depth::Zero), 0).unwrap();
+    table.lock(shared("3", "/", Depth::Infinity), 0).unwrap();
+    assert!(
+        table
+            .check_write("/s", Write::Content, 0, |l| l.token == "urn:uuid:2")
+            .is_ok()
+    );
+    // The lock on `/` covers `/s` and its parent.
+    assert!(
+        table
+            .check_write("/s", Write::Remove, 0, |l| l.token == "urn:uuid:3")
+            .is_ok()
+    );
+    // A token for `/s` does not cover the membership of `/`.
+    let missing = table
+        .check_write("/s", Write::Remove, 0, |l| l.token == "urn:uuid:1")
+        .unwrap_err();
+    assert_eq!(tokens(missing), ["urn:uuid:3"]);
+    let missing = table
+        .check_write("/s", Write::Content, 0, |_| false)
+        .unwrap_err();
+    assert_eq!(tokens(missing), ["urn:uuid:1", "urn:uuid:2", "urn:uuid:3"]);
+}
+
+#[test]
+fn conflicts_name_each_path_once() {
+    let mut table = LockTable::new(10);
+    table.lock(shared("1", "/c", Depth::Zero), 0).unwrap();
+    table.lock(shared("2", "/c/", Depth::Infinity), 0).unwrap();
+    assert_eq!(
+        table.lock(exclusive("3", "/c", Depth::Zero), 0),
+        Err(conflict(&["/c"]))
+    );
+}
+
+#[test]
+fn malformed_paths_fail_closed() {
+    let mut table = LockTable::new(10);
+    table.lock(exclusive("1", "/", Depth::Infinity), 0).unwrap();
+    for path in ["a", "a/b", "*", "%2Fa", "", "/a"] {
+        for write in [Write::Content, Write::Create, Write::Remove] {
+            assert!(
+                table.check_write(path, write, 0, |_| false).is_err(),
+                "{path} {write:?}"
+            );
+        }
+        assert_eq!(tokens(table.covering(path, 0)), ["urn:uuid:1"], "{path}");
+        assert!(table.has_token(path, "urn:uuid:1", 0));
+    }
+}
+
+#[test]
+fn principals() {
+    let mut table = LockTable::new(10);
+    let mut lock = shared("1", "/a", Depth::Zero);
+    lock.principal = Some("alice".into());
+    table.lock(lock.clone(), 0).unwrap();
+    lock.token = "urn:uuid:2".into();
+    table.lock(lock, 0).unwrap();
+    assert_eq!(table.count_of("alice"), 2);
+    assert_eq!(table.count_of("bob"), 0);
+    assert_eq!(
+        table.get("urn:uuid:1", 0).unwrap().principal.as_deref(),
+        Some("alice")
+    );
+    table.unlock("urn:uuid:1", "/a", 0).unwrap();
+    assert_eq!(table.count_of("alice"), 1);
+    table.expire(100);
+    assert_eq!(table.count_of("alice"), 0);
+    assert!(table.principals.is_empty());
+}
+
+#[test]
+fn many_shared_locks_on_one_path() {
+    // Adding, checking and removing stay fast with many locks on a path.
+    let count = 20_000;
+    let mut table = LockTable::new(count);
+    for i in 0..count {
+        table
+            .lock(shared(&alloc::format!("{i}"), "/busy", Depth::Zero), 0)
+            .unwrap();
+    }
+    assert_eq!(
+        table.lock(exclusive("x", "/busy", Depth::Zero), 0),
+        Err(conflict(&["/busy"]))
+    );
+    assert!(
+        table
+            .check_write("/busy", Write::Content, 0, |_| true)
+            .is_ok()
+    );
+    assert_eq!(table.expire(100).len(), count);
+    assert!(table.is_empty() && table.by_root.is_empty());
+}
+
+/// Compares the table with a direct reading of RFC 4918 over random
+/// operations: segment lists for paths, every lock looked at each time.
+#[test]
+fn model() {
+    fn segments(path: &str) -> Vec<&str> {
+        path.split('/').filter(|s| !s.is_empty()).collect()
+    }
+    fn covers(lock: &Lock, path: &str) -> bool {
+        let (root, path) = (segments(&lock.root), segments(path));
+        root == path
+            || (lock.depth == Depth::Infinity && path.starts_with(&root) && path.len() > root.len())
+    }
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut rng = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let names = ["a", "b", "ab"];
+    for _ in 0..300 {
+        let mut table = LockTable::new(1000);
+        let mut now = 0;
+        for step in 0..60 {
+            let mut path = String::new();
+            for _ in 0..rng() % 4 {
+                path.push('/');
+                path.push_str(names[(rng() % 3) as usize]);
+            }
+            if path.is_empty() || rng() % 3 == 0 {
+                path.push('/');
+            }
+            now += rng() % 20;
+            let live: Vec<Lock> = table
+                .locks
+                .values()
+                .filter(|l| l.is_live(now))
+                .cloned()
+                .collect();
+            let mut lock = new(
+                &alloc::format!("{step}"),
+                &path,
+                LockScope::Shared,
+                Depth::Zero,
+            );
+            if rng() % 2 == 0 {
+                lock.scope = LockScope::Exclusive;
+            }
+            if rng() % 2 == 0 {
+                lock.depth = Depth::Infinity;
+            }
+            lock.timeout = Timeout::Seconds((rng() % 200) as u32);
+            let probe = Lock {
+                token: lock.token.clone(),
+                root: path.clone(),
+                scope: lock.scope,
+                depth: lock.depth,
+                owner: None,
+                principal: None,
+                timeout: lock.timeout,
+                expires: None,
+            };
+            let mut expected: Vec<String> = live
+                .iter()
+                .filter(|l| covers(l, &path) || covers(&probe, &l.root))
+                .filter(|l| l.scope == LockScope::Exclusive || lock.scope == LockScope::Exclusive)
+                .map(|l| segments(&l.root).join("/"))
+                .collect();
+            expected.sort();
+            expected.dedup();
+            match table.lock(lock, now) {
+                Ok(_) => assert!(expected.is_empty(), "{expected:?}"),
+                Err(LockError::Conflict(roots)) => {
+                    let mut roots: Vec<String> =
+                        roots.iter().map(|r| segments(r).join("/")).collect();
+                    roots.sort();
+                    assert_eq!(roots, expected);
+                }
+                Err(other) => panic!("{other:?}"),
+            }
+
+            let live: Vec<Lock> = table
+                .locks
+                .values()
+                .filter(|l| l.is_live(now))
+                .cloned()
+                .collect();
+            let write = [Write::Content, Write::Create, Write::Remove][(rng() % 3) as usize];
+            let parity = rng() % 2;
+            let submitted = |l: &Lock| (l.token.len() as u64 + parity).is_multiple_of(3);
+            let mut resources = vec![segments(&path)];
+            let own = segments(&path);
+            if write != Write::Content && !own.is_empty() {
+                resources.push(own[..own.len() - 1].to_vec());
+            }
+            if write == Write::Remove {
+                for l in &live {
+                    let root = segments(&l.root);
+                    if root.starts_with(&own) && root.len() > own.len() {
+                        resources.push(root);
+                    }
+                }
+            }
+            let mut expected: Vec<&str> = Vec::new();
+            for resource in resources {
+                let resource = alloc::format!("/{}", resource.join("/"));
+                let covering: Vec<&Lock> = live.iter().filter(|l| covers(l, &resource)).collect();
+                if !covering.is_empty() && !covering.iter().any(|l| submitted(l)) {
+                    expected.extend(covering.iter().map(|l| l.token.as_str()));
+                }
+            }
+            expected.sort();
+            expected.dedup();
+            let got = table
+                .check_write(&path, write, now, submitted)
+                .err()
+                .unwrap_or_default();
+            assert_eq!(tokens(got), expected, "{path} {write:?}");
+            if rng() % 5 == 0 {
+                let _ = table.remove_tree(&path);
+            }
+        }
+        // The indexes agree with the locks.
+        let mut indexed: Vec<&String> = table.by_root.values().flat_map(Root::tokens).collect();
+        indexed.sort();
+        assert_eq!(indexed, table.locks.keys().collect::<Vec<_>>());
+        let deadlines = table.locks.values().filter(|l| l.expires.is_some()).count();
+        assert_eq!(table.deadlines.len(), deadlines);
+    }
 }

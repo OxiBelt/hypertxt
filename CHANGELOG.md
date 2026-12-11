@@ -9,7 +9,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt-core` (`webdav`): `LockTable`, the write locks of a WebDAV
   server without I/O or clock: conflicts between exclusive and shared
   locks of depth 0 and infinity, refresh, `UNLOCK`, expiry, the locks
-  covering a resource, and the lock tokens a write must submit (RFC 4918
+  covering a resource, the lock tokens a write must submit (one for each
+  locked resource it changes), and the creator of each lock (RFC 4918
   §6, §7, §9.10, §9.11); `urn_uuid` makes lock tokens from random bytes.
 - `hypertxt-core` (`webdav`): the WebDAV header fields: `If` (RFC 4918
   §10.4) with its evaluation against the caller's resource state and
