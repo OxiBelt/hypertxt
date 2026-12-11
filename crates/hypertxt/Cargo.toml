@@ -29,6 +29,11 @@ h2 = ["dep:hypertxt-h2"]
 # Extensions, passed on to `hypertxt-core`; see its manifest.
 # WebDAV (RFC 4918) and bindings (RFC 5842): `hypertxt::webdav`.
 webdav = ["hypertxt-core/webdav", "tokio/fs"]
+# PATCH (RFC 5789): `hypertxt::patch`.
+patch = ["hypertxt-core/patch"]
+# Early data (RFC 8470): `hypertxt::early_data` and, with `h1`,
+# `server::RejectEarlyData`.
+early-data = ["hypertxt-core/early-data"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
