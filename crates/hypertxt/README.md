@@ -25,6 +25,10 @@ for applications that drive the I/O themselves:
 | `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
 | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
 
+The `security` feature adds the HTTP security mechanisms of
+`hypertxt-security` as `hypertxt::security`, with the cryptography provider
+of the `rustcrypto` feature (on by default).
+
 See the [project README](https://github.com/OxiBelt/hypertxt#readme).
 
 On x86-64, the x86-64-v3 CPU level is required (AVX2, BMI2 and FMA, among

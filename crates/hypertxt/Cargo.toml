@@ -20,16 +20,24 @@ all-features = true
 # Each protocol is a feature that adds its low-level crate as a module
 # (docs/Architecture.md).
 [features]
-default = ["h1", "h2"]
+default = ["h1", "h2", "rustcrypto"]
 # HTTP/1.1: `hypertxt::h1` (`hypertxt-h1`).
 h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
 h2 = ["dep:hypertxt-h2"]
+# HTTP security mechanisms (authentication schemes, message signatures,
+# digests, encrypted content coding): `hypertxt::security`
+# (`hypertxt-security`).
+security = ["dep:hypertxt-security"]
+# The RustCrypto provider of `hypertxt::security`
+# (`hypertxt::security::crypto::rustcrypto`); nothing without `security`.
+rustcrypto = ["hypertxt-security?/rustcrypto"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
 hypertxt-h1 = { workspace = true, optional = true }
 hypertxt-h2 = { workspace = true, optional = true }
+hypertxt-security = { workspace = true, optional = true }
 # The asynchronous runtime of the high-level API: TCP sockets, I/O traits,
 # tasks, channels and timers. The application starts the runtime.
 tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time", "macros"] }

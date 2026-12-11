@@ -6,6 +6,7 @@
 | Shared types | `hypertxt-core`: RFC 9110 semantics | In progress |
 | HTTP/1.1 | `hypertxt-h1`: RFC 9112 low-level layer | Done over TCP, in the Docker end-to-end matrix; TLS waits for browntls |
 | HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | `h2c` done, in the Docker end-to-end matrix; `h2` waits for browntls |
+| Security mechanisms | `hypertxt-security`: HTTP authentication, message signatures, digests, encrypted content coding | In progress |
 | High-level API | `hypertxt`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
 | HTTP/3 | `hypertxt-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
@@ -48,6 +49,23 @@ waits for the TLS integration. The low-level layers of
 | Server | `h2c` in the high-level server: prior knowledge and `Upgrade` | Done |
 | Client | `h2c` in the high-level client, with prior knowledge | Done |
 | End-to-end | `h2c` both ways in the Docker matrix, against nginx, Apache httpd and curl | Done |
+
+## Security mechanisms
+
+`hypertxt-security` lands one mechanism at a time, each sans-I/O first and
+then in the high-level API
+([Architecture](Architecture.md#security-hypertxt-security)):
+
+| Step | Scope | Status |
+|---|---|---|
+| Crypto provider | `CryptoProvider`, HMAC, HKDF, PBKDF2, the RustCrypto provider | Done |
+| PRECIS | RFC 8265 profiles | Planned |
+| Basic, Bearer | RFC 7617, RFC 6750 | Planned |
+| Digest | RFC 7616, `Authentication-Info` | Planned |
+| SCRAM, HOBA, Mutual | RFC 7804, RFC 7486, RFC 8120 | Planned |
+| Encrypted content coding | RFC 8188 | Planned |
+| Digest Fields, Message Signatures | RFC 9530, RFC 9421 | Planned |
+| High-level API | Client and server integration | Planned |
 
 ## HTTP/3
 

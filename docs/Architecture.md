@@ -21,13 +21,17 @@ which layers are implemented.
 | `hypertxt-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
 | `hypertxt-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
 | `hypertxt-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
+| `hypertxt-security` | low | HTTP authentication schemes, message signatures, digests and encrypted content coding, behind a cryptography provider interface | yes |
 | `hypertxt` | high | Client and server API; re-exports the low-level crates by feature | yes |
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
 The dependency graph points one way: `hypertxt` depends on the protocol
 crates and re-exports `hypertxt-core` at its root, and each protocol crate
 depends on `hypertxt-core` once it has items. No protocol crate depends on
-another, and the shared types do not depend on any protocol. Dependencies
+another, and the shared types do not depend on any protocol.
+Of the workspace crates, `hypertxt-security` depends on `hypertxt-core`
+only; it is re-exported as `hypertxt::security` by the `security`
+feature. Dependencies
 are declared when the first item that uses them lands (Cargo warns about
 unused ones).
 
@@ -287,6 +291,49 @@ stream 1, sent and half closed:
 A request with content is not upgraded: RFC 7540 would have its content
 read in HTTP/1.1 before the switch while stream 1 is reported without
 content, an inconsistency that a proxy could forward.
+
+## Security (`hypertxt-security`)
+
+`hypertxt-security` holds the HTTP security mechanisms without I/O: it
+parses and builds the field values of authentication, signatures and
+digests, keeps the state of a mechanism between messages where it has
+one, and transforms body bytes for encrypted content coding. The caller
+owns time, storage (nonce counters, credentials, keys) and the transport.
+It is `no_std` with `alloc`.
+
+The cryptography sits behind a provider interface, as in `browntls-core`:
+the `crypto` module defines `CryptoProvider`, a table of the primitives the
+mechanisms need (hashes, AEADs, random numbers; signature algorithms join
+it with the mechanisms that sign), and builds HMAC, HKDF, PBKDF2 and
+constant-time comparison over its hashes. The `rustcrypto` feature (on by
+default) provides `crypto::rustcrypto::provider()`, built on the RustCrypto
+crates. A provider built on browntls's own primitives can follow once
+browntls is released ([dependencies](Maintenance.md#dependencies)).
+
+Each mechanism is a feature that adds its module. The protocol rules come
+from the newest RFC where two disagree:
+
+| Module | Mechanism | Status |
+|---|---|---|
+| `crypto` | Provider interface, HMAC (RFC 2104), HKDF (RFC 5869), PBKDF2 (RFC 8018) | Done |
+| `precis` | PRECIS username and password profiles (RFC 8265, obsoleting RFC 7613; RFC 8264) | Planned |
+| `basic` | `Basic` authentication (RFC 7617) | Planned |
+| `bearer` | `Bearer` tokens (RFC 6750 as updated by RFC 9700: no tokens in the query) | Planned |
+| `digest` | `Digest` access authentication (RFC 7616) with `Authentication-Info` (RFC 9110 §11.6.3, obsoleting RFC 7615) | Planned |
+| `scram` | SCRAM authentication (RFC 7804) | Planned |
+| `hoba` | HTTP Origin-Bound Authentication (RFC 7486) | Planned |
+| `mutual` | Mutual authentication (RFC 8120, RFC 8121) | Planned |
+| `ece` | The `aes128gcm` encrypted content coding (RFC 8188) | Planned |
+| `digest_fields` | `Content-Digest`, `Repr-Digest` and `Want-*` (RFC 9530) | Planned |
+| `signatures` | HTTP Message Signatures (RFC 9421) | Planned |
+
+The authentication framework of RFC 9110 §11 (challenges, credentials and
+their parameters) and Structured Fields (RFC 9651), which signatures and
+digests are written in, belong to `hypertxt-core`. The high-level API
+drives these modules for the client (answering challenges, signing,
+encrypting and digesting bodies) and the server (checking credentials,
+signatures and digests); TLS-only rules, such as sending `Bearer` tokens
+over TLS only, wait for the TLS integration.
 
 ## Open design questions
 

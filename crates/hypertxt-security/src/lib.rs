@@ -1,0 +1,31 @@
+//! The sans-I/O HTTP security mechanisms of hypertxt.
+//!
+//! This crate is meant to hold HTTP authentication schemes, HTTP Message
+//! Signatures, Digest Fields and the `aes128gcm` encrypted content coding
+//! without any I/O: it builds and checks field values and transforms
+//! bytes, and the caller moves them between the network and its types.
+//! The mechanisms land one at a time (see the
+//! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md));
+//! the cryptography interface they share is here.
+//!
+//! The cryptography sits behind a provider interface, as in browntls:
+//!
+//! - [`crypto`]: the [`crypto::CryptoProvider`] interface (hashes, AEADs,
+//!   random numbers), and HMAC (RFC 2104), HKDF (RFC 5869), PBKDF2 (RFC
+//!   8018) and constant-time comparison built on it;
+//! - `crypto::rustcrypto` (feature `rustcrypto`, on by default): a
+//!   provider built on the RustCrypto crates.
+//!
+//! Each mechanism is a feature that adds its module, as the
+//! [architecture](https://github.com/OxiBelt/hypertxt/blob/main/docs/Architecture.md)
+//! records. The crate needs only `alloc`.
+
+#![no_std]
+
+extern crate alloc;
+
+// Every hypertxt crate depends on `hypertxt-core`, which holds the x86-64
+// CPU baseline (docs/Maintenance.md#cpu-baseline).
+use hypertxt_core as _;
+
+pub mod crypto;

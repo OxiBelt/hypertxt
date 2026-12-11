@@ -40,7 +40,13 @@ ORIGINS = {
 }
 DEV = "0.0.0-dev"
 # The released crates, in publication (dependency) order.
-RELEASE_CRATES = ("hypertxt-core", "hypertxt-h1", "hypertxt-h2", "hypertxt")
+RELEASE_CRATES = (
+    "hypertxt-core",
+    "hypertxt-h1",
+    "hypertxt-h2",
+    "hypertxt-security",
+    "hypertxt",
+)
 REGISTRY = ["crates-io"]
 STABLE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
 BETA = re.compile(
