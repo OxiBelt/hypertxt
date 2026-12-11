@@ -215,3 +215,18 @@ fn large_adversarial_fields_parse_in_n_log_n() {
     assert_eq!(link.attributes().len(), 8_000);
     assert_eq!(link.attribute("s7999").unwrap().value(), "v");
 }
+
+#[test]
+fn repeated_names_with_non_ascii_values_parse_back() {
+    // Found by fuzzing: a non-ASCII value is sent as `name*`, which would
+    // replace the plain values of that name when parsed again.
+    let input = "</x>; rel=next; foo=\"caf\u{e9}\"; foo=plain; bar=1; foo=\"a b\"";
+    let links = Link::parse(input.as_bytes());
+    assert_eq!(links[0].attributes().len(), 4);
+    let value = to_header_value(&links);
+    assert_eq!(
+        value,
+        "</x>; rel=\"next\"; foo*=UTF-8''caf%C3%A9; foo*=UTF-8''plain; bar=1; foo*=UTF-8''a%20b"
+    );
+    assert_eq!(Link::parse(value.as_bytes()), links);
+}
