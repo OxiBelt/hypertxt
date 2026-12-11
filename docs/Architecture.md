@@ -17,7 +17,7 @@ which layers are implemented.
 
 | Crate | Level | Contents | Published |
 |---|---|---|---|
-| `hypertxt-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads (RFC 9110); `no_std` with `alloc` | yes |
+| `hypertxt-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads (RFC 9110); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
 | `hypertxt-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
 | `hypertxt-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
 | `hypertxt-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
@@ -342,6 +342,27 @@ stream 1, sent and half closed:
 A request with content is not upgraded: RFC 7540 would have its content
 read in HTTP/1.1 before the switch while stream 1 is reported without
 content, an inconsistency that a proxy could forward.
+
+## Header fields
+
+Field syntaxes that only some applications need are optional modules of
+`hypertxt-core`, each behind a Cargo feature of the same name that the
+`hypertxt` crate passes through, as `browntls-core` and `browntls` do with
+their features. They are sans-I/O: they parse field values into types and
+serialize them back, and the protocol crates and the high-level API build
+on them.
+
+| Feature | Module | Contents | Status |
+|---|---|---|---|
+| `sf` | `sf` | Structured Field Values (RFC 9651): Items, Lists, Dictionaries, every bare item type, canonical serialization | Done |
+
+`sf` parses exactly as RFC 9651 §4.2 says, without recursion and with
+allocations proportional to the input, so the field size limits of the
+protocol layers bound its cost; a field sent as several lines is parsed
+as their combination. Byte Sequences accept missing padding and non-zero
+pad bits, which §4.2.7 asks parsers not to refuse. The HTTP working
+group's structured-field-tests run in its tests. It is on by default in
+`hypertxt`.
 
 ## Open design questions
 

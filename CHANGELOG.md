@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: Structured Field Values for HTTP (RFC 9651) in the
+  `sf` module, behind the `sf` feature (on by default in `hypertxt`, which
+  re-exports it as `hypertxt::sf`): parsing of Items, Lists and
+  Dictionaries, also from several field lines, and canonical
+  serialization, tested against the HTTP working group's
+  structured-field-tests.
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
   `.cargo/config.toml`.
