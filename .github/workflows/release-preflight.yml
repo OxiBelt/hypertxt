@@ -1,0 +1,100 @@
+name: Release preflight
+
+# Shared by prepare-release-draft.yml and publish-crates.yml: checks that
+# the tagged commit passed CI on main, stages the release from the tag in a
+# disposable worktree (scripts/release/release_contract.py), tests and
+# packages it, and returns the archive digests and the release notes.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      revision:
+        required: true
+        type: string
+    outputs:
+      digests:
+        description: Base64 of the digest list (one NAME VERSION SHA256 line per crate).
+        value: ${{ jobs.preflight.outputs.digests }}
+      prerelease:
+        value: ${{ jobs.preflight.outputs.prerelease }}
+      notes:
+        description: Base64 of the CHANGELOG.md section of the version.
+        value: ${{ jobs.preflight.outputs.notes }}
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      digests: ${{ steps.package.outputs.digests }}
+      prerelease: ${{ steps.package.outputs.prerelease }}
+      notes: ${{ steps.package.outputs.notes }}
+    steps:
+      - name: Check out the exact tag commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require successful CI of the tagged commit on main
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const workflows = [
+              '.github/workflows/check.yml',
+              '.github/workflows/rust.yml',
+              '.github/workflows/e2e.yml',
+            ]
+            const { execFileSync } = require('node:child_process')
+            const expectedSha = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim()
+            const repository = `${context.repo.owner}/${context.repo.repo}`
+            for (const path of workflows) {
+              const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+                ...context.repo, workflow_id: path.split('/').pop(), branch: 'main', event: 'push',
+                head_sha: expectedSha, per_page: 100,
+              })
+              const canonical = runs.filter(run =>
+                run.path === path && run.event === 'push' && run.head_branch === 'main' &&
+                run.head_sha === expectedSha && run.repository?.full_name === repository &&
+                run.head_repository?.full_name === repository
+              ).sort((a, b) => b.run_number - a.run_number)
+              const run = canonical[0]
+              if (!run || run.status !== 'completed' || run.conclusion !== 'success') {
+                core.setFailed(`newest ${path} push run on main is missing or unsuccessful for ${expectedSha}`)
+                return
+              }
+            }
+
+      - name: Install Rust
+        run: scripts/ci/install-rust.sh
+
+      - name: Stage, test and package the tagged release
+        id: package
+        env:
+          VERSION: ${{ inputs.version }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/release/release_contract.py stage "${VERSION}" "${REVISION}" \
+            --stage-dir "${RUNNER_TEMP}/release-stage" \
+            --target-dir "${RUNNER_TEMP}/release-target" \
+            --body-output "${RUNNER_TEMP}/release-notes.md" \
+            --digest-output "${RUNNER_TEMP}/release-digests.txt"
+          prerelease=false
+          [[ "${VERSION}" != *-beta.* ]] || prerelease=true
+          {
+            printf 'digests=%s\n' "$(base64 -w0 "${RUNNER_TEMP}/release-digests.txt")"
+            printf 'notes=%s\n' "$(base64 -w0 "${RUNNER_TEMP}/release-notes.md")"
+            printf 'prerelease=%s\n' "${prerelease}"
+          } >> "${GITHUB_OUTPUT}"

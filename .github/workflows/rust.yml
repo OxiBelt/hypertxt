@@ -126,8 +126,10 @@ jobs:
           cargo test -p hypertxt --no-default-features --features h1 --locked
           cargo test -p hypertxt --no-default-features --features h2 --locked
 
-  # Every publishable crate must package and build from its package
-  # contents alone, as crates.io will build it.
+  # The released crates must package and build from their package contents
+  # alone, as crates.io will build them. The development tree publishes
+  # nothing, so the release tooling stages HEAD as a release first
+  # (docs/Maintenance.md#releases).
   package:
     name: Package
     runs-on: ubuntu-26.04
@@ -143,11 +145,11 @@ jobs:
       - name: Install Rust
         run: scripts/ci/install-rust.sh
 
-      - name: Package and verify every crate
-        run: cargo package --workspace --locked
-
-      - name: List the package contents
-        run: cargo package --workspace --locked --list
+      - name: Stage, package and verify the released crates
+        run: |
+          python3 -B scripts/release/release_contract.py package-check \
+            --stage-dir "${RUNNER_TEMP}/package-stage" \
+            --target-dir "${RUNNER_TEMP}/package-target"
 
   dependencies:
     name: Dependency policy (cargo-deny)

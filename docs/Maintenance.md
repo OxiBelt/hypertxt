@@ -44,20 +44,114 @@ the reason for it here.
 
 ## Releases
 
-All published crates share the workspace version and pin each other exactly
-(`version = "=x.y.z"` in `[workspace.dependencies]`), so they are always
-released together. A crate opts in to publication with `publish = true` in
-its manifest; the workspace default is `publish = false`. `hypertxt-h3` stays
-unpublished until HTTP/3 is implemented.
+The release process follows
+[string2fingerprint](https://github.com/OxiBelt/string2fingerprint): the
+development tree never carries a release version, the tag is staged and
+tested in a disposable worktree, publishing the GitHub release is the
+approval, and crates.io Trusted Publishing (OIDC) uploads without a stored
+token.
 
-The publication order follows the dependency graph: `hypertxt-core`, then
-`hypertxt-h1` and `hypertxt-h2`, then `hypertxt`. `cargo publish --workspace`
-publishes in that order and skips unpublished crates.
+### Development version
 
-Before a release:
+The workspace version on `main` is always `0.0.0-dev`, the exact pins
+between the workspace crates are `=0.0.0-dev`, and nothing is published
+(`publish = false` in `[workspace.package]`). The released crates are listed
+in publication order in `RELEASE_CRATES` of
+`scripts/release/release_contract.py`: `hypertxt-core`, `hypertxt-h1`,
+`hypertxt-h2`, then `hypertxt`. `hypertxt-h3` and `hypertxt-e2e` are not
+released. The repository checks run `release_contract.py check-dev` on every
+change, and the Rust workflow's package job runs
+`release_contract.py package-check`, which stages HEAD as version `0.0.0`
+and packages and builds the released crates.
 
-1. Record API, protocol, feature and MSRV changes in the release notes.
-2. Validate the exact candidate revision with all applicable checks.
-3. Create a signed annotated SemVer tag at that revision. Tags become
-   immutable once pushed; fix mistakes with a new version, never a retag.
-4. Review the package contents (`cargo package --workspace --list`).
+`release_contract.py stage` checks the tag (`X.Y.Z` or `X.Y.Z-beta.N`, no
+`v`), that its commit is on `main` and is a development tree, and that
+`CHANGELOG.md` has exactly one non-empty section for the version. In a
+detached worktree it replaces `0.0.0-dev` with the version in the workspace,
+the pins and `Cargo.lock`, sets `publish = ["crates-io"]` on the released
+crates, packages them, runs the tests, and writes the SHA-256 digest of each
+`.crate` archive. Packaging is reproducible, so every later step can prove
+it uploads exactly those archives.
+
+### Workflows
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| [`prepare-release-draft.yml`](../.github/workflows/prepare-release-draft.yml) | Push of a version tag | Preflight, then a draft GitHub release with the changelog section; the job summary lists the archive digests |
+| [`publish-crates.yml`](../.github/workflows/publish-crates.yml) | Publication of that release | Preflight again, check the release, reproduce the digests before authenticating, upload the crates crates.io does not have yet, verify the index checksums |
+| [`release-preflight.yml`](../.github/workflows/release-preflight.yml) | Called by both | Require successful `push` runs of the repository checks, Rust and Docker E2E workflows on the tagged `main` commit; stage, test and package |
+
+The publishing job runs in the `crates-io` environment with
+`id-token: write` and gets a short-lived token from
+`rust-lang/crates-io-auth-action`, which revokes it when the job ends.
+`scripts/release/release_registry.py` reads the official sparse index: a
+version that already exists with the same checksum is skipped (re-runs, the
+bootstrap below), and a yanked version or another checksum fails the job.
+
+### Release steps
+
+1. Prepare a pull request that turns `## Unreleased` into `## X.Y.Z` (or
+   `## X.Y.Z-beta.N`) in `CHANGELOG.md`; the section is the release notes of
+   every published crate. Keep `0.0.0-dev` everywhere. Before the first
+   release, establish the support policy in [SECURITY.md](../SECURITY.md).
+2. Merge it and wait for successful `push` runs of the repository checks,
+   Rust and Docker E2E workflows on its exact `main` commit. Push the
+   unprefixed version tag on that commit.
+3. Review the draft release and the digests in the job summary, then publish
+   the draft to start the upload. Use **Re-run all jobs** for transient
+   failures, so that the workflow rechecks everything on the original tag.
+
+### Repository settings
+
+- Environment `crates-io`: allow only tags matching `[0-9]*.[0-9]*.[0-9]*`.
+  Publishing the GitHub release is the approval; add required reviewers if
+  a second approval is wanted.
+- Enable immutable releases (the publishing job requires them) and a tag
+  ruleset that blocks updates and deletions of version tags, limited to the
+  release managers.
+
+### First release (bootstrap)
+
+crates.io accepts Trusted Publishing only for crates that already exist, so
+the first version of each released crate is uploaded once by hand, from the
+same staged archives:
+
+1. Push the tag and wait for the draft. In a clean Linux checkout of the
+   exact tag, with the canonical `origin` and its current `origin/main`,
+   stage locally (`version` is the tag):
+
+   ```sh
+   release_tmp="$(mktemp -d)"
+   python3 -B scripts/release/release_contract.py stage "$version" \
+     "$(git rev-parse HEAD)" --local \
+     --stage-dir "$release_tmp/stage" --target-dir "$release_tmp/target" \
+     --body-output "$release_tmp/notes.md" \
+     --digest-output "$release_tmp/digests.txt"
+   cat "$release_tmp/digests.txt"
+   ```
+
+2. Compare the digests with the draft workflow's job summary. With a
+   short-lived crates.io API token limited to `publish-new`, upload each
+   crate in the listed order from the staging directory:
+
+   ```sh
+   cd "$release_tmp/stage"
+   for crate in hypertxt-core hypertxt-h1 hypertxt-h2 hypertxt; do
+     cargo publish --package "$crate" --allow-dirty --locked \
+       --registry crates-io --no-verify --target-dir "$release_tmp/target"
+   done
+   ```
+
+   Revoke the token and remove the worktree with
+   `git worktree remove --force "$release_tmp/stage"`.
+3. In each crate's Trusted Publishing settings on crates.io, add GitHub
+   owner `OxiBelt`, repository `hypertxt`, workflow filename
+   `publish-crates.yml` and environment `crates-io`, and enable Trusted
+   Publishing Only.
+4. Publish the GitHub draft. The workflow finds every crate on crates.io
+   with the expected checksum and uploads nothing; the next release
+   exercises the OIDC upload. See the
+   [crates.io documentation](https://crates.io/docs/trusted-publishing).
+
+A crate added to `RELEASE_CRATES` later (such as `hypertxt-h3`) repeats the
+bootstrap for its first version.

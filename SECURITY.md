@@ -5,7 +5,8 @@
 hypertxt is a Rust HTTP library project in initial development. It is
 unreleased, unaudited and carries no production-readiness claim. Public APIs
 may change. `main` is the supported development branch for triage and fixes;
-no released versions or backport commitments exist yet.
+no released versions or backport commitments exist yet. The support policy
+is established before the first release (docs/Maintenance.md#releases).
 
 Reports affecting repository code, documentation, dependency choices, build
 and CI configuration, or published artifacts are in scope when they establish
