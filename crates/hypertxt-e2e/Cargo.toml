@@ -13,5 +13,10 @@ publish.workspace = true
 name = "hypertxt-e2e"
 path = "src/main.rs"
 
+[dependencies]
+# The peer runs the high-level API, one feature per protocol it speaks.
+hypertxt = { path = "../hypertxt", default-features = false, features = ["h1"] }
+tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
+
 [lints]
 workspace = true
