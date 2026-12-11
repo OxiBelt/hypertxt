@@ -470,6 +470,12 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 head.headers.append(HeaderName::DATE, value);
             }
         }
+        #[cfg(feature = "alt-svc")]
+        if let Some((_, value)) = &self.config.alt_svc
+            && advertises(&head)
+        {
+            head.headers.append(HeaderName::ALT_SVC, value.clone());
+        }
         if status != StatusCode::SWITCHING_PROTOCOLS
             && !(self.request_method == Method::CONNECT && status.is_success())
         {
@@ -553,4 +559,14 @@ enum Woke {
     Demand,
     Deadline,
     Stuck,
+}
+
+/// Whether the advertised alternative services go into `head` (RFC 7838):
+/// not when it has its own `Alt-Svc`, nor in 421 (Misdirected Request),
+/// whose field clients ignore (§6), nor in interim responses.
+#[cfg(feature = "alt-svc")]
+pub(super) fn advertises(head: &ResponseHead) -> bool {
+    !head.headers.contains(HeaderName::ALT_SVC)
+        && head.status != StatusCode::MISDIRECTED_REQUEST
+        && !head.status.is_informational()
 }

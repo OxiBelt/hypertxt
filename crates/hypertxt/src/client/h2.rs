@@ -58,6 +58,9 @@ pub(super) struct Connector {
     pub(super) connect_timeout: Option<Duration>,
     pub(super) config: hypertxt_h2::Config,
     pub(super) idle_timeout: Duration,
+    /// Where alternative services that `ALTSVC` frames advertise go.
+    #[cfg(feature = "alt-svc")]
+    pub(super) alt_svc: std::sync::Arc<super::alt_svc::Known>,
 }
 
 /// The HTTP/2 connections of a client, one per host.
@@ -175,6 +178,8 @@ async fn start(key: Key, connector: Connector, mut commands: mpsc::Receiver<Comm
     };
     let _ = io.set_nodelay(true);
     let mut driver = Driver {
+        #[cfg(feature = "alt-svc")]
+        alt_svc: (connector.alt_svc, super::alt_svc::origin_of(&key)),
         transport: Transport::new(io),
         conn: Connection::client(connector.config),
         commands,
@@ -242,6 +247,10 @@ struct Driver {
     idle: Option<Pin<Box<Sleep>>>,
     /// Whether new requests are refused: the connection is closing.
     closing: bool,
+    /// The client's alternative services, and the origin of this
+    /// connection.
+    #[cfg(feature = "alt-svc")]
+    alt_svc: (std::sync::Arc<super::alt_svc::Known>, String),
 }
 
 impl Driver {
@@ -360,6 +369,20 @@ impl Driver {
                 } => self.on_reset(stream_id, error_code),
                 // New requests go to a new connection.
                 Event::GoAway { .. } => self.stop_taking(),
+                // On a stream, the frame is for the origin of its request,
+                // which is the connection's. On stream 0, only the
+                // connection's origin is taken, the one origin this
+                // cleartext connection is authoritative for (RFC 7838 §4,
+                // RFC 9110 §4.3.2).
+                #[cfg(feature = "alt-svc")]
+                Event::AltSvc {
+                    origin, alt_svc, ..
+                } => {
+                    let (known, own) = &self.alt_svc;
+                    if origin.as_ref().is_none_or(|origin| origin == own) {
+                        known.record(own, &alt_svc);
+                    }
+                }
                 _ => {}
             }
         }

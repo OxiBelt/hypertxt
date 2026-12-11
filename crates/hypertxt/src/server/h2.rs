@@ -56,6 +56,8 @@ where
         scheduler: Scheduler::new(),
         #[cfg(feature = "priority")]
         ready: Vec::new(),
+        #[cfg(feature = "alt-svc")]
+        advertised: Vec::new(),
     };
     if !input.is_empty() {
         let _ = driver.conn.recv(input);
@@ -76,6 +78,10 @@ struct Driver<'a, T> {
     /// The responses with data to send, kept to reuse its memory.
     #[cfg(feature = "priority")]
     ready: Vec<(StreamId, Priority)>,
+    /// The authorities whose alternative services an `ALTSVC` frame
+    /// advertised on this connection (RFC 7838 §4).
+    #[cfg(feature = "alt-svc")]
+    advertised: Vec<String>,
 }
 
 /// One request and its response.
@@ -89,6 +95,9 @@ struct Exchange<'a> {
     /// The parameters of the response's `Priority` field (RFC 9218 §8).
     #[cfg(feature = "priority")]
     priority: Option<PriorityParams>,
+    /// The authority of the request, in lowercase.
+    #[cfg(feature = "alt-svc")]
+    authority: Option<String>,
 }
 
 enum Answer {
@@ -220,6 +229,11 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         let (head_tx, head_rx) = oneshot::channel();
         let (body_tx, outbox) = http2::outbox();
         let method = head.method.clone();
+        #[cfg(feature = "alt-svc")]
+        let authority = head
+            .authority
+            .as_ref()
+            .map(|a| a.as_str().to_ascii_lowercase());
         let call = service.call(Request::new(head, body));
         let handler = Box::pin(async move {
             let response: Response<Body> = call.await;
@@ -238,6 +252,8 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 body: outbox,
                 #[cfg(feature = "priority")]
                 priority: None,
+                #[cfg(feature = "alt-svc")]
+                authority,
             },
         );
     }
@@ -255,6 +271,17 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 {
                     exchange.priority = PriorityParams::from_headers(&head.0.headers);
                 }
+                #[cfg(feature = "alt-svc")]
+                let mut head = head;
+                #[cfg(feature = "alt-svc")]
+                advertise(
+                    &mut self.conn,
+                    self.config,
+                    &mut self.advertised,
+                    id,
+                    exchange.authority.as_deref(),
+                    &mut head.0,
+                );
                 let answer = send_head(&mut self.conn, self.config, id, &exchange.method, head);
                 exchange.response = answer;
             }
@@ -445,4 +472,39 @@ fn internal_error(conn: &mut Connection, id: StreamId) -> Answer {
         Ok(()) => Answer::Done,
         Err(_) => Answer::Failed,
     }
+}
+
+/// The most authorities of a connection that get an `ALTSVC` frame; the
+/// responses for others carry the field.
+#[cfg(feature = "alt-svc")]
+const MAX_ADVERTISED: usize = 16;
+
+/// Advertises the configured alternative services for the response on
+/// `id` (RFC 7838): with an `ALTSVC` frame on its stream the first time
+/// its authority is answered on the connection, or else with the field.
+#[cfg(feature = "alt-svc")]
+fn advertise(
+    conn: &mut Connection,
+    config: &Config,
+    advertised: &mut Vec<String>,
+    id: StreamId,
+    authority: Option<&str>,
+    head: &mut ResponseHead,
+) {
+    let Some((alt_svc, value)) = &config.alt_svc else {
+        return;
+    };
+    if !super::conn::advertises(head) {
+        return;
+    }
+    if let Some(authority) = authority {
+        if advertised.iter().any(|a| a == authority) {
+            return;
+        }
+        if advertised.len() < MAX_ADVERTISED && conn.send_altsvc(id, None, alt_svc).is_ok() {
+            advertised.push(authority.to_owned());
+            return;
+        }
+    }
+    head.headers.append(HeaderName::ALT_SVC, value.clone());
 }

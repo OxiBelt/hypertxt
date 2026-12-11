@@ -41,7 +41,9 @@ priority = ["h2", "hypertxt-core/priority", "hypertxt-h2/priority"]
 sf = ["hypertxt-core/sf"]
 # Alternative services (RFC 7838): `hypertxt::alt_svc`, the `Alt-Svc`
 # field and a cache of advertised alternatives, and with `h2` the `ALTSVC`
-# frame in `hypertxt::h2`.
+# frame in `hypertxt::h2`. With `h1`, the client keeps what servers
+# advertise (`Client::alternatives`) and the server advertises
+# (`server::Builder::alt_svc`); nothing connects to alternatives.
 alt-svc = ["hypertxt-core/alt-svc", "hypertxt-h2?/alt-svc"]
 
 [dependencies]
