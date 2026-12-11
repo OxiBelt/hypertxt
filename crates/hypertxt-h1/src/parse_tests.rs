@@ -92,6 +92,20 @@ fn host_rules() {
 }
 
 #[test]
+fn leading_empty_lines_count_toward_the_limit() {
+    let limits = Limits {
+        max_head_size: 32,
+        ..Limits::DEFAULT
+    };
+    let mut bytes = b"\r\n".repeat(10);
+    bytes.extend_from_slice(b"GET / HTTP/1.1\r\nHost: h\r\n");
+    assert_eq!(
+        parse_request(&bytes, &limits).unwrap_err().kind(),
+        ErrorKind::HeadTooLarge
+    );
+}
+
+#[test]
 fn leading_empty_lines() {
     let bytes = b"\r\n\r\nGET / HTTP/1.1\r\nHost: h\r\n\r\n";
     let (_, len) = parse_request(bytes, &Limits::DEFAULT).unwrap().unwrap();

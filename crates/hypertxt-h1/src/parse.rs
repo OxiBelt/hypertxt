@@ -30,14 +30,19 @@ pub fn parse_request(buf: &[u8], limits: &Limits) -> Parsed<RequestHead> {
     let mut skipped = 0;
     while buf[skipped..].starts_with(b"\r\n") {
         skipped += 2;
-        if skipped > limits.max_head_size {
+        if skipped >= limits.max_head_size {
             return Err(ErrorKind::HeadTooLarge.into());
         }
     }
     if buf[skipped..].first() == Some(&b'\n') {
         return Err(ErrorKind::LineEnding.into());
     }
-    let Some(lines) = split_head(&buf[skipped..], limits)? else {
+    // The skipped lines count toward the head size limit.
+    let rest_limits = Limits {
+        max_head_size: limits.max_head_size - skipped,
+        ..*limits
+    };
+    let Some(lines) = split_head(&buf[skipped..], &rest_limits)? else {
         return Ok(None);
     };
     let head = request_head(&lines, limits)?;
