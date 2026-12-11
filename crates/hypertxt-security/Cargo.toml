@@ -24,6 +24,8 @@ all-features = true
 default = ["rustcrypto"]
 # The provider built on the RustCrypto crates: `crypto::rustcrypto`.
 rustcrypto = ["dep:md-5", "dep:sha1", "dep:sha2", "dep:aes-gcm", "dep:getrandom"]
+# The PRECIS username and password profiles (RFC 8265): `precis`.
+precis = []
 
 [dependencies]
 hypertxt-core = { workspace = true }
