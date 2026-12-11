@@ -25,7 +25,10 @@
 //! | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
 //!
 //! Extensions are features as well: `webdav` adds `hypertxt::webdav`,
-//! WebDAV (RFC 4918, RFC 5842), with a client on `client::Client`.
+//! WebDAV (RFC 4918, RFC 5842), with a client on `client::Client` and a
+//! file system server; `patch` adds `hypertxt::patch` (RFC 5789);
+//! `early-data` adds `hypertxt::early_data` (RFC 8470) and a server
+//! wrapper that answers 425 (Too Early).
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]

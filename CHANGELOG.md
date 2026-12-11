@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the `patch` feature (passed on by `hypertxt`) with
+  `patch::AcceptPatch`, the `Accept-Patch` field of RFC 5789 and its 415
+  answer; the `early-data` feature with `early_data`, the `Early-Data`
+  field and 425 (Too Early) of RFC 8470, and `server::RejectEarlyData` in
+  `hypertxt`; and `legal`, 451 answers with a `blocked-by` link (RFC
+  7725).
 - `hypertxt` (`webdav`): `webdav::FileSystem` supports locking (RFC
   4918 class 2): `LOCK` and `UNLOCK`, lock tokens in `If`, 423 for writes
   without the tokens of the locks they change, `DAV:lockdiscovery` and

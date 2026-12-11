@@ -313,6 +313,20 @@ separately; the 102 (Processing) status it defined was removed by RFC
 | `hypertxt::webdav::DavClient` (Tokio) | The WebDAV and binding methods on `Client`, with `If` conditions, `DAV:error` conditions and 207 answers reported as errors, XML limits and a response body size limit | Done |
 | `hypertxt::webdav::FileSystem` (Tokio) | A class 1 and 2 WebDAV `Service` over a directory: `GET`, `HEAD`, `PUT` (written to a temporary file and renamed), `DELETE`, `MKCOL`, `COPY`, `MOVE`, `PROPFIND` (depth 0 and 1), `PROPPATCH` with dead properties kept in memory, `If` entity tags and lock tokens; `LOCK` (new, refresh, unmapped paths) and `UNLOCK` on a `LockTable` in memory, with 423 and `DAV:lock-token-submitted` for writes without the tokens, `DAV:lockdiscovery` and `DAV:supportedlock`, lock count and timeout limits; paths are decoded once and checked segment by segment, symbolic links below the root and names Windows cannot hold (device names, on Windows) are refused, and request, upload, listing and property sizes are bounded | Done |
 
+## Smaller extensions
+
+These follow the same split, each in a module of `hypertxt-core` that
+the `hypertxt` crate re-exports:
+
+| Item | Feature | Specification | Status |
+|---|---|---|---|
+| Methods, status codes and field names | none | RFC 5789, 6585, 7725, 8297, 8470, 4918, 5842, 3229, 2295 | Done |
+| 103 Early Hints: `server::Informational`, `Client::request_with_informational` | none | RFC 8297 | Done |
+| `patch::AcceptPatch`: `Accept-Patch` parsing and writing, media type matching, the 415 answer | `patch` | RFC 5789 | Done |
+| `early_data`: marking, the default 425 policy for unsafe methods, removal from responses, `Connection` check; `server::RejectEarlyData` (Tokio) | `early-data` | RFC 8470 | Done |
+| `legal`: 451 answers with a `blocked-by` link | none | RFC 7725 | Done |
+| 428, 429, 431, 511 | none | RFC 6585 | Constants; `hypertxt-h1` and `hypertxt-h2` answer 431 to field sections over their limits |
+
 ## Open design questions
 
 These are decided in the milestones that need them, not in the scaffold:

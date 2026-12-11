@@ -23,6 +23,10 @@ all-features = true
 [features]
 # WebDAV (RFC 4918) and its binding extensions (RFC 5842): `webdav`.
 webdav = []
+# PATCH (RFC 5789): `patch`, the `Accept-Patch` field.
+patch = []
+# Early data (RFC 8470): `early_data`, the `Early-Data` field and 425.
+early-data = []
 
 [lints]
 workspace = true
