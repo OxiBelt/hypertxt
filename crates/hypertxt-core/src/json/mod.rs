@@ -12,16 +12,23 @@
 //! # Ok::<(), Box<dyn core::error::Error>>(())
 //! ```
 //!
-//! Parsing is strict RFC 8259 with the interoperability rules of I-JSON
-//! (RFC 7493 §2): the text must be UTF-8 (a leading byte order mark is
-//! ignored, §8.1), names in an object must be unique, and escapes must not
-//! encode unpaired surrogates. Nesting is limited to [`MAX_DEPTH`] levels,
-//! so the parser's stack use is bounded; time is O(n log n) in the number
-//! of object members and memory proportional to the input, so the caller's
-//! body size limit bounds the cost (RFC 8259 §9).
+//! Parsing is strict RFC 8259 with the I-JSON rules of RFC 7493 §2.1 and
+//! §2.3: the text must be UTF-8 (a leading byte order mark is ignored,
+//! RFC 8259 §8.1), strings and names must not contain surrogates or
+//! noncharacters, written or escaped, and names in an object must be
+//! unique. Nesting is limited to [`MAX_DEPTH`] levels, so the parser's
+//! stack use is bounded. Time is O(n log n) in the number of object
+//! members. The parsed value takes at most about 40 times the input's size
+//! in memory (many tiny objects or numbers are the worst case), so the
+//! caller's body size limit bounds the cost (RFC 8259 §9) and should allow
+//! for that factor.
 //!
 //! Numbers keep their text ([`Number`]), so no precision is lost; they are
 //! converted when read. Serialization is compact and keeps member order.
+//! A value built in code may nest deeper than [`MAX_DEPTH`]; serializing,
+//! comparing or dropping it recurses, so very deep values (tens of
+//! thousands of levels) can overflow the stack, and their text does not
+//! parse back.
 
 mod parse;
 mod write;
@@ -29,6 +36,7 @@ mod write;
 #[cfg(test)]
 mod tests;
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -188,20 +196,27 @@ impl From<Object> for Value {
 
 /// A JSON number, kept as its text (RFC 8259 §6).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Number(String);
+pub struct Number(Box<str>);
 
 impl Number {
-    /// The number closest to `f`, or `None` for an infinity or NaN, which
-    /// JSON cannot represent (§6).
+    /// The number closest to `f`, written with the fewest digits that
+    /// read back as `f`, or `None` for an infinity or NaN, which JSON
+    /// cannot represent (§6). As in JavaScript, magnitudes below 1e-7 or
+    /// from 1e21 use an exponent; `-0` is written `0`.
     pub fn from_f64(f: f64) -> Option<Self> {
         if !f.is_finite() {
             return None;
         }
-        let mut s = alloc::format!("{f}");
-        if s == "-0" {
-            s = "0".into();
+        if f == 0.0 {
+            return Some(Self("0".into()));
         }
-        Some(Self(s))
+        let magnitude = f.abs();
+        let s = if (1e-7..1e21).contains(&magnitude) {
+            alloc::format!("{f}")
+        } else {
+            alloc::format!("{f:e}")
+        };
+        Some(Self(s.into()))
     }
 
     /// The number's text, such as `1.5e3`.
@@ -227,19 +242,19 @@ impl Number {
 
 impl From<i64> for Number {
     fn from(n: i64) -> Self {
-        Self(alloc::format!("{n}"))
+        Self(alloc::format!("{n}").into())
     }
 }
 
 impl From<u64> for Number {
     fn from(n: u64) -> Self {
-        Self(alloc::format!("{n}"))
+        Self(alloc::format!("{n}").into())
     }
 }
 
 impl From<u32> for Number {
     fn from(n: u32) -> Self {
-        Self(alloc::format!("{n}"))
+        Self(alloc::format!("{n}").into())
     }
 }
 
@@ -250,19 +265,26 @@ impl fmt::Display for Number {
 }
 
 /// A JSON object: members in order, with unique names (RFC 7493 §2.3).
-/// Lookups take O(log n).
+/// Lookups take O(log n); small objects are searched linearly.
 #[derive(Clone, Debug, Default)]
 pub struct Object {
     members: Vec<(String, Value)>,
-    index: BTreeMap<String, usize>,
+    /// Positions by name, built once the object reaches [`INDEX_FROM`]
+    /// members, so that small objects allocate no tree. Boxed to keep
+    /// [`Value`] at 32 bytes, which bounds memory use on many small values.
+    #[allow(clippy::box_collection)]
+    index: Option<Box<BTreeMap<String, usize>>>,
 }
+
+/// The member count from which an [`Object`] keeps an index.
+const INDEX_FROM: usize = 8;
 
 impl Object {
     /// An empty object.
     pub const fn new() -> Self {
         Self {
             members: Vec::new(),
-            index: BTreeMap::new(),
+            index: None,
         }
     }
 
@@ -276,19 +298,38 @@ impl Object {
         self.members.is_empty()
     }
 
+    fn position(&self, name: &str) -> Option<usize> {
+        match &self.index {
+            Some(index) => index.get(name).copied(),
+            None => self.members.iter().position(|(k, _)| k == name),
+        }
+    }
+
     /// The value of the member `name`.
     pub fn get(&self, name: &str) -> Option<&Value> {
-        self.index.get(name).map(|&i| &self.members[i].1)
+        self.position(name).map(|i| &self.members[i].1)
     }
 
     /// The value of the member `name`, to change it.
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
-        self.index.get(name).map(|&i| &mut self.members[i].1)
+        self.position(name).map(|i| &mut self.members[i].1)
     }
 
     /// Whether the object has a member `name`.
     pub fn contains_key(&self, name: &str) -> bool {
-        self.index.contains_key(name)
+        self.position(name).is_some()
+    }
+
+    /// Appends a member whose name is known to be new.
+    fn push_new(&mut self, name: String, value: Value) {
+        if self.index.is_none() && self.members.len() >= INDEX_FROM {
+            let index = self.members.iter().enumerate();
+            self.index = Some(Box::new(index.map(|(i, (k, _))| (k.clone(), i)).collect()));
+        }
+        if let Some(index) = &mut self.index {
+            index.insert(name.clone(), self.members.len());
+        }
+        self.members.push((name, value));
     }
 
     /// Sets the member `name`, in place if it exists (returning its old
@@ -296,32 +337,33 @@ impl Object {
     pub fn insert(&mut self, name: impl Into<String>, value: impl Into<Value>) -> Option<Value> {
         let name = name.into();
         let value = value.into();
-        if let Some(&i) = self.index.get(&name) {
+        if let Some(i) = self.position(&name) {
             return Some(core::mem::replace(&mut self.members[i].1, value));
         }
-        self.index.insert(name.clone(), self.members.len());
-        self.members.push((name, value));
+        self.push_new(name, value);
         None
     }
 
     /// Adds a member the caller knows is new; returns `false` if the name
     /// exists, leaving the object unchanged.
     pub(crate) fn try_push(&mut self, name: String, value: Value) -> bool {
-        if self.index.contains_key(&name) {
+        if self.position(&name).is_some() {
             return false;
         }
-        self.index.insert(name.clone(), self.members.len());
-        self.members.push((name, value));
+        self.push_new(name, value);
         true
     }
 
     /// Removes the member `name` and returns its value. This takes O(n).
     pub fn remove(&mut self, name: &str) -> Option<Value> {
-        let i = self.index.remove(name)?;
+        let i = self.position(name)?;
         let (_, value) = self.members.remove(i);
-        for slot in self.index.values_mut() {
-            if *slot > i {
-                *slot -= 1;
+        if let Some(index) = &mut self.index {
+            index.remove(name);
+            for slot in index.values_mut() {
+                if *slot > i {
+                    *slot -= 1;
+                }
             }
         }
         Some(value)

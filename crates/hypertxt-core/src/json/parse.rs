@@ -236,7 +236,14 @@ impl Parser<'_> {
                 self.pos += 1;
             }
             // Stops only at ASCII bytes, so the slice is on char boundaries.
-            out.push_str(&self.text[start..self.pos]);
+            let run = &self.text[start..self.pos];
+            if let Some(at) = run.char_indices().find(|&(_, c)| is_noncharacter(c)) {
+                return Err(ParseError {
+                    offset: start + at.0,
+                    reason: "noncharacter in string",
+                });
+            }
+            out.push_str(run);
             match self.peek() {
                 Some(b'"') => {
                     self.pos += 1;
@@ -296,10 +303,17 @@ impl Parser<'_> {
         } else {
             high
         };
-        char::from_u32(code).ok_or(ParseError {
-            offset: at,
-            reason: "unpaired surrogate",
-        })
+        match char::from_u32(code) {
+            Some(c) if is_noncharacter(c) => Err(ParseError {
+                offset: at,
+                reason: "noncharacter in string",
+            }),
+            Some(c) => Ok(c),
+            None => Err(ParseError {
+                offset: at,
+                reason: "unpaired surrogate",
+            }),
+        }
     }
 
     fn hex4(&mut self) -> Result<u32, ParseError> {
@@ -316,4 +330,10 @@ impl Parser<'_> {
         }
         Ok(n)
     }
+}
+
+/// A Unicode noncharacter, which I-JSON refuses (RFC 7493 §2.1).
+fn is_noncharacter(c: char) -> bool {
+    let c = u32::from(c);
+    (0xFDD0..=0xFDEF).contains(&c) || c & 0xFFFE == 0xFFFE
 }
