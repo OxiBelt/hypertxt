@@ -19,6 +19,9 @@ pub enum EncodeError {
     StreamZero,
     /// A `PUSH_PROMISE` promised stream 0 or a client-initiated stream.
     InvalidPromisedStream,
+    /// A `PUSH_PROMISE` on a stream the server initiated: a promise must
+    /// be associated with a request of the client (RFC 9113 §6.6).
+    InvalidAssociatedStream,
     /// A `WINDOW_UPDATE` increment of 0 or above 2^31 - 1.
     InvalidIncrement,
     /// A setting value out of the range its identifier allows.
@@ -33,6 +36,9 @@ impl fmt::Display for EncodeError {
             }
             Self::StreamZero => f.write_str("HTTP/2 stream frame on stream 0"),
             Self::InvalidPromisedStream => f.write_str("invalid HTTP/2 promised stream"),
+            Self::InvalidAssociatedStream => {
+                f.write_str("HTTP/2 push promise on a server-initiated stream")
+            }
             Self::InvalidIncrement => f.write_str("HTTP/2 window increment out of range"),
             Self::InvalidSetting(id) => write!(f, "HTTP/2 setting {id:?} out of range"),
         }
@@ -44,6 +50,7 @@ impl core::error::Error for EncodeError {}
 /// Appends a frame header. Every caller checks `length` with `check_len`
 /// (or bounds it by a clamped maximum frame size) first.
 fn put_header(out: &mut Vec<u8>, length: usize, frame_type: FrameType, flags: u8, id: StreamId) {
+    debug_assert!(length <= MAX_MAX_FRAME_SIZE as usize);
     let length = u32::try_from(length).unwrap_or(u32::MAX);
     let header = FrameHeader {
         length,
@@ -136,8 +143,9 @@ pub fn encode_headers(
 }
 
 /// Appends a `PUSH_PROMISE` frame reserving `promised_stream_id`, followed
-/// by as many `CONTINUATION` frames as `max_frame_size` requires. Fails on
-/// stream 0 and unless the promised stream is server-initiated.
+/// by as many `CONTINUATION` frames as `max_frame_size` requires. Fails
+/// unless the associated stream is client-initiated and the promised stream
+/// server-initiated.
 pub fn encode_push_promise(
     out: &mut Vec<u8>,
     stream_id: StreamId,
@@ -146,6 +154,9 @@ pub fn encode_push_promise(
     max_frame_size: u32,
 ) -> Result<(), EncodeError> {
     check_stream(stream_id)?;
+    if !stream_id.is_client_initiated() {
+        return Err(EncodeError::InvalidAssociatedStream);
+    }
     if !promised_stream_id.is_server_initiated() {
         return Err(EncodeError::InvalidPromisedStream);
     }

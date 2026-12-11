@@ -80,7 +80,8 @@ invalid promised stream.
 The encoders write no padding and no priority fields, split a field block
 that does not fit one frame into `CONTINUATION` frames, and refuse
 (`EncodeError`) a frame the peer would have to reject: a stream frame on
-stream 0, a promised stream that is not server-initiated, a window increment
+stream 0, a push promise on a server-initiated stream or of a stream that is
+not server-initiated, a window increment
 out of range, a setting value out of range or an oversized payload.
 
 ## Open design questions

@@ -477,6 +477,10 @@ fn encoders_refuse_invalid_frames() {
         encode_push_promise(&mut out, z, sid(2), b"", 0),
         Err(EncodeError::StreamZero)
     );
+    assert_eq!(
+        encode_push_promise(&mut out, sid(2), sid(4), b"", 0),
+        Err(EncodeError::InvalidAssociatedStream)
+    );
     for promised in [0, 3] {
         assert_eq!(
             encode_push_promise(&mut out, sid(1), sid(promised), b"", 0),
