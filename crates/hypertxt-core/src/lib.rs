@@ -3,10 +3,22 @@
 //! This crate holds what every protocol layer and the high-level API have
 //! in common (RFC 9110 semantics): [`Method`], [`StatusCode`], [`Version`],
 //! the fields of [`header`], the target URI components of [`uri`], and the
-//! [`RequestHead`] and [`ResponseHead`] of a message. The protocol crates
-//! (`hypertxt-h1`, `hypertxt-h2` and later `hypertxt-h3`) map their wire
-//! formats onto these types, so code written against them does not depend
-//! on the negotiated HTTP version.
+//! [`RequestHead`] and [`ResponseHead`] of a message. It also holds the
+//! common syntax of field values in [`field`] (RFC 9110 §5.6), which the
+//! parsers of individual fields build on, the values that many fields
+//! share (dates in [`date`], media types in [`media_type`], entity tags in
+//! [`etag`]), and the RFC 4648 data [`encoding`]s that field values use
+//! for binary data.
+//!
+//! Optional parts of the semantics are features, each a module:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
+//!
+//! The protocol crates (`hypertxt-h1`, `hypertxt-h2` and later
+//! `hypertxt-h3`) map their wire formats onto these types, so code written
+//! against them does not depend on the negotiated HTTP version.
 //!
 //! The types validate what they hold against the rules that every HTTP
 //! version shares; each protocol layer adds its own stricter wire rules.
@@ -59,7 +71,14 @@ compile_error!(
      `[target.'cfg(target_arch = \"x86_64\")']` in `.cargo/config.toml`)"
 );
 
+#[cfg(feature = "auth")]
+pub mod auth;
+pub mod date;
+pub mod encoding;
+pub mod etag;
+pub mod field;
 pub mod header;
+pub mod media_type;
 mod message;
 mod method;
 #[cfg(feature = "sf")]

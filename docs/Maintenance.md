@@ -62,7 +62,8 @@ official upstream release. Jobs get `contents: read` unless they need more,
 and checkouts do not persist credentials.
 
 Dependabot proposes weekly updates of the GitHub Actions and Cargo
-dependencies and of the digest-pinned images of the
+dependencies (the workspace and the fuzz project) and of the digest-pinned
+images of the
 [end-to-end peers](../tests/e2e/README.md). Review the generated changes
 before merging; there is no automatic merge.
 
@@ -95,6 +96,11 @@ interface, like browntls; its RustCrypto provider (feature `rustcrypto`)
 holds the cryptographic dependencies until the project's own browntls
 primitives are released and can back a second provider.
 
+| Manifest | Lockfile | Checked by |
+|---|---|---|
+| `Cargo.toml` (workspace) | `Cargo.lock` | Every Rust CI job with `--locked`; `cargo deny` |
+| `fuzz/Cargo.toml` (cargo-fuzz project, outside the workspace) | `fuzz/Cargo.lock` | The fuzz harness job of the Rust workflow and the Fuzz workflow with `--locked`; `cargo deny` with the same `deny.toml` |
+
 | Dependency | Used by | Why | Review notes |
 |---|---|---|---|
 | `tokio` (`>= 1.53`, the newest LTS line, as in browntls) | `hypertxt` | The runtime of the high-level API: TCP sockets, I/O traits, tasks, channels and timers (features `net`, `io-util`, `rt`, `sync`, `time`, `macros`) | MIT; the de facto Rust async runtime, maintained by the Tokio project. Its transitive dependencies (`mio`, `socket2`, `libc` or `windows-sys`, `bytes`, `pin-project-lite`, and `tokio-macros` with `syn`, `quote`, `proc-macro2`, `unicode-ident` at build time) are MIT or Apache-2.0 (`unicode-ident` also Unicode-3.0) and come from crates.io. They contain `unsafe` code for system calls and buffers; no build scripts run beyond the proc-macro crates. |
@@ -106,6 +112,28 @@ primitives are released and can back a second provider.
 | `p256`, `p384` (`0.14`, features `ecdsa`, `pkcs8`) | `hypertxt-security` (`rustcrypto`) | ECDSA over P-256 with SHA-256 and P-384 with SHA-384 (RFC 9421 §3.3.4, §3.3.5) of the RustCrypto provider, with PKCS #8, SEC 1 and SPKI keys | Apache-2.0 OR MIT; RustCrypto. Signing uses the deterministic nonces of RFC 6979, so it needs no random source. Default features (`std`, `getrandom`, `pem`, precomputed tables) are off. They pull `ecdsa`, `elliptic-curve`, `primefield`, `primeorder`, `ff`, `group`, `wnaf`, `rfc6979`, `sec1` and `base16ct`, all Apache-2.0 OR MIT from crates.io, without build scripts; `elliptic-curve` and `base16ct` have narrow `unsafe` code. |
 | `ed25519-dalek` (`3`, features `pkcs8`, `zeroize`) | `hypertxt-security` (`rustcrypto`) | Ed25519 (RFC 8032, RFC 9421 §3.3.6) of the RustCrypto provider, with PKCS #8, SPKI and raw keys | BSD-3-Clause; dalek-cryptography. Verification uses `verify_strict`. Default features (precomputed tables) are off; `zeroize` clears private keys when dropped. It pulls `ed25519` (Apache-2.0 OR MIT) and `curve25519-dalek` (BSD-3-Clause), which has `unsafe` SIMD backends behind CPU detection, a build script that reads the compiler version (`rustc_version`, `semver`) and the proc-macro `curve25519-dalek-derive` (with `syn` 2, `quote`, `proc-macro2`; a second major version of `syn` next to the one of `tokio-macros`, which `cargo deny` reports as a duplicate warning). |
 | `hmac` (`0.13`, dev-dependency) | `hypertxt-security` tests | Differential oracle for the provider-generic HMAC with every hash | MIT OR Apache-2.0; RustCrypto. Tests only, never built into the library. |
+| `libfuzzer-sys` (`0.4`) | `fuzz/` only | The libFuzzer runtime and `fuzz_target!` of the cargo-fuzz targets | Development tooling, never part of a hypertxt build. "(MIT OR Apache-2.0) AND NCSA": it bundles LLVM's libFuzzer (C++, NCSA licence), which `deny.toml` admits for the exact locked version only; the exception is due for review by 2027-06-11 and has to be revisited whenever the version changes. It builds the C++ sources with `cc` (with `jobserver`, `shlex`, `find-msvc-tools`) and depends on `arbitrary`; all MIT or Apache-2.0, from crates.io. |
+
+### Fuzzing
+
+[`fuzz/`](../fuzz/README.md) holds cargo-fuzz targets for the parsers of
+`hypertxt-core`, the HTTP/1.1 heads, framing, chunked coding and connection
+state machines, and the HTTP/2 frames, HPACK and connection state machine.
+CI builds the harnesses with the pinned stable toolchain and runs them over
+generated seeds; the [Fuzz workflow](../.github/workflows/fuzz.yml) fuzzes
+the targets as a matrix with a pinned nightly toolchain: for two minutes on
+pull requests for the targets whose sources changed, and weekly for twenty
+minutes per target on one x86-64 runner, keeping corpora in the Actions
+cache. The nightly toolchain and `cargo-fuzz` versions are pinned in the
+workflow and upgraded explicitly; fuzz builds pass `-C target-cpu=x86-64-v3`
+themselves ([CPU baseline](#cpu-baseline)). A crash is handled as a
+potential vulnerability under [SECURITY.md](../SECURITY.md): a failing CI
+job prints only the target, the kind of finding and the input's hash,
+uploads its findings only encrypted to the maintainers' recipient
+certificate (`FUZZ_FINDINGS_RECIPIENT`, see
+[fuzz/README.md](../fuzz/README.md#continuous-fuzzing)), and saves no corpus
+to the Actions cache, which pull requests can read (the failing input may be
+a corpus entry).
 
 ## Releases
 

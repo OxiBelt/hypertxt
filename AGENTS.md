@@ -35,8 +35,13 @@ Current layout:
 - `docs/`: technical and maintenance documentation.
 - `scripts/ci/`: CI helpers (toolchain installation, MSRV check).
 - `scripts/release/`: release staging and crates.io index checks.
+- `scripts/fuzz/`: fuzz matrix planner, fuzz runner and the sealing of
+  fuzz findings.
 - `tests/scripts/`: portable repository checks and their regression tests.
 - `tests/e2e/`: Docker end-to-end matrix and its harness tests.
+- `fuzz/`: cargo-fuzz targets for the parsers, codecs and connection state
+  machines, outside the workspace with its own lockfile
+  ([Fuzz targets](fuzz/README.md)).
 - `.agents/` (linked from `.claude/`): agent skills.
 - `.cargo/config.toml`: Cargo build configuration (the x86-64-v3 CPU
   baseline, [CPU baseline](docs/Maintenance.md#cpu-baseline)).
