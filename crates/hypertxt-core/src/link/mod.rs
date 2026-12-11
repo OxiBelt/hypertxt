@@ -36,6 +36,7 @@
 //! CR and LF end the input, so a parsed link always serializes to a valid
 //! field value.
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -283,11 +284,22 @@ impl Link {
             out.push_str("; anchor=");
             write_quoted(out, anchor);
         }
+        // A `name*` replaces every plain `name` when parsed (Appendix B.2
+        // step 16), so once one attribute of a name needs the extended
+        // form, every attribute of that name is written in it.
+        let needs_ext = |a: &TargetAttribute| {
+            a.language.is_some() || !a.value.bytes().all(|b| matches!(b, 0x20..=0x7e))
+        };
+        let extended: BTreeSet<&str> = self
+            .attributes
+            .iter()
+            .filter(|a| needs_ext(a))
+            .map(|a| a.name.as_str())
+            .collect();
         for a in &self.attributes {
             out.push_str("; ");
             out.push_str(&a.name);
-            let printable = a.value.bytes().all(|b| matches!(b, 0x20..=0x7e));
-            if a.language.is_none() && printable {
+            if !extended.contains(a.name.as_str()) {
                 out.push('=');
                 // Titles are quoted and other values sent as tokens when they
                 // are, as senders did before RFC 8288 (§3).
