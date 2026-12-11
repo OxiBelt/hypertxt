@@ -54,7 +54,11 @@ pub fn core_uri(data: &[u8]) {
     }
     for set in &SETS {
         let encoded = percent::encode(data, set);
-        assert!(encoded.bytes().all(|b| b.is_ascii() && (b == b'%' || !set.contains(b))));
+        assert!(
+            encoded
+                .bytes()
+                .all(|b| b.is_ascii() && (b == b'%' || !set.contains(b)))
+        );
         assert_eq!(percent::decode(encoded.as_bytes()).as_deref(), Ok(data));
     }
     if let Ok(decoded) = percent::decode(data) {
