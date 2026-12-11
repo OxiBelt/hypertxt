@@ -27,7 +27,9 @@
 //! decoding accepts both letter cases (§8); the other alphabets are
 //! case-sensitive. A caller that must accept more (whitespace, missing
 //! padding) normalizes the text before decoding, with the grammar of the
-//! specification that allows it.
+//! specification that allows it; [`Encoding::decode_lenient`] accepts
+//! missing padding and non-zero unused bits, for the specifications that
+//! ask for that.
 //!
 //! ```
 //! use hypertxt_core::encoding::{BASE64, BASE64URL_NOPAD};
@@ -245,7 +247,7 @@ impl Encoding {
     /// The length of the decoding of `input`, after checking its length and
     /// padding but not its characters.
     pub fn decoded_len(&self, input: &[u8]) -> Result<usize, DecodeError> {
-        self.data_len(input)
+        self.data_len(input, self.pad)
             .map(|chars| chars * self.alphabet.bits() as usize / 8)
     }
 
@@ -259,10 +261,42 @@ impl Encoding {
     /// Appends the decoding of `input` to `out`. On error, `out` is left as
     /// it was.
     pub fn decode_to(&self, input: &[u8], out: &mut Vec<u8>) -> Result<(), DecodeError> {
-        let chars = self.data_len(input)?;
+        self.decode_with(input, out, false)
+    }
+
+    /// Decodes `input` as some specifications ask a recipient to: padding
+    /// may be left out even if the encoding pads (where present, it must be
+    /// right), and non-zero unused bits in the last character are ignored.
+    /// Bytes outside the alphabet are still refused.
+    ///
+    /// For example, structured-field byte sequences (RFC 9651 §4.2.7) are
+    /// parsed this way. Never use it where a value is compared or signed in
+    /// its encoded form, since several texts decode to the same bytes.
+    pub fn decode_lenient(&self, input: &[u8]) -> Result<Vec<u8>, DecodeError> {
+        let mut out = Vec::new();
+        self.decode_with(input, &mut out, true)?;
+        Ok(out)
+    }
+
+    /// Appends the lenient decoding of `input` to `out` (see
+    /// [`decode_lenient`](Self::decode_lenient)). On error, `out` is left
+    /// as it was.
+    pub fn decode_lenient_to(&self, input: &[u8], out: &mut Vec<u8>) -> Result<(), DecodeError> {
+        self.decode_with(input, out, true)
+    }
+
+    fn decode_with(
+        &self,
+        input: &[u8],
+        out: &mut Vec<u8>,
+        lenient: bool,
+    ) -> Result<(), DecodeError> {
+        // Without its padding, a text is checked as an unpadded one.
+        let pad = self.pad && !(lenient && input.last() != Some(&b'='));
+        let chars = self.data_len(input, pad)?;
         let start = out.len();
         out.reserve(chars * self.alphabet.bits() as usize / 8);
-        let result = self.decode_data(&input[..chars], out);
+        let result = self.decode_data(&input[..chars], out, lenient);
         if result.is_err() {
             out.truncate(start);
         }
@@ -270,19 +304,19 @@ impl Encoding {
     }
 
     /// The number of data characters at the front of `input`: checks the
-    /// length and the padding.
-    fn data_len(&self, input: &[u8]) -> Result<usize, DecodeError> {
+    /// length and the padding, required if `pad` and refused otherwise.
+    fn data_len(&self, input: &[u8], pad: bool) -> Result<usize, DecodeError> {
         // Bytes that cannot appear anywhere come first, so that a stray line
         // break is reported as such rather than as a bad length.
         let table = self.alphabet.table();
         if let Some(i) = input
             .iter()
-            .position(|&b| table[usize::from(b)] == INVALID && !(self.pad && b == b'='))
+            .position(|&b| table[usize::from(b)] == INVALID && !(pad && b == b'='))
         {
             return Err(DecodeError::new(DecodeErrorKind::Byte, i));
         }
         let quantum = self.alphabet.quantum();
-        let data = if self.pad {
+        let data = if pad {
             if !input.len().is_multiple_of(quantum) {
                 return Err(DecodeError::new(DecodeErrorKind::Length, input.len()));
             }
@@ -303,7 +337,7 @@ impl Encoding {
         let bits = self.alphabet.bits() as usize;
         let rest = data % quantum;
         if rest != 0 && rest * bits % 8 >= bits {
-            let kind = if self.pad {
+            let kind = if pad {
                 DecodeErrorKind::Padding
             } else {
                 DecodeErrorKind::Length
@@ -313,7 +347,12 @@ impl Encoding {
         Ok(data)
     }
 
-    fn decode_data(&self, data: &[u8], out: &mut Vec<u8>) -> Result<(), DecodeError> {
+    fn decode_data(
+        &self,
+        data: &[u8],
+        out: &mut Vec<u8>,
+        lenient: bool,
+    ) -> Result<(), DecodeError> {
         let bits = self.alphabet.bits();
         let table = self.alphabet.table();
         let mut acc: u32 = 0;
@@ -332,7 +371,7 @@ impl Encoding {
             }
         }
         // The unused low bits of the last character must be zero (§3.5).
-        if acc != 0 {
+        if acc != 0 && !lenient {
             return Err(DecodeError::new(
                 DecodeErrorKind::NonCanonical,
                 data.len().saturating_sub(1),

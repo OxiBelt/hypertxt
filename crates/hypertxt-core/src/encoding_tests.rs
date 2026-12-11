@@ -189,3 +189,32 @@ fn errors_display() {
     assert_eq!(format!("{err}"), "invalid byte at offset 4 of encoded data");
     assert_eq!(format!("{BASE64URL_NOPAD:?}"), "BASE64URL_NOPAD");
 }
+
+#[test]
+fn lenient_decoding() {
+    // Missing padding and non-zero unused bits are accepted.
+    assert_eq!(BASE64.decode_lenient(b"Zg").unwrap(), b"f");
+    assert_eq!(BASE64.decode_lenient(b"Zh==").unwrap(), b"f");
+    assert_eq!(BASE64.decode_lenient(b"Zh").unwrap(), b"f");
+    assert_eq!(BASE64.decode_lenient(b"Zm9vYmFy").unwrap(), b"foobar");
+    assert_eq!(BASE32.decode_lenient(b"MZ").unwrap(), b"f");
+    assert_eq!(BASE64_NOPAD.decode_lenient(b"Zh").unwrap(), b"f");
+    // Padding that is present must still be right, and the alphabet holds.
+    use DecodeErrorKind::{Byte, Length, Padding};
+    let cases: [(Encoding, &[u8], DecodeErrorKind); 6] = [
+        (BASE64, b"Zg=", Length),
+        (BASE64, b"Z===", Padding),
+        (BASE64, b"Z", Length),
+        (BASE64, b"Zg==\n", Byte),
+        (BASE64, b"Zm 9v", Byte),
+        (BASE64_NOPAD, b"Zg==", Byte),
+    ];
+    for (encoding, text, kind) in cases {
+        let err = encoding.decode_lenient(text).unwrap_err();
+        assert_eq!(err.kind(), kind, "{encoding:?} {text:?}");
+    }
+    let mut out = b"x".to_vec();
+    assert!(BASE64.decode_lenient_to(b"Z", &mut out).is_err());
+    BASE64.decode_lenient_to(b"Zm8", &mut out).unwrap();
+    assert_eq!(out, b"xfo");
+}
