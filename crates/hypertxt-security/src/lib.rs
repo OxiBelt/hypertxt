@@ -31,6 +31,8 @@
 //!   8188);
 //! - `precis` (feature `precis`): the PRECIS username and password
 //!   profiles (RFC 8265, RFC 8264);
+//! - `scram` (feature `scram`): SCRAM authentication (RFC 7804), with
+//!   SCRAM-SHA-256 and SCRAM-SHA-1;
 //! - `signatures` (feature `signatures`): HTTP Message Signatures (RFC
 //!   9421), with `Signature-Input`, `Signature` and `Accept-Signature`.
 //!
@@ -57,6 +59,8 @@ pub mod digest_fields;
 pub mod ece;
 #[cfg(feature = "precis")]
 pub mod precis;
+#[cfg(feature = "scram")]
+pub mod scram;
 #[cfg(feature = "signatures")]
 pub mod signatures;
 #[cfg(test)]

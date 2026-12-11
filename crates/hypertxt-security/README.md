@@ -4,10 +4,10 @@ The sans-I/O HTTP security mechanisms of hypertxt, landing one at a time:
 HTTP authentication schemes, HTTP Message Signatures, Digest Fields and the
 `aes128gcm` encrypted content coding. In place so far: the cryptography
 interface they share, the PRECIS username and password profiles
-(`precis`), the `Basic`, `Bearer` and `Digest` authentication schemes
-(`basic`, `bearer`, `digest_auth`), the `aes128gcm` content coding
-(`ece`), Digest Fields (`digest_fields`) and HTTP Message Signatures
-(`signatures`).
+(`precis`), the `Basic`, `Bearer`, `Digest` and SCRAM authentication
+schemes (`basic`, `bearer`, `digest_auth`, `scram`), the `aes128gcm`
+content coding (`ece`), Digest Fields (`digest_fields`) and HTTP Message
+Signatures (`signatures`).
 Applications normally use it as `hypertxt::security` through the
 [`hypertxt`](https://crates.io/crates/hypertxt) crate.
 
