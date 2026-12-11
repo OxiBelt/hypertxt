@@ -37,13 +37,13 @@ unused ones).
 |---|---|---|---|---|
 | HTTP/1.1 | TCP or TLS | Default; ALPN `http/1.1` over TLS | `hypertxt-h1` | Implemented over TCP; TLS planned |
 | HTTP/2 (`h2`) | TLS | ALPN `h2` | `hypertxt-h2` | Planned |
-| HTTP/2 (`h2c`) | TCP | Prior knowledge of HTTP/2 support | `hypertxt-h2` | Planned |
+| HTTP/2 (`h2c`) | TCP | Prior knowledge of HTTP/2 support; HTTP/1.1 `Upgrade: h2c` | `hypertxt-h2` | Planned |
 | HTTP/3 | QUIC | ALPN `h3`, `Alt-Svc` / HTTPS records | `hypertxt-h3` | Waits for the QUIC library |
 
-RFC 9113 deprecates the HTTP/1.1 `Upgrade: h2c` mechanism of RFC 7540, and
-`h2c` here means prior knowledge. Whether to also accept the upgrade from
-HTTP/1.1, for interoperability with older peers, is an open question of the
-HTTP/2 milestone.
+`h2c` means prior knowledge first. RFC 9113 deprecates the HTTP/1.1
+`Upgrade: h2c` mechanism of RFC 7540, but older peers such as
+`curl --http2` still use it, so `hypertxt-h2` can also start a connection
+from an upgrade (see [Upgrade](#upgrade-from-http11)).
 
 ## I/O model
 
@@ -240,11 +240,38 @@ bytes.
   after either.
   `is_closed` tells when the transport can be closed.
 
-Not covered yet: server push, the `SETTINGS` acknowledgement timeout and
-other timers (the caller owns time), and starting from an HTTP/1.1
-`Upgrade`. `HEADERS` on a lower client stream identifier that was never
-used is reported as `STREAM_CLOSED`, not `PROTOCOL_ERROR`, since skipped
-identifiers are not tracked; both end the connection.
+Not covered yet: server push, and the `SETTINGS` acknowledgement timeout
+and other timers (the caller owns time). `HEADERS` on a lower client
+stream identifier that was never used is reported as `STREAM_CLOSED`, not
+`PROTOCOL_ERROR`, since skipped identifiers are not tracked; both end the
+connection.
+
+### Upgrade from HTTP/1.1
+
+The HTTP/1.1 side of an upgrade (RFC 7540 §3.2) belongs to `hypertxt-h1`:
+the request with `Upgrade: h2c`, `Connection: Upgrade, HTTP2-Settings`
+and one `HTTP2-Settings` field, and the 101 (Switching Protocols)
+response. The connections then start in HTTP/2 with the request as
+stream 1, sent and half closed:
+
+- `Config::upgrade_settings` gives a client the `HTTP2-Settings` value,
+  its settings in base64url, and `Connection::client_upgraded` the
+  connection that sends the preface after the 101 response and receives
+  the response on stream 1;
+- `Connection::server_upgraded` checks the request: HTTP/1.1, `h2c` in
+  `Upgrade`, `upgrade` and `http2-settings` in `Connection`, exactly one
+  `HTTP2-Settings` field of at most 1,024 octets holding a valid
+  `SETTINGS` payload, and no content. It applies the client's settings at
+  once without an acknowledgement, and turns the HTTP/1.1 head into an
+  `Event::Request` of stream 1: the authority from `host`, the scheme
+  `http`, and the connection-specific fields, those that `connection`
+  names and `HTTP2-Settings` dropped. It then expects the client
+  preface. A server that gets `UpgradeError` answers the request in
+  HTTP/1.1 instead.
+
+A request with content is not upgraded: RFC 7540 would have its content
+read in HTTP/1.1 before the switch while stream 1 is reported without
+content, an inconsistency that a proxy could forward.
 
 ## Open design questions
 

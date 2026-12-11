@@ -23,6 +23,7 @@ mod fields;
 mod recv;
 mod send;
 mod stream;
+mod upgrade;
 
 #[cfg(test)]
 mod tests;
@@ -38,6 +39,7 @@ use crate::frame::{
 };
 use crate::hpack::{Decoder, Encoder};
 use stream::Stream;
+pub use upgrade::UpgradeError;
 
 /// Which end of the connection this is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +116,45 @@ impl Default for Config {
             max_control_backlog: 64 << 10,
             max_empty_frames: 100,
         }
+    }
+}
+
+impl Config {
+    /// The configuration with every setting in its allowed range.
+    fn clamped(mut self) -> Self {
+        self.max_frame_size = self
+            .max_frame_size
+            .clamp(DEFAULT_MAX_FRAME_SIZE, frame::MAX_MAX_FRAME_SIZE);
+        self.initial_window_size = self.initial_window_size.min(frame::MAX_WINDOW_SIZE);
+        self.connection_window_size = self
+            .connection_window_size
+            .clamp(DEFAULT_INITIAL_WINDOW_SIZE, frame::MAX_WINDOW_SIZE);
+        self
+    }
+
+    /// The settings an endpoint with this (clamped) configuration sends.
+    fn settings(&self, role: Role) -> Vec<Setting> {
+        let mut settings = vec![
+            Setting::new(
+                SettingId::MAX_CONCURRENT_STREAMS,
+                self.max_concurrent_streams,
+            ),
+            Setting::new(SettingId::INITIAL_WINDOW_SIZE, self.initial_window_size),
+            Setting::new(SettingId::MAX_HEADER_LIST_SIZE, self.max_header_list_size),
+        ];
+        if self.header_table_size != DEFAULT_HEADER_TABLE_SIZE {
+            settings.push(Setting::new(
+                SettingId::HEADER_TABLE_SIZE,
+                self.header_table_size,
+            ));
+        }
+        if self.max_frame_size != DEFAULT_MAX_FRAME_SIZE {
+            settings.push(Setting::new(SettingId::MAX_FRAME_SIZE, self.max_frame_size));
+        }
+        if role == Role::Client {
+            settings.push(Setting::new(SettingId::ENABLE_PUSH, 0));
+        }
+        settings
     }
 }
 
@@ -382,14 +423,8 @@ impl Connection {
         conn
     }
 
-    fn new(role: Role, mut config: Config) -> Self {
-        config.max_frame_size = config
-            .max_frame_size
-            .clamp(DEFAULT_MAX_FRAME_SIZE, frame::MAX_MAX_FRAME_SIZE);
-        config.initial_window_size = config.initial_window_size.min(frame::MAX_WINDOW_SIZE);
-        config.connection_window_size = config
-            .connection_window_size
-            .clamp(DEFAULT_INITIAL_WINDOW_SIZE, frame::MAX_WINDOW_SIZE);
+    fn new(role: Role, config: Config) -> Self {
+        let config = config.clamped();
         let encoder = Encoder::new(config.max_encoder_table_size);
         // Increases of our settings apply at once, since the peer may use
         // them before its acknowledgement reaches us; decreases apply on
@@ -444,26 +479,8 @@ impl Connection {
     }
 
     fn queue_settings(&mut self) {
-        let c = &self.config;
-        let mut settings = vec![
-            Setting::new(SettingId::MAX_CONCURRENT_STREAMS, c.max_concurrent_streams),
-            Setting::new(SettingId::INITIAL_WINDOW_SIZE, c.initial_window_size),
-            Setting::new(SettingId::MAX_HEADER_LIST_SIZE, c.max_header_list_size),
-        ];
-        if c.header_table_size != DEFAULT_HEADER_TABLE_SIZE {
-            settings.push(Setting::new(
-                SettingId::HEADER_TABLE_SIZE,
-                c.header_table_size,
-            ));
-        }
-        if c.max_frame_size != DEFAULT_MAX_FRAME_SIZE {
-            settings.push(Setting::new(SettingId::MAX_FRAME_SIZE, c.max_frame_size));
-        }
-        if self.role == Role::Client {
-            settings.push(Setting::new(SettingId::ENABLE_PUSH, 0));
-        }
         // The values were clamped to their ranges in `new`.
-        let _ = frame::encode_settings(&mut self.send_buf, &settings);
+        let _ = frame::encode_settings(&mut self.send_buf, &self.config.settings(self.role));
         let extra = self.config.connection_window_size - DEFAULT_INITIAL_WINDOW_SIZE;
         if extra > 0 {
             let _ = frame::encode_window_update(&mut self.send_buf, StreamId::ZERO, extra);

@@ -34,3 +34,6 @@ published crate of the workspace (docs/Maintenance.md#releases).
   clients and servers, mapping messages onto the `hypertxt-core` heads,
   with flow control driven by the application and limits against abusive
   peers. Server push is not supported.
+- `hypertxt-h2`: starting a connection from an HTTP/1.1 `Upgrade: h2c`
+  (`Connection::client_upgraded`, `Connection::server_upgraded`,
+  `Config::upgrade_settings`).

@@ -557,6 +557,20 @@ impl Connection {
             }
             return Ok(());
         }
+        self.apply_peer_settings(s)?;
+        frame::encode_settings_ack(&mut self.send_buf);
+        if self.state == State::AwaitingSettings {
+            self.state = State::Open;
+        }
+        self.push_event(Event::SettingsChanged);
+        self.note_control(frame::FRAME_HEADER_LEN)
+    }
+
+    /// Applies the peer's settings to what this endpoint sends.
+    pub(super) fn apply_peer_settings(
+        &mut self,
+        s: SettingsFrame<'_>,
+    ) -> Result<(), ConnectionError> {
         for setting in s.iter() {
             match setting.id {
                 SettingId::HEADER_TABLE_SIZE => {
@@ -586,12 +600,7 @@ impl Connection {
                 _ => {}
             }
         }
-        frame::encode_settings_ack(&mut self.send_buf);
-        if self.state == State::AwaitingSettings {
-            self.state = State::Open;
-        }
-        self.push_event(Event::SettingsChanged);
-        self.note_control(frame::FRAME_HEADER_LEN)
+        Ok(())
     }
 
     /// Our settings take effect for the peer once it acknowledges them.
