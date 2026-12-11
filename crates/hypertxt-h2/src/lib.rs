@@ -11,10 +11,12 @@
 //!
 //! - [`frame`]: the framing layer (RFC 9113 §4 and §6): frame headers,
 //!   decoding with the checks a frame needs on its own, and encoding.
+//! - [`hpack`]: HPACK field compression (RFC 7541): an encoder and a decoder
+//!   per direction, with bounded decoding of untrusted field blocks.
 //!
-//! HPACK header compression (RFC 7541), streams, flow control and settings
-//! follow; see the
+//! Streams, flow control and settings follow; see the
 //! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md).
 //! The high-level API of the `hypertxt` crate builds on this crate.
 
 pub mod frame;
+pub mod hpack;

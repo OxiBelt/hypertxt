@@ -83,6 +83,7 @@ each usable on its own:
 | Module | Contents | Status |
 |---|---|---|
 | `frame` | Frame header, the ten RFC 9113 frame types and unknown ones, decoding with the checks a frame needs on its own, encoding | Done |
+| `hpack` | HPACK (RFC 7541): static and dynamic tables, integer, string and Huffman coding, `Encoder` and `Decoder` | Done |
 
 `frame::decode_frame` reads one frame from the front of a buffer and returns
 the frame, borrowing its payload, or the error RFC 9113 §4 and §6 call for
@@ -109,9 +110,58 @@ invalid promised stream.
 The encoders write no padding and no priority fields, split a field block
 that does not fit one frame into `CONTINUATION` frames, and refuse
 (`EncodeError`) a frame the peer would have to reject: a stream frame on
-stream 0, a push promise on a server-initiated stream or of a stream that is
-not server-initiated, a window increment
-out of range, a setting value out of range or an oversized payload.
+stream 0, a push promise on a server-initiated stream or of a stream that
+is not server-initiated, a window increment out of range, a setting value
+out of range or an oversized payload.
+
+### HPACK
+
+Each direction of a connection has its own compression context: an endpoint
+encodes with `hpack::Encoder` and decodes the peer's blocks with
+`hpack::Decoder`. Field blocks are decoded whole and in the order they
+arrive. The decoder bounds what a peer controls:
+
+- integers above 2^32 - 1, or with more than five continuation octets, are
+  refused, so a run of zero continuation octets cannot loop;
+- string lengths must fit in the block, Huffman strings must not contain
+  EOS and must end in at most seven padding bits, all ones (RFC 7541 §5.2);
+- table indexes must exist; the dynamic table never exceeds the size this
+  endpoint advertised (`SETTINGS_HEADER_TABLE_SIZE`), and an entry larger
+  than the table empties it (§4.4);
+- dynamic table size updates must come first in a block, at most two of
+  them, within the advertised size; after the advertised size is lowered,
+  the next block must start with one (§4.2);
+- the decoded list is bounded by a maximum field list size counted as
+  `SETTINGS_MAX_HEADER_LIST_SIZE` counts it, which callers set even when
+  they advertise none. A block over it is still decoded to the end, so that
+  the dynamic table stays in step, but fields past the limit are dropped,
+  and table entries they refer to are not copied unless an indexed literal
+  needs them for the table. That error is a stream error
+  (`DecodeError::HeaderListTooLarge`); every other decoding error is a
+  connection error (`COMPRESSION_ERROR`).
+- A decoder starts at the initial table size of 4,096 octets, which the
+  peer's encoder uses until it acknowledges another
+  `SETTINGS_HEADER_TABLE_SIZE`; the connection layer applies the new size
+  on the acknowledgement (RFC 9113 §4.3.1). Since an indexed literal copies
+  up to a table entry per few input octets, the table size also bounds the
+  decoding work per octet, and the connection layer bounds the size of a
+  buffered field block.
+
+The encoder signals table size changes the peer's settings call for at the
+start of the next block (the smallest size since the last block, then the
+final one), and can be given a lower limit than the peer allows. It indexes
+fields unless their values change with nearly every message (`:path`,
+`content-length`, dates, validators and similar) or the entry would take
+more than three quarters of the table. Fields marked sensitive,
+`authorization`, `proxy-authorization` and cookies shorter than 20 octets
+are sent as never-indexed literals (§7.1.3), and the decoder reports which
+fields arrived that way so that an intermediary can keep them so. Strings
+are Huffman-coded when that is shorter. The Huffman table is generated from
+the RFC 7541 text and the decoder relies on the code being canonical, which
+the generator checked. Every block an encoder produces must be sent, in
+order, so the connection layer checks that a block can be sent before
+encoding it. The encoder's own limit bounds its table whatever size the
+peer allows.
 
 ## Open design questions
 
