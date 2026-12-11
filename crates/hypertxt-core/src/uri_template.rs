@@ -19,9 +19,10 @@
 //! list or map value, which §2.4.1 does not allow. Parsing and expansion
 //! take time linear in the template and the output; the output of a prefix
 //! is at most 9,999 characters per variable, and the output as a whole is
-//! as long as the values make it.
+//! as long as the values make it, which
+//! [`UriTemplate::expand_with_limit`] bounds.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -235,7 +236,7 @@ impl UriTemplate {
 
     /// The names of the variables the template uses, in order of first use.
     pub fn variable_names(&self) -> impl Iterator<Item = &str> {
-        let mut seen = Vec::new();
+        let mut seen = BTreeSet::new();
         self.parts
             .iter()
             .filter_map(|p| match p {
@@ -243,23 +244,34 @@ impl UriTemplate {
                 Part::Literal(_) => None,
             })
             .flatten()
-            .filter_map(move |v| {
-                if seen.contains(&v.name.as_str()) {
-                    None
-                } else {
-                    seen.push(v.name.as_str());
-                    Some(v.name.as_str())
-                }
-            })
+            .filter_map(move |v| seen.insert(v.name.as_str()).then_some(v.name.as_str()))
     }
 
-    /// Expands the template (RFC 6570 §3).
+    /// Expands the template (RFC 6570 §3). The output is as long as the
+    /// values make it; use [`UriTemplate::expand_with_limit`] for a template
+    /// or values from a peer.
     pub fn expand(&self, vars: &Variables) -> Result<String, ExpandError> {
+        self.expand_with_limit(vars, usize::MAX)
+    }
+
+    /// Expands the template, failing once the output would exceed
+    /// `max_len` bytes. A short template can expand a long value many times
+    /// (`{a}{a}{a}`), so a peer's template is best expanded with a limit.
+    pub fn expand_with_limit(
+        &self,
+        vars: &Variables,
+        max_len: usize,
+    ) -> Result<String, ExpandError> {
         let mut out = String::new();
         for part in &self.parts {
             match part {
                 Part::Literal(s) => out.push_str(s),
-                Part::Expression(op, specs) => expand_expression(&mut out, *op, specs, vars)?,
+                Part::Expression(op, specs) => {
+                    expand_expression(&mut out, *op, specs, vars, max_len)?;
+                }
+            }
+            if out.len() > max_len {
+                return Err(ExpandError("expansion exceeds the length limit"));
             }
         }
         Ok(out)
@@ -456,10 +468,16 @@ fn expand_expression(
     op: Operator,
     specs: &[VarSpec],
     vars: &Variables,
+    max_len: usize,
 ) -> Result<(), ExpandError> {
     let (first, sep, named, ifemp, allow) = op.behaviour();
     let mut first_var = true;
     for spec in specs {
+        // Checked per variable, so that the output overshoots the limit by
+        // at most one encoded value before the expansion stops.
+        if out.len() > max_len {
+            return Err(ExpandError("expansion exceeds the length limit"));
+        }
         let Some(value) = vars.get(&spec.name).filter(|v| v.is_defined()) else {
             continue;
         };
@@ -640,6 +658,19 @@ mod tests {
                 .expand(&vars)
                 .is_err()
         );
+        let mut with_empty = vars.clone();
+        with_empty.set("keys", Value::map([("a", ""), ("b", "1")]));
+        for (template, expected) in [
+            ("{;keys*}", ";a;b=1"),
+            ("{?keys*}", "?a=&b=1"),
+            ("{keys*}", "a=,b=1"),
+        ] {
+            let t = UriTemplate::parse(template).unwrap();
+            assert_eq!(t.expand(&with_empty).unwrap(), expected, "{template}");
+        }
+        let t = UriTemplate::parse("{var}{var}{var}").unwrap();
+        assert_eq!(t.expand_with_limit(&vars, 15).unwrap(), "valuevaluevalue");
+        assert!(t.expand_with_limit(&vars, 14).is_err());
         let t = UriTemplate::parse("/{a}{?b,a}{&c.d}").unwrap();
         let names: Vec<&str> = t.variable_names().collect();
         assert_eq!(names, ["a", "b", "c.d"]);
