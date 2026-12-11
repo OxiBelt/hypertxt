@@ -80,12 +80,7 @@ impl Authority {
         let err = InvalidUri(UriError::Authority);
         let host_len = if bytes.first() == Some(&b'[') {
             let close = bytes.iter().position(|&b| b == b']').ok_or(err)?;
-            let literal = &bytes[1..close];
-            let valid = !literal.is_empty()
-                && literal
-                    .iter()
-                    .all(|&b| is_unreserved(b) || is_sub_delim(b) || b == b':');
-            if !valid {
+            if !is_ip_literal(&bytes[1..close]) {
                 return Err(err);
             }
             close + 1
@@ -137,6 +132,15 @@ fn parse_port(digits: &[u8]) -> Option<u16> {
     u16::try_from(port).ok()
 }
 
+fn hex_value(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 fn is_unreserved(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~')
 }
@@ -148,15 +152,96 @@ fn is_sub_delim(b: u8) -> bool {
     )
 }
 
+/// The inside of an `IP-literal` (RFC 3986 §3.2.2): an `IPv6address` or
+/// an `IPvFuture`.
+fn is_ip_literal(bytes: &[u8]) -> bool {
+    if let [b'v' | b'V', rest @ ..] = bytes {
+        let digits = rest.iter().take_while(|b| b.is_ascii_hexdigit()).count();
+        return match rest[digits..] {
+            [b'.', ref tail @ ..] => {
+                digits > 0
+                    && !tail.is_empty()
+                    && tail
+                        .iter()
+                        .all(|&b| is_unreserved(b) || is_sub_delim(b) || b == b':')
+            }
+            _ => false,
+        };
+    }
+    is_ipv6(bytes)
+}
+
+/// `IPv6address` (RFC 3986 §3.2.2): eight groups of one to four hex
+/// digits, the last two possibly written as an IPv4 address, with at most
+/// one `::` standing for one or more zero groups.
+fn is_ipv6(bytes: &[u8]) -> bool {
+    fn groups(part: &[u8], last: bool) -> Option<usize> {
+        if part.is_empty() {
+            return Some(0);
+        }
+        let pieces: alloc::vec::Vec<&[u8]> = part.split(|&b| b == b':').collect();
+        let mut count = 0;
+        for (i, piece) in pieces.iter().enumerate() {
+            if last && i == pieces.len() - 1 && piece.contains(&b'.') {
+                if !is_ipv4(piece) {
+                    return None;
+                }
+                count += 2;
+            } else if (1..=4).contains(&piece.len()) && piece.iter().all(u8::is_ascii_hexdigit) {
+                count += 1;
+            } else {
+                return None;
+            }
+        }
+        Some(count)
+    }
+    match bytes.windows(2).position(|w| w == b"::") {
+        Some(at) => {
+            let (head, tail) = (&bytes[..at], &bytes[at + 2..]);
+            if tail.windows(2).any(|w| w == b"::") {
+                return false;
+            }
+            match (groups(head, tail.is_empty()), groups(tail, true)) {
+                (Some(h), Some(t)) => h + t <= 7,
+                _ => false,
+            }
+        }
+        None => groups(bytes, true) == Some(8),
+    }
+}
+
+fn is_ipv4(bytes: &[u8]) -> bool {
+    let mut octets = 0;
+    for octet in bytes.split(|&b| b == b'.') {
+        octets += 1;
+        let valid = (1..=3).contains(&octet.len())
+            && octet.iter().all(u8::is_ascii_digit)
+            && (octet.len() == 1 || octet[0] != b'0')
+            && octet
+                .iter()
+                .fold(0u32, |n, &d| n * 10 + u32::from(d - b'0'))
+                <= 255;
+        if !valid {
+            return false;
+        }
+    }
+    octets == 4
+}
+
 /// `reg-name` and `IPv4address` (RFC 3986 §3.2.2), with valid
-/// percent-encodings.
+/// percent-encodings that do not encode control characters.
 fn is_reg_name(bytes: &[u8]) -> bool {
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'%' {
-            let hex = bytes.get(i + 1..i + 3);
-            if !hex.is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit)) {
+            let Some(&[hi, lo]) = bytes.get(i + 1..i + 3) else {
+                return false;
+            };
+            let (Some(hi), Some(lo)) = (hex_value(hi), hex_value(lo)) else {
+                return false;
+            };
+            if (hi << 4 | lo).is_ascii_control() {
                 return false;
             }
             i += 3;
@@ -433,6 +518,18 @@ mod tests {
         let a = Authority::from_bytes(b"x%41y").unwrap();
         assert_eq!((a.host(), a.port()), ("x%41y", None));
         assert_eq!(Authority::from_bytes(b"h:").unwrap().port(), None);
+        for good in [
+            &b"[::]"[..],
+            b"[1:2:3:4:5:6:7:8]",
+            b"[1::8]",
+            b"[fe80::1:2]:80",
+            b"[::ffff:192.0.2.1]",
+            b"[1:2:3:4:5:6:1.2.3.4]",
+            b"[v1.x:y]",
+            b"a%41",
+        ] {
+            assert!(Authority::from_bytes(good).is_ok(), "{good:?}");
+        }
         for bad in [
             &b""[..],
             b":80",
@@ -443,6 +540,14 @@ mod tests {
             b"[::1",
             b"[]",
             b"[::1]x",
+            b"[!$]",
+            b"[1:2:3:4:5:6:7:8:9]",
+            b"[1::2::3]",
+            b"[12345::]",
+            b"[::256.0.0.1]",
+            b"[v.x]",
+            b"%00",
+            b"a%7f",
             b"ho st",
             b"x%4",
             b"host/",
