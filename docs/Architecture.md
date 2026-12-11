@@ -324,7 +324,7 @@ from the newest RFC where two disagree:
 | `hoba` | HTTP Origin-Bound Authentication (RFC 7486) | Planned |
 | `mutual` | Mutual authentication (RFC 8120, RFC 8121) | Planned |
 | `ece` | The `aes128gcm` encrypted content coding (RFC 8188) | Done |
-| `digest_fields` | `Content-Digest`, `Repr-Digest` and `Want-*` (RFC 9530) | Planned |
+| `digest_fields` | `Content-Digest`, `Repr-Digest` and `Want-*` (RFC 9530, obsoleting RFC 3230's `Digest` and `Want-Digest`, which are not implemented) | Done |
 | `signatures` | HTTP Message Signatures (RFC 9421) | Planned |
 
 The authentication framework of RFC 9110 §11 (challenges, credentials and

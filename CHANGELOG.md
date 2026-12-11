@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-security`: Digest Fields (RFC 9530) in the `digest_fields`
+  module, behind the `digest-fields` feature: parsing of `Content-Digest`,
+  `Repr-Digest` and their `Want-*` preference fields, incremental
+  `sha-256` and `sha-512` digests with the crypto provider, canonical
+  field values, constant-time verification and the choice of algorithm
+  from a preference field. The deprecated algorithms of the registry are
+  recognized but never computed nor accepted.
 - `hypertxt-security`: a new sans-I/O crate for the HTTP security
   mechanisms, re-exported as `hypertxt::security` with the `security`
   feature. Its `crypto` module holds the `CryptoProvider` interface

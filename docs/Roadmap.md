@@ -65,7 +65,8 @@ then in the high-level API
 | Digest | RFC 7616, `Authentication-Info` | Planned |
 | SCRAM, HOBA, Mutual | RFC 7804, RFC 7486, RFC 8120 | Planned |
 | Encrypted content coding | RFC 8188 | Done |
-| Digest Fields, Message Signatures | RFC 9530, RFC 9421 | Planned |
+| Digest Fields | RFC 9530 | Done |
+| Message Signatures | RFC 9421 | Planned |
 | High-level API | Client and server integration | Planned |
 
 ## Header fields
