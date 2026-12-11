@@ -4,11 +4,12 @@
 //! WebDAV client or server shares: the XML of request and response bodies
 //! ([`xml`]), the bodies themselves ([`PropFind`], [`PropPatch`],
 //! [`MultiStatus`], [`LockInfo`], [`LockDiscovery`], [`Condition`],
-//! [`Bind`]) and the values that also appear in header fields ([`Depth`],
-//! [`Timeout`], `Overwrite`). Body parsers ignore the elements WebDAV does
-//! not define (RFC 4918 §17), refuse repetitions of the elements it
-//! defines once, and read values such as `DAV:href` without the
-//! whitespace around them.
+//! [`Bind`]), the values that also appear in header fields ([`Depth`],
+//! [`Timeout`], `Overwrite`) and the header fields of WebDAV
+//! ([`IfHeader`], `DAV`, `Destination`, `Lock-Token`). Body parsers
+//! ignore the elements WebDAV does not define (RFC 4918 §17), refuse
+//! repetitions of the elements it defines once, and read values such as
+//! `DAV:href` without the whitespace around them.
 //!
 //! The methods (such as [`Method::PROPFIND`](crate::Method::PROPFIND)),
 //! status codes and field names are in the crate root, since they are
@@ -21,6 +22,8 @@
 mod bind;
 mod body;
 pub mod condition;
+mod header;
+mod if_header;
 mod lock;
 mod multistatus;
 mod propfind;
@@ -33,6 +36,11 @@ pub use bind::{
 };
 pub use body::BodyError;
 pub use condition::Condition;
+pub use header::{
+    ComplianceClass, SimpleRef, dav_value, lock_token_value, parse_dav, parse_destination,
+    parse_lock_token,
+};
+pub use if_header::{IfCondition, IfHeader, IfList, IfResolver, IfState};
 pub use lock::{ActiveLock, LockDiscovery, LockInfo, LockScope, SupportedLock};
 pub use multistatus::{MultiStatus, Outcome, PropStat, Response};
 pub use propfind::{PropFind, PropPatch, property};

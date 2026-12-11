@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core` (`webdav`): the WebDAV header fields: `If` (RFC 4918
+  §10.4) with its evaluation against the caller's resource state and
+  the state tokens it submits, `DAV` compliance classes, `Destination`
+  and `Lock-Token`, and the `Simple-ref` and `Coded-URL` forms they use.
 - `hypertxt-core` (`webdav`): the WebDAV request and response bodies of
   RFC 4918 and RFC 5842 (`PropFind`, `PropPatch`, `MultiStatus`,
   `LockInfo`, `LockDiscovery`, `SupportedLock`, `Condition`, `Bind` and
