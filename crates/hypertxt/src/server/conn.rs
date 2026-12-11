@@ -458,7 +458,21 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                     self.conn.receive(&self.read_buf[..n]);
                 }
             }
-            Woke::Demand => self.awaiting_demand = false,
+            Woke::Demand => {
+                // Interim responses the service sent before it read the
+                // body go before the 100 (Continue) that reading sends,
+                // whichever the wait saw first.
+                let mut queued = Vec::new();
+                if let Some(rx) = &mut self.informational {
+                    while let Ok(head) = rx.try_recv() {
+                        queued.push(head);
+                    }
+                }
+                for head in queued {
+                    self.send_informational(head);
+                }
+                self.awaiting_demand = false;
+            }
             Woke::Deadline | Woke::Stuck => {
                 // An idle or slow peer: close without a response.
                 self.conn.close();
