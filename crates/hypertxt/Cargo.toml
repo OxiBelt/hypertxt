@@ -34,6 +34,8 @@ patch = ["hypertxt-core/patch"]
 # Early data (RFC 8470): `hypertxt::early_data` and, with `h1`,
 # `server::RejectEarlyData`.
 early-data = ["hypertxt-core/early-data"]
+# Delta encoding negotiation (RFC 3229): `hypertxt::delta`.
+delta = ["hypertxt-core/delta"]
 
 [dependencies]
 hypertxt-core = { workspace = true }

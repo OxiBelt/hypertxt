@@ -27,6 +27,8 @@ webdav = []
 patch = []
 # Early data (RFC 8470): `early_data`, the `Early-Data` field and 425.
 early-data = []
+# Delta encoding in HTTP (RFC 3229), its negotiation only: `delta`.
+delta = []
 
 [lints]
 workspace = true
