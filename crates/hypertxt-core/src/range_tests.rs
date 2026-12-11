@@ -69,14 +69,23 @@ fn resolution() {
         resolve("bytes=0-0,-1", 10000),
         Resolution::Ranges(vec![0..1, 9999..10000])
     );
-    // Requested order is kept without overlaps; overlaps merge, sorted.
+    // Requested order is kept; overlapping and touching ranges merge in
+    // the place of the first one requested.
     assert_eq!(
         resolve("bytes=500-600,0-99", 10000),
         Resolution::Ranges(vec![500..601, 0..100])
     );
     assert_eq!(
         resolve("bytes=500-700,601-999,0-9", 10000),
-        Resolution::Ranges(vec![0..10, 500..1000])
+        Resolution::Ranges(vec![500..1000, 0..10])
+    );
+    assert_eq!(
+        resolve("bytes=9-9,0-0,1-1,2-2", 10),
+        Resolution::Ranges(vec![9..10, 0..3])
+    );
+    assert_eq!(
+        resolve("bytes=5-6,-1,0-5", 10),
+        Resolution::Ranges(vec![0..7, 9..10])
     );
     // Clamped to the end; unsatisfiable ones dropped.
     assert_eq!(
@@ -85,7 +94,9 @@ fn resolution() {
     );
     assert_eq!(resolve("bytes=-100", 10), Resolution::Ranges(vec![0..10]));
     assert_eq!(resolve("bytes=10-, -0", 10), Resolution::Unsatisfiable);
-    assert_eq!(resolve("bytes=-5", 0), Resolution::Unsatisfiable);
+    // An empty representation is sent whole (§14.2).
+    assert_eq!(resolve("bytes=-5", 0), Resolution::Whole);
+    assert_eq!(resolve("bytes=0-", 0), Resolution::Whole);
     assert_eq!(
         resolve("bytes=0-18446744073709551615", 3),
         Resolution::Ranges(vec![0..3])
@@ -95,6 +106,10 @@ fn resolution() {
     assert_eq!(
         resolve("bytes=0-0,0-0,0-0,0-0,0-0", 10),
         Resolution::Ranges(vec![0..1])
+    );
+    assert_eq!(
+        resolve("bytes=0-0,1-1,2-2,3-3,4-4", 10),
+        Resolution::Ranges(vec![0..5])
     );
 }
 
@@ -124,6 +139,15 @@ fn content_ranges() {
         );
         assert_eq!(value.to_header_value().as_bytes(), text.as_bytes());
     }
+    assert_eq!(
+        ContentRange::bytes(1..3, Some(3)),
+        Some(ContentRange::Bytes {
+            range: 1..3,
+            complete: Some(3)
+        })
+    );
+    assert_eq!(ContentRange::bytes(3..3, None), None);
+    assert_eq!(ContentRange::bytes(1..4, Some(3)), None);
     for bad in [
         "bytes 5-4/10",
         "bytes 0-10/10",
@@ -139,19 +163,22 @@ fn content_ranges() {
 
 #[test]
 fn multipart() {
-    assert!(is_boundary("THIS_STRING_SEPARATES") && !is_boundary("") && !is_boundary("a b"));
-    assert!(!is_boundary(&"x".repeat(71)) && multipart_content_type("a;b").is_err());
+    assert!(Boundary::new("THIS_STRING_SEPARATES").is_ok());
+    for bad in ["", "a b", "a;b", "a\r\nb", &"x".repeat(71)] {
+        assert!(Boundary::new(bad).is_err(), "{bad:?}");
+    }
+    let boundary = Boundary::new("B1").unwrap();
     assert_eq!(
-        multipart_content_type("B1").unwrap().as_bytes(),
+        boundary.content_type().as_bytes(),
         b"multipart/byteranges; boundary=B1"
     );
     let mut body = Vec::new();
     let content_type = HeaderValue::from_static("text/plain");
-    write_part_head(&mut body, "B1", Some(&content_type), &(0..2), 10);
+    write_part_head(&mut body, &boundary, Some(&content_type), &(0..2), 10);
     body.extend_from_slice(b"ab");
-    write_part_head(&mut body, "B1", None, &(8..10), 10);
+    write_part_head(&mut body, &boundary, None, &(8..10), 10);
     body.extend_from_slice(b"ij");
-    write_end(&mut body, "B1");
+    write_end(&mut body, &boundary);
     assert_eq!(
         body,
         b"\r\n--B1\r\ncontent-type: text/plain\r\ncontent-range: bytes 0-1/10\r\n\r\nab\

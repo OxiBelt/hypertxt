@@ -3,7 +3,8 @@
 //! The first two bytes are a representation length and the third a part
 //! limit; the rest is parsed as a `Range` and as a `Content-Range`. What
 //! parses writes text that parses equal; resolved ranges are non-empty,
-//! within the representation, at most the limit, and never overlap; a
+//! within the representation, at most the limit, and never overlap or
+//! touch (an empty representation is sent whole); a
 //! `Content-Range` lies within its complete length.
 
 use hypertxt_core::range::{ByteRanges, ContentRange, Resolution};
@@ -30,6 +31,7 @@ pub fn core_range(data: &[u8]) {
                     );
                 }
             }
+            Resolution::Whole if length == 0 => {}
             Resolution::Unsatisfiable => {
                 assert!(ranges.resolve(length, usize::MAX) == Resolution::Unsatisfiable);
             }
@@ -40,12 +42,9 @@ pub fn core_range(data: &[u8]) {
         }
     }
     if let Ok(content_range) = ContentRange::parse(rest) {
-        match &content_range {
-            ContentRange::Bytes { range, complete } => {
-                assert!(range.start < range.end);
-                assert!(complete.is_none_or(|c| range.end <= c));
-            }
-            ContentRange::Unsatisfied { .. } => {}
+        if let ContentRange::Bytes { range, complete } = &content_range {
+            assert!(range.start < range.end);
+            assert!(complete.is_none_or(|c| range.end <= c));
         }
         let value = content_range.to_header_value();
         assert_eq!(ContentRange::parse(value.as_bytes()), Ok(content_range));

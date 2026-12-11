@@ -8,8 +8,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 - `hypertxt-core`: range requests of RFC 9110 §14 (`range`, feature
   `range`): `Range` in the `bytes` unit resolved against a length (with
-  overlapping ranges merged), `Content-Range`, and `multipart/byteranges`
-  parts.
+  overlapping and touching ranges merged in request order),
+  `Content-Range`, and `multipart/byteranges` parts with a checked
+  `Boundary`.
 - `hypertxt`: the `range` feature, with `server::respond_with_ranges`
   answering `206` and `416` for a representation held in memory.
 - `hypertxt-core`: conditional requests of RFC 9110 §13 (`conditional`,

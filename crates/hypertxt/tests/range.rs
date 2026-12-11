@@ -90,7 +90,7 @@ async fn answers_ranges() {
     assert_eq!(content_range, ContentRange::Unsatisfied { complete: 20 });
     assert!(body.is_empty());
 
-    // Whole representation: no Range, If-Range mismatch, HEAD, other unit.
+    // Whole representation: no Range, If-Range mismatch, other unit, HEAD.
     for (method, fields) in [
         (Method::GET, &[][..]),
         (
@@ -101,12 +101,20 @@ async fn answers_ranges() {
             ][..],
         ),
         (Method::GET, &[(HeaderName::RANGE, "items=0-1")][..]),
+        (Method::HEAD, &[(HeaderName::RANGE, "bytes=0-1")][..]),
     ] {
-        let (response, body) = get(&base, method, fields).await;
+        let (response, body) = get(&base, method.clone(), fields).await;
         assert_eq!(response.status(), StatusCode::OK, "{fields:?}");
         assert_eq!(field(&response, HeaderName::ACCEPT_RANGES), b"bytes");
-        assert_eq!(body, DATA);
+        if method == Method::GET {
+            assert_eq!(body, DATA);
+        }
     }
+    // Overlapping ranges merge into one part.
+    let (response, body) = get(&base, Method::GET, &[(HeaderName::RANGE, "bytes=0-3,2-5")]).await;
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(field(&response, HeaderName::CONTENT_RANGE), b"bytes 0-5/20");
+    assert_eq!(body, b"012345");
     let (response, _) = get(
         &base,
         Method::GET,
