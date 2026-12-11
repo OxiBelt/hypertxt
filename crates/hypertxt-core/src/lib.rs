@@ -18,6 +18,7 @@
 //! |---|---|---|
 //! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
 //! | `conditional` | `conditional` | Conditional requests (RFC 9110 §13) |
+//! | `negotiation` | `negotiation` | Content negotiation (RFC 9110 §12) |
 //! | `range` | `range` | Range requests (RFC 9110 §14) |
 //! | `redirect` | `redirect` | Following redirects (RFC 9110 §15.4) |
 //!
@@ -81,6 +82,8 @@ pub mod header;
 pub mod media_type;
 mod message;
 mod method;
+#[cfg(feature = "negotiation")]
+pub mod negotiation;
 #[cfg(feature = "range")]
 pub mod range;
 #[cfg(feature = "redirect")]

@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: content negotiation of RFC 9110 §12 (`negotiation`,
+  feature `negotiation`): `Accept` media ranges with specificity,
+  `Accept-Charset`, `Accept-Encoding` (with the implicit `identity`) and
+  `Accept-Language` (RFC 4647 basic filtering), each giving qualities and
+  the best of a server's alternatives, and `add_vary`.
+- `hypertxt`: the `negotiation` feature, with `server::choose_media_type`
+  answering `406`.
 - `hypertxt-core`: range requests of RFC 9110 §14 (`range`, feature
   `range`): `Range` in the `bytes` unit resolved against a length (with
   overlapping and touching ranges merged in request order),
