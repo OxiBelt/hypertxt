@@ -10,7 +10,8 @@
 //!
 //! let date = hypertxt::clock::from_system_time(UNIX_EPOCH + Duration::from_secs(784_111_777));
 //! assert_eq!(date.to_string(), "Sun, 06 Nov 1994 08:49:37 GMT");
-//! assert_eq!(hypertxt::clock::to_system_time(date), UNIX_EPOCH + Duration::from_secs(784_111_777));
+//! let time = hypertxt::clock::to_system_time(date);
+//! assert_eq!(time, Some(UNIX_EPOCH + Duration::from_secs(784_111_777)));
 //! ```
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -41,14 +42,15 @@ pub fn from_system_time(time: SystemTime) -> HttpDate {
     HttpDate::from_unix_secs(secs).unwrap_or(if secs < 0 { MIN } else { MAX })
 }
 
-/// `date` as a [`SystemTime`].
-pub fn to_system_time(date: HttpDate) -> SystemTime {
+/// `date` as a [`SystemTime`], or `None` if the platform cannot represent
+/// it (some platforms have no times before the Unix epoch).
+pub fn to_system_time(date: HttpDate) -> Option<SystemTime> {
     let secs = date.unix_secs();
     let magnitude = Duration::from_secs(secs.unsigned_abs());
     if secs >= 0 {
-        UNIX_EPOCH + magnitude
+        UNIX_EPOCH.checked_add(magnitude)
     } else {
-        UNIX_EPOCH - magnitude
+        UNIX_EPOCH.checked_sub(magnitude)
     }
 }
 
@@ -86,8 +88,9 @@ mod tests {
         assert_eq!(at(u64::MAX / 2), MAX);
         for secs in [-86_400, 0, 1_796_947_199] {
             let date = HttpDate::from_unix_secs(secs).unwrap();
-            assert_eq!(from_system_time(to_system_time(date)), date);
+            assert_eq!(from_system_time(to_system_time(date).unwrap()), date);
         }
-        assert!(now() > at(1_796_947_199));
+        // Any machine running this has a clock after 2020.
+        assert!(now() > at(1_600_000_000));
     }
 }

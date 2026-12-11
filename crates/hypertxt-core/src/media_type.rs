@@ -84,6 +84,11 @@ impl MediaType {
 
     /// Parses a media type at the cursor, with its parameters, leaving what
     /// follows them (such as `,` in an `Accept` list) to the caller.
+    ///
+    /// `*` is a token, so this also reads media ranges such as `text/*`;
+    /// it neither refuses ranges that `Accept` does not allow (`*/html`)
+    /// nor separates a weight (`q`) from the parameters. Content
+    /// negotiation reads `Accept` with its own media range type.
     pub fn parse_prefix(cursor: &mut Cursor<'_>) -> Result<Self, InvalidField> {
         let start = cursor.clone();
         let result = (|| {
@@ -179,7 +184,7 @@ impl fmt::Display for MediaType {
     /// Formats `type/subtype;name=value`, quoting values that are not
     /// tokens. Values that are not UTF-8 are written escaped.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        crate::token::write_escaped(f, &self.to_bytes())
+        crate::token::write_escaped(f, &self.to_bytes(), false)
     }
 }
 
