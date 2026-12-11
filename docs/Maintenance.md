@@ -32,15 +32,24 @@ x86-64, and the amd64 image of the
 do not run on older x86-64 CPUs. aarch64 and other architectures keep the
 default CPU of their target.
 
-The baseline holds for builds run inside this repository. Cargo reads
-`.cargo/config.toml` from the directory it runs in and its parents, not
-from dependencies, so crates that depend on hypertxt from crates.io build
-with the flags of their own project. A `RUSTFLAGS` or
-`CARGO_ENCODED_RUSTFLAGS` environment variable replaces the flags of the
-configuration file instead of adding to them: include
+Cargo reads `.cargo/config.toml` from the directory it runs in and its
+parents, not from dependencies, so the file does not reach applications
+that depend on hypertxt from crates.io. The baseline holds for them too:
+`hypertxt-core`, which every hypertxt crate depends on, fails to compile
+with `compile_error!` when `target_arch` is `x86_64` and any target feature
+of x86-64-v3 is missing. Applications pass `-C target-cpu=x86-64-v3` in
+their own build configuration, as the crate READMEs show. Rustdoc does not
+receive the rustc flags and generates no machine code, so it is exempt
+(`cfg(doc)` and `cfg(doctest)`); docs.rs needs no extra flags. The
+[Rust workflow](../.github/workflows/rust.yml) checks that a build below
+x86-64-v3 is refused.
+
+A `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` environment variable replaces
+the flags of the configuration file instead of adding to them: include
 `-C target-cpu=x86-64-v3` when setting one for an x86-64 build here.
 Changing the baseline is a deliberate change: update the configuration
-file and this section in the same commit and note it in the release notes.
+file, the check in `hypertxt-core`, the crate READMEs and this section in
+the same commit and note it in the release notes.
 
 ## CI and automation
 

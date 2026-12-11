@@ -8,8 +8,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
-  `.cargo/config.toml`. Crates that depend on hypertxt keep the CPU of
-  their own build configuration.
+  `.cargo/config.toml`.
+- The crates require the x86-64-v3 CPU level on x86-64: `hypertxt-core`
+  does not compile for x86-64 without its target features, so
+  applications build with `-C target-cpu=x86-64-v3`.
 - Repository foundation: workspace and crate layout, MSRV 1.100.0, CI,
   Docker end-to-end matrix and crates.io release automation. No library
   functionality yet.

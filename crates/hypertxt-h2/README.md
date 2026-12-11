@@ -12,5 +12,15 @@ its types. It has the framing layer (`frame`), HPACK (`hpack`) and the
 connection state machine (`conn`) for clients and servers. See the
 [project README](https://github.com/OxiBelt/hypertxt#readme).
 
+On x86-64, the x86-64-v3 CPU level is required (AVX2, BMI2 and FMA, among
+others; Intel Haswell, AMD Excavator and later): the crates do not compile
+for x86-64 below it. Add `-C target-cpu=x86-64-v3` to the rustc flags of
+x86-64 builds, for example in the application's `.cargo/config.toml`:
+
+```toml
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["-C", "target-cpu=x86-64-v3"]
+```
+
 Rust 1.100.0 or newer is required. Licensed under
 [Apache-2.0](https://github.com/OxiBelt/hypertxt/blob/main/LICENSE).
