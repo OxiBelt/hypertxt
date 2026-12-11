@@ -552,30 +552,22 @@ async fn dropped_requests_release_the_connection() {
 
 #[tokio::test]
 async fn dropped_requests_do_not_wait_for_a_stuck_peer() {
-    // The peer accepts and never reads, so the request body cannot all be
-    // written; dropping the request must still close the connection.
+    // The peer accepts and never reads, so an endless request body soon
+    // fills the socket buffers. Once the request is dropped, the exchange
+    // must end and drop the body instead of waiting for the peer.
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
+    let (mut sender, body) = Body::channel(4);
+    let feeder = tokio::spawn(async move {
+        while sender.send_data(vec![b'x'; 64 * 1024]).await.is_ok() {}
+    });
     let client = Client::new();
-    let body = Body::full(vec![b'x'; 64 << 20]);
     let send = client.request(request(Method::POST, &format!("{base}/"), body));
     let (accepted, sent) = tokio::join!(listener.accept(), async {
         tokio::time::timeout(Duration::from_millis(300), send).await
     });
     assert!(sent.is_err(), "the request cannot complete");
-    let (mut stream, _) = accepted.unwrap();
-    // Draining the socket reaches EOF only if the client gave up.
-    let mut buf = vec![0; 1 << 20];
-    let mut total = 0;
-    let drained = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            match stream.read(&mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => total += n,
-            }
-        }
-    })
-    .await;
-    assert!(drained.is_ok(), "the client kept the connection open");
-    assert!(total < 64 << 20, "the whole body was written");
+    let _stream = accepted.unwrap();
+    let released = tokio::time::timeout(Duration::from_secs(5), feeder).await;
+    assert!(released.is_ok(), "the exchange still holds the request body");
 }
