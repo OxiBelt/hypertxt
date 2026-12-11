@@ -19,6 +19,7 @@
 //! |---|---|---|
 //! | `sf` | [`sf`] | Structured Field Values (RFC 9651) |
 //! | `query` | [`query`] | The QUERY method's fields and checks (RFC 10008) |
+//! | `incremental` | [`incremental`] | Incremental forwarding of messages (RFC 10036) |
 
 #![no_std]
 
@@ -61,6 +62,8 @@ compile_error!(
 );
 
 pub mod header;
+#[cfg(feature = "incremental")]
+pub mod incremental;
 mod message;
 mod method;
 #[cfg(feature = "query")]

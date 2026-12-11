@@ -78,10 +78,15 @@ header_names! {
     VIA = "via";
 }
 
-// RFC 10008.
+// RFC 10008 and RFC 10036.
 header_names! {
     /// `accept-query` (RFC 10008 §3).
     ACCEPT_QUERY = "accept-query";
+    /// `incremental` (RFC 10036 §3).
+    INCREMENTAL = "incremental";
+    /// `proxy-status` (RFC 9209 §2), which RFC 10036 §4 uses to refuse
+    /// incremental forwarding.
+    PROXY_STATUS = "proxy-status";
 }
 
 impl HeaderName {

@@ -31,6 +31,7 @@
 //! |---|---|---|
 //! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
 //! | `query` (default) | `hypertxt::query` | The QUERY method's fields and checks (RFC 10008) |
+//! | `incremental` (default) | `hypertxt::incremental` | Incremental forwarding of messages (RFC 10036) |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
