@@ -125,6 +125,19 @@ fn converts_attributes_both_ways() {
     let l = &parse_json(reversed).unwrap()[0];
     assert_eq!(l.title(), Some("B"));
     assert_eq!(l.attribute("title").and_then(|a| a.language()), None);
+
+    // `media*` and `type*` replace the plain form too, and only their
+    // first value counts, so the links read back from text (found by
+    // review).
+    let json = br#"{"linkset":[{"next":[{"href":"/a","type":"a","type*":[{"value":"b"},{"value":"c"}],"media*":[{"value":"m"},{"value":"n","language":"en"}],"media":"p"}]}]}"#;
+    let links = parse_json(json).unwrap();
+    let values: Vec<_> = links[0]
+        .attributes()
+        .iter()
+        .map(|a| (a.name(), a.value()))
+        .collect();
+    assert_eq!(values, [("type", "b"), ("media", "m")]);
+    assert_eq!(parse_text(to_text(&links).as_bytes()), links);
 }
 
 #[test]
