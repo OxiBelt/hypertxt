@@ -34,6 +34,7 @@ security = ["dep:hypertxt-security"]
 rustcrypto = ["hypertxt-security?/rustcrypto"]
 # The mechanisms of `hypertxt::security`, each with its module; see the
 # manifest of `hypertxt-security`.
+ece = ["security", "hypertxt-security/ece"]
 precis = ["security", "hypertxt-security/precis"]
 
 [dependencies]

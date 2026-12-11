@@ -28,7 +28,7 @@ for applications that drive the I/O themselves:
 The `security` feature adds the HTTP security mechanisms of
 `hypertxt-security` as `hypertxt::security`, with the cryptography provider
 of the `rustcrypto` feature (on by default). Each mechanism is a feature
-of the same name that turns `security` on: `precis`.
+of the same name that turns `security` on: `ece` and `precis`.
 
 See the [project README](https://github.com/OxiBelt/hypertxt#readme).
 
