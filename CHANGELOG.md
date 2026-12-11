@@ -9,6 +9,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - Repository foundation: workspace and crate layout, MSRV 1.100.0, CI,
   Docker end-to-end matrix and crates.io release automation. No library
   functionality yet.
+- `hypertxt-core`: the shared HTTP types (`Method`, `StatusCode`,
+  `Version`, `HeaderName`, `HeaderValue`, `HeaderMap`, `Scheme`,
+  `Authority`, `PathAndQuery`, `Uri`, `RequestHead`, `ResponseHead`,
+  `Request` and `Response`), re-exported at the root of `hypertxt`.
 - `hypertxt-h2`: the HTTP/2 framing layer (`frame`): decoding and encoding
   of every RFC 9113 frame type with the checks a frame needs on its own.
 - `hypertxt-h2`: HPACK field compression (`hpack`, RFC 7541) with bounded

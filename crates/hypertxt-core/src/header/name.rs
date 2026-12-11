@@ -1,0 +1,269 @@
+//! Field names (RFC 9110 §5.1).
+
+use alloc::borrow::Cow;
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use core::fmt;
+use core::str::FromStr;
+
+use crate::token::{is_tchar, is_token};
+
+/// A field name (RFC 9110 §5.1): a token, compared case-insensitively.
+///
+/// A `HeaderName` is stored in lowercase, the form HTTP/2 and HTTP/3
+/// require on the wire, so comparing two names compares their lowercase
+/// forms.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HeaderName(Cow<'static, str>);
+
+macro_rules! header_names {
+    ($($(#[$doc:meta])* $name:ident = $value:literal;)+) => {
+        impl HeaderName {
+            $(
+                $(#[$doc])*
+                pub const $name: Self = Self::from_static($value);
+            )+
+        }
+    };
+}
+
+header_names! {
+    /// `accept` (RFC 9110 §12.5.1).
+    ACCEPT = "accept";
+    /// `accept-encoding` (RFC 9110 §12.5.3).
+    ACCEPT_ENCODING = "accept-encoding";
+    /// `authorization` (RFC 9110 §11.6.2).
+    AUTHORIZATION = "authorization";
+    /// `cache-control` (RFC 9111 §5.2).
+    CACHE_CONTROL = "cache-control";
+    /// `connection` (RFC 9110 §7.6.1).
+    CONNECTION = "connection";
+    /// `content-encoding` (RFC 9110 §8.4).
+    CONTENT_ENCODING = "content-encoding";
+    /// `content-length` (RFC 9110 §8.6).
+    CONTENT_LENGTH = "content-length";
+    /// `content-type` (RFC 9110 §8.3).
+    CONTENT_TYPE = "content-type";
+    /// `cookie` (RFC 6265 §5.4).
+    COOKIE = "cookie";
+    /// `date` (RFC 9110 §6.6.1).
+    DATE = "date";
+    /// `expect` (RFC 9110 §10.1.1).
+    EXPECT = "expect";
+    /// `host` (RFC 9110 §7.2).
+    HOST = "host";
+    /// `keep-alive` (RFC 2068 §19.7.1.1, obsolete but still sent).
+    KEEP_ALIVE = "keep-alive";
+    /// `location` (RFC 9110 §10.2.2).
+    LOCATION = "location";
+    /// `proxy-authorization` (RFC 9110 §11.7.2).
+    PROXY_AUTHORIZATION = "proxy-authorization";
+    /// `proxy-connection` (non-standard, a connection-specific field).
+    PROXY_CONNECTION = "proxy-connection";
+    /// `server` (RFC 9110 §10.2.4).
+    SERVER = "server";
+    /// `set-cookie` (RFC 6265 §4.1).
+    SET_COOKIE = "set-cookie";
+    /// `te` (RFC 9110 §10.1.4).
+    TE = "te";
+    /// `trailer` (RFC 9110 §6.6.2).
+    TRAILER = "trailer";
+    /// `transfer-encoding` (RFC 9112 §6.1).
+    TRANSFER_ENCODING = "transfer-encoding";
+    /// `upgrade` (RFC 9110 §7.8).
+    UPGRADE = "upgrade";
+    /// `user-agent` (RFC 9110 §10.1.5).
+    USER_AGENT = "user-agent";
+    /// `via` (RFC 9110 §7.6.3).
+    VIA = "via";
+}
+
+impl HeaderName {
+    /// A name from a static string, for constants.
+    ///
+    /// # Panics
+    ///
+    /// Panics, at compile time in a constant, if `name` is not a lowercase
+    /// token.
+    pub const fn from_static(name: &'static str) -> Self {
+        let bytes = name.as_bytes();
+        let mut i = 0;
+        #[allow(clippy::manual_assert, clippy::panic)]
+        if bytes.is_empty() {
+            panic!("empty header name");
+        }
+        while i < bytes.len() {
+            let b = bytes[i];
+            #[allow(clippy::manual_assert, clippy::panic)]
+            if !is_tchar(b) || b.is_ascii_uppercase() {
+                panic!("header name is not a lowercase token");
+            }
+            i += 1;
+        }
+        Self(Cow::Borrowed(name))
+    }
+
+    /// Parses a name, folding uppercase letters to lowercase, as an
+    /// HTTP/1.1 parser does.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, InvalidHeaderName> {
+        if !is_token(bytes) {
+            return Err(InvalidHeaderName);
+        }
+        if let Some(name) = Self::lookup(bytes) {
+            return Ok(name);
+        }
+        let lower: Vec<u8> = bytes.iter().map(u8::to_ascii_lowercase).collect();
+        Ok(Self::from_token_bytes(lower))
+    }
+
+    /// Parses a name that must already be lowercase, as an HTTP/2 or HTTP/3
+    /// parser does: uppercase letters are an error instead of being folded
+    /// (RFC 9113 §8.2.1).
+    pub fn from_lowercase(bytes: &[u8]) -> Result<Self, InvalidHeaderName> {
+        if !is_token(bytes) || bytes.iter().any(u8::is_ascii_uppercase) {
+            return Err(InvalidHeaderName);
+        }
+        if let Some(name) = Self::lookup(bytes) {
+            return Ok(name);
+        }
+        Ok(Self::from_token_bytes(bytes.to_vec()))
+    }
+
+    /// The name, in lowercase.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Returns a constant without allocating when `bytes` is a common
+    /// lowercase name.
+    fn lookup(bytes: &[u8]) -> Option<Self> {
+        const COMMON: &[HeaderName] = &[
+            HeaderName::HOST,
+            HeaderName::CONTENT_LENGTH,
+            HeaderName::CONTENT_TYPE,
+            HeaderName::TRANSFER_ENCODING,
+            HeaderName::CONNECTION,
+            HeaderName::USER_AGENT,
+            HeaderName::ACCEPT,
+            HeaderName::DATE,
+            HeaderName::SERVER,
+        ];
+        COMMON
+            .iter()
+            .find(|name| name.0.as_bytes().eq_ignore_ascii_case(bytes))
+            .cloned()
+    }
+
+    /// `bytes` is a lowercase token.
+    fn from_token_bytes(bytes: Vec<u8>) -> Self {
+        // A token is ASCII; the fallback is unreachable.
+        let name = alloc::string::String::from_utf8(bytes).unwrap_or_default();
+        Self(Cow::Owned(name))
+    }
+}
+
+impl FromStr for HeaderName {
+    type Err = InvalidHeaderName;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::from_bytes(s.as_bytes())
+    }
+}
+
+impl TryFrom<&str> for HeaderName {
+    type Error = InvalidHeaderName;
+
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        Self::from_bytes(s.as_bytes())
+    }
+}
+
+impl AsRef<str> for HeaderName {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<str> for HeaderName {
+    /// Compares case-insensitively.
+    fn eq(&self, other: &str) -> bool {
+        self.0.eq_ignore_ascii_case(other)
+    }
+}
+
+impl PartialEq<&str> for HeaderName {
+    /// Compares case-insensitively.
+    fn eq(&self, other: &&str) -> bool {
+        self.0.eq_ignore_ascii_case(other)
+    }
+}
+
+impl From<HeaderName> for Box<str> {
+    fn from(name: HeaderName) -> Self {
+        name.0.into()
+    }
+}
+
+impl fmt::Debug for HeaderName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl fmt::Display for HeaderName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The bytes are not a valid field name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidHeaderName;
+
+impl fmt::Display for InvalidHeaderName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("invalid HTTP field name")
+    }
+}
+
+impl core::error::Error for InvalidHeaderName {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folds_case() {
+        let name = HeaderName::from_bytes(b"X-Custom-Header").unwrap();
+        assert_eq!(name.as_str(), "x-custom-header");
+        assert_eq!(name, "X-CUSTOM-header");
+        assert_eq!(
+            HeaderName::from_bytes(b"Content-Length").unwrap(),
+            HeaderName::CONTENT_LENGTH
+        );
+    }
+
+    #[test]
+    fn lowercase_only() {
+        assert_eq!(
+            HeaderName::from_lowercase(b"content-length"),
+            Ok(HeaderName::CONTENT_LENGTH)
+        );
+        assert_eq!(
+            HeaderName::from_lowercase(b"x-a"),
+            Ok(HeaderName::from_static("x-a"))
+        );
+        assert_eq!(
+            HeaderName::from_lowercase(b"Content-Length"),
+            Err(InvalidHeaderName)
+        );
+    }
+
+    #[test]
+    fn rejects_non_tokens() {
+        for bad in [&b""[..], b"a b", b"a:", b":path", b"a\r", b"\xff"] {
+            assert_eq!(HeaderName::from_bytes(bad), Err(InvalidHeaderName));
+            assert_eq!(HeaderName::from_lowercase(bad), Err(InvalidHeaderName));
+        }
+    }
+}

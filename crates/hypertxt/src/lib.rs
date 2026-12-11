@@ -10,15 +10,19 @@
 //! | `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
 //! | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
 //!
-//! The crate root will re-export the protocol-independent types of
-//! `hypertxt-core` once that crate has items, and will hold the high-level
-//! client and server API, which negotiates the protocol version and drives
-//! the low-level layers.
+//! The crate root re-exports the protocol-independent types of
+//! `hypertxt-core` ([`Method`], [`StatusCode`], [`HeaderMap`],
+//! [`RequestHead`] and the others), and will hold the high-level client and
+//! server API, which negotiates the protocol version and drives the
+//! low-level layers.
 //!
-//! The workspace is a scaffold: none of the crates has items yet. See the
+//! No protocol is implemented yet. See the
 //! [architecture](https://github.com/OxiBelt/hypertxt/blob/main/docs/Architecture.md)
 //! and the
 //! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md).
+
+#[doc(inline)]
+pub use hypertxt_core::*;
 
 #[cfg(feature = "h1")]
 #[doc(inline)]
