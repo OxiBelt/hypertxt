@@ -6,8 +6,8 @@ HTTP/3.
 
 hypertxt is in initial development. HTTP/1.1 is implemented, without TLS:
 the shared types, the low-level layer and the high-level client and server
-on Tokio. HTTP/2 is in progress (the server speaks `h2c`), and HTTPS waits
-for the TLS integration.
+on Tokio. HTTP/2 over cleartext (`h2c`) is implemented in the same layers,
+and HTTPS and `h2` wait for the TLS integration.
 
 - `crates/hypertxt`: the crate applications depend on. It holds the
   high-level client and server API and re-exports the low-level protocol

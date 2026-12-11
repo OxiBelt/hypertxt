@@ -46,7 +46,7 @@ waits for the TLS integration. The low-level layers of
 | Connection | Streams, flow control, settings, field validation (RFC 9113 §5, §8) | Done, without server push |
 | Upgrade | Starting from an HTTP/1.1 `Upgrade: h2c` (RFC 7540 §3.2) | Done |
 | Server | `h2c` in the high-level server: prior knowledge and `Upgrade` | Done |
-| Client | `h2c` in the high-level client | Not started |
+| Client | `h2c` in the high-level client, with prior knowledge | Done |
 
 ## HTTP/3
 

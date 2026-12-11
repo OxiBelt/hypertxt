@@ -260,7 +260,11 @@ does for `browntls-core`:
 - `client::Client` sends requests over a pool of persistent connections;
   each exchange runs in a task that streams the request body out and the
   response body in, and a request whose body is in memory is sent again
-  once when a pooled connection turns out to be closed;
+  once when a pooled connection turns out to be closed. With HTTP/2 prior
+  knowledge on, requests to a host share one `h2c` connection driven by a
+  task of its own, which takes requests through a bounded channel, holds
+  those beyond the server's concurrency limit, and sends again once on a
+  new connection a request the server refused unprocessed;
 - `server::Server` accepts connections and answers requests with a
   `server::Service` (an async function from request to response), one
   task per connection, with time limits on idle connections and slow
@@ -278,9 +282,9 @@ does for `browntls-core`:
 - `Body` is a body in memory or streamed through a bounded channel, so a
   peer is read only as fast as its body is consumed.
 
-HTTP/1.1 is the first protocol of the high-level API, and the server also
-speaks `h2c`; the client follows in the HTTP/2 milestone, and HTTPS and
-`h2` with the TLS integration.
+HTTP/1.1 is the first protocol of the high-level API; the server and the
+client also speak `h2c`, and HTTPS and `h2` come with the TLS
+integration.
 
 ## Open design questions
 
