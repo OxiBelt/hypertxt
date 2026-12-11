@@ -1,0 +1,46 @@
+//! Answering conditional requests (RFC 9110 §13).
+
+use hypertxt_core::conditional::{Outcome, Preconditions, Validators, not_modified};
+use hypertxt_core::{RequestHead, Response, ResponseHead, StatusCode};
+
+use crate::body::Body;
+
+/// The response that the preconditions of `request` call for, if they do
+/// not let the method go ahead: a `304 Not Modified` carrying the fields
+/// of `ok` that §15.4.5 lists (`ok` is the head the `200` would have), or
+/// a `412 Precondition Failed`. `None` means the service performs the
+/// method as usual (and, for a `GET` with `Range`, honours the range only
+/// if [`Preconditions::range_applies`]).
+///
+/// `current` is the state of the target resource. The service calls this
+/// only when preconditions apply: not for a request it answers with an
+/// error anyway, nor for `CONNECT`, `OPTIONS` and `TRACE` (§13.2.1).
+///
+/// ```
+/// use hypertxt::conditional::Validators;
+/// use hypertxt::etag::EntityTag;
+/// use hypertxt::server::check_preconditions;
+/// use hypertxt::{HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead, StatusCode};
+///
+/// let etag = EntityTag::strong("v1").unwrap();
+/// let mut ok = ResponseHead::new(StatusCode::OK);
+/// ok.headers.append(HeaderName::ETAG, etag.to_header_value());
+///
+/// let mut request = RequestHead::new(Method::GET, PathAndQuery::ROOT);
+/// request.headers.append(HeaderName::IF_NONE_MATCH, HeaderValue::from_static("\"v1\""));
+/// let response = check_preconditions(&request, &Validators::new().etag(&etag), &ok).unwrap();
+/// assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+/// ```
+pub fn check_preconditions(
+    request: &RequestHead,
+    current: &Validators<'_>,
+    ok: &ResponseHead,
+) -> Option<Response<Body>> {
+    let preconditions = Preconditions::from_headers(&request.headers);
+    let head = match preconditions.evaluate(&request.method, current) {
+        Outcome::Proceed => return None,
+        Outcome::NotModified => not_modified(ok),
+        _ => ResponseHead::new(StatusCode::PRECONDITION_FAILED),
+    };
+    Some(Response::new(head, Body::empty()))
+}

@@ -23,6 +23,8 @@ all-features = true
 [features]
 # The authentication framework (RFC 9110 §11): `hypertxt_core::auth`.
 auth = []
+# Conditional requests (RFC 9110 §13): `hypertxt_core::conditional`.
+conditional = []
 # Following redirects (RFC 9110 §15.4): `hypertxt_core::redirect`.
 redirect = []
 

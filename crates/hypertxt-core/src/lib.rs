@@ -17,6 +17,7 @@
 //! | Feature | Module | Specification |
 //! |---|---|---|
 //! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
+//! | `conditional` | `conditional` | Conditional requests (RFC 9110 §13) |
 //! | `redirect` | `redirect` | Following redirects (RFC 9110 §15.4) |
 //!
 //! The protocol crates (`hypertxt-h1`, `hypertxt-h2` and later
@@ -69,6 +70,8 @@ compile_error!(
 
 #[cfg(feature = "auth")]
 pub mod auth;
+#[cfg(feature = "conditional")]
+pub mod conditional;
 pub mod date;
 pub mod encoding;
 pub mod etag;

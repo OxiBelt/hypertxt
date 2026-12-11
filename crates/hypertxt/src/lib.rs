@@ -32,6 +32,7 @@
 //! | Feature | Module | Client and server |
 //! |---|---|---|
 //! | `auth` | `hypertxt::auth` (RFC 9110 §11) | `client::Authenticator` answers `401` challenges |
+//! | `conditional` | `hypertxt::conditional` (RFC 9110 §13) | `server::check_preconditions` answers `304` and `412` |
 //! | `redirect` | `hypertxt::redirect` (RFC 9110 §15.4) | `client::Builder::follow_redirects` |
 //!
 //! ```no_run
