@@ -37,7 +37,7 @@ unused ones).
 |---|---|---|---|---|
 | HTTP/1.1 | TCP or TLS | Default; ALPN `http/1.1` over TLS | `hypertxt-h1` | Implemented over TCP; TLS planned |
 | HTTP/2 (`h2`) | TLS | ALPN `h2` | `hypertxt-h2` | Planned |
-| HTTP/2 (`h2c`) | TCP | Prior knowledge of HTTP/2 support; HTTP/1.1 `Upgrade: h2c` | `hypertxt-h2` | Server implemented; client in progress |
+| HTTP/2 (`h2c`) | TCP | Prior knowledge of HTTP/2 support; HTTP/1.1 `Upgrade: h2c` | `hypertxt-h2` | Implemented; the client uses prior knowledge only |
 | HTTP/3 | QUIC | ALPN `h3`, `Alt-Svc` / HTTPS records | `hypertxt-h3` | Waits for the QUIC library |
 
 `h2c` means prior knowledge first. RFC 9113 deprecates the HTTP/1.1
@@ -60,7 +60,13 @@ does for `browntls-core`:
 - `client::Client` sends requests over a pool of persistent connections;
   each exchange runs in a task that streams the request body out and the
   response body in, and a request whose body is in memory is sent again
-  once when a pooled connection turns out to be closed;
+  once when a pooled connection turns out to be closed. With HTTP/2 prior
+  knowledge on, requests to a host share one `h2c` connection driven by a
+  task of its own, which takes requests through a bounded channel, holds
+  those beyond the server's concurrency limit; requests a closing
+  connection did not send go to a new one, small in-memory requests the
+  server refused unprocessed are sent once more, and complete responses
+  are still delivered after the connection ends;
 - `server::Server` accepts connections and answers requests with a
   `server::Service` (an async function from request to response), one
   task per connection, with time limits on idle connections and slow
@@ -78,9 +84,9 @@ does for `browntls-core`:
 - `Body` is a body in memory or streamed through a bounded channel, so a
   peer is read only as fast as its body is consumed.
 
-HTTP/1.1 is the first protocol of the high-level API, and the server also
-speaks `h2c`; the client follows in the HTTP/2 milestone, and HTTPS and
-`h2` with the TLS integration.
+HTTP/1.1 is the first protocol of the high-level API; the server and the
+client also speak `h2c`, and HTTPS and `h2` come with the TLS
+integration.
 
 ## HTTP/2 (`hypertxt-h2`)
 

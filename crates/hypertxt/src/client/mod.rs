@@ -10,6 +10,13 @@
 //! or the response body closes the connection. Idle pooled connections
 //! are dropped when a later request to the same host finds them expired.
 //!
+//! With the `h2` feature, [`Builder::http2_prior_knowledge`] makes the
+//! client speak HTTP/2 over cleartext (`h2c`) instead: requests to a host
+//! share one connection, which a task of its own drives, and dropping the
+//! request future or the response body resets only that request's
+//! stream. The connection closes after the idle timeout, or when the
+//! server sends `GOAWAY`. The HTTP/1.1 `Upgrade` to `h2c` is not used.
+//!
 //! ```no_run
 //! use hypertxt::client::Client;
 //! use hypertxt::{Body, Method, Request, RequestHead, Uri};
@@ -27,6 +34,8 @@
 //! ```
 
 mod exchange;
+#[cfg(feature = "h2")]
+mod h2;
 mod pool;
 
 use std::sync::Arc;
@@ -51,6 +60,9 @@ struct Config {
     idle_timeout: Duration,
     max_idle_per_host: usize,
     user_agent: Option<HeaderValue>,
+    /// The HTTP/2 settings, when requests use `h2c` with prior knowledge.
+    #[cfg(feature = "h2")]
+    http2: Option<hypertxt_h2::Config>,
 }
 
 impl Default for Config {
@@ -64,6 +76,8 @@ impl Default for Config {
                 "hypertxt/",
                 env!("CARGO_PKG_VERSION")
             ))),
+            #[cfg(feature = "h2")]
+            http2: None,
         }
     }
 }
@@ -107,11 +121,41 @@ impl Builder {
         self
     }
 
+    /// Whether requests use HTTP/2 over cleartext (`h2c`) with prior
+    /// knowledge (default off): the client sends the HTTP/2 preface at
+    /// once, so every server it talks to must speak HTTP/2. Requests to a
+    /// host share one connection, as many at a time as the server allows.
+    /// `limits`, `max_idle_per_host` and the HTTP/1.1 retry do not apply.
+    /// A request that a closing connection did not send goes to a new one,
+    /// and a request the server refused unprocessed (`REFUSED_STREAM`, or
+    /// above the last stream of `GOAWAY`) is sent once more if its body is
+    /// in memory and at most 64 KiB.
+    #[cfg(feature = "h2")]
+    pub fn http2_prior_knowledge(mut self, enabled: bool) -> Self {
+        let current = self.config.http2.take();
+        self.config.http2 = if enabled {
+            Some(current.unwrap_or_default())
+        } else {
+            None
+        };
+        self
+    }
+
+    /// The HTTP/2 settings and limits, and turns HTTP/2 with prior
+    /// knowledge on.
+    #[cfg(feature = "h2")]
+    pub fn http2_config(mut self, config: hypertxt_h2::Config) -> Self {
+        self.config.http2 = Some(config);
+        self
+    }
+
     /// The client.
     pub fn build(self) -> Client {
         Client {
             inner: Arc::new(Inner {
                 pool: Pool::new(self.config.max_idle_per_host, self.config.idle_timeout),
+                #[cfg(feature = "h2")]
+                h2: h2::Connections::default(),
                 config: self.config,
             }),
         }
@@ -128,6 +172,8 @@ pub struct Client {
 struct Inner {
     config: Config,
     pool: Pool,
+    #[cfg(feature = "h2")]
+    h2: h2::Connections,
 }
 
 impl Default for Client {
@@ -167,6 +213,15 @@ impl Client {
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
+        #[cfg(feature = "h2")]
+        if let Some(config) = &self.inner.config.http2 {
+            let connector = h2::Connector {
+                connect_timeout: self.inner.config.connect_timeout,
+                config: config.clone(),
+                idle_timeout: self.inner.config.idle_timeout,
+            };
+            return self.inner.h2.send(&key, head, body, &connector).await;
+        }
         let retry = if head.method.is_idempotent() {
             body.try_clone()
         } else {

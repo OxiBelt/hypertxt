@@ -42,3 +42,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
   control following the service's reads, and `Builder::http2` and
   `Builder::http2_config`. `ErrorKind` gains `Http2`, `Http2Stream` and
   `Http2Send`.
+- `hypertxt`: the client speaks HTTP/2 over cleartext with prior
+  knowledge (`client::Builder::http2_prior_knowledge`), with one shared
+  connection per host; requests a closing connection did not send go to
+  a new one, and small in-memory requests the server refused unprocessed
+  are sent once more.

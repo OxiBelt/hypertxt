@@ -45,6 +45,9 @@ pub(crate) struct Transport<T> {
     /// Whether the peer may still send: no end of input yet.
     read_open: bool,
     needs_flush: bool,
+    /// Whether writing failed: the output is dropped from then on, and
+    /// what the peer sent before it closed is still read.
+    write_failed: bool,
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin> Transport<T> {
@@ -54,6 +57,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Transport<T> {
             buf: vec![0; READ_BUF],
             read_open: true,
             needs_flush: false,
+            write_failed: false,
         }
     }
 
@@ -73,18 +77,24 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Transport<T> {
     ) -> Poll<Result<(), Error>> {
         let mut progress = false;
         while conn.wants_transmit() {
+            if self.write_failed {
+                conn.consume_transmit(conn.pending_transmit().len());
+                break;
+            }
             match Pin::new(&mut self.io).poll_write(cx, conn.pending_transmit()) {
-                Poll::Ready(Ok(0)) => {
-                    return Poll::Ready(Err(io::Error::from(io::ErrorKind::WriteZero).into()));
-                }
-                Poll::Ready(Ok(n)) => {
+                Poll::Ready(Ok(n)) if n > 0 => {
                     conn.consume_transmit(n);
                     self.needs_flush = true;
-                    progress = true;
                 }
-                Poll::Ready(Err(error)) => return Poll::Ready(Err(error.into())),
+                // The peer is gone, but what it sent before may still
+                // complete responses: reading goes on until its end.
+                Poll::Ready(_) => {
+                    self.write_failed = true;
+                    self.needs_flush = false;
+                }
                 Poll::Pending => break,
             }
+            progress = true;
         }
         if self.needs_flush && !conn.wants_transmit() {
             match Pin::new(&mut self.io).poll_flush(cx) {
@@ -124,8 +134,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Transport<T> {
     pub(crate) async fn close(&mut self, conn: &mut Connection) -> Result<(), Error> {
         use tokio::io::AsyncWriteExt;
         let io = &mut self.io;
+        let failed = self.write_failed;
         let send = async {
-            while conn.wants_transmit() {
+            while conn.wants_transmit() && !failed {
                 let n = io.write(conn.pending_transmit()).await?;
                 if n == 0 {
                     return Err(io::Error::from(io::ErrorKind::WriteZero));

@@ -12,9 +12,10 @@
 //! - [`server::Server`]: answers requests with a [`server::Service`];
 //! - [`Body`]: request and response bodies, in memory or streamed.
 //!
-//! The high-level API speaks HTTP/1.1 over TCP, and the server also
-//! HTTP/2 over cleartext (`h2c`, with the `h2` feature); HTTPS waits for
-//! the TLS integration. Each protocol is also a feature that adds its
+//! The high-level API speaks HTTP/1.1 over TCP, and HTTP/2 over cleartext
+//! (`h2c`) with the `h2` feature: the server with prior knowledge or after
+//! `Upgrade`, the client with prior knowledge. HTTPS waits for the TLS
+//! integration. Each protocol is also a feature that adds its
 //! low-level crate as a module, for applications that drive the I/O
 //! themselves:
 //!
