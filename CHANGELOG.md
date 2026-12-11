@@ -6,6 +6,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the RFC 4648 data encodings (`encoding`): base64,
+  base64url, base32, base32hex and base16, with and without padding, and
+  strict canonical decoding.
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
   `.cargo/config.toml`.

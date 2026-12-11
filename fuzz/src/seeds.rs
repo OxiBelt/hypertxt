@@ -13,6 +13,7 @@ pub type Target = (&'static str, fn(&[u8]), fn() -> Vec<Vec<u8>>);
 /// Every fuzz target.
 pub const TARGETS: &[Target] = &[
     ("core_types", crate::core_types, core_types),
+    ("core_encoding", crate::core_encoding, core_encoding),
     ("h1_request_head", crate::h1_request_head, h1_request_head),
     (
         "h1_response_head",
@@ -43,6 +44,22 @@ pub const TARGETS: &[Target] = &[
         crate::h2_conn::client_seeds,
     ),
 ];
+
+fn core_encoding() -> Vec<Vec<u8>> {
+    [
+        &b""[..],
+        b"Zm9vYmFy",
+        b"Zm9vYg==",
+        b"-_8",
+        b"MZXW6YQ=",
+        b"CPNMUOJ1E8======",
+        b"666f6F",
+        b"Zh==",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
 
 fn core_types() -> Vec<Vec<u8>> {
     [
