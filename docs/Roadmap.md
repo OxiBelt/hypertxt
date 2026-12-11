@@ -44,6 +44,7 @@ waits for the TLS integration. The low-level layers of
 | Framing | Frame types, decoding and encoding (RFC 9113 §4, §6) | Done |
 | HPACK | Header compression (RFC 7541) | Done |
 | Connection | Streams, flow control, settings, field validation (RFC 9113 §5, §8) | Done, without server push |
+| Upgrade | Starting from an HTTP/1.1 `Upgrade: h2c` (RFC 7540 §3.2) | Done |
 
 ## HTTP/3
 

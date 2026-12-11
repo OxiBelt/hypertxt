@@ -291,3 +291,50 @@ pub(super) fn trailer_fields(trailers: &HeaderMap) -> Result<Vec<FieldRef<'_>>, 
     push_headers(&mut out, trailers, false)?;
     Ok(out)
 }
+
+/// Converts the head of an HTTP/1.1 request that was upgraded to HTTP/2
+/// into the head of an HTTP/2 request (RFC 7540 §3.2): the authority comes
+/// from `host` when the target had none, the scheme is `http` when absent,
+/// and connection-specific fields, the fields that `connection` names and
+/// `http2-settings` are dropped.
+pub(super) fn upgraded_request_head(mut head: RequestHead) -> Result<RequestHead, Invalid> {
+    if head.method == Method::CONNECT {
+        return Err("CONNECT request cannot be upgraded");
+    }
+    if head.path.is_none() {
+        return Err("request without a path");
+    }
+    if head.authority.is_none() {
+        if head.headers.get_all("host").nth(1).is_some() {
+            return Err("repeated host field");
+        }
+        head.authority = match head.headers.get("host") {
+            Some(h) => Some(Authority::from_bytes(h.as_bytes()).map_err(|_| "invalid host")?),
+            None => None,
+        };
+    }
+    head.scheme.get_or_insert(Scheme::HTTP);
+    // The options of `connection` name more connection-specific fields
+    // (RFC 9110 §7.6.1).
+    let mut drop: Vec<String> = vec!["host".into(), "http2-settings".into()];
+    for value in head.headers.get_all("connection") {
+        let Ok(text) = core::str::from_utf8(value.as_bytes()) else {
+            continue;
+        };
+        drop.extend(
+            text.split(',')
+                .map(|option| option.trim().to_ascii_lowercase())
+                .filter(|option| !option.is_empty()),
+        );
+    }
+    let mut headers = HeaderMap::with_capacity(head.headers.len());
+    for (name, value) in head.headers.iter() {
+        if drop.iter().any(|d| d == name.as_str()) || !check_outgoing(name, value)? {
+            continue;
+        }
+        headers.append(name.clone(), value.clone());
+    }
+    head.headers = headers;
+    head.version = Version::Http2;
+    Ok(head)
+}

@@ -26,4 +26,4 @@ pub mod conn;
 pub mod frame;
 pub mod hpack;
 
-pub use conn::{Config, Connection, ConnectionError, Event, Role, SendError};
+pub use conn::{Config, Connection, ConnectionError, Event, Role, SendError, UpgradeError};

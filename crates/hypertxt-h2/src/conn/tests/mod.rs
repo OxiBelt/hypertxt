@@ -2,6 +2,7 @@
 //! to each other, and a scripted peer sending raw frames.
 
 mod exchange;
+mod upgrade;
 mod violations;
 
 use hypertxt_core::{

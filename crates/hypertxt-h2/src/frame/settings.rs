@@ -124,6 +124,14 @@ impl<'a> SettingsFrame<'a> {
         Self { ack, raw }
     }
 
+    /// Parses and checks a `SETTINGS` payload received outside a frame,
+    /// such as the decoded `HTTP2-Settings` field of an HTTP/1.1 upgrade
+    /// request (RFC 7540 §3.2.1). The result is not an acknowledgement.
+    pub fn from_payload(payload: &'a [u8]) -> Result<Self, FrameError> {
+        validate_settings(payload)?;
+        Ok(Self::from_validated(false, payload))
+    }
+
     /// Whether this acknowledges the peer's settings (`ACK` set, no
     /// parameters).
     pub const fn is_ack(&self) -> bool {
