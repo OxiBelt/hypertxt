@@ -477,10 +477,9 @@ fn malformed_fields() {
     let result = parse(input, "other=:AAAA:");
     assert!(matches!(result, Err(Error::UnmatchedLabel)));
     let both = format!("{input}, other=(\"date\")");
-    assert!(matches!(
-        parse(&both, "sig=:AAAA:"),
-        Err(Error::UnmatchedLabel)
-    ));
+    let head = with_fields(&[("Signature-Input", &both), ("Signature", "sig=:AAAA:")]);
+    let result = verify(&(&head).into(), Some("other"), &RfcKeys::new(), &policy);
+    assert!(matches!(result, Err(Error::UnmatchedLabel)));
     // No signature, or not the one asked for.
     let keys = RfcKeys::new();
     let none = verify(&(&test_request()).into(), None, &keys, &policy);
@@ -631,4 +630,38 @@ fn values_that_cannot_be_signed() {
         matches!(result, Err(Error::InvalidValue { .. })),
         "{result:?}"
     );
+}
+
+/// A member that another party added, with components, parameters or a
+/// signature this crate does not understand, does not fail the
+/// verification of the other signatures (RFC 9421 §3.2, §4.3, §6.4).
+#[test]
+fn unknown_members_do_not_block_others() {
+    let policy = VerifyPolicy::new(NOW);
+    let keys = RfcKeys::new();
+    let head = signed(&test_request(), params());
+    let extra = [
+        ("proxy=(\"@new-thing\")", "proxy=:AAAA:"),
+        ("proxy=(\"x\";newparam)", "proxy=:AAAA:"),
+        ("proxy=(\"Upper\")", "proxy=:AAAA:"),
+        ("proxy=(\"date\")", "proxy=\"not bytes\""),
+        ("proxy=(\"date\")", "other=:AAAA:"),
+    ];
+    for (input, signature) in extra {
+        let mut head = head.clone();
+        set_appended(&mut head, "signature-input", input);
+        set_appended(&mut head, "signature", signature);
+        for label in [Some("sig"), None] {
+            let result = verify(&(&head).into(), label, &keys, &policy);
+            assert!(result.is_ok(), "{input} {signature} {label:?}: {result:?}");
+        }
+        let result = verify(&(&head).into(), Some("proxy"), &keys, &policy);
+        assert!(result.is_err(), "{input} {signature}");
+    }
+}
+
+fn set_appended(head: &mut RequestHead, name: &'static str, value: &str) {
+    let name = hypertxt_core::HeaderName::from_static(name);
+    let value: HeaderValue = value.parse().unwrap();
+    head.headers.append(name, value);
 }

@@ -145,6 +145,24 @@ fn inner_list(member: &ListEntry) -> Result<&hypertxt_core::sf::InnerList, Error
         .ok_or(Error::InvalidField("member is not an Inner List"))
 }
 
+/// The signature parameters of a `Signature-Input` member, with at most
+/// `max_components` components.
+pub(super) fn params_of(
+    member: &ListEntry,
+    max_components: usize,
+) -> Result<SignatureParams, Error> {
+    SignatureParams::from_inner_list(inner_list(member)?, max_components)
+}
+
+/// The signature of a `Signature` member: a Byte Sequence, whose
+/// parameters are ignored.
+pub(super) fn signature_of(member: &ListEntry) -> Result<&[u8], Error> {
+    member
+        .as_item()
+        .and_then(|item| item.bare_item.as_byte_sequence())
+        .ok_or(Error::InvalidField("member is not a Byte Sequence"))
+}
+
 impl SignatureInputField {
     /// Parses the field from its lines (several `Signature-Input` lines
     /// are one Dictionary, RFC 9421 §4.1). A label repeated within the
@@ -158,7 +176,7 @@ impl SignatureInputField {
         I::Item: AsRef<[u8]>,
     {
         Labeled::parse_lines(lines, max_labels, |member| {
-            SignatureParams::from_inner_list(inner_list(member)?, max_components)
+            params_of(member, max_components)
         })
         .map(Self)
     }
@@ -184,11 +202,7 @@ impl SignatureField {
         I::Item: AsRef<[u8]>,
     {
         Labeled::parse_lines(lines, max_labels, |member| {
-            member
-                .as_item()
-                .and_then(|item| item.bare_item.as_byte_sequence())
-                .map(<[u8]>::to_vec)
-                .ok_or(Error::InvalidField("member is not a Byte Sequence"))
+            signature_of(member).map(<[u8]>::to_vec)
         })
         .map(Self)
     }

@@ -3,11 +3,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hypertxt_core::sf::Key;
+use hypertxt_core::sf::{Dictionary, Key};
 
 use super::base::{Config, signature_base};
 use super::component::ComponentId;
-use super::fields::{SignatureField, SignatureInputField};
+use super::fields::{SignatureField, SignatureInputField, params_of, signature_of};
 use super::message::Message;
 use super::params::SignatureParams;
 use super::{Algorithm, Error, SIGNATURE, SIGNATURE_INPUT};
@@ -42,6 +42,18 @@ impl VerifyKey<'_> {
 /// it does not know or trust fails the verification. The key's own
 /// algorithm is the one used, and it must match `alg` when the signature
 /// has one (§3.2 step 6).
+///
+/// `keyid` and `alg` come from the message, which the verifier does not
+/// trust yet: they may select among keys the verifier holds, but never
+/// decide what a key is. In particular a lookup must not build an HMAC key
+/// from the bytes of a public key because `alg` says `hmac-sha256`, which
+/// would let anyone who knows the public key sign (§7.3.6).
+///
+/// The crate keeps no state between verifications: a `nonce` the policy
+/// requires unique (§3.2.1, §7.2.2) is for the caller to check and record
+/// after [`verify`] returns, from [`Verified::params`]. Signatures are not
+/// unique to their message (ECDSA accepts high and low `s`), so they must
+/// not serve as replay-cache keys.
 pub trait KeyLookup {
     /// The key for the signature's `keyid` and `alg` parameters, either
     /// of which can be absent; `None` when there is no trusted key.
@@ -210,10 +222,14 @@ impl Verified {
 /// `Signature-Input` and `Signature` header fields of the message.
 ///
 /// With a `label`, the signature of that label is verified. Without one,
-/// the labels are tried in field order and the first signature that
-/// verifies is returned; when none does, the error of the first label
-/// is. Either way, a malformed field fails as a whole, and so does a
-/// label in one field but not in the other ([`Error::UnmatchedLabel`]).
+/// the labels of `Signature-Input` are tried in field order and the first
+/// signature that verifies is returned; when none does, the error of the
+/// first label is. Both fields must parse as Dictionaries of at most
+/// [`Config::max_labels`](super::Config::max_labels) members, but only the
+/// signatures tried are read further: a member that another party added,
+/// with components or parameters this crate does not know (RFC 9421 §6.4,
+/// §6.5), does not fail the verification of the others. A label tried
+/// must be in both fields ([`Error::UnmatchedLabel`]).
 pub fn verify(
     message: &Message<'_>,
     label: Option<&str>,
@@ -222,14 +238,19 @@ pub fn verify(
 ) -> Result<Verified, Error> {
     let config = &policy.config;
     let headers = message.headers();
-    let input = SignatureInputField::parse_lines(
-        headers.get_all(SIGNATURE_INPUT.as_str()),
-        config.max_labels(),
-        config.max_components(),
-    )?;
-    let signatures =
-        SignatureField::parse_lines(headers.get_all(SIGNATURE.as_str()), config.max_labels())?;
-    verify_with_fields(message, &input, &signatures, label, keys, policy)
+    let input = Dictionary::parse_lines(headers.get_all(SIGNATURE_INPUT.as_str()))?;
+    let signatures = Dictionary::parse_lines(headers.get_all(SIGNATURE.as_str()))?;
+    if input.len() > config.max_labels() || signatures.len() > config.max_labels() {
+        return Err(Error::TooManyLabels);
+    }
+    select(input.iter(), label, |key, member| {
+        let params = params_of(member, config.max_components())?;
+        let signature = signatures
+            .get(key.as_str())
+            .ok_or(Error::UnmatchedLabel)
+            .and_then(signature_of)?;
+        verify_one(message, key, &params, signature, keys, policy)
+    })
 }
 
 /// Verifies a signature of `message` (RFC 9421 §3.2) from fields the
@@ -243,24 +264,28 @@ pub fn verify_with_fields(
     keys: &dyn KeyLookup,
     policy: &VerifyPolicy,
 ) -> Result<Verified, Error> {
-    // RFC 9421 §4: both fields hold the same labels.
-    if input.labels().any(|l| signatures.get(l.as_str()).is_none())
-        || signatures.labels().any(|l| input.get(l.as_str()).is_none())
-    {
-        return Err(Error::UnmatchedLabel);
-    }
+    select(input.iter(), label, |key, params| {
+        let signature = signatures.get(key.as_str()).ok_or(Error::UnmatchedLabel)?;
+        verify_one(message, key, params, signature, keys, policy)
+    })
+}
+
+/// Verifies the entry of `label`, or else tries the entries in order and
+/// returns the first that verifies or the first error.
+fn select<'a, T: 'a>(
+    mut entries: impl Iterator<Item = (&'a Key, &'a T)>,
+    label: Option<&str>,
+    mut verify: impl FnMut(&Key, &T) -> Result<Verified, Error>,
+) -> Result<Verified, Error> {
     if let Some(label) = label {
-        let (key, params) = input
-            .iter()
+        let (key, value) = entries
             .find(|(k, _)| k.as_str() == label)
             .ok_or(Error::MissingSignature)?;
-        let signature = signatures.get(label).ok_or(Error::UnmatchedLabel)?;
-        return verify_one(message, key, params, signature, keys, policy);
+        return verify(key, value);
     }
     let mut first_error = None;
-    for (key, params) in input.iter() {
-        let signature = signatures.get(key.as_str()).ok_or(Error::UnmatchedLabel)?;
-        match verify_one(message, key, params, signature, keys, policy) {
+    for (key, value) in entries {
+        match verify(key, value) {
             Ok(verified) => return Ok(verified),
             Err(e) => {
                 first_error.get_or_insert(e);

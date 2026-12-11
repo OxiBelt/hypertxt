@@ -21,7 +21,10 @@ pub struct HmacKey {
 
 impl HmacKey {
     /// Sets up `key` for HMAC with `hash` (RFC 2104 §2). A key longer than
-    /// a block is hashed first; keys of any length are accepted.
+    /// a block is hashed first; keys of any length are accepted, as some
+    /// protocols derive short ones. A key that is a shared secret should be
+    /// random and at least as long as the hash output (RFC 2104 §3), for
+    /// example 32 bytes for `hmac-sha256` in RFC 9421.
     pub fn new(hash: &dyn HashFunction, key: &[u8]) -> Self {
         let algorithm = hash.algorithm();
         let block_len = algorithm.block_len();
