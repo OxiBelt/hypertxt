@@ -80,6 +80,8 @@ jobs:
   # Unit tests on every supported host with the MSRV and the current stable
   # release, and on Linux with beta and nightly to see upcoming toolchain
   # changes early. Nightly failures are reported without failing the run.
+  # macOS runs on macOS 27 arm64 only; GitHub labels that image `xcode-27`
+  # (there is no `macos-27` label).
   test:
     name: Test (${{ matrix.toolchain }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -93,7 +95,7 @@ jobs:
         os:
           - ubuntu-26.04
           - ubuntu-26.04-arm
-          - macos-latest
+          - xcode-27
           - windows-latest
         toolchain:
           - msrv
