@@ -28,13 +28,18 @@ pub fn ws_conn(data: &[u8]) {
     config.max_message_size = *input.pick(&[16 << 20, 0, 1, 10, 200]);
     let new = || {
         if client {
-            Connection::client(config.clone(), || [0x12, 0x34, 0x56, 0x78])
+            let mut key = 0u32;
+            Connection::client(config.clone(), move || {
+                key = key.wrapping_add(0x0101_0101);
+                key.to_be_bytes()
+            })
         } else {
             Connection::server(config.clone())
         }
     };
     let (mut whole, mut bytewise) = (new(), new());
     let mut sent = Sent::new(if client { Role::Client } else { Role::Server });
+    let mut shown: Vec<u8> = Vec::new();
     for _ in 0..MAX_OPS {
         if input.is_empty() {
             break;
@@ -84,16 +89,23 @@ pub fn ws_conn(data: &[u8]) {
             _ => {
                 let n = usize::from(input.u16());
                 // Looking at the output again adds nothing.
-                let before = whole.pending_transmit().len();
-                assert_eq!(whole.pending_transmit().len(), before);
+                let before = whole.pending_transmit().to_vec();
+                assert_eq!(whole.pending_transmit(), before);
                 let out = whole.pending_transmit();
                 let n = n.min(out.len());
                 sent.add(&out[..n]);
                 assert_eq!(&bytewise.pending_transmit()[..n], &out[..n]);
                 whole.consume_transmit(n);
                 bytewise.consume_transmit(n);
+                shown.drain(..n);
             }
         }
+        // Octets of the output never change once shown, and both
+        // connections show the same.
+        let out = whole.pending_transmit().to_vec();
+        assert_eq!(bytewise.pending_transmit(), out);
+        assert!(out.starts_with(&shown), "the output changed");
+        shown = out;
         let (a, b) = (events(&mut whole), events(&mut bytewise));
         assert_eq!(a, b);
         for event in a {

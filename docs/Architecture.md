@@ -553,13 +553,15 @@ peer's close frame), sends with `send_text`, `send_binary`, `send_ping`,
 A broken rule fails the connection (§7.1.7): a close frame with 1002, 1007
 or 1009 is queued, and `recv` keeps returning the `Error`. A ping is
 answered with a pong until the peer's close frame, even after this
-endpoint's (§5.5.2). While an automatic pong waits in the output, a later
-one replaces it if nothing of it was written, or waits for it otherwise
-(§5.5.3 allows answering only the latest ping), so a peer that never reads
-cannot grow the output; events are queued per `recv` call, so the caller
-polls them after each one. A close frame is answered with the same code,
-after which nothing is received; `is_closed` says when the
-transport may be closed, by the server first (§7.1.1). Messages are sent
+endpoint's (§5.5.2). While an automatic pong is in the output, the pong
+for a later ping waits until it is written, and a still later ping
+replaces the waiting one (§5.5.3 allows answering only the latest ping),
+so a peer that never reads cannot grow the output, and octets of the
+output never change once returned. Events are queued per `recv` call, so
+the caller polls them after each one. A close frame is answered with the
+same code, after which nothing is received and no pong is sent;
+`is_closed` says when the transport may be closed, by the server first
+(§7.1.1). Messages are sent
 in one frame each.
 
 ## Header fields

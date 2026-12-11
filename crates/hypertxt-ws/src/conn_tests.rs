@@ -337,8 +337,13 @@ fn a_peer_that_never_reads_cannot_grow_the_output() {
         // An event loop looks at the output each time, and cannot write.
         assert_eq!(s.pending_transmit().len(), 127);
     }
-    // The pong answers the latest ping.
-    assert_eq!(s.pending_transmit()[2], 999u32 as u8);
+    // The first pong stays as shown; the latest ping's waits for it to
+    // be written.
+    let first = s.pending_transmit().to_vec();
+    assert_eq!(first[2], 0);
+    s.consume_transmit(127);
+    let latest = s.pending_transmit().to_vec();
+    assert_eq!((latest.len(), latest[2]), (127, 999u32 as u8));
     // A pong partly written stays; the latest waits for it.
     s.consume_transmit(10);
     s.recv(&frame(Role::Client, true, 0x9, b"next")).unwrap();
@@ -400,4 +405,31 @@ fn empty_messages_fit_any_limit() {
             .code,
         CloseCode::MESSAGE_TOO_BIG
     );
+}
+
+#[test]
+fn the_output_only_grows_until_written() {
+    for mut c in [server(), client()] {
+        let (from, mut peer) = match c.role() {
+            Role::Server => (Role::Client, client()),
+            Role::Client => (Role::Server, server()),
+        };
+        c.recv(&frame(from, true, 0x9, b"a")).unwrap();
+        let shown = c.pending_transmit().to_vec();
+        c.recv(&frame(from, true, 0x9, b"longer")).unwrap();
+        c.send_text("x").unwrap();
+        assert!(c.pending_transmit().starts_with(&shown));
+        // The pong for "longer" follows once the first one is written.
+        let mut wire = output(&mut c);
+        wire.extend(output(&mut c));
+        peer.recv(&wire).unwrap();
+        assert_eq!(
+            events(&mut peer),
+            [
+                Event::Pong(b"a".to_vec()),
+                text("x"),
+                Event::Pong(b"longer".to_vec())
+            ]
+        );
+    }
 }

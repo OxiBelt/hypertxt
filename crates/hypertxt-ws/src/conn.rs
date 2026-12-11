@@ -67,8 +67,10 @@ pub enum Message {
 pub enum Event {
     /// A data message arrived, all its fragments together.
     Message(Message),
-    /// A ping arrived with this application data; the pong is queued
-    /// already (§5.5.2), even after this endpoint sent a close frame.
+    /// A ping arrived with this application data. A pong answers it
+    /// (§5.5.2), even after this endpoint sent a close frame, unless a
+    /// later ping arrives before the pong could join the output (§5.5.3)
+    /// or the peer's close frame arrives first.
     Ping(Vec<u8>),
     /// A pong arrived with this application data (§5.5.3).
     Pong(Vec<u8>),
@@ -174,8 +176,8 @@ pub struct Connection {
     /// The payload of the pong answering the latest ping, while it waits
     /// (§5.5.3 lets an endpoint answer only the latest).
     pong: Option<Vec<u8>>,
-    /// Where the automatic pong in `send_buf` is, until it is written.
-    pong_mark: Option<PongMark>,
+    /// Where the automatic pong in `send_buf` ends, until it is written.
+    pong_end: Option<usize>,
     close_sent: bool,
     close_received: bool,
     error: Option<Error>,
@@ -218,7 +220,7 @@ impl Connection {
             events: VecDeque::new(),
             send_buf: Vec::new(),
             pong: None,
-            pong_mark: None,
+            pong_end: None,
             close_sent: false,
             close_received: false,
             error: None,
@@ -437,6 +439,8 @@ impl Connection {
         };
         self.close_received = true;
         self.partial = None;
+        // No pong after the peer's close frame (§5.5.2).
+        self.pong = None;
         if !self.close_sent {
             // Echo the status code (§5.5.1); none when none came.
             let echo = if code == CloseCode::NO_STATUS {
@@ -493,33 +497,18 @@ impl Connection {
         }
     }
 
-    /// Moves the waiting pong to the output: in place of the automatic
-    /// pong there if nothing of it was written and nothing follows it,
-    /// after the output once that one is written, or at the end if there
-    /// is none. So the output holds at most one automatic pong.
+    /// Appends the waiting pong to the output, unless the automatic pong
+    /// before it is still there: then it waits, and a later ping replaces
+    /// it. So the output holds at most one automatic pong, and only grows
+    /// until it is consumed.
     fn flush_pong(&mut self) {
-        let Some(data) = self.pong.take() else {
+        if self.pong_end.is_some() {
             return;
-        };
-        let start = match self.pong_mark {
-            None => self.send_buf.len(),
-            Some(PongMark {
-                start: Some(start),
-                end,
-            }) if end == self.send_buf.len() => {
-                self.send_buf.truncate(start);
-                start
-            }
-            Some(_) => {
-                self.pong = Some(data);
-                return;
-            }
-        };
-        self.write_frame(OpCode::PONG, &data);
-        self.pong_mark = Some(PongMark {
-            start: Some(start),
-            end: self.send_buf.len(),
-        });
+        }
+        if let Some(data) = self.pong.take() {
+            self.write_frame(OpCode::PONG, &data);
+            self.pong_end = Some(self.send_buf.len());
+        }
     }
 
     fn check_open(&self) -> Result<(), SendError> {
@@ -586,7 +575,9 @@ impl Connection {
     }
 
     /// The octets to write to the transport, with the pong answering the
-    /// latest ping unless the one before is still in them.
+    /// latest ping unless the one before is still in them. The output only
+    /// grows until [`consume_transmit`](Self::consume_transmit): octets
+    /// returned once never change.
     pub fn pending_transmit(&mut self) -> &[u8] {
         self.flush_pong();
         &self.send_buf
@@ -597,24 +588,10 @@ impl Connection {
     pub fn consume_transmit(&mut self, n: usize) {
         let n = n.min(self.send_buf.len());
         self.send_buf.drain(..n);
-        if let Some(mark) = &mut self.pong_mark {
-            if mark.end <= n {
-                self.pong_mark = None;
-            } else {
-                mark.end -= n;
-                // A pong written in part can no longer be replaced.
-                mark.start = mark.start.and_then(|s| s.checked_sub(n));
-            }
-        }
+        self.pong_end = self
+            .pong_end
+            .and_then(|end| end.checked_sub(n).filter(|&e| e > 0));
     }
-}
-
-/// The automatic pong in the output: where it starts, unless part of it
-/// was written, and where it ends.
-#[derive(Clone, Copy, Debug)]
-struct PongMark {
-    start: Option<usize>,
-    end: usize,
 }
 
 fn current_done(current: &Option<Current>) -> bool {
