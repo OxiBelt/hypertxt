@@ -65,5 +65,5 @@ pub mod scram;
 pub mod signatures;
 #[cfg(test)]
 mod test_keys;
-#[cfg(any(feature = "basic", feature = "digest-auth"))]
+#[cfg(any(feature = "basic", feature = "digest-auth", feature = "scram"))]
 mod userpass;

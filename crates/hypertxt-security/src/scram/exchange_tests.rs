@@ -184,7 +184,7 @@ fn rfc7804_example() {
     )
     .unwrap();
     assert_eq!(received.sid.as_deref(), Some(server.sid()));
-    let done = server.verify_client_final(&received.data).unwrap();
+    let done = server.verify_credentials(&received).unwrap();
     assert_eq!(
         done.server_final(),
         "v=8hijqPrqPCmSN/gl2kogo4dBQD8q6AB/l4k9skRkz1s="
@@ -270,6 +270,29 @@ fn rfc7677_server() -> (ServerFirst, String) {
          p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=",
     );
     (server, final_message)
+}
+
+#[test]
+fn verify_credentials_checks_the_session() {
+    let (server, good) = rfc7677_server();
+    let credentials = |mechanism, sid: Option<&str>| ScramCredentials {
+        sid: sid.map(String::from),
+        ..ScramCredentials::new(mechanism, good.clone().into_bytes())
+    };
+    for wrong in [
+        credentials(Mechanism::ScramSha1, Some("sid")),
+        credentials(Mechanism::ScramSha256, Some("other")),
+        credentials(Mechanism::ScramSha256, None),
+    ] {
+        let (server, _) = rfc7677_server();
+        let e = server.verify_credentials(&wrong).unwrap_err();
+        assert_eq!(e, Error::SessionMismatch);
+        assert_eq!(e.server_error_value(), "other-error");
+    }
+    let done = server
+        .verify_credentials(&credentials(Mechanism::ScramSha256, Some("sid")))
+        .unwrap();
+    assert_eq!(done.sid(), "sid");
 }
 
 #[test]
@@ -377,26 +400,15 @@ fn channel_binding_flags() {
         Error::ChannelBindingNotSupported
     );
 
-    // `y`: accepted by a server without channel binding; `c=` carries the
-    // `y` header.
-    let salt = b"salt";
-    let stored = StoredCredentials::derive(provider(), mechanism, "pencil", salt, 4096).unwrap();
-    let first = ClientFirst::parse(mechanism, b"y,,n=user,r=abc", &limits).unwrap();
-    let server = ServerFirst::with_nonce(provider(), &first, &stored, "def", "sid").unwrap();
-    let keys = Keys::derive(
-        mechanism.hash_function(provider()).unwrap(),
-        "pencil",
-        salt,
-        4096,
-    )
-    .unwrap();
-    let without_proof = "c=eSws,r=abcdef";
-    let hash = mechanism.hash_function(provider()).unwrap();
-    let am = auth_message("n=user,r=abc", server.server_first(), without_proof);
-    let signature = HmacKey::new(hash, keys.stored_key.as_bytes()).sign(&am);
-    let proof = xor(keys.client_key.as_bytes(), signature.as_bytes());
-    let message = format!("{without_proof},p={}", BASE64.encode(&proof));
-    assert!(server.verify_client_final(message.as_bytes()).is_ok());
+    // `y` (RFC 5802 §6) is invalid in HTTP SCRAM: RFC 7804 §5 says the
+    // header always starts with `n`.
+    for message in [&b"y,,n=user,r=abc"[..], b"y,a=admin,n=user,r=abc"] {
+        assert_eq!(
+            ClientFirst::parse(mechanism, message, &limits).unwrap_err(),
+            Error::Malformed
+        );
+    }
+    assert!(ClientFirst::parse(mechanism, b"n,,n=user,r=abc", &limits).is_ok());
 }
 
 #[test]

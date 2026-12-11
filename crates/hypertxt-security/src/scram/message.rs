@@ -93,10 +93,10 @@ pub(super) fn parse_client_first(msg: &str) -> Result<ClientFirstMessage<'_>, Er
     if msg.starts_with("p=") {
         return Err(Error::ChannelBindingNotSupported);
     }
-    let after_flag = msg
-        .strip_prefix("n,")
-        .or_else(|| msg.strip_prefix("y,"))
-        .ok_or(Error::Malformed)?;
+    // RFC 7804 §5: the GS2 header always starts with `n`; otherwise the
+    // message is invalid. RFC 5802 §5 also allowed `y`, but the newer RFC
+    // wins.
+    let after_flag = msg.strip_prefix("n,").ok_or(Error::Malformed)?;
     let (authzid, bare) = after_flag.split_once(',').ok_or(Error::Malformed)?;
     let authzid = match authzid {
         "" => None,

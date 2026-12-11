@@ -75,13 +75,12 @@
 //! hypertxt has no TLS to bind to. The client always sends the GS2 header
 //! `n,,` (no channel binding support, no authorization identity). The
 //! server refuses a `p=` flag (the client requires channel binding) with
-//! [`Error::ChannelBindingNotSupported`]. It accepts `y` (the client
-//! supports channel binding but thinks that the server does not): RFC
-//! 5802 §6 makes the server fail on `y` only if it supports channel
-//! binding itself, which this one does not; the `c=` attribute must then
-//! carry the `y` header. RFC 7804 §5 says that the header always starts
-//! with `n`; RFC 5802 §5 lets it start with `y`, and since a `y` client
-//! offers nothing that `n` does not, the server takes both.
+//! [`Error::ChannelBindingNotSupported`], and any other flag, `y`
+//! included, as [`Error::Malformed`]: RFC 7804 §5 says that the header
+//! always starts with `n` and that authentication MUST fail otherwise.
+//! RFC 5802 §5 and §6 let a client that supports channel binding but
+//! thinks that the server does not send `y`; where the two disagree, the
+//! newer RFC 7804 is followed.
 //!
 //! # Usernames and passwords
 //!
@@ -89,9 +88,12 @@
 //! RFC 7613, which RFC 8265 obsoletes without changing it. The username
 //! of RFC 5802 §5.1 was prepared with SASLprep (RFC 4013), which RFC 8265
 //! replaces with the username profiles (RFC 8265 §2, §3.2): this module
-//! enforces [`UsernameCasePreserved`] on each space-separated userpart
-//! (RFC 8265 §3.1), on the client before sending and on the server before
-//! handing the name to the caller. Case mapping is left to the last
+//! enforces [`UsernameCasePreserved`](crate::precis::UsernameCasePreserved)
+//! on each userpart of a `username` (RFC 8265 §3.1: userparts separated
+//! by one or more spaces, none leading or trailing), on the client before
+//! sending and on the server before handing the name to the caller. The
+//! rule is the one `Basic` and `Digest` apply, without their refusal of
+//! `:`. Case mapping is left to the last
 //! moment, as RFC 8265 §3.2 recommends: a server that treats usernames
 //! without regard to case applies
 //! [`UsernameCaseMapped`](crate::precis::UsernameCaseMapped) when it looks
@@ -140,7 +142,7 @@ use crate::crypto::{
     CryptoError, CryptoProvider, HashAlgorithm, HashFunction, HmacKey, MAX_HASH_LEN, Output,
     pbkdf2_hmac,
 };
-use crate::precis::{OpaqueString, UsernameCasePreserved};
+use crate::userpass;
 
 mod client;
 #[cfg(test)]
@@ -284,6 +286,9 @@ pub enum Error {
     ServerError(String),
     /// The scheme is not a SCRAM mechanism of this module.
     UnsupportedMechanism,
+    /// Credentials of another mechanism or `sid` than the session they
+    /// are checked against, or without `sid`.
+    SessionMismatch,
     /// A cryptographic operation failed, or the provider lacks the hash.
     Crypto(CryptoError),
 }
@@ -322,6 +327,7 @@ impl fmt::Debug for Error {
             Self::InvalidServerSignature => f.write_str("InvalidServerSignature"),
             Self::ServerError(value) => f.debug_tuple("ServerError").field(value).finish(),
             Self::UnsupportedMechanism => f.write_str("UnsupportedMechanism"),
+            Self::SessionMismatch => f.write_str("SessionMismatch"),
             Self::Crypto(e) => f.debug_tuple("Crypto").field(e).finish(),
         }
     }
@@ -345,6 +351,7 @@ impl fmt::Display for Error {
                 write!(f, "SCRAM: server error {}", value.escape_debug())
             }
             Self::UnsupportedMechanism => f.write_str("SCRAM: unsupported mechanism"),
+            Self::SessionMismatch => f.write_str("SCRAM: credentials of another session"),
             Self::Crypto(e) => write!(f, "SCRAM: {e}"),
         }
     }
@@ -397,33 +404,16 @@ fn unescape_saslname(name: &str) -> Result<String, Error> {
 }
 
 /// Enforces UsernameCasePreserved on each userpart of `username`
-/// (RFC 8265 §3.1: userparts separated by spaces).
+/// (RFC 8265 §3.1: userparts separated by one or more spaces, none
+/// leading or trailing), as `Basic` and `Digest` do but with `:` allowed.
 fn enforce_username(username: &str) -> Result<String, Error> {
-    if username.is_empty() || username.starts_with(' ') || username.ends_with(' ') {
-        return Err(Error::InvalidUsername);
-    }
-    let mut out = String::with_capacity(username.len());
-    for (i, part) in username.split(' ').enumerate() {
-        if i > 0 {
-            out.push(' ');
-        }
-        if !part.is_empty() {
-            let part = UsernameCasePreserved
-                .enforce(part)
-                .map_err(|_| Error::InvalidUsername)?;
-            out.push_str(&part);
-        }
-    }
-    Ok(out)
+    userpass::enforce_userparts(username).map_err(|_| Error::InvalidUsername)
 }
 
 /// Enforces OpaqueString on `password` (RFC 7804 §2.2, RFC 8265 §4.2), in
 /// a buffer cleared when dropped.
 fn enforce_password(password: &str) -> Result<zeroize::Zeroizing<String>, Error> {
-    OpaqueString
-        .enforce(password)
-        .map(zeroize::Zeroizing::new)
-        .map_err(|_| Error::InvalidPassword)
+    userpass::enforce_password(password).map_err(|_| Error::InvalidPassword)
 }
 
 /// Whether `s` is a nonce: one or more printable ASCII characters other

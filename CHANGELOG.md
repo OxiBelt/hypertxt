@@ -37,7 +37,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt-security`: SCRAM authentication (RFC 7804) in the `scram`
   module (feature `scram`): SCRAM-SHA-256 and the legacy SCRAM-SHA-1,
   client and server state machines over the messages of RFC 5802
-  without channel binding, stored credentials derived from a password,
+  without channel binding (a GS2 header other than `n` is refused, as
+  RFC 7804 §5 requires), stored credentials derived from a password,
   the `realm`, `sid`, `data`, `sr`, `ttl` and `stale` parameters of
   `WWW-Authenticate`, `Authorization` and `Authentication-Info`, PRECIS
   profiles for usernames and passwords (RFC 8265), constant-time

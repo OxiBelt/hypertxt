@@ -66,7 +66,8 @@ impl ScramChallenge {
     /// [`Error::TooLong`] when `data` would decode to more than
     /// [`Limits::max_message_len`] octets, and with [`Error::Malformed`]
     /// for a `token68` or a parameter value that does not follow RFC 7804
-    /// §7.
+    /// §7, such as a `stale` other than `true` or `false` (without regard
+    /// to case, §5.1).
     pub fn parse(challenge: &Challenge, limits: &Limits) -> Result<Self, Error> {
         let mechanism =
             Mechanism::from_scheme(challenge.scheme()).ok_or(Error::UnsupportedMechanism)?;
@@ -79,7 +80,7 @@ impl ScramChallenge {
                 "data" => out.data = Some(data(value, limits)?),
                 "sr" => out.sr = Some(nonce(value)?),
                 "ttl" => out.ttl = Some(ttl(value)?),
-                "stale" => out.stale = value.eq_ignore_ascii_case(b"true"),
+                "stale" => out.stale = stale(value)?,
                 _ => {}
             }
         }
@@ -294,6 +295,18 @@ fn ttl(value: &[u8]) -> Result<u32, Error> {
         .ok()
         .and_then(|v| v.parse().ok())
         .ok_or(Error::Malformed)
+}
+
+/// `stale = "stale=" ( "true" / "false" )` (RFC 7804 §7), without regard
+/// to case as §5.1 says; any other value is malformed.
+fn stale(value: &[u8]) -> Result<bool, Error> {
+    if value.eq_ignore_ascii_case(b"true") {
+        Ok(true)
+    } else if value.eq_ignore_ascii_case(b"false") {
+        Ok(false)
+    } else {
+        Err(Error::Malformed)
+    }
 }
 
 /// `data = base64`, decoded, at most `limits.max_message_len` octets.

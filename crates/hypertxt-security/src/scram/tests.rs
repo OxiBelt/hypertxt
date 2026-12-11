@@ -56,7 +56,13 @@ fn username_profile() {
         enforce_username("Juliet Capulet").unwrap(),
         "Juliet Capulet"
     );
-    for bad in ["", " user", "user ", "us\u{0007}er", "\u{2163}"] {
+    // More than one space between userparts, kept as received.
+    assert_eq!(
+        enforce_username("Juliet  Capulet").unwrap(),
+        "Juliet  Capulet"
+    );
+    assert_eq!(enforce_username("a:b").unwrap(), "a:b");
+    for bad in ["", " ", " user", "user ", "a  ", "us\u{0007}er", "\u{2163}"] {
         assert_eq!(
             enforce_username(bad),
             Err(Error::InvalidUsername),
@@ -95,8 +101,8 @@ fn client_first_syntax() {
     assert_eq!(m.nonce, "fyko+d2lbbFgONRv9qkxdawL");
     assert_eq!(m.bare, "n=user,r=fyko+d2lbbFgONRv9qkxdawL");
 
-    let m = parse_client_first("y,a=ad=2Cmin,n=us=3Der,r=x,q=ignored").unwrap();
-    assert_eq!(m.gs2_header, "y,a=ad=2Cmin,");
+    let m = parse_client_first("n,a=ad=2Cmin,n=us=3Der,r=x,q=ignored").unwrap();
+    assert_eq!(m.gs2_header, "n,a=ad=2Cmin,");
     assert_eq!(m.authzid.as_deref(), Some("ad,min"));
     assert_eq!(m.username, "us=er");
     assert_eq!(m.bare, "n=us=3Der,r=x,q=ignored");
@@ -123,6 +129,8 @@ fn client_first_syntax() {
         "n,",
         "n,,",
         "x,,n=user,r=x",
+        "y,,n=user,r=x",
+        "Y,,n=user,r=x",
         "n,b=x,n=user,r=x",
         "n,,r=x,n=user",
         "n,,n=user",
@@ -340,6 +348,22 @@ fn rfc7804_reauthentication_challenges() {
     assert_eq!(header, "SCRAM-SHA-1 sr=XYZ, stale=true");
     let parsed = Challenge::parse_list(b"SCRAM-SHA-1 sr=XYZ, stale=TRUE").unwrap();
     assert_eq!(ScramChallenge::parse(&parsed[0], &limits).unwrap(), stale);
+    // `stale` is `true` or `false` (RFC 7804 §7), without regard to case.
+    for (value, expected) in [("false", false), ("FALSE", false), ("True", true)] {
+        let header = format!("SCRAM-SHA-1 sr=XYZ, stale={value}");
+        let parsed = Challenge::parse_list(header.as_bytes()).unwrap();
+        let challenge = ScramChallenge::parse(&parsed[0], &limits).unwrap();
+        assert_eq!(challenge.stale, expected, "{value}");
+    }
+    for value in ["yes", "1", "\"\"", "truex", "t"] {
+        let header = format!("SCRAM-SHA-1 sr=XYZ, stale={value}");
+        let parsed = Challenge::parse_list(header.as_bytes()).unwrap();
+        assert_eq!(
+            ScramChallenge::parse(&parsed[0], &limits).unwrap_err(),
+            Error::Malformed,
+            "{value}"
+        );
+    }
 }
 
 #[test]

@@ -12,8 +12,8 @@ use hypertxt_core::field::is_token;
 
 use super::message;
 use super::{
-    Error, Keys, Limits, Mechanism, ScramChallenge, ScramInfo, auth_message, enforce_password,
-    enforce_username, is_printable, random_nonce, xor,
+    Error, Keys, Limits, Mechanism, ScramChallenge, ScramCredentials, ScramInfo, auth_message,
+    enforce_password, enforce_username, is_printable, random_nonce, xor,
 };
 use crate::crypto::{CryptoError, CryptoProvider, HashFunction, HmacKey, Output, constant_time_eq};
 
@@ -312,9 +312,26 @@ impl ServerFirst {
         .to_challenge()
     }
 
+    /// Verifies the client's second `Authorization`, read with
+    /// [`ScramCredentials::parse`]: its mechanism and `sid` must be this
+    /// session's, or this fails with [`Error::SessionMismatch`]; then its
+    /// `data` is the client-final-message, as for
+    /// [`verify_client_final`](Self::verify_client_final). Consumes the
+    /// state: a session gets one attempt.
+    pub fn verify_credentials(self, credentials: &ScramCredentials) -> Result<ServerFinal, Error> {
+        if credentials.mechanism != self.mechanism
+            || credentials.sid.as_deref() != Some(self.sid.as_str())
+        {
+            return Err(Error::SessionMismatch);
+        }
+        self.verify_client_final(&credentials.data)
+    }
+
     /// Verifies the client-final-message (the decoded `data` of the
     /// client's second `Authorization`), consuming the state: a session
-    /// gets one attempt.
+    /// gets one attempt. The caller has matched the credentials'
+    /// mechanism and `sid` to this session, or uses
+    /// [`verify_credentials`](Self::verify_credentials), which does.
     ///
     /// Fails with [`Error::ChannelBindingMismatch`] when `c=` is not the
     /// GS2 header of the first message, with [`Error::NonceMismatch`] when
