@@ -40,17 +40,9 @@ pub fn iri_origin(data: &[u8]) {
         check_iri(&iri);
         let origin = Origin::of(&uri);
         check_origin(&origin);
-        // `Reference::normalize` drops a port above 65535 for a scheme
-        // without a default port, which changes an opaque origin into a
-        // tuple one; only ports that fit are compared.
-        if uri
-            .port()
-            .is_none_or(|p| p.is_empty() || p.parse::<u16>().is_ok())
-        {
-            let normalized = Origin::of(&uri.normalized());
-            assert_eq!(normalized.is_opaque(), origin.is_opaque());
-            assert!(origin.is_opaque() || normalized.same_origin(&origin));
-        }
+        let normalized = Origin::of(&uri.normalized());
+        assert_eq!(normalized.is_opaque(), origin.is_opaque());
+        assert!(origin.is_opaque() || normalized.same_origin(&origin));
     }
     if let Some(newline) = data.iter().position(|&b| b == b'\n') {
         let (base, reference) = (&data[..newline], &data[newline + 1..]);
