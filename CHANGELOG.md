@@ -13,3 +13,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `Version`, `HeaderName`, `HeaderValue`, `HeaderMap`, `Scheme`,
   `Authority`, `PathAndQuery`, `Uri`, `RequestHead`, `ResponseHead`,
   `Request` and `Response`), re-exported at the root of `hypertxt`.
+- `hypertxt-h1`: HTTP/1.1 message syntax without I/O: request and response
+  heads, trailer sections, body framing that refuses ambiguous
+  `Content-Length` and `Transfer-Encoding` combinations, the chunked
+  transfer coding and limits on peer-controlled input.
