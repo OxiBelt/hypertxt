@@ -179,6 +179,9 @@ fn normalization() {
         ),
         ("ftp://h:/", "ftp://h/"),
         ("ftp://h:21", "ftp://h:21"),
+        ("foo://h:70000/", "foo://h:70000/"),
+        ("//h:99999/x", "//h:99999/x"),
+        ("http://h:70000/", "http://h:70000/"),
         ("../a/./b", "../a/./b"),
         ("/a/./b/..", "/a/"),
     ] {
@@ -227,6 +230,14 @@ fn lenient() {
     );
     assert_eq!(Reference::parse_lenient(b"/a%41"), Ok(r("/a%41")));
     assert!(Reference::parse_lenient(b"//h:x").is_err());
+    let uri = Reference::parse_lenient(b"http://[::1]:8/p[0]?a[]=1#[x]").unwrap();
+    assert_eq!(uri.to_string(), "http://[::1]:8/p%5B0%5D?a%5B%5D=1#%5Bx%5D");
+    let uri = Reference::parse_lenient(b"//[v1.x]/a?[").unwrap();
+    assert_eq!(uri.to_string(), "//[v1.x]/a?%5B");
+    assert_eq!(
+        Reference::parse_lenient(b"a[b]").unwrap().path(),
+        "a%5Bb%5D"
+    );
 }
 
 #[test]
