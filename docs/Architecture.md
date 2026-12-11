@@ -355,9 +355,10 @@ have data in hand into the connection in the scheduler's order, each turn
 of its task: a response's priority is the client's
 (`Connection::stream_priority`), with the parameters of the response's own
 `Priority` field, if the service set one, replacing the client's (§8).
-Each body moves at most one frame of its channel per turn, so the order
-decides who goes first when flow control or the output buffer limit
-leaves room for only some; a response without data in hand does not hold
+Each body moves at most one chunk of its channel per turn, which may
+become several `DATA` frames as flow control allows, so the order decides
+who goes first when flow control or the output buffer limit leaves room
+for only some; a response without data in hand does not hold
 back the ones after it. The client sends the `Priority` field like any
 other, and the HTTP/1.1 server, which sends one response at a time, does
 not schedule.

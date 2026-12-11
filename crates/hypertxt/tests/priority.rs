@@ -84,7 +84,10 @@ async fn data_order(requests: &[RequestHead], update: Option<(usize, Priority)>)
     if let Some((index, priority)) = update {
         conn.send_priority_update(ids[index], priority).unwrap();
     }
-    // The heads come first; the data waits for the window.
+    // The heads come first; the data waits for the window. The server
+    // takes the first chunk of a body in hand in the same turn as it
+    // writes the head (the order of `Driver::poll` in src/server/h2.rs),
+    // so every body waits in hand once all heads came.
     let mut heads = BTreeSet::new();
     let mut buf = vec![0; 64 * 1024];
     while heads.len() < ids.len() {
@@ -167,10 +170,11 @@ async fn priority_update_reorders() {
 
 #[tokio::test]
 async fn response_priority_refines_the_request() {
-    // The server's view wins for the parameters it gives (§8).
+    // The server's view wins for the parameters it gives, and the client's
+    // stays for the others (§8): stream 3 keeps `i`.
     let requests = [
         request(&[("priority", "u=0")]),
-        request(&[("priority", "u=5"), ("x-answer-priority", "u=0, i")]),
+        request(&[("priority", "u=5, i"), ("x-answer-priority", "u=0")]),
         request(&[("priority", "u=6"), ("x-answer-priority", "u=0")]),
     ];
     let order = data_order(&requests, None).await;
