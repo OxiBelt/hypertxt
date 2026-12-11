@@ -201,7 +201,9 @@ fn is_ipv6(bytes: &[u8]) -> bool {
             if tail.windows(2).any(|w| w == b"::") {
                 return false;
             }
-            match (groups(head, tail.is_empty()), groups(tail, true)) {
+            // The IPv4 form ends the address, so only the part after `::`
+            // may hold it.
+            match (groups(head, false), groups(tail, true)) {
                 (Some(h), Some(t)) => h + t <= 7,
                 _ => false,
             }
@@ -546,6 +548,8 @@ mod tests {
             b"[12345::]",
             b"[::256.0.0.1]",
             b"[v.x]",
+            b"[1.2.3.4::]",
+            b"[1:1.2.3.4::]",
             b"%00",
             b"a%7f",
             b"ho st",
