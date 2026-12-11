@@ -14,5 +14,8 @@ keywords = ["http", "http2", "h2", "h2c"]
 categories = ["network-programming", "web-programming::http-client", "web-programming::http-server"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 
+[dependencies]
+hypertxt-core.workspace = true
+
 [lints]
 workspace = true

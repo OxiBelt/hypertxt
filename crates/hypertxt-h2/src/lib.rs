@@ -13,10 +13,17 @@
 //!   decoding with the checks a frame needs on its own, and encoding.
 //! - [`hpack`]: HPACK field compression (RFC 7541): an encoder and a decoder
 //!   per direction, with bounded decoding of untrusted field blocks.
+//! - [`conn`]: the connection state machine (RFC 9113 §3 to §8): the
+//!   preface, settings, streams, flow control, field validation and the
+//!   mapping of messages onto `hypertxt-core` heads, for clients and
+//!   servers.
 //!
-//! Streams, flow control and settings follow; see the
+//! See the
 //! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md).
 //! The high-level API of the `hypertxt` crate builds on this crate.
 
+pub mod conn;
 pub mod frame;
 pub mod hpack;
+
+pub use conn::{Config, Connection, ConnectionError, Event, Role, SendError};

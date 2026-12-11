@@ -30,3 +30,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   of every RFC 9113 frame type with the checks a frame needs on its own.
 - `hypertxt-h2`: HPACK field compression (`hpack`, RFC 7541) with bounded
   decoding of untrusted field blocks.
+- `hypertxt-h2`: the sans-I/O connection state machine (`conn`) for
+  clients and servers, mapping messages onto the `hypertxt-core` heads,
+  with flow control driven by the application and limits against abusive
+  peers. Server push is not supported.
