@@ -95,6 +95,7 @@ fn credentials_parse_rules() {
     for (name, from, to) in [
         ("nc", "nc=00000001", "nc=1"),
         ("nc", "nc=00000001", "nc=0000000x"),
+        ("nc", "nc=00000001", "nc=00000000"),
         ("qop", "qop=auth", "qop=auth-conf"),
         ("response", "response=\"7539", "response=\"753"),
         ("response", "response=\"7539", "response=\"x539"),
@@ -573,7 +574,21 @@ mod rustcrypto {
         assert_eq!(key.check(n, 1000, 60, b"realm"), NonceCheck::Valid);
         assert_eq!(key.check(n, 1060, 60, b"realm"), NonceCheck::Valid);
         assert_eq!(key.check(n, 1061, 60, b"realm"), NonceCheck::Stale);
-        assert_eq!(key.check(n, 999, 60, b"realm"), NonceCheck::Invalid);
+        // From the future: valid within the clock skew, invalid beyond.
+        assert_eq!(DEFAULT_NONCE_CLOCK_SKEW, 5);
+        assert_eq!(key.check(n, 995, 60, b"realm"), NonceCheck::Valid);
+        assert_eq!(key.check(n, 994, 60, b"realm"), NonceCheck::Invalid);
+        assert_eq!(key.check(n, 0, 60, b"realm"), NonceCheck::Invalid);
+        let strict = NonceKey::new(provider(), &[7; 32])
+            .unwrap()
+            .with_clock_skew(0);
+        assert_eq!(strict.check(n, 1000, 60, b"realm"), NonceCheck::Valid);
+        assert_eq!(strict.check(n, 999, 60, b"realm"), NonceCheck::Invalid);
+        let lenient = NonceKey::new(provider(), &[7; 32])
+            .unwrap()
+            .with_clock_skew(30);
+        assert_eq!(lenient.check(n, 970, 60, b"realm"), NonceCheck::Valid);
+        assert_eq!(lenient.check(n, 969, 60, b"realm"), NonceCheck::Invalid);
         assert_eq!(key.check(n, 1000, 60, b"other"), NonceCheck::Invalid);
         assert_eq!(key.check(n, 1000, 60, b"realm\0"), NonceCheck::Invalid);
         let other_key = NonceKey::new(provider(), &[8; 32]).unwrap();
@@ -688,6 +703,124 @@ mod rustcrypto {
         );
         let debug = format!("{s:?}");
         assert!(debug.contains("realm"), "{debug}");
+    }
+
+    /// A provider whose hashes count the computations they start.
+    mod counting {
+        use alloc::boxed::Box;
+        use core::sync::atomic::{AtomicUsize, Ordering};
+
+        use crate::crypto::{
+            CryptoError, CryptoProvider, HashAlgorithm, HashContext, HashFunction, SecureRandom,
+        };
+
+        static STARTED: AtomicUsize = AtomicUsize::new(0);
+
+        #[derive(Debug)]
+        struct Counting(HashAlgorithm);
+
+        impl HashFunction for Counting {
+            fn algorithm(&self) -> HashAlgorithm {
+                self.0
+            }
+
+            fn start(&self) -> Box<dyn HashContext> {
+                STARTED.fetch_add(1, Ordering::Relaxed);
+                let inner = crate::crypto::rustcrypto::provider().hash(self.0);
+                inner.unwrap().start()
+            }
+        }
+
+        #[derive(Debug)]
+        struct NoRandom;
+
+        impl SecureRandom for NoRandom {
+            fn fill(&self, _: &mut [u8]) -> Result<(), CryptoError> {
+                Err(CryptoError::Random)
+            }
+        }
+
+        pub(super) static PROVIDER: CryptoProvider = CryptoProvider {
+            hashes: &[
+                &Counting(HashAlgorithm::Sha256),
+                &Counting(HashAlgorithm::Sha512_256),
+            ],
+            aeads: &[],
+            signatures: &[],
+            random: &NoRandom,
+        };
+
+        /// The hash computations `f` starts.
+        pub(super) fn count<T>(f: impl FnOnce() -> T) -> (T, usize) {
+            let before = STARTED.load(Ordering::Relaxed);
+            let out = f();
+            (out, STARTED.load(Ordering::Relaxed) - before)
+        }
+    }
+
+    #[test]
+    fn unknown_users_cost_what_known_ones_do() {
+        // Plain names (RFC 7616 §3.9.1, SHA-256).
+        {
+            use rfc_3_9_1::*;
+            let server = DigestServer::new(&counting::PROVIDER, REALM)
+                .unwrap()
+                .with_opaque(OPAQUE)
+                .unwrap()
+                .with_charset_utf8(false);
+            let ha1 = server
+                .ha1(Algorithm::Sha256, "Mufasa", "Circle of Life")
+                .unwrap();
+            let c = credentials(AUTHORIZATION_SHA256).unwrap();
+            let run = |stored: Option<StoredSecret>| {
+                counting::count(|| server.verify(&c, &GET_INDEX, |_, _| stored, valid))
+            };
+            let (ok, known) = run(Some(StoredSecret::password("Mufasa", "Circle of Life")));
+            assert!(ok.is_ok());
+            let cases = [
+                (None, VerifyError::UnknownUser),
+                (
+                    Some(StoredSecret::password("Simba", "Circle of Life")),
+                    VerifyError::UnknownUser,
+                ),
+                (
+                    Some(StoredSecret::password("Mufasa", "x")),
+                    VerifyError::BadResponse,
+                ),
+            ];
+            for (stored, error) in cases {
+                let (e, n) = run(stored);
+                assert_eq!(e.unwrap_err(), error);
+                assert_eq!(n, known);
+            }
+            let stored = StoredSecret::ha1(Algorithm::Sha256, &ha1).unwrap();
+            let (ok, n) = run(Some(stored));
+            assert!(ok.is_ok());
+            assert_eq!(n, known);
+        }
+        // Hashed names (RFC 7616 §3.9.2, SHA-512-256).
+        {
+            use rfc_3_9_2::*;
+            let server = DigestServer::new(&counting::PROVIDER, REALM)
+                .unwrap()
+                .with_algorithms(&[Algorithm::Sha512_256])
+                .unwrap()
+                .with_opaque("HRPCssKJSGjCrkzDg8OhwpzCiGPChXYjwrI2QmXDnsOS")
+                .unwrap()
+                .with_userhash(true);
+            let c = credentials(AUTHORIZATION_USERHASH).unwrap();
+            let request = RequestInfo::new("GET", "/doe.json");
+            let run = |stored: Option<StoredSecret>| {
+                counting::count(|| server.verify(&c, &request, |_, _| stored, valid))
+            };
+            let (ok, known) = run(Some(StoredSecret::password(USERNAME, PASSWORD)));
+            assert!(ok.is_ok());
+            for stored in [None, Some(StoredSecret::password("Doe", PASSWORD))] {
+                let (e, n) = run(stored);
+                assert_eq!(e.unwrap_err(), VerifyError::UnknownUser);
+                assert_eq!(n, known);
+            }
+        }
     }
 
     #[test]

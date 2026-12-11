@@ -4,12 +4,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hypertxt_core::StatusCode;
 use hypertxt_core::auth::{AuthData, Challenge, Credentials};
+use hypertxt_core::{Method, StatusCode};
 
 use super::*;
 
 const FORM: &[u8] = b"application/x-www-form-urlencoded";
+const POST: Method = Method::POST;
 
 fn challenge(value: &[u8]) -> Challenge {
     let mut list = Challenge::parse_list(value).unwrap();
@@ -75,20 +76,24 @@ fn credentials_of_another_shape() {
 
 #[test]
 fn rfc6750_section_2_2_form_body() {
-    let token = BearerToken::from_form_body(FORM, b"access_token=mF_9.B5f-4.1JqM").unwrap();
+    let token =
+        BearerToken::from_form_body(&Method::POST, FORM, b"access_token=mF_9.B5f-4.1JqM").unwrap();
     assert_eq!(token.unwrap().as_str(), "mF_9.B5f-4.1JqM");
     // Other parameters, separated by `&`.
-    let token = BearerToken::from_form_body(FORM, b"a=1&&access_token=mF_9.B5f-4.1JqM&b").unwrap();
+    let token =
+        BearerToken::from_form_body(&Method::POST, FORM, b"a=1&&access_token=mF_9.B5f-4.1JqM&b")
+            .unwrap();
     assert_eq!(token.unwrap().as_str(), "mF_9.B5f-4.1JqM");
     // Parameters on the content type and case do not matter.
     let ct = b"Application/X-WWW-Form-URLEncoded; charset=US-ASCII";
     assert!(
-        BearerToken::from_form_body(ct, b"access_token=x")
+        BearerToken::from_form_body(&Method::POST, ct, b"access_token=x")
             .unwrap()
             .is_some()
     );
     // Percent-encoding, of the name and of `+`, `/` and `=`.
-    let token = BearerToken::from_form_body(FORM, b"access%5Ftoken=a%2Bb%2fc%3D").unwrap();
+    let token =
+        BearerToken::from_form_body(&Method::POST, FORM, b"access%5Ftoken=a%2Bb%2fc%3D").unwrap();
     assert_eq!(token.unwrap().as_str(), "a+b/c=");
 }
 
@@ -104,7 +109,9 @@ fn form_body_without_a_token() {
         (b"not a media type", b"access_token=x"),
     ] {
         assert!(
-            BearerToken::from_form_body(ct, body).unwrap().is_none(),
+            BearerToken::from_form_body(&Method::POST, ct, body)
+                .unwrap()
+                .is_none(),
             "{body:?}"
         );
     }
@@ -114,7 +121,7 @@ fn form_body_without_a_token() {
 fn form_body_with_a_bad_token() {
     // `+` decodes to a space, which a b64token cannot hold.
     assert_eq!(
-        BearerToken::from_form_body(FORM, b"access_token=a+b").unwrap_err(),
+        BearerToken::from_form_body(&Method::POST, FORM, b"access_token=a+b").unwrap_err(),
         Error::InvalidToken
     );
     for body in [
@@ -125,32 +132,96 @@ fn form_body_with_a_bad_token() {
         b"access_token=a%00",
     ] {
         assert_eq!(
-            BearerToken::from_form_body(FORM, body).unwrap_err(),
+            BearerToken::from_form_body(&Method::POST, FORM, body).unwrap_err(),
             Error::InvalidToken,
             "{body:?}"
         );
     }
     assert_eq!(
-        BearerToken::from_form_body(FORM, b"access_token=a&access_token=a").unwrap_err(),
+        BearerToken::from_form_body(&Method::POST, FORM, b"access_token=a&access_token=a")
+            .unwrap_err(),
         Error::DuplicateToken
     );
     assert_eq!(
-        BearerToken::from_form_body(FORM, b"access_token=a&access%5ftoken=b").unwrap_err(),
+        BearerToken::from_form_body(&Method::POST, FORM, b"access_token=a&access%5ftoken=b")
+            .unwrap_err(),
         Error::DuplicateToken
     );
     let mut body = Vec::from(&b"access_token="[..]);
     body.extend(core::iter::repeat_n(b'a', MAX_TOKEN_LEN + 1));
     assert_eq!(
-        BearerToken::from_form_body(FORM, &body).unwrap_err(),
+        BearerToken::from_form_body(&Method::POST, FORM, &body).unwrap_err(),
         Error::TokenTooLong
     );
     body.pop();
-    assert!(BearerToken::from_form_body(FORM, &body).unwrap().is_some());
+    assert!(
+        BearerToken::from_form_body(&Method::POST, FORM, &body)
+            .unwrap()
+            .is_some()
+    );
     // A long name is skipped without decoding it.
     let mut body: Vec<u8> = core::iter::repeat_n(b'%', 1000).collect();
     body.extend_from_slice(b"=1&access_token=a");
-    let token = BearerToken::from_form_body(FORM, &body).unwrap();
+    let token = BearerToken::from_form_body(&Method::POST, FORM, &body).unwrap();
     assert_eq!(token.unwrap().as_str(), "a");
+}
+
+#[test]
+fn rfc6750_section_2_2_form_body_rules() {
+    let body = b"access_token=mF_9.B5f-4.1JqM";
+    // The method MUST NOT be `GET`.
+    let e = BearerToken::from_form_body(&Method::GET, FORM, body).unwrap_err();
+    assert_eq!(e, Error::FormBodyWithGet);
+    assert_eq!(e.error_code(), Some(ErrorCode::InvalidRequest));
+    // Even with a malformed or repeated token.
+    for body in [&b"access_token=a+b"[..], b"access_token=a&access_token=b"] {
+        assert_eq!(
+            BearerToken::from_form_body(&Method::GET, FORM, body).unwrap_err(),
+            Error::FormBodyWithGet
+        );
+    }
+    // A `GET` body without a token is not this method.
+    assert!(
+        BearerToken::from_form_body(&Method::GET, FORM, b"a=1")
+            .unwrap()
+            .is_none()
+    );
+    // Other methods with a body.
+    for method in [Method::PUT, Method::PATCH, Method::DELETE] {
+        assert!(
+            BearerToken::from_form_body(&method, FORM, body)
+                .unwrap()
+                .is_some()
+        );
+    }
+    // The body MUST be ASCII, wherever the other octets are.
+    for body in [
+        "access_token=a&name=\u{e9}".as_bytes(),
+        "n\u{e9}=1&access_token=a".as_bytes(),
+        b"access_token=a&x=\xff",
+    ] {
+        let e = BearerToken::from_form_body(&POST, FORM, body).unwrap_err();
+        assert_eq!(e, Error::NonAsciiFormBody, "{body:?}");
+        assert_eq!(e.error_code(), Some(ErrorCode::InvalidRequest));
+    }
+    // Percent-encoded octets are ASCII; a body without a token is not
+    // this method either.
+    assert!(
+        BearerToken::from_form_body(&POST, FORM, b"access_token=a&name=%C3%A9")
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        BearerToken::from_form_body(&POST, FORM, "name=\u{e9}".as_bytes())
+            .unwrap()
+            .is_none()
+    );
+    // Through the sources.
+    let e = TokenSources::new()
+        .form_body(&Method::GET, FORM, body)
+        .extract()
+        .unwrap_err();
+    assert_eq!(e, Error::FormBodyWithGet);
 }
 
 #[test]
@@ -174,10 +245,10 @@ fn extract_refuses_more_than_one_method() {
     let only_header = TokenSources::new().authorization(Some(&header));
     assert_eq!(only_header.extract().unwrap().unwrap().as_str(), "abc");
     for sources in [
-        only_header.form_body(FORM, body),
+        only_header.form_body(&POST, FORM, body),
         only_header.accept_uri_query(query),
         TokenSources::new()
-            .form_body(FORM, body)
+            .form_body(&POST, FORM, body)
             .accept_uri_query(query),
     ] {
         let e = sources.extract().unwrap_err();
@@ -187,13 +258,13 @@ fn extract_refuses_more_than_one_method() {
     // Another scheme carries no bearer token.
     let token = TokenSources::new()
         .authorization(Some(&basic))
-        .form_body(FORM, body)
+        .form_body(&POST, FORM, body)
         .extract()
         .unwrap();
     assert_eq!(token.unwrap().as_str(), "def");
     // A body that is not form-encoded carries none either.
     let token = only_header
-        .form_body(b"text/plain", body)
+        .form_body(&POST, b"text/plain", body)
         .extract()
         .unwrap();
     assert_eq!(token.unwrap().as_str(), "abc");
@@ -287,6 +358,36 @@ fn error_codes_and_statuses() {
         assert_eq!(code.status().unwrap().as_u16(), status);
         let c = BearerChallenge::new().with_error(code);
         assert_eq!(c.status().as_u16(), status);
+    }
+    // An `Other` that names a registered code is that code.
+    for (code, text) in [
+        (ErrorCode::InvalidRequest, "invalid_request"),
+        (ErrorCode::InvalidToken, "invalid_token"),
+        (ErrorCode::InsufficientScope, "insufficient_scope"),
+    ] {
+        let other = ErrorCode::Other(String::from(text));
+        assert_eq!(other, code);
+        assert_eq!(other.status(), code.status());
+        assert!(matches!(ErrorCode::new(text).unwrap(), c if c == code));
+        let challenge = BearerChallenge::new().with_error(other);
+        assert!(!matches!(challenge.error(), Some(ErrorCode::Other(_))));
+        assert_eq!(challenge.status(), code.status().unwrap());
+    }
+    assert!(matches!(
+        ErrorCode::new("invalid_token").unwrap(),
+        ErrorCode::InvalidToken
+    ));
+    assert!(matches!(
+        ErrorCode::parse(b"invalid_token").unwrap(),
+        ErrorCode::InvalidToken
+    ));
+    assert_eq!(
+        ErrorCode::new("use_dpop_nonce").unwrap(),
+        ErrorCode::Other(String::from("use_dpop_nonce"))
+    );
+    assert_ne!(ErrorCode::InvalidToken, ErrorCode::InvalidRequest);
+    for bad in ["", "a\"b", "a\\b", "\u{e9}"] {
+        assert_eq!(ErrorCode::new(bad).unwrap_err(), Error::InvalidChallenge);
     }
     let other = ErrorCode::parse(b"use_dpop_nonce").unwrap();
     assert_eq!(other, ErrorCode::Other(String::from("use_dpop_nonce")));

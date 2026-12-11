@@ -10,8 +10,13 @@ use hypertxt_core::field;
 use super::{Error, SCHEME};
 
 /// The error code of a `Bearer` challenge (RFC 6750 §3.1).
+///
+/// The registered codes have their own variants. An [`ErrorCode::Other`]
+/// that names one is the same code: it compares and hashes equal to the
+/// variant, has its status, and [`ErrorCode::new`], [`ErrorCode::parse`]
+/// and [`BearerChallenge::with_error`] replace it with the variant.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug)]
 pub enum ErrorCode {
     /// `invalid_request`: a missing, unsupported or repeated parameter,
     /// more than one way of sending the token, or another malformed
@@ -30,6 +35,20 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
+    /// The code named `code`: the variant of a registered code, otherwise
+    /// [`ErrorCode::Other`], if its characters are those of §3
+    /// (`%x20-21 / %x23-5B / %x5D-7E`) and it is not empty.
+    pub fn new(code: impl Into<String>) -> Result<Self, Error> {
+        let code = code.into();
+        if let Some(registered) = Self::registered(code.as_bytes()) {
+            return Ok(registered);
+        }
+        if code.is_empty() || !code.bytes().all(is_error_char) {
+            return Err(Error::InvalidChallenge);
+        }
+        Ok(Self::Other(code))
+    }
+
     /// The code as it appears in the `error` parameter.
     pub fn as_str(&self) -> &str {
         match self {
@@ -43,24 +62,59 @@ impl ErrorCode {
     /// The code of an `error` parameter value, if its characters are
     /// those of §3 (`%x20-21 / %x23-5B / %x5D-7E`) and it is not empty.
     pub fn parse(value: &[u8]) -> Result<Self, Error> {
-        Ok(match value {
-            b"invalid_request" => Self::InvalidRequest,
-            b"invalid_token" => Self::InvalidToken,
-            b"insufficient_scope" => Self::InsufficientScope,
-            _ => Self::Other(error_text(value).ok_or(Error::InvalidChallenge)?),
-        })
+        match Self::registered(value) {
+            Some(code) => Ok(code),
+            None => Ok(Self::Other(
+                error_text(value).ok_or(Error::InvalidChallenge)?,
+            )),
+        }
     }
 
     /// The status code that §3.1 says the resource server SHOULD answer
     /// with: `400`, `401` or `403`; `None` for another code, whose
     /// definition says.
     pub fn status(&self) -> Option<StatusCode> {
-        match self {
+        match Self::registered(self.as_str().as_bytes())? {
             Self::InvalidRequest => Some(StatusCode::BAD_REQUEST),
             Self::InvalidToken => Some(StatusCode::UNAUTHORIZED),
             Self::InsufficientScope => Some(StatusCode::FORBIDDEN),
             Self::Other(_) => None,
         }
+    }
+
+    /// The variant of a registered code.
+    fn registered(code: &[u8]) -> Option<Self> {
+        match code {
+            b"invalid_request" => Some(Self::InvalidRequest),
+            b"invalid_token" => Some(Self::InvalidToken),
+            b"insufficient_scope" => Some(Self::InsufficientScope),
+            _ => None,
+        }
+    }
+
+    /// The code, with an [`ErrorCode::Other`] that names a registered
+    /// code replaced by its variant.
+    fn normalized(self) -> Self {
+        match self {
+            Self::Other(code) => Self::registered(code.as_bytes()).unwrap_or(Self::Other(code)),
+            code => code,
+        }
+    }
+}
+
+// Codes are compared by name, so that an `Other` that names a registered
+// code equals its variant.
+impl PartialEq for ErrorCode {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for ErrorCode {}
+
+impl core::hash::Hash for ErrorCode {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
     }
 }
 
@@ -141,9 +195,10 @@ impl BearerChallenge {
         Ok(self)
     }
 
-    /// The challenge with an `error`.
+    /// The challenge with an `error`. An [`ErrorCode::Other`] that names
+    /// a registered code is stored as its variant.
     pub fn with_error(mut self, error: ErrorCode) -> Self {
-        self.error = Some(error);
+        self.error = Some(error.normalized());
         self
     }
 

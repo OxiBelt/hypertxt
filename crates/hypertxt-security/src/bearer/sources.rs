@@ -4,6 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use hypertxt_core::Method;
 use hypertxt_core::auth::Credentials;
 use hypertxt_core::media_type::MediaType;
 use zeroize::Zeroizing;
@@ -18,19 +19,26 @@ const ACCESS_TOKEN: &[u8] = b"access_token";
 ///
 /// The `Authorization` field (§2.1) is always read when given. The form
 /// body (§2.2) is read only when given with
-/// [`form_body`](Self::form_body). The URI query (§2.3) is read only
-/// when given with [`accept_uri_query`](Self::accept_uri_query): RFC
-/// 9700 §4.3.2 says clients MUST NOT send tokens there, and RFC 6750
-/// §2.3 already said servers MAY support it, so a server reads it only
-/// when it chooses to, for clients it cannot change.
+/// [`form_body`](Self::form_body), and refused with `GET`. The URI
+/// query (§2.3) is read only when given with
+/// [`accept_uri_query`](Self::accept_uri_query): RFC 9700 §4.3.2 says
+/// clients MUST NOT send tokens there, and RFC 6750 §2.3 already said
+/// servers MAY support it, so a server reads it only when it chooses
+/// to, for clients it cannot change.
 ///
 /// ```
+/// use hypertxt_core::Method;
 /// use hypertxt_security::bearer::{Error, TokenSources};
 ///
 /// let body = b"access_token=mF_9.B5f-4.1JqM&p=q";
 /// let content_type = b"application/x-www-form-urlencoded";
-/// let token = TokenSources::new().form_body(content_type, body).extract()?;
+/// let post = Method::POST;
+/// let token = TokenSources::new().form_body(&post, content_type, body).extract()?;
 /// assert_eq!(token.unwrap().as_str(), "mF_9.B5f-4.1JqM");
+///
+/// // §2.2: never with `GET`.
+/// let get = TokenSources::new().form_body(&Method::GET, content_type, body);
+/// assert_eq!(get.extract().unwrap_err(), Error::FormBodyWithGet);
 ///
 /// // The query is ignored unless the server opts in.
 /// let query = b"access_token=mF_9.B5f-4.1JqM";
@@ -39,14 +47,14 @@ const ACCESS_TOKEN: &[u8] = b"access_token";
 /// assert_eq!(token.unwrap().as_str(), "mF_9.B5f-4.1JqM");
 ///
 /// // Two methods in one request are an `invalid_request`.
-/// let both = TokenSources::new().form_body(content_type, body).accept_uri_query(query);
+/// let both = TokenSources::new().form_body(&post, content_type, body).accept_uri_query(query);
 /// assert_eq!(both.extract().unwrap_err(), Error::MultipleMethods);
 /// # Ok::<(), Error>(())
 /// ```
 #[derive(Clone, Copy, Default)]
 pub struct TokenSources<'a> {
     authorization: Option<&'a Credentials>,
-    form: Option<(&'a [u8], &'a [u8])>,
+    form: Option<(&'a Method, &'a [u8], &'a [u8])>,
     query: Option<&'a [u8]>,
 }
 
@@ -64,10 +72,11 @@ impl<'a> TokenSources<'a> {
     }
 
     /// Accepts the form-encoded body method (§2.2), with the request's
-    /// `Content-Type` value and body: see
-    /// [`BearerToken::from_form_body`] for what the caller passes.
-    pub fn form_body(mut self, content_type: &'a [u8], body: &'a [u8]) -> Self {
-        self.form = Some((content_type, body));
+    /// method, `Content-Type` value and body: see
+    /// [`BearerToken::from_form_body`] for what the caller passes and
+    /// for the refusal of `GET` and of a body that is not ASCII.
+    pub fn form_body(mut self, method: &'a Method, content_type: &'a [u8], body: &'a [u8]) -> Self {
+        self.form = Some((method, content_type, body));
         self
     }
 
@@ -89,7 +98,9 @@ impl<'a> TokenSources<'a> {
     ///
     /// Fails with [`Error::MultipleMethods`] if more than one does (§2),
     /// [`Error::DuplicateToken`] if the body or query repeats
-    /// `access_token`, and [`Error::InvalidToken`] or
+    /// `access_token`, [`Error::FormBodyWithGet`] or
+    /// [`Error::NonAsciiFormBody`] for a form body that breaks §2.2, and
+    /// [`Error::InvalidToken`] or
     /// [`Error::TokenTooLong`] for a malformed token;
     /// [`Error::error_code`] gives the error code to answer with.
     pub fn extract(&self) -> Result<Option<BearerToken>, Error> {
@@ -101,8 +112,8 @@ impl<'a> TokenSources<'a> {
                 Err(e) => return Err(e),
             }
         }
-        if let Some((content_type, body)) = self.form
-            && let Some(token) = form_body(content_type, body)?
+        if let Some((method, content_type, body)) = self.form
+            && let Some(token) = form_body(method, content_type, body)?
         {
             if found.is_some() {
                 return Err(Error::MultipleMethods);
@@ -133,11 +144,29 @@ impl fmt::Debug for TokenSources<'_> {
 }
 
 /// The token of a form-encoded body (§2.2).
-pub(super) fn form_body(content_type: &[u8], body: &[u8]) -> Result<Option<BearerToken>, Error> {
+pub(super) fn form_body(
+    method: &Method,
+    content_type: &[u8],
+    body: &[u8],
+) -> Result<Option<BearerToken>, Error> {
     match MediaType::parse(content_type) {
-        Ok(media) if media.is(MediaType::APPLICATION_FORM_URLENCODED) => find_access_token(body),
-        _ => Ok(None),
+        Ok(media) if media.is(MediaType::APPLICATION_FORM_URLENCODED) => {}
+        _ => return Ok(None),
     }
+    let found = find_access_token(body);
+    if matches!(found, Ok(None)) {
+        // The body does not use the method of §2.2: its rules do not
+        // apply.
+        return Ok(None);
+    }
+    // §2.2: the method MUST NOT be `GET`, and the body MUST be ASCII.
+    if *method == Method::GET {
+        return Err(Error::FormBodyWithGet);
+    }
+    if !body.is_ascii() {
+        return Err(Error::NonAsciiFormBody);
+    }
+    found
 }
 
 /// The `access_token` of `application/x-www-form-urlencoded` data.

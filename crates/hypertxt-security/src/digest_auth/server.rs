@@ -17,8 +17,14 @@ use super::{
     NonceUse, Qop, SCHEME, checked_params, digest, format_nc, h, ha1, is_true, param, parse_nc,
     session_ha1, utf8,
 };
-use crate::crypto::{CryptoProvider, HashAlgorithm};
+use crate::crypto::{CryptoProvider, HashAlgorithm, HashFunction};
 use crate::userpass;
+
+/// The user name and password whose work [`DigestServer::verify`] does
+/// for a user it cannot check against a stored password. Both pass the
+/// PRECIS profiles and any `charset`.
+const DUMMY_USERNAME: &str = "hypertxt-digest-dummy-user";
+const DUMMY_PASSWORD: &str = "hypertxt digest dummy password";
 
 /// The user name of credentials (§3.4, §3.4.4).
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -62,7 +68,8 @@ impl DigestCredentials {
     /// Reads `Digest` credentials.
     ///
     /// `username` (or `username*`, but not both, §3.4), `realm`, `uri`,
-    /// `nonce`, `nc` (8 hexadecimal digits), `cnonce`, `qop` (`auth` or
+    /// `nonce`, `nc` (8 hexadecimal digits, from `00000001`: §3.4 counts
+    /// from 1), `cnonce`, `qop` (`auth` or
     /// `auth-int`) and `response` (a digest of the algorithm's length) are
     /// required; a missing `algorithm` is `MD5`. With `userhash=true`,
     /// `username` is the hexadecimal hash and `username*` is refused.
@@ -290,8 +297,13 @@ pub enum VerifyError {
 impl VerifyError {
     /// The status code to answer with: `400 (Bad Request)` for improper
     /// parameters (§3.4, §3.4.6), `401 (Unauthorized)` with new challenges
-    /// for wrong or stale credentials (`407` for a proxy), and `500` for
+    /// for wrong or stale credentials, and `500` for
     /// [`Internal`](Self::Internal).
+    ///
+    /// The status is that of an origin server. A proxy answers `407 (Proxy
+    /// Authentication Required)` with `Proxy-Authenticate` where this
+    /// says `401`: the caller maps it, since this type does not know which
+    /// it is.
     pub fn status(&self) -> StatusCode {
         match self {
             Self::AlgorithmNotOffered
@@ -518,6 +530,30 @@ impl DigestServer {
         Ok((username, password))
     }
 
+    /// `H(A1)` of a stored user name and password, and whether the
+    /// received `username` (plain or hashed) is that user's, compared in
+    /// constant time.
+    fn password_base(
+        &self,
+        hash: &'static dyn HashFunction,
+        username: &Username,
+        stored: &str,
+        password: &str,
+    ) -> Result<(Hex, bool), Error> {
+        let (stored, password) = self.prepare(stored, password)?;
+        let base = ha1(hash, stored.as_bytes(), &self.realm, password.as_bytes());
+        let name_matches = match username {
+            Username::Plain(name) => {
+                crate::crypto::constant_time_eq(name.as_bytes(), stored.as_bytes())
+            }
+            Username::Hashed(hex) => {
+                let expected = h(hash, &[stored.as_bytes(), b":", &self.realm]);
+                crate::crypto::constant_time_eq(expected.as_bytes(), hex.as_bytes())
+            }
+        };
+        Ok((base, name_matches))
+    }
+
     /// Verifies credentials for a request.
     ///
     /// The checks, in order: the `realm`, `algorithm`, `qop` and `opaque`
@@ -532,7 +568,22 @@ impl DigestServer {
     /// the nonce count new (§3.3, §5.5): [`NonceCheck::Stale`] gives
     /// [`VerifyError::StaleNonce`], to answer with `stale=true`.
     ///
-    /// An unknown user costs the same digest computations as a known one.
+    /// # Timing
+    ///
+    /// Whatever `lookup` returns, `verify` does the work of a user stored
+    /// with [`StoredSecret::password`]: the preparation of a user name
+    /// and password (with a fixed dummy pair when the user is unknown or
+    /// stored as `H(A1)`), their `H(A1)`, the hash of the stored name when
+    /// the received one is hashed, the session key and the `response`,
+    /// before it returns [`VerifyError::UnknownUser`] or
+    /// [`VerifyError::BadResponse`]. A name that does not match the
+    /// stored one is refused only after the `response` is computed.
+    ///
+    /// What remains is outside this function or small: the time `lookup`
+    /// takes, which the caller should make independent of whether the
+    /// user exists, and the PRECIS preparation, whose time depends on the
+    /// length and characters of the stored name and password rather than
+    /// the dummy ones.
     pub fn verify<L, N>(
         &self,
         credentials: &DigestCredentials,
@@ -571,36 +622,26 @@ impl DigestServer {
         let algorithm = c.algorithm;
         let hash = algorithm.hash(self.provider)?;
         let secret = lookup(&username, algorithm);
-        let known = secret.is_some();
-        let base = match secret.map(|s| s.0) {
+        // Every branch runs `password_base` once, so that an unknown user
+        // or one stored as `H(A1)` costs what a stored password does.
+        let (base, known) = match secret.map(|s| s.0) {
             Some(Secret::Password {
                 username: stored,
                 password,
-            }) => {
-                let (stored, password) = self.prepare(&stored, &password)?;
-                let base = ha1(hash, stored.as_bytes(), &self.realm, password.as_bytes());
-                let name_matches = match &username {
-                    Username::Plain(name) => {
-                        crate::crypto::constant_time_eq(name.as_bytes(), stored.as_bytes())
-                    }
-                    Username::Hashed(hex) => {
-                        let expected = h(hash, &[stored.as_bytes(), b":", &self.realm]);
-                        crate::crypto::constant_time_eq(expected.as_bytes(), hex.as_bytes())
-                    }
-                };
-                if !name_matches {
-                    return Err(VerifyError::UnknownUser);
-                }
-                base
-            }
+            }) => self.password_base(hash, &username, &stored, &password)?,
             Some(Secret::Ha1 { algorithm: a, ha1 }) => {
                 if a != algorithm.hash_algorithm() {
                     return Err(VerifyError::Internal(Error::InvalidParameter("ha1")));
                 }
-                ha1
+                let dummy = self.password_base(hash, &username, DUMMY_USERNAME, DUMMY_PASSWORD)?;
+                core::hint::black_box(dummy);
+                (ha1, true)
             }
-            // A digest of nothing, so that an unknown user costs the same.
-            None => h(hash, &[]),
+            None => {
+                let (base, _) =
+                    self.password_base(hash, &username, DUMMY_USERNAME, DUMMY_PASSWORD)?;
+                (base, false)
+            }
         };
         let ha1 = session_ha1(hash, algorithm, base, &c.nonce, &c.cnonce);
         let input = DigestInput {
@@ -614,6 +655,8 @@ impl DigestServer {
         };
         let expected = digest(hash, algorithm, &ha1, &input)?;
         let matches = expected.ct_eq(&c.response);
+        // An unknown user, or a known one whose name does not match, is
+        // refused only now, after the same work as a wrong password.
         if !known {
             return Err(VerifyError::UnknownUser);
         }

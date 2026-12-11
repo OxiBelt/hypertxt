@@ -12,12 +12,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `qop` `auth` and `auth-int` (with an incremental entity digest),
   `userhash`, `username*` (RFC 8187), the PRECIS profiles under
   `charset=UTF-8`, `stale`, `opaque` and `domain`. The client picks the
-  strongest challenge, keeps the nonce count and checks `rspauth` and
-  `nextnonce` of `Authentication-Info` in constant time; the server
-  builds challenges, verifies credentials against a password or a stored
-  `H(A1)` with a caller hook for nonce freshness and replays, builds
-  `Authentication-Info`, and offers stateless HMAC-SHA-256 nonces with a
-  timestamp. Parameter counts and sizes are bounded.
+  strongest challenge, refuses a new challenge with a weaker algorithm,
+  keeps the nonce count, checks the `rspauth` of `Authentication-Info` in
+  constant time, and takes its `nextnonce` only after a successful check;
+  the server builds challenges, verifies credentials against a password
+  or a stored `H(A1)` with the same work for unknown users and a caller
+  hook for nonce freshness and replays, builds `Authentication-Info`, and
+  offers stateless HMAC-SHA-256 nonces with a timestamp and a small
+  clock-skew allowance. Parameter counts and sizes are bounded.
 - `hypertxt-security`: the `Basic` authentication scheme (RFC 7617) in
   the `basic` module (feature `basic`): challenges with `realm` and
   `charset="UTF-8"`, client credentials with the PRECIS
@@ -26,7 +28,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
   to 4096 octets by default, with a constant-time password comparison.
 - `hypertxt-security`: `Bearer` tokens (RFC 6750 as updated by RFC 9700)
   in the `bearer` module (feature `bearer`): `b64token` checks,
-  `Authorization: Bearer` credentials, the `access_token` of form bodies,
+  `Authorization: Bearer` credentials, the `access_token` of form bodies
+  (refused with `GET` or a body that is not ASCII, RFC 6750 §2.2),
   the URI query only by an explicit server opt-in (clients must not send
   it, RFC 9700 §4.3.2), one method per request, and `WWW-Authenticate`
   challenges with `realm`, `scope`, `error`, `error_description` and
