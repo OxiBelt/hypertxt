@@ -225,15 +225,20 @@ impl Builder {
         self
     }
 
-    /// Advertises alternative services (RFC 7838) in every response that
-    /// does not carry an `Alt-Svc` field of its own, except 421
-    /// (Misdirected Request), whose field clients ignore (§6): in HTTP/1.1
-    /// as the field, and in HTTP/2 as an `ALTSVC` frame on the stream of
-    /// the first response for each authority of a connection, which
-    /// clients keep for the connection (§3), or as the field past 16
-    /// authorities. `None` (the default) or an empty list advertises
-    /// nothing; [`AltSvc::Clear`](hypertxt_core::alt_svc::AltSvc::Clear)
-    /// asks clients to forget earlier advertisements.
+    /// Advertises alternative services (RFC 7838).
+    ///
+    /// Every response that carries no `Alt-Svc` field of its own gets the
+    /// advertisement, except 421 (Misdirected Request), whose field
+    /// clients ignore (§6), and the 2xx response to a plain `CONNECT`,
+    /// which opens a tunnel. HTTP/1.1 sends it as the field. HTTP/2 sends
+    /// an `ALTSVC` frame on the stream of the first response for each
+    /// authority of a connection, again once half the shortest `ma` has
+    /// passed so that clients keep it fresh, and falls back to the field
+    /// past 16 authorities.
+    ///
+    /// `None` (the default) or an empty list advertises nothing;
+    /// [`AltSvc::Clear`](hypertxt_core::alt_svc::AltSvc::Clear) asks
+    /// clients to forget earlier advertisements.
     #[cfg(feature = "alt-svc")]
     pub fn alt_svc(mut self, alt_svc: Option<hypertxt_core::alt_svc::AltSvc>) -> Self {
         self.config.alt_svc = alt_svc.and_then(|a| {

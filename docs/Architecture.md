@@ -416,11 +416,13 @@ With the `alt-svc` feature of `hypertxt-h2`, the `ALTSVC` frame (§4):
 
 In the `hypertxt` crate, `server::Builder::alt_svc` advertises
 alternatives in every response without an `Alt-Svc` field of its own,
-except 421 and interim responses: as the field in HTTP/1.1, and in
-HTTP/2 as an `ALTSVC` frame on the stream of the first response for each
-authority of a connection, or as the field past 16 authorities. The
-client keeps what origins advertise in a cache of 256 origins
-(`client::Builder::alt_svc_origins`): the field of every response but
+except 421, interim responses and the 2xx response to a plain
+`CONNECT`: as the field in HTTP/1.1, and in HTTP/2 as an `ALTSVC` frame
+on the stream of the first response for each authority of a connection,
+again once half the shortest `ma` passed, or as the field past 16
+authorities. The client keeps what origins advertise in a cache of 256
+origins by default (`client::Builder::alt_svc_origins`): the field of
+every response but
 421, aged by its `Age`, and over HTTP/2 the `ALTSVC` frames for the
 connection's origin, the one origin a cleartext connection is
 authoritative for. `Client::alternatives` returns the fresh ones and

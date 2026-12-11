@@ -121,3 +121,21 @@ async fn http2_advertises_with_a_frame() {
     client.get(&format!("{base}/clear")).await.unwrap();
     assert!(ports(&client, &base).is_empty());
 }
+
+#[cfg(feature = "h2")]
+#[tokio::test]
+async fn http2_refreshes_the_frame() {
+    let short = AltSvc::Alternatives(vec![
+        Alternative::new("h3", None, 443).unwrap().with_max_age(1),
+    ]);
+    let base = start(Server::builder().alt_svc(Some(short))).await;
+    let client = Client::builder().http2_prior_knowledge(true).build();
+    client.get(&format!("{base}/")).await.unwrap();
+    assert_eq!(ports(&client, &base), [443]);
+    // Past `ma`, the advertisement the client kept is stale; the server
+    // sends the frame again on the same connection, which renews it.
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    assert!(ports(&client, &base).is_empty());
+    client.get(&format!("{base}/")).await.unwrap();
+    assert_eq!(ports(&client, &base), [443]);
+}

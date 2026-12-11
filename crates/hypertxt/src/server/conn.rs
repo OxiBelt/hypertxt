@@ -472,7 +472,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         }
         #[cfg(feature = "alt-svc")]
         if let Some((_, value)) = &self.config.alt_svc
-            && advertises(&head)
+            && advertises(&head, self.request_method == Method::CONNECT)
         {
             head.headers.append(HeaderName::ALT_SVC, value.clone());
         }
@@ -563,10 +563,36 @@ enum Woke {
 
 /// Whether the advertised alternative services go into `head` (RFC 7838):
 /// not when it has its own `Alt-Svc`, nor in 421 (Misdirected Request),
-/// whose field clients ignore (§6), nor in interim responses.
+/// whose field clients ignore (§6), nor in interim responses, nor in the
+/// 2xx response to a plain `CONNECT`, which opens a tunnel to another
+/// origin.
 #[cfg(feature = "alt-svc")]
-pub(super) fn advertises(head: &ResponseHead) -> bool {
+pub(super) fn advertises(head: &ResponseHead, plain_connect: bool) -> bool {
     !head.headers.contains(HeaderName::ALT_SVC)
         && head.status != StatusCode::MISDIRECTED_REQUEST
         && !head.status.is_informational()
+        && !(plain_connect && head.status.is_success())
+}
+
+#[cfg(all(test, feature = "alt-svc"))]
+mod tests {
+    use super::advertises;
+    use hypertxt_core::{HeaderName, HeaderValue, ResponseHead, StatusCode};
+
+    #[test]
+    fn which_responses_advertise() {
+        let ok = ResponseHead::new(StatusCode::OK);
+        assert!(advertises(&ok, false));
+        // A tunnel, not a response a client reads fields of.
+        assert!(!advertises(&ok, true));
+        assert!(advertises(&ResponseHead::new(StatusCode::NOT_FOUND), true));
+        let misdirected = ResponseHead::new(StatusCode::MISDIRECTED_REQUEST);
+        assert!(!advertises(&misdirected, false));
+        let early = ResponseHead::new(StatusCode::CONTINUE);
+        assert!(!advertises(&early, false));
+        let mut own = ResponseHead::new(StatusCode::OK);
+        own.headers
+            .append(HeaderName::ALT_SVC, HeaderValue::from_static("clear"));
+        assert!(!advertises(&own, false));
+    }
 }

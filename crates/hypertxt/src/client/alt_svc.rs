@@ -12,7 +12,9 @@ use hypertxt_core::{HeaderName, ResponseHead};
 
 use super::pool::Key;
 
-/// The cache of a client, on a clock that starts with the client.
+/// The cache of a client, on a clock that starts with the client: a
+/// monotonic clock, which may stand still while the system sleeps, so
+/// entries can outlive their `ma` by that long.
 #[derive(Debug)]
 pub(super) struct Known {
     cache: Mutex<Cache>,
@@ -85,12 +87,14 @@ pub(super) fn origin_of(key: &Key) -> String {
 
 /// The `Age` of a response in seconds: 0 when absent or invalid, which
 /// RFC 9111 §5.1 says to ignore, and the first value when there are
-/// several.
+/// several, on several lines or as a list.
 fn age(head: &ResponseHead) -> u64 {
     let Some(value) = head.headers.get(HeaderName::AGE) else {
         return 0;
     };
-    let bytes = value.as_bytes();
+    let Some(bytes) = hypertxt_core::field::list(value.as_bytes()).next() else {
+        return 0;
+    };
     if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
         return 0;
     }
@@ -127,6 +131,10 @@ mod tests {
         head.headers
             .append(HeaderName::AGE, HeaderValue::from_static("30"));
         assert_eq!(age(&head), 30);
+        let mut list = ResponseHead::new(StatusCode::OK);
+        list.headers
+            .append(HeaderName::AGE, HeaderValue::from_static(" 40 , 50"));
+        assert_eq!(age(&list), 40);
         let mut bad = ResponseHead::new(StatusCode::OK);
         bad.headers
             .append(HeaderName::AGE, HeaderValue::from_static("-1"));
