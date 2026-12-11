@@ -307,7 +307,8 @@ impl AltSvc {
 /// The ASCII serialization of the origin of `scheme` and `authority`
 /// (RFC 6454 §6.2), which keys a [`Cache`]: scheme and host in lowercase,
 /// and the port unless it is the scheme's default. Percent-encoded octets
-/// of a host are kept as they are, not decoded.
+/// of a host are not decoded; their hex digits are lowercased with the
+/// rest, which RFC 3986 §6.2.2.1 treats as equivalent.
 pub fn origin(scheme: &Scheme, authority: &Authority) -> String {
     let mut out = scheme.as_str().to_ascii_lowercase();
     out.push_str("://");
@@ -339,9 +340,10 @@ pub struct Cached {
 /// [`MAX_ALTERNATIVES`](Self::MAX_ALTERNATIVES) distinct alternatives of
 /// an origin, the most preferred, each with a protocol and host of at most
 /// [`Alternative::MAX_LEN`] bytes, and at most the number of origins it was
-/// created with. When a new origin finds the cache full, the origins whose
-/// alternatives are all stale go first, and then the one, other than the
-/// new origin, whose last alternative expires first. A server cannot make
+/// created with. When a new origin finds the cache full, the stale
+/// alternatives go first (as [`purge`](Self::purge) drops them, from every
+/// origin), and then the origin, other than the new one, whose last
+/// alternative expires first. A server cannot make
 /// it grow beyond those bounds; adding an origin to a full cache costs a
 /// pass over it.
 #[derive(Clone, Debug)]
@@ -371,6 +373,8 @@ impl Cache {
             self.origins.remove(origin);
             return;
         };
+        // At most 16 comparisons per element of the value, which was
+        // parsed already: linear in its size.
         let mut entries: Vec<Cached> = Vec::new();
         for a in list.iter().filter(|a| a.max_age > age) {
             if entries.len() == Self::MAX_ALTERNATIVES {

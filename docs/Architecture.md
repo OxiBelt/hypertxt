@@ -395,8 +395,8 @@ not schedule.
   answered 421; `Cache::network_changed` keeps only the `persist` ones
   (§2.2). It holds at most 16 distinct alternatives per origin and the
   number of origins it was created with; a new origin in a full cache
-  first drops the stale origins, then the one whose last alternative
-  expires first.
+  first drops the stale alternatives of every origin, then the origin
+  whose last alternative expires first.
 
 A client may use an alternative only with reasonable assurance that it
 speaks for the origin, such as a TLS certificate (§2.1), so nothing in

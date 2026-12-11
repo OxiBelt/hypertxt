@@ -3,10 +3,10 @@
 //!
 //! The first byte selects a clock and an age, the rest is a field value
 //! whose lines are split at line feeds. A value that parses holds
-//! alternatives with a protocol and a bounded `ma`, writes back to text
-//! that parses to the same value, and gives the same result as its lines
-//! parsed one by one. Feeding it to a small cache keeps the cache within
-//! its bounds, and only fresh alternatives are returned.
+//! alternatives with a protocol and a bounded `ma`, and writes back to
+//! text that parses to the same value, read whole or as field lines.
+//! Feeding it to a small cache keeps the cache within its bounds, with
+//! distinct alternatives, and only fresh alternatives are returned.
 
 use hypertxt_core::alt_svc::{AltSvc, Alternative, Cache};
 
@@ -33,10 +33,24 @@ pub fn core_alt_svc(data: &[u8]) {
                 assert!(entry.expires > now);
             }
             assert!(cache.get(origin, now).count() <= cache.entries(origin).len());
+            let entries = cache.entries(origin);
+            for (i, a) in entries.iter().enumerate() {
+                for b in &entries[i + 1..] {
+                    let (a, b) = (&a.alternative, &b.alternative);
+                    assert!(
+                        (a.protocol(), a.host(), a.port()) != (b.protocol(), b.host(), b.port())
+                    );
+                }
+            }
         }
         cache.network_changed();
         for origin in ["http://a", "http://b", "http://c"] {
-            assert!(cache.entries(origin).iter().all(|e| e.alternative.persist()));
+            assert!(
+                cache
+                    .entries(origin)
+                    .iter()
+                    .all(|e| e.alternative.persist())
+            );
         }
         cache.purge(u64::MAX);
         assert!(cache.is_empty());
@@ -49,7 +63,11 @@ fn check(alt_svc: &AltSvc) {
         for alternative in list {
             assert!(!alternative.protocol().is_empty());
             assert!(alternative.protocol().len() <= Alternative::MAX_LEN);
-            assert!(alternative.host().is_none_or(|h| h.len() <= Alternative::MAX_LEN));
+            assert!(
+                alternative
+                    .host()
+                    .is_none_or(|h| h.len() <= Alternative::MAX_LEN)
+            );
             assert_ne!(alternative.port(), 0);
             assert!(alternative.max_age() <= Alternative::MAX_MAX_AGE);
         }

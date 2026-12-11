@@ -28,8 +28,8 @@ mod h2_conn;
 mod h2_frame;
 mod hpack;
 
-pub use core_encoding::core_encoding;
 pub use core_alt_svc::core_alt_svc;
+pub use core_encoding::core_encoding;
 pub use core_field::core_field;
 pub use core_types::core_types;
 pub use h1_chunked::h1_chunked;
