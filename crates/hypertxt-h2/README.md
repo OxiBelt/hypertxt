@@ -12,8 +12,9 @@ its types. It has the framing layer (`frame`), HPACK (`hpack`) and the
 connection state machine (`conn`) for clients and servers. HTTP/2
 extensions are cargo features, off by default: `extended-connect`
 (RFC 8441, extended `CONNECT` and the `:protocol` pseudo-header field),
-`priority` (RFC 9218, `PRIORITY_UPDATE` and stream priorities) and
-`alt-svc` (RFC 7838, the `ALTSVC` frame).
+`priority` (RFC 9218, `PRIORITY_UPDATE` and stream priorities),
+`alt-svc` (RFC 7838, the `ALTSVC` frame) and `origin-frame` (RFC 8336,
+the `ORIGIN` frame and the Origin Set, for `h2` connections).
 See the
 [project README](https://github.com/OxiBelt/hypertxt#readme).
 

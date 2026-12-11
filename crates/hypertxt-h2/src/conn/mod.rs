@@ -21,9 +21,11 @@
 
 #[cfg(feature = "alt-svc")]
 mod altsvc;
-#[cfg(any(feature = "priority", feature = "alt-svc"))]
+#[cfg(any(feature = "priority", feature = "alt-svc", feature = "origin-frame"))]
 mod extension;
 mod fields;
+#[cfg(feature = "origin-frame")]
+mod origin;
 #[cfg(feature = "priority")]
 mod priority;
 mod recv;
@@ -113,6 +115,15 @@ pub struct Config {
     /// Default off.
     #[cfg(feature = "extended-connect")]
     pub enable_connect_protocol: bool,
+    /// The initial origin of a client's Origin Set (RFC 8336 §2.3), on an
+    /// `h2` connection that does not go through a proxy; see
+    /// [`OriginSet::new`](crate::origin::OriginSet::new). With one, the
+    /// client processes `ORIGIN` frames into
+    /// [`Connection::origin_set`]. `None` (the default), or an origin
+    /// that `OriginSet::new` refuses, ignores them, as a client MUST over
+    /// `h2c` and from a proxy (§2.2). A server ignores it.
+    #[cfg(feature = "origin-frame")]
+    pub initial_origin: Option<String>,
 }
 
 impl Default for Config {
@@ -132,6 +143,8 @@ impl Default for Config {
             max_empty_frames: 100,
             #[cfg(feature = "extended-connect")]
             enable_connect_protocol: false,
+            #[cfg(feature = "origin-frame")]
+            initial_origin: None,
         }
     }
 }
@@ -363,6 +376,10 @@ pub enum SendError {
     /// [`Connection::send_altsvc`].
     #[cfg(feature = "alt-svc")]
     InvalidAltSvc,
+    /// An `ORIGIN` frame cannot carry these origins; see
+    /// [`Connection::send_origin`].
+    #[cfg(feature = "origin-frame")]
+    InvalidOrigin,
 }
 
 impl fmt::Display for SendError {
@@ -380,6 +397,8 @@ impl fmt::Display for SendError {
             }
             #[cfg(feature = "alt-svc")]
             Self::InvalidAltSvc => f.write_str("invalid HTTP/2 ALTSVC frame"),
+            #[cfg(feature = "origin-frame")]
+            Self::InvalidOrigin => f.write_str("invalid HTTP/2 ORIGIN frame"),
         }
     }
 }
@@ -489,6 +508,8 @@ pub struct Connection {
     goaway_received: Option<StreamId>,
     #[cfg(feature = "priority")]
     priorities: priority::Priorities,
+    #[cfg(feature = "origin-frame")]
+    origin_set: Option<crate::origin::OriginSet>,
     cancelled_streams: u32,
     completed_streams: u32,
     error_resets: u32,
@@ -566,6 +587,14 @@ impl Connection {
             goaway_received: None,
             #[cfg(feature = "priority")]
             priorities: priority::Priorities::default(),
+            #[cfg(feature = "origin-frame")]
+            origin_set: match role {
+                Role::Client => config
+                    .initial_origin
+                    .as_deref()
+                    .and_then(crate::origin::OriginSet::new),
+                Role::Server => None,
+            },
             cancelled_streams: 0,
             completed_streams: 0,
             error_resets: 0,

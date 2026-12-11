@@ -15,6 +15,10 @@ impl Connection {
         if u.header.frame_type == FrameType::ALTSVC {
             return self.on_altsvc(u);
         }
+        #[cfg(feature = "origin-frame")]
+        if u.header.frame_type == FrameType::ORIGIN {
+            return self.on_origin(u);
+        }
         // Unknown frames are ignored (RFC 9113 §4.1).
         Ok(())
     }

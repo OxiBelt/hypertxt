@@ -35,6 +35,7 @@ use hypertxt_h2::frame::{
     self, DEFAULT_INITIAL_WINDOW_SIZE, ErrorCode, MAX_MAX_FRAME_SIZE, MAX_WINDOW_SIZE, PREFACE,
     StreamId,
 };
+use hypertxt_h2::origin::OriginSet;
 use hypertxt_h2::{Config, Connection, Event, Role};
 
 use crate::input::Input;
@@ -130,6 +131,10 @@ fn config(input: &mut Input<'_>) -> Config {
     config.max_error_resets = u32::from(input.byte() % 8);
     config.max_control_backlog = *input.pick(&[0, 9, 100, 4096, 64 << 10]);
     config.max_empty_frames = u32::from(input.byte() % 8);
+    // A client on an `h2` connection processes `ORIGIN` frames.
+    if input.byte() & 1 == 1 {
+        config.initial_origin = Some("https://example.com".into());
+    }
     config
 }
 
@@ -207,6 +212,11 @@ impl Driver {
         }
         self.poll();
         self.transmit(usize::MAX);
+        if let Some(set) = self.conn.origin_set() {
+            assert_eq!(self.role, Role::Client);
+            assert!(set.origins().count() <= OriginSet::MAX_ORIGINS);
+            assert!(set.origins().all(|o| o.starts_with("http")));
+        }
     }
 
     fn step(&mut self, input: &mut Input<'_>) {

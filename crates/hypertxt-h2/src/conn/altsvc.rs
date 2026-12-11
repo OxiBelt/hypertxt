@@ -1,12 +1,12 @@
 //! Alternative services (RFC 7838) on a connection: `ALTSVC` frames, which
 //! a client receives as [`Event::AltSvc`] and a server sends.
 
-use hypertxt_core::alt_svc::{self, AltSvc, Cache};
-use hypertxt_core::{Authority, Scheme};
+use hypertxt_core::alt_svc::{AltSvc, Cache};
 
 use super::stream::Half;
 use super::{Connection, ConnectionError, Event, Role, SendError};
 use crate::frame::{self, AltSvcFrame, FrameError, StreamId, Unknown};
+use crate::origin::parse as parse_origin;
 
 impl Connection {
     /// Handles an `ALTSVC` frame (RFC 7838 §4). A server ignores it. A
@@ -71,7 +71,7 @@ impl Connection {
     /// §4): on stream 0 for `origin`, or on `stream_id`, a request still
     /// being answered, for the origin of that request (`origin` is then
     /// `None`). The origin is sent in its ASCII serialization
-    /// ([`alt_svc::origin`]).
+    /// ([`crate::origin::serialize`]).
     ///
     /// Fails with [`SendError::InvalidAltSvc`] if the origin is missing,
     /// not `http` or `https` `://host[:port]` with a port other than 0, or
@@ -119,21 +119,4 @@ impl Connection {
         )
         .map_err(|_| SendError::InvalidAltSvc)
     }
-}
-
-/// The ASCII serialization of the HTTP origin in `bytes`, `http://` or
-/// `https://` and a host with an optional port other than 0, normalized
-/// like [`alt_svc::origin`], or `None`.
-fn parse_origin(bytes: &[u8]) -> Option<String> {
-    let at = bytes.windows(3).position(|w| w == b"://")?;
-    let scheme = Scheme::from_bytes(&bytes[..at]).ok()?;
-    let name = scheme.as_str();
-    if !(name.eq_ignore_ascii_case("http") || name.eq_ignore_ascii_case("https")) {
-        return None;
-    }
-    let authority = Authority::from_bytes(&bytes[at + 3..]).ok()?;
-    if authority.port() == Some(0) {
-        return None;
-    }
-    Some(alt_svc::origin(&scheme, &authority))
 }
