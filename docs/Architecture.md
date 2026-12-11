@@ -442,7 +442,8 @@ a proxy. With the `origin-frame` feature of `hypertxt-h2`:
 
 - `frame::OriginFrame` reads the frame on stream 0 and `frame::encode_origin`
   writes one; a frame on another stream is ignored, and an entry longer
-  than the rest of the payload is a `FRAME_SIZE_ERROR`;
+  than the rest of the payload is a `FRAME_SIZE_ERROR` unless a reserved
+  flag (0x1 to 0x8) makes the client ignore the frame;
 - `origin::OriginSet` is the set: uninitialized until the first frame
   without a reserved flag (0x1 to 0x8), which adds the initial origin
   (`https`, the TLS server name and the port) and the frame's origins;

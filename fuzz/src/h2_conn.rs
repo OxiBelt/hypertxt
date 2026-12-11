@@ -112,11 +112,15 @@ pub fn h2_client_conn(data: &[u8]) {
 }
 
 /// A configuration chosen by the next bytes: the default for a zero
-/// selector, small limits otherwise.
+/// selector, the default with an initial origin (`ORIGIN` frames
+/// processed, as on an `h2` client) for 2, small limits otherwise.
 fn config(input: &mut Input<'_>) -> Config {
     let mut config = Config::default();
     let selector = input.byte();
-    if selector == 0 {
+    if selector == 0 || selector == 2 {
+        if selector == 2 {
+            config.initial_origin = Some("https://example.com".into());
+        }
         return config;
     }
     config.header_table_size = u32::from(input.u16());

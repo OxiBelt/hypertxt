@@ -120,8 +120,9 @@ pub struct Config {
     /// [`OriginSet::new`](crate::origin::OriginSet::new). With one, the
     /// client processes `ORIGIN` frames into
     /// [`Connection::origin_set`]. `None` (the default), or an origin
-    /// that `OriginSet::new` refuses, ignores them, as a client MUST over
-    /// `h2c` and from a proxy (§2.2). A server ignores it.
+    /// that `OriginSet::new` refuses (then `Connection::origin_set` is
+    /// `None`), ignores them, as a client MUST over `h2c` and from a proxy
+    /// (§2.2). A server ignores it.
     #[cfg(feature = "origin-frame")]
     pub initial_origin: Option<String>,
 }

@@ -151,13 +151,17 @@ fn extension(u: &frame::Unknown<'_>) {
         };
         assert!(u.header.stream_id.is_zero());
         let entries: Vec<&[u8]> = f.entries().collect();
-        let len: usize = entries.iter().map(|e| 2 + e.len()).sum();
-        assert_eq!(len, u.payload.len());
-        frame::encode_origin(&mut out, &entries).unwrap();
         let mut set = OriginSet::new("https://example.com").unwrap();
         assert_eq!(set.receive(&f), f.is_understood());
         assert!(set.origins().count() <= OriginSet::MAX_ORIGINS);
         assert!(set.origins().all(|o| o.len() <= OriginSet::MAX_ORIGIN_LEN));
+        if !f.is_understood() {
+            // Not checked, so its payload need not be entries.
+            return;
+        }
+        let len: usize = entries.iter().map(|e| 2 + e.len()).sum();
+        assert_eq!(len, u.payload.len());
+        frame::encode_origin(&mut out, &entries).unwrap();
     } else if let Some(result) = frame::PriorityUpdate::decode(u) {
         let Ok(f) = result else {
             return;

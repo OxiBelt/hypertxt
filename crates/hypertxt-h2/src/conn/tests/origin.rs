@@ -139,7 +139,14 @@ fn a_client_ignores_what_it_must() {
 
 #[test]
 fn a_malformed_frame_ends_the_connection() {
+    // Unless a reserved flag makes the client ignore it.
     let mut p = Peer::client(h2_client());
-    raw_origin(&mut p.out, 0, 0, &[0, 3, b'a']);
+    for flag in [0x1, 0x2, 0x4, 0x8] {
+        raw_origin(&mut p.out, 0, flag, &[0, 3, b'a']);
+    }
+    p.flush().unwrap();
+    assert!(p.answer().is_empty());
+    assert!(!p.conn.origin_set().unwrap().is_initialized());
+    raw_origin(&mut p.out, 0, 0x10, &[0, 3, b'a']);
     p.expect_goaway(ErrorCode::FRAME_SIZE_ERROR);
 }

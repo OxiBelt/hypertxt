@@ -99,6 +99,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - The `ORIGIN` frame (RFC 8336), feature `origin-frame` of `hypertxt-h2`
   and `hypertxt`: `frame::OriginFrame`, `frame::encode_origin`, the
   bounded `origin::OriginSet`, `Config::initial_origin`,
-  `Connection::origin_set` and `Connection::send_origin`, for `h2`
-  connections; without an initial origin, as over `h2c`, the frame is
-  ignored.
+  `Connection::origin_set`, `Connection::origin_misdirected`,
+  `Connection::send_origin` and `SendError::InvalidOrigin`, for `h2`
+  connections; without an initial origin, as over `h2c` (the `hypertxt`
+  client clears it), the frame is ignored.

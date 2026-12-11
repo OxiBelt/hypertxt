@@ -29,12 +29,17 @@ impl<'a> OriginFrame<'a> {
     /// `None` if `frame` has another type, or is on a stream other than 0,
     /// where the frame is invalid and MUST be ignored (§2.2). A payload
     /// whose last entry is shorter than its `Origin-Len` field says is a
-    /// `FRAME_SIZE_ERROR` (RFC 9113 §4.2), a connection error.
+    /// `FRAME_SIZE_ERROR` (RFC 9113 §4.2), a connection error, unless a
+    /// [reserved flag](Self::RESERVED_FLAGS) is set: such a frame MUST be
+    /// ignored, and may lay out its payload otherwise, so it is not
+    /// checked and its [entries](Self::entries) stop at the first that
+    /// does not fit.
     pub fn decode(frame: &Unknown<'a>) -> Option<Result<Self, FrameError>> {
         if frame.header.frame_type != FrameType::ORIGIN || !frame.header.stream_id.is_zero() {
             return None;
         }
-        let mut rest = frame.payload;
+        let checked = frame.header.flags & Self::RESERVED_FLAGS == 0;
+        let mut rest = if checked { frame.payload } else { &[][..] };
         while !rest.is_empty() {
             match entry(rest) {
                 Some((_, next)) => rest = next,
@@ -183,6 +188,13 @@ mod tests {
             // Invalid on another stream, so ignored before reading it.
             let bytes = raw(3, 0, payload);
             assert!(OriginFrame::decode(&unknown(&bytes)).is_none());
+        }
+        // A reserved flag: whatever the payload, the frame is not checked.
+        for payload in [&[0][..], &[0, 2, b'a'], &[0, 1, b'a', 0]] {
+            let bytes = raw(0, 0x1, payload);
+            let frame = OriginFrame::decode(&unknown(&bytes)).unwrap().unwrap();
+            assert!(!frame.is_understood());
+            assert!(frame.entries().count() <= 1);
         }
         for (flags, understood) in [(0x1, false), (0x8, false), (0x10, true), (0xf0, true)] {
             let bytes = raw(0, flags, &[0, 1, b'a']);

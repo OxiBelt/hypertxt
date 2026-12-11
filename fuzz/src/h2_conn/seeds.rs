@@ -159,10 +159,8 @@ fn server_frames() -> Vec<u8> {
 
 pub(crate) fn client_seeds() -> Vec<Vec<u8>> {
     let mut seeds = Vec::new();
-    for config in [
-        &[0u8][..],
-        &[1, 0, 16, 3, 1, 1, 1, 2, 3, 0, 64, 4, 4, 2, 4, 1],
-    ] {
+    let small = [1, 0, 16, 3, 1, 1, 1, 2, 3, 0, 64, 4, 4, 2, 4, 1];
+    for config in [&[0u8][..], &[2], &small] {
         for pieces in [None, Some(5)] {
             let mut seed = config.to_vec();
             seed.push(0);

@@ -148,7 +148,8 @@ impl OriginSet {
         Some(parse(origin.as_bytes()).is_some_and(|o| origins.contains(&o)))
     }
 
-    /// The origins of the set in order, none while it is uninitialized.
+    /// The origins of the set in sorted order, none while it is
+    /// uninitialized.
     pub fn origins(&self) -> impl Iterator<Item = &str> {
         self.origins.iter().flatten().map(String::as_str)
     }
