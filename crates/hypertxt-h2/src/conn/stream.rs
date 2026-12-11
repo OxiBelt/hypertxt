@@ -23,6 +23,8 @@ pub(super) struct Stream {
     /// Whether the stream was reset, by either side. A reset stream is
     /// closed in both directions.
     pub(super) reset: bool,
+    /// Whether the peer reset it.
+    pub(super) reset_by_peer: bool,
     /// Our send window, which can go negative when the peer lowers
     /// `SETTINGS_INITIAL_WINDOW_SIZE` (RFC 9113 §6.9.2).
     pub(super) send_window: i64,
@@ -56,6 +58,7 @@ impl Stream {
             recv: Half::Idle,
             send: Half::Idle,
             reset: false,
+            reset_by_peer: false,
             send_window: i64::from(send_window),
             recv_window: i64::from(recv_window),
             unreleased: 0,

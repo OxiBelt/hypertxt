@@ -333,6 +333,18 @@ enum State {
     Closed,
 }
 
+/// How a stream closed, which tells what the peer may still send on it
+/// (RFC 9113 §5.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Closure {
+    /// This endpoint reset it: frames the peer sent before learning of the
+    /// reset are expected and ignored.
+    Local,
+    /// The peer reset it or ended its side: anything but `PRIORITY`,
+    /// `WINDOW_UPDATE` and `RST_STREAM` from the peer is an error.
+    Peer,
+}
+
 /// Recently closed streams this endpoint remembers, so that frames the
 /// peer sent before learning of the closure are ignored (RFC 9113 §5.1).
 const RECENTLY_CLOSED: usize = 1024;
@@ -366,7 +378,7 @@ pub struct Connection {
     /// Streams this endpoint ended or reset lately, oldest first, and the
     /// same as a set.
     recently_closed: VecDeque<StreamId>,
-    recently_closed_set: BTreeSet<StreamId>,
+    recently_closed_set: BTreeMap<StreamId, Closure>,
     /// The next stream this endpoint opens.
     next_local_id: u32,
     /// The highest stream the peer opened.
@@ -442,7 +454,7 @@ impl Connection {
             sent_total: 0,
             streams: BTreeMap::new(),
             recently_closed: VecDeque::new(),
-            recently_closed_set: BTreeSet::new(),
+            recently_closed_set: BTreeMap::new(),
             next_local_id: match role {
                 Role::Client => 1,
                 Role::Server => 2,
@@ -634,11 +646,14 @@ impl Connection {
         Ok(())
     }
 
-    /// Remembers a stream this endpoint closed, to ignore late frames.
-    fn remember_closed(&mut self, id: StreamId) {
-        if !self.recently_closed_set.insert(id) {
+    /// Remembers a closed stream, to tell late frames from errors.
+    fn remember_closed(&mut self, id: StreamId, how: Closure) {
+        // The first closure stands: a later reset of a stream the peer
+        // closed does not excuse more of its frames.
+        if self.recently_closed_set.contains_key(&id) {
             return;
         }
+        self.recently_closed_set.insert(id, how);
         if self.recently_closed.len() == RECENTLY_CLOSED
             && let Some(old) = self.recently_closed.pop_front()
         {
@@ -649,9 +664,16 @@ impl Connection {
 
     /// Forgets streams that are done, remembering the closed ones.
     fn collect(&mut self, id: StreamId) {
-        if self.streams.get(&id).is_some_and(Stream::is_done) {
+        if let Some(s) = self.streams.get(&id)
+            && s.is_done()
+        {
+            let how = if s.reset && !s.reset_by_peer {
+                Closure::Local
+            } else {
+                Closure::Peer
+            };
             self.streams.remove(&id);
-            self.remember_closed(id);
+            self.remember_closed(id, how);
         }
     }
 
@@ -690,7 +712,7 @@ impl Connection {
     /// (RFC 9113 §8.1).
     fn close_reset_keeping(&mut self, id: StreamId, keep: bool) -> bool {
         let Some(s) = self.streams.get_mut(&id) else {
-            self.remember_closed(id);
+            self.remember_closed(id, Closure::Local);
             return false;
         };
         s.reset = true;
