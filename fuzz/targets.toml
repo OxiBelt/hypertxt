@@ -243,7 +243,7 @@ sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/conn.rs", "c
 
 [targets.sec_precis]
 topic = "security"
-sources = ["crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/lib.rs"]
+sources = ["crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/crypto/mod.rs"]
 
 [targets.sec_ece]
 topic = "security"
