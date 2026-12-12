@@ -110,11 +110,14 @@ pub(crate) fn summary(headers: &HeaderMap) -> Result<String, String> {
         );
     }
 
-    let disposition = headers
-        .get(HeaderName::CONTENT_DISPOSITION.as_str())
-        .ok_or("no content-disposition")?;
-    let disposition = ContentDisposition::parse(disposition.as_bytes())
-        .map_err(|e| format!("content-disposition: {e}"))?;
+    let mut dispositions = values(&HeaderName::CONTENT_DISPOSITION);
+    let disposition = match (dispositions.next(), dispositions.next()) {
+        (Some(value), None) => value,
+        (None, _) => return Err("no content-disposition".into()),
+        (Some(_), Some(_)) => return Err("repeated content-disposition".into()),
+    };
+    let disposition =
+        ContentDisposition::parse(disposition).map_err(|e| format!("content-disposition: {e}"))?;
     let _ = writeln!(
         out,
         "content-disposition {} filename={:?} safe={:?}",
@@ -132,4 +135,80 @@ pub(crate) fn summary(headers: &HeaderMap) -> Result<String, String> {
         .map_err(|e| format!("deprecation: {e}"))?;
     let _ = writeln!(out, "deprecation {}", deprecation.date());
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{add, summary};
+    use hypertxt::{HeaderMap, HeaderName, HeaderValue};
+
+    /// `FIELDS` in `tests/e2e/e2e.py`, which the suites' servers send.
+    const FIELDS: [(&str, &str); 5] = [
+        (
+            "link",
+            "</chapter2>; rel=\"next\"; title*=UTF-8'de'n%C3%A4chstes%20Kapitel, \
+             <https://example.com/api>; rel=\"service-desc\"; \
+             type=\"application/openapi+json\"",
+        ),
+        (
+            "link-template",
+            "\"/users/{username}\";rel=\"https://example.org/rel/user\"",
+        ),
+        (
+            "content-disposition",
+            "attachment; filename=\"_ rates.txt\"; \
+             filename*=UTF-8''%E2%82%AC%20rates.txt",
+        ),
+        ("accept-ch", "sec-ch-ua-platform, sec-ch-ua-model"),
+        ("deprecation", "@1688169599"),
+    ];
+
+    /// `FIELDS_SUMMARY` in `tests/e2e/e2e.py`.
+    const SUMMARY: &str = "\
+        link next </chapter2>; title=\"nächstes Kapitel\" (de)\n\
+        link service-desc <https://example.com/api>; \
+        type=\"application/openapi+json\"\n\
+        link-template https://example.org/rel/user /users/{username} \
+        -> </users/alice>\n\
+        content-disposition attachment filename=\"€ rates.txt\" \
+        safe=\"€ rates.txt\"\n\
+        accept-ch sec-ch-ua-platform sec-ch-ua-model\n\
+        deprecation 1688169599\n";
+
+    #[test]
+    fn the_server_writes_the_fields() {
+        let mut headers = HeaderMap::default();
+        assert_eq!(add(&mut headers), Ok(()));
+        assert_eq!(headers.len(), FIELDS.len());
+        for (name, value) in FIELDS {
+            let values: Vec<&[u8]> = headers.get_all(name).map(|v| v.as_bytes()).collect();
+            assert_eq!(values, [value.as_bytes()], "{name}");
+        }
+    }
+
+    #[test]
+    fn the_client_reads_the_fields() {
+        let mut headers = HeaderMap::default();
+        for (name, value) in FIELDS {
+            headers.append(
+                HeaderName::from_static(name),
+                HeaderValue::from_static(value),
+            );
+        }
+        assert_eq!(summary(&headers).as_deref(), Ok(SUMMARY));
+    }
+
+    #[test]
+    fn the_client_refuses_a_repeated_disposition() {
+        let mut headers = HeaderMap::default();
+        assert_eq!(add(&mut headers), Ok(()));
+        headers.append(
+            HeaderName::CONTENT_DISPOSITION,
+            HeaderValue::from_static("inline"),
+        );
+        assert_eq!(
+            summary(&headers),
+            Err(String::from("repeated content-disposition"))
+        );
+    }
 }

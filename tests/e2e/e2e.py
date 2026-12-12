@@ -172,6 +172,10 @@ def scenarios(suite: str) -> list[Scenario]:
         Scenario(f"curl -> {suite} ({name})", name, "curl", "peer")
         for name in SUITES[suite].ports
     ]
+    result += [
+        Scenario(f"curl -> {suite} ({name}, fields)", name, "curl", "peer", True)
+        for name in SUITES[suite].ports
+    ]
     for name in SUITES[suite].ports:
         if PROTOCOLS[name].capability is None:
             continue
@@ -445,17 +449,22 @@ def check_fields_output(
     """Check the result of a header-field scenario."""
     if status != 0:
         return f"{scenario.client} exited with {status}: {errors.strip()}"
-    if scenario.client == "hypertxt":
-        if output != FIELDS_SUMMARY:
-            return f"read {output!r}, expected {FIELDS_SUMMARY!r}"
-        return None
-    # curl writes `%{header_json}` over several lines, starting with `{`.
-    rest, brace, header_json = output.partition("\n{")
-    header_json = brace[1:] + header_json
-    body, _, negotiated = rest.rpartition("\n")
     spec = PROTOCOLS[scenario.protocol]
+    if scenario.client == "hypertxt":
+        # The summary, then the body and the version as `client` prints.
+        summary = output[:len(FIELDS_SUMMARY)]
+        if summary != FIELDS_SUMMARY:
+            return f"read {output!r}, expected {FIELDS_SUMMARY!r} first"
+        rest, header_json = output[len(FIELDS_SUMMARY):], None
+    else:
+        # curl writes `%{header_json}` over several lines, from a `{`.
+        rest, brace, header_json = output.partition("\n{")
+        header_json = brace[1:] + header_json
+    body, _, negotiated = rest.rpartition("\n")
     if negotiated != spec.version or body != BODY:
         return f"HTTP/{negotiated} {body!r}, expected HTTP/{spec.version} {BODY!r}"
+    if header_json is None:
+        return None
     try:
         headers = json.loads(header_json)
     except json.JSONDecodeError as error:
@@ -493,6 +502,8 @@ def run_scenario(
         if scenario.fields:
             return current.curl_fields(protocol, HYPERTXT_PORT, host)
         return current.curl(protocol, HYPERTXT_PORT, HYPERTXT_PATH, host)
+    if scenario.fields:
+        return current.curl_fields(protocol, suite.ports[protocol], "server")
     return current.curl(protocol, suite.ports[protocol], suite.path)
 
 

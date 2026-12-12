@@ -134,7 +134,7 @@ class FakeRun:
 
     def hypertxt_fields(self, protocol: str, port: int):
         self.calls.append(("hypertxt fields", protocol, port))
-        return 0, e2e.FIELDS_SUMMARY, ""
+        return 0, f"{e2e.FIELDS_SUMMARY}{e2e.BODY}\n1.1", ""
 
     def start_hypertxt_server(self, protocol: str) -> str:
         self.calls.append(("start", protocol))
@@ -152,6 +152,7 @@ class RunScenarioTest(unittest.TestCase):
         port = e2e.HYPERTXT_PORT
         self.assertEqual(fake.calls, [
             ("curl", "http1", 8080, "/e2e.txt", "server"),
+            ("curl fields", "http1", 8080, "server"),
             ("hypertxt", "http1", 8080, "/e2e.txt"),
             ("start", "http1"),
             ("curl", "http1", port, e2e.HYPERTXT_PATH, "hypertxt-http1"),
@@ -192,31 +193,59 @@ class FieldsTest(unittest.TestCase):
         httpd = (e2e.PEER_DIR / "httpd.conf").read_text()
         for name, value in e2e.FIELDS.items():
             with self.subTest(field=name):
+                # Field names are case-insensitive; values are not.
                 quoted = value.replace('"', '\\"')
-                self.assertIn(f'add_header {name} "{quoted}" always;'.lower(), nginx.lower())
+                nginx_lines = [
+                    line.strip().split(" ", 2)
+                    for line in nginx.splitlines()
+                    if line.strip().startswith("add_header ")
+                ]
                 self.assertIn(
-                    f'header always set {name} "{quoted.replace("%", "%%")}"'.lower(),
-                    httpd.lower(),
+                    ["add_header", name, f'"{quoted}" always;'],
+                    [[k, n.lower(), v] for k, n, v in nginx_lines],
                 )
+                httpd_lines = [
+                    line.strip().split(" ", 4)
+                    for line in httpd.splitlines()
+                    if line.strip().startswith("Header always set ")
+                ]
+                self.assertIn(
+                    f'"{quoted.replace("%", "%%")}"',
+                    [v for *_, n, v in httpd_lines if n.lower() == name],
+                )
+        self.assertEqual(len(nginx_lines), len(e2e.FIELDS))
+        self.assertEqual(len(httpd_lines), len(e2e.FIELDS))
 
     def test_every_suite_runs_the_fields_both_ways(self) -> None:
+        """curl reads the peer's fields for every port; hypertxt reads
+        them and serves them for every protocol it can run."""
         for suite in e2e.SUITES:
             with self.subTest(suite=suite):
                 kinds = {
                     (s.client, s.server, s.protocol)
                     for s in e2e.scenarios(suite) if s.fields
                 }
+                ports = e2e.SUITES[suite].ports
                 self.assertEqual(kinds, {
+                    ("curl", "peer", protocol) for protocol in ports
+                } | {
                     (client, server, protocol)
                     for client, server in (("hypertxt", "peer"), ("curl", "hypertxt"))
-                    for protocol in e2e.SUITES[suite].ports
+                    for protocol in ports
                     if e2e.PROTOCOLS[protocol].capability is not None
                 })
 
     def test_check_fields_output(self) -> None:
         hypertxt = e2e.Scenario("s", "h2c", "hypertxt", "peer", True)
-        self.assertIsNone(e2e.check_fields_output(hypertxt, 0, e2e.FIELDS_SUMMARY, ""))
+        read = f"{e2e.FIELDS_SUMMARY}{e2e.BODY}\n2"
+        self.assertIsNone(e2e.check_fields_output(hypertxt, 0, read, ""))
         self.assertIn("expected", e2e.check_fields_output(hypertxt, 0, "link\n", ""))
+        self.assertIn("HTTP/2", e2e.check_fields_output(
+            hypertxt, 0, f"{e2e.FIELDS_SUMMARY}{e2e.BODY}\n1.1", ""
+        ))
+        self.assertIn("HTTP/2", e2e.check_fields_output(
+            hypertxt, 0, e2e.FIELDS_SUMMARY, ""
+        ))
         self.assertIn("exited", e2e.check_fields_output(hypertxt, 1, "", "no"))
 
         curl = e2e.Scenario("s", "h2c", "curl", "hypertxt", True)

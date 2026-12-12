@@ -14,7 +14,8 @@
 //!   prior knowledge;
 //! - `fields <protocol> <url>`: sends `GET <url>` and prints what the
 //!   `hypertxt` parsers read from the header fields of a 2xx response
-//!   (the header-field scenarios of [`fields`]);
+//!   (the header-field scenarios of [`fields`]), followed by what
+//!   `client` prints;
 //! - `server <protocol> <port>`: answers `GET` and `HEAD` for any path on
 //!   `port` with [`BODY`] until it is stopped, adding the fields of
 //!   [`fields::add`] for [`fields::PATH`]. With `http/1.1` the server
@@ -120,7 +121,8 @@ fn runtime(task: impl Future<Output = ExitCode>) -> ExitCode {
 enum Output {
     /// The body, a newline and the HTTP version.
     Body,
-    /// The summary of the header fields ([`fields::summary`]).
+    /// The summary of the header fields ([`fields::summary`]), then
+    /// what [`Output::Body`] prints.
     Fields,
 }
 
@@ -132,7 +134,10 @@ async fn client(protocol: &str, url: &str, output: Output) -> ExitCode {
         let response = client.get(url).await?;
         let status = response.status();
         let version = response.head.version;
-        let headers: HeaderMap = response.head.headers.clone();
+        let headers: HeaderMap = match output {
+            Output::Body => HeaderMap::new(),
+            Output::Fields => response.head.headers.clone(),
+        };
         let body = response.body.collect_limited(MAX_BODY).await?;
         Ok::<_, hypertxt::Error>((status, version, headers, body))
     };
@@ -150,21 +155,19 @@ async fn client(protocol: &str, url: &str, output: Output) -> ExitCode {
                 eprintln!("{version} {status}");
                 return ExitCode::FAILURE;
             }
-            if let Output::Fields = output {
-                return match fields::summary(&headers) {
-                    Ok(summary) => {
-                        print!("{summary}");
-                        ExitCode::SUCCESS
-                    }
+            let summary = match output {
+                Output::Body => String::new(),
+                Output::Fields => match fields::summary(&headers) {
+                    Ok(summary) => summary,
                     Err(error) => {
                         eprintln!("{error}");
-                        ExitCode::FAILURE
+                        return ExitCode::FAILURE;
                     }
-                };
-            }
+                },
+            };
             let body = String::from_utf8_lossy(&body);
             let version = version.as_str().trim_start_matches("HTTP/");
-            print!("{body}\n{version}");
+            print!("{summary}{body}\n{version}");
             ExitCode::SUCCESS
         }
     }
