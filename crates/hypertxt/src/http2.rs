@@ -399,6 +399,12 @@ impl Outbox {
         Ok(true)
     }
 
+    /// Whether a frame is in hand, waiting for the connection.
+    #[cfg(feature = "priority")]
+    pub(crate) fn has_data(&self) -> bool {
+        self.held.is_some()
+    }
+
     /// Moves what is in hand into the connection, as flow control and the
     /// output buffer allow.
     pub(crate) fn push(&mut self, conn: &mut Connection, id: StreamId) -> Result<Pushed, Error> {

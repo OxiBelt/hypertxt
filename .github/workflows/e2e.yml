@@ -6,7 +6,8 @@ name: Docker E2E
 # scenarios and the checks; tests/e2e/README.md explains how to run them
 # locally. The hypertxt scenarios of a protocol run once hypertxt implements
 # it and are pending until then; the reference client checks the matrix
-# itself for every protocol.
+# itself for every protocol that a peer server answers (the WebSocket ones
+# go through a peer proxy to hypertxt, tests/e2e/README.md).
 
 on:
   push:

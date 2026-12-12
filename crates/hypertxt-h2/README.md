@@ -9,7 +9,13 @@ crate.
 
 The crate is sans-I/O: the caller moves the bytes between the network and
 its types. It has the framing layer (`frame`), HPACK (`hpack`) and the
-connection state machine (`conn`) for clients and servers. See the
+connection state machine (`conn`) for clients and servers. HTTP/2
+extensions are cargo features, off by default: `extended-connect`
+(RFC 8441, extended `CONNECT` and the `:protocol` pseudo-header field),
+`priority` (RFC 9218, `PRIORITY_UPDATE` and stream priorities),
+`alt-svc` (RFC 7838, the `ALTSVC` frame) and `origin-frame` (RFC 8336,
+the `ORIGIN` frame and the Origin Set, for `h2` connections).
+See the
 [project README](https://github.com/OxiBelt/hypertxt#readme).
 
 On x86-64, the x86-64-v3 CPU level is required (AVX2, BMI2 and FMA, among
