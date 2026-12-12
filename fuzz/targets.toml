@@ -24,6 +24,17 @@ sources = ["crates/hypertxt-core/src/alt_svc.rs", "crates/hypertxt-core/src/alt_
 topic = "core"
 sources = ["crates/hypertxt-core/src/field.rs", "crates/hypertxt-core/src/field_tests.rs", "crates/hypertxt-core/src/token.rs"]
 
+[targets.core_semantics]
+topic = "core"
+sources = [
+  "crates/hypertxt-core/src/date.rs",
+  "crates/hypertxt-core/src/date_tests.rs",
+  "crates/hypertxt-core/src/media_type.rs",
+  "crates/hypertxt-core/src/etag.rs",
+  "crates/hypertxt-core/src/field.rs",
+  "crates/hypertxt-core/src/token.rs",
+]
+
 [targets.core_types]
 topic = "core"
 sources = ["crates/hypertxt-core/src/**"]
