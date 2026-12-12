@@ -11,11 +11,18 @@ published crate of the workspace (docs/Maintenance.md#releases).
   coding of RFC 8188, decoding untrusted bodies and round trips with
   truncated and corrupted records), the `sec_digest_fields` target (the
   Digest Fields of RFC 9530: field round trips, digests whole and in
-  pieces, verification against changed data and digests) and the
+  pieces, verification against changed data and digests), the
   `sec_signatures` target (HTTP Message Signatures of RFC 9421: the
   signature fields and bases, and HMAC-SHA256 and Ed25519 round trips
-  against a fuzzed policy, clock and tampered messages); the fuzz project
-  depends on `hypertxt-security` with every mechanism feature.
+  against a fuzzed policy, clock and tampered messages), the
+  `sec_basic_bearer` target (`Basic` credentials and challenges of RFC
+  7617, and `Bearer` tokens, token sources and challenges of RFC 6750 as
+  updated by RFC 9700) and the `sec_digest_auth` target (Digest access
+  authentication of RFC 7616: challenges, credentials and nonces from
+  untrusted bytes, and client-server exchanges with changed parameters,
+  wrong passwords, replays, `Authentication-Info` and downgrades); the
+  fuzz project depends on `hypertxt-security` with every mechanism
+  feature.
 - `hypertxt-security`: Mutual authentication (RFC 8120) in the `mutual`
   module (feature `mutual`), with the KAM3 algorithms of RFC 8121
   (`iso-kam3-dl-2048-sha256`, `iso-kam3-dl-4096-sha512`,
