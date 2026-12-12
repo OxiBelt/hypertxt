@@ -26,14 +26,20 @@ Current layout:
 - `crates/hypertxt-core/`: protocol-independent HTTP types.
 - `crates/hypertxt-h1/`: HTTP/1.1 low-level connection layer.
 - `crates/hypertxt-h2/`: HTTP/2 low-level connection layer (`h2`, `h2c`).
+- `crates/hypertxt-ws/`: WebSocket Protocol (RFC 6455) without I/O.
 - `crates/hypertxt-h3/`: HTTP/3 placeholder (unpublished, no items).
 - `crates/hypertxt-e2e/`: HTTP peer of the Docker end-to-end tests (test
   tooling, not published).
 - `docs/`: technical and maintenance documentation.
 - `scripts/ci/`: CI helpers (toolchain installation, MSRV check).
 - `scripts/release/`: release staging and crates.io index checks.
+- `scripts/fuzz/`: fuzz matrix planner, fuzz runner and the sealing of
+  fuzz findings.
 - `tests/scripts/`: portable repository checks and their regression tests.
 - `tests/e2e/`: Docker end-to-end matrix and its harness tests.
+- `fuzz/`: cargo-fuzz targets for the parsers, codecs and connection state
+  machines, outside the workspace with its own lockfile
+  ([Fuzz targets](fuzz/README.md)).
 - `.agents/` (linked from `.claude/`): agent skills.
 - `.cargo/config.toml`: Cargo build configuration (the x86-64-v3 CPU
   baseline, [CPU baseline](docs/Maintenance.md#cpu-baseline)).
