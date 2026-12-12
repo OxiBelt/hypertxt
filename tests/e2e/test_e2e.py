@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import e2e  # noqa: E402
+import extensions  # noqa: E402
 
 
 class MatrixTest(unittest.TestCase):
@@ -121,7 +122,8 @@ class CapabilitiesTest(unittest.TestCase):
         self.assertEqual(e2e.unknown_capabilities(names), set())
 
     def test_binary_capabilities_have_scenarios(self) -> None:
-        """Every capability runs in at least one suite, both ways."""
+        """Every capability runs in at least one suite, both ways, plainly
+        and for each extension."""
         for name in binary_capabilities():
             with self.subTest(capability=name):
                 protocols = [
@@ -133,10 +135,36 @@ class CapabilitiesTest(unittest.TestCase):
                     (scenario.client, scenario.server)
                     for suite in e2e.SUITES
                     for scenario in e2e.scenarios(suite)
-                    if scenario.protocol == protocols[0]
+                    if scenario.protocol == protocols[0] and scenario.extension is None
                 }
                 client = "curl" if spec.curl_flags is not None else "hypertxt"
                 self.assertTrue({("hypertxt", "peer"), (client, "hypertxt")} <= kinds)
+            if spec.websocket:
+                continue
+            for extension in extensions.EXTENSIONS:
+                with self.subTest(capability=name, extension=extension):
+                    kinds = {
+                        (scenario.client, scenario.server)
+                        for suite in e2e.SUITES
+                        for scenario in e2e.scenarios(suite)
+                        if scenario.needs_hypertxt
+                        and scenario.extension == extension
+                        and e2e.PROTOCOLS[scenario.protocol].capability == name
+                    }
+                    expected = {
+                        "webdav": {
+                            ("hypertxt", "peer"), ("curl", "hypertxt"),
+                            ("hypertxt", "hypertxt"),
+                        },
+                        "hints": {("curl", "hypertxt"), ("hypertxt", "hypertxt")},
+                    }[extension]
+                    if extension == "hints" and any(
+                        p.capability == name and p.version in versions
+                        for versions in extensions.SUITE_HINTS.values()
+                        for p in e2e.PROTOCOLS.values()
+                    ):
+                        expected = expected | {("hypertxt", "peer")}
+                    self.assertEqual(kinds, expected)
 
     def test_method_scenarios(self) -> None:
         """Every capability but the WebSocket ones runs QUERY and the
@@ -227,7 +255,7 @@ class RunScenarioTest(unittest.TestCase):
         suite = e2e.SUITES["httpd"]
         servers: dict[str, str | None] = {}
         for scenario in e2e.scenarios("httpd"):
-            if scenario.protocol == "http1":
+            if scenario.protocol == "http1" and scenario.extension is None:
                 e2e.run_scenario(fake, suite, scenario, servers)  # type: ignore[arg-type]
         port = e2e.HYPERTXT_PORT
         self.assertEqual(fake.calls, [
