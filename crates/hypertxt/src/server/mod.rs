@@ -18,6 +18,9 @@
 //! (RFC 9218): the client's `Priority` field and `PRIORITY_UPDATE` frames,
 //! refined by a `Priority` field the service sets in the response.
 //!
+//! With the `query` feature, [`query`] checks QUERY requests (RFC 10008)
+//! and builds the responses that refuse them.
+//!
 //! A request that expects `100-continue` gets the 100 response only when
 //! the service starts reading its body; a service that answers without
 //! reading it refuses the body, and the connection then closes. Other
@@ -56,6 +59,8 @@ mod h2;
 mod informational;
 #[cfg(feature = "negotiation")]
 mod negotiation;
+#[cfg(feature = "query")]
+pub mod query;
 #[cfg(feature = "range")]
 mod range;
 

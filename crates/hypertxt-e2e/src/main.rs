@@ -12,13 +12,17 @@
 //!   or `2`), as the harness runs curl with
 //!   `--write-out '\n%{http_version}'`. With `h2c` the client uses HTTP/2
 //!   prior knowledge;
+//! - `query <protocol> <url>`: as `client`, but sends a `QUERY` request
+//!   (RFC 10008) with [`BODY`] as its `text/plain` content;
 //! - `fields <protocol> <url>`: sends `GET <url>` and prints what the
 //!   `hypertxt` parsers read from the header fields of a 2xx response
 //!   (the header-field scenarios of [`fields`]), followed by what
 //!   `client` prints;
 //! - `server <protocol> <port>`: answers `GET` and `HEAD` for any path on
-//!   `port` with [`BODY`] until it is stopped, adding the fields of
-//!   [`fields::add`] for [`fields::PATH`]. With `http/1.1` the server
+//!   `port` with [`BODY`], adding the fields of [`fields::add`] for
+//!   [`fields::PATH`], and `QUERY` with `text/plain` content with that
+//!   content, until it is stopped. Its responses advertise
+//!   `Accept-Query: text/plain`. With `http/1.1` the server
 //!   speaks HTTP/1.1 only; with `h2c` it also accepts the HTTP/2 preface
 //!   and `Upgrade: h2c`;
 //! - `semantics-client <protocol> <base>` and
@@ -40,7 +44,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use hypertxt::client::Client;
-use hypertxt::server::Server;
+use hypertxt::query::AcceptQuery;
+use hypertxt::server::{Server, query};
 use hypertxt::{
     Body, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode,
 };
@@ -65,11 +70,16 @@ const BODY: &str = "hypertxt-e2e\n";
 /// The longest response body the client reads.
 const MAX_BODY: usize = 1 << 20;
 
+/// The media type of QUERY content that the server takes and the client
+/// sends.
+const QUERY_TYPE: &str = "text/plain";
+
 /// How long the client waits for the whole exchange.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 const USAGE: &str = "usage: hypertxt-e2e <capabilities | version | \
-                     client <protocol> <url> | fields <protocol> <url> | \
+                     client <protocol> <url> | query <protocol> <url> | \
+                     fields <protocol> <url> | \
                      server <protocol> <port> | \
                      semantics-client <protocol> <base> | \
                      semantics-server <protocol> <port>>";
@@ -93,6 +103,10 @@ fn main() -> ExitCode {
                 runtime(websocket::client(*protocol == WS_H2C, url))
             }
             Ok(()) => runtime(client(protocol, url, Output::Body)),
+            Err(code) => code,
+        },
+        ["query", protocol, url] => match check_protocol(protocol) {
+            Ok(()) => runtime(client(protocol, url, Output::Query)),
             Err(code) => code,
         },
         ["fields", protocol, url] => match check_protocol(protocol) {
@@ -170,6 +184,9 @@ fn runtime(task: impl Future<Output = ExitCode>) -> ExitCode {
 enum Output {
     /// The body, a newline and the HTTP version.
     Body,
+    /// What [`Output::Body`] prints, of a `QUERY` request with [`BODY`]
+    /// as its content.
+    Query,
     /// The summary of the header fields ([`fields::summary`]), then
     /// what [`Output::Body`] prints.
     Fields,
@@ -180,11 +197,18 @@ async fn client(protocol: &str, url: &str, output: Output) -> ExitCode {
         .http2_prior_knowledge(protocol == H2C)
         .build();
     let exchange = async {
-        let response = client.get(url).await?;
+        let response = match output {
+            Output::Query => {
+                client
+                    .query(url, HeaderValue::from_static(QUERY_TYPE), BODY)
+                    .await?
+            }
+            Output::Body | Output::Fields => client.get(url).await?,
+        };
         let status = response.status();
         let version = response.head.version;
         let headers: HeaderMap = match output {
-            Output::Body => HeaderMap::new(),
+            Output::Body | Output::Query => HeaderMap::new(),
             Output::Fields => response.head.headers.clone(),
         };
         let body = response.body.collect_limited(MAX_BODY).await?;
@@ -205,7 +229,7 @@ async fn client(protocol: &str, url: &str, output: Output) -> ExitCode {
                 return ExitCode::FAILURE;
             }
             let summary = match output {
-                Output::Body => String::new(),
+                Output::Body | Output::Query => String::new(),
                 Output::Fields => match fields::summary(&headers) {
                     Ok(summary) => summary,
                     Err(error) => {
@@ -251,7 +275,8 @@ async fn server(protocol: &str, port: u16) -> ExitCode {
 }
 
 /// Answers `GET` and `HEAD` with [`BODY`] (and the fields of
-/// [`fields::add`] for [`fields::PATH`]) and any other method with 405.
+/// [`fields::add`] for [`fields::PATH`]), `QUERY` with its content, and any
+/// other method with 405.
 async fn answer(request: Request<Body>) -> Response<Body> {
     eprintln!(
         "{} {} {}",
@@ -259,14 +284,32 @@ async fn answer(request: Request<Body>) -> Response<Body> {
         request.head.path.as_ref().map_or("", |path| path.as_str()),
         request.head.version,
     );
-    if request.method() != &Method::GET && request.method() != &Method::HEAD {
+    let accepted = AcceptQuery::parse(QUERY_TYPE.as_bytes()).ok();
+    let mut response = if request.method() == &Method::QUERY {
+        query_answer(request, accepted.as_ref()).await
+    } else if request.method() == &Method::GET || request.method() == &Method::HEAD {
+        get_answer(&request)
+    } else {
         let mut head = ResponseHead::new(StatusCode::METHOD_NOT_ALLOWED);
         head.headers.insert(
             HeaderName::from_static("allow"),
-            HeaderValue::from_static("GET, HEAD"),
+            HeaderValue::from_static("GET, HEAD, QUERY"),
         );
-        return Response::new(head, Body::empty());
+        Response::new(head, Body::empty())
+    };
+    // RFC 10008 §3: Accept-Query signals support for QUERY and the query
+    // formats the resource takes; the field applies to every response.
+    if let Some(value) = accepted.and_then(|accepted| accepted.to_header_value().ok()) {
+        response
+            .head
+            .headers
+            .insert(HeaderName::ACCEPT_QUERY, value);
     }
+    response
+}
+
+/// The answer to `GET` and `HEAD`.
+fn get_answer(request: &Request<Body>) -> Response<Body> {
     let mut head = ResponseHead::new(StatusCode::OK);
     head.headers.insert(
         HeaderName::CONTENT_TYPE,
@@ -283,4 +326,26 @@ async fn answer(request: Request<Body>) -> Response<Body> {
         );
     }
     Response::new(head, Body::full(BODY))
+}
+
+/// Answers a QUERY request (RFC 10008) with its content, which must be
+/// `text/plain`.
+async fn query_answer(request: Request<Body>, accepted: Option<&AcceptQuery>) -> Response<Body> {
+    if let Err(refusal) = query::check(&request, accepted) {
+        return refusal;
+    }
+    match request.body.collect_limited(MAX_BODY).await {
+        Ok(content) => {
+            let mut head = ResponseHead::new(StatusCode::OK);
+            head.headers.insert(
+                HeaderName::CONTENT_TYPE,
+                HeaderValue::from_static(QUERY_TYPE),
+            );
+            Response::new(head, Body::full(content))
+        }
+        Err(_) => Response::new(
+            ResponseHead::new(StatusCode::CONTENT_TOO_LARGE),
+            Body::empty(),
+        ),
+    }
 }

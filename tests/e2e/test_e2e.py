@@ -138,6 +138,35 @@ class CapabilitiesTest(unittest.TestCase):
                 client = "curl" if spec.curl_flags is not None else "hypertxt"
                 self.assertTrue({("hypertxt", "peer"), (client, "hypertxt")} <= kinds)
 
+    def test_query_scenarios(self) -> None:
+        """Every capability but the WebSocket ones runs QUERY against the
+        hypertxt server, from curl and from hypertxt, and QUERY never goes
+        to a static peer server."""
+        for name in binary_capabilities():
+            protocols = [p for p in e2e.PROTOCOLS.values() if p.capability == name]
+            if any(p.websocket for p in protocols):
+                continue
+            with self.subTest(capability=name):
+                kinds = {
+                    (scenario.client, scenario.server)
+                    for suite in e2e.SUITES
+                    for scenario in e2e.scenarios(suite)
+                    if scenario.method == "QUERY"
+                    and e2e.PROTOCOLS[scenario.protocol].capability == name
+                }
+                self.assertEqual(kinds, {("curl", "hypertxt"), ("hypertxt", "hypertxt")})
+        for suite in e2e.SUITES:
+            for scenario in e2e.scenarios(suite):
+                self.assertIn(scenario.method, e2e.METHODS)
+                if scenario.method != "GET":
+                    self.assertEqual(scenario.server, "hypertxt")
+
+    def test_peer_answers_query(self) -> None:
+        """The peer has the `query` command the QUERY scenarios run."""
+        source = (e2e.ROOT / "crates" / "hypertxt-e2e" / "src" / "main.rs").read_text()
+        self.assertIn('["query", protocol, url]', source)
+        self.assertIn("Method::QUERY", source)
+
     def test_tls_and_cleartext_capabilities_differ(self) -> None:
         """A cleartext peer never enables the TLS scenarios."""
         tls = {p.capability for p in e2e.PROTOCOLS.values() if p.scheme in ("https", "wss")}
@@ -156,12 +185,20 @@ class FakeRun:
     def __init__(self) -> None:
         self.calls: list[tuple] = []
 
-    def curl(self, protocol: str, port: int, path: str, host: str = "server"):
-        self.calls.append(("curl", protocol, port, path, host))
+    def curl(
+        self, protocol: str, port: int, path: str, host: str = "server",
+        method: str = "GET",
+    ):
+        call = ("curl", protocol, port, path, host)
+        self.calls.append(call if method == "GET" else (*call, method))
         return 0, f"{e2e.BODY}\n1.1", ""
 
-    def hypertxt_client(self, protocol: str, port: int, path: str, host: str = "server"):
-        self.calls.append(("hypertxt", protocol, port, path, host))
+    def hypertxt_client(
+        self, protocol: str, port: int, path: str, host: str = "server",
+        method: str = "GET",
+    ):
+        call = ("hypertxt", protocol, port, path, host)
+        self.calls.append(call if method == "GET" else (*call, method))
         return 0, f"{e2e.BODY}\n1.1", ""
 
     def curl_fields(self, protocol: str, port: int, host: str):
@@ -194,6 +231,8 @@ class RunScenarioTest(unittest.TestCase):
             ("curl fields", "http1", 8080, "server"),
             ("hypertxt fields", "http1", 8080),
             ("curl fields", "http1", port, "hypertxt-http1"),
+            ("curl", "http1", port, e2e.HYPERTXT_PATH, "hypertxt-http1", "QUERY"),
+            ("hypertxt", "http1", port, e2e.HYPERTXT_PATH, "hypertxt-http1", "QUERY"),
         ])
         self.assertEqual(servers, {"http1": "hypertxt-http1"})
 
