@@ -54,6 +54,7 @@
 //! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
+//! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
 //!
 //! Without a feature, since it needs no more than a status code and a
 //! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers
@@ -114,6 +115,8 @@ pub mod conditional;
 #[cfg(feature = "content-disposition")]
 pub mod content_disposition;
 pub mod date;
+#[cfg(feature = "delta")]
+pub mod delta;
 #[cfg(feature = "deprecation")]
 pub mod deprecation;
 #[cfg(feature = "early-data")]
@@ -156,6 +159,8 @@ pub mod redirect;
 #[cfg(feature = "sf")]
 pub mod sf;
 mod status;
+#[cfg(any(feature = "patch", feature = "delta"))]
+mod syntax;
 mod token;
 pub mod uri;
 #[cfg(feature = "uri-template")]

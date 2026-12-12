@@ -25,7 +25,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::token::{is_tchar, is_token};
+use crate::syntax::{parameter, split_list, trim_ows};
+use crate::token::is_token;
 use crate::{HeaderMap, HeaderName, HeaderValue, ResponseHead, StatusCode};
 
 /// The `Accept-Patch` field (RFC 5789 §3.1): the media types of the patch
@@ -134,20 +135,6 @@ impl AcceptPatch {
     }
 }
 
-/// `bytes` without optional whitespace (spaces and tabs, RFC 9110
-/// §5.6.3) around it.
-fn trim_ows(bytes: &[u8]) -> &[u8] {
-    let start = bytes
-        .iter()
-        .position(|&b| b != b' ' && b != b'\t')
-        .unwrap_or(bytes.len());
-    let end = bytes
-        .iter()
-        .rposition(|&b| b != b' ' && b != b'\t')
-        .map_or(start, |i| i + 1);
-    &bytes[start..end]
-}
-
 /// A listed media type: its text and its type and subtype.
 fn media(bytes: &[u8]) -> Result<(String, String), InvalidAcceptPatch> {
     let essence = essence(bytes).ok_or(InvalidAcceptPatch)?;
@@ -180,69 +167,6 @@ fn essence(bytes: &[u8]) -> Option<String> {
     out.push_str(core::str::from_utf8(subtype).ok()?);
     out.make_ascii_lowercase();
     Some(out)
-}
-
-/// Reads an optional `parameter` (`token "=" ( token / quoted-string )`)
-/// at the start of `bytes` and returns what follows.
-fn parameter(bytes: &[u8]) -> Option<&[u8]> {
-    if bytes.is_empty() || bytes[0] == b';' {
-        return Some(bytes);
-    }
-    let name_end = bytes.iter().position(|&b| !is_tchar(b))?;
-    if name_end == 0 || bytes[name_end] != b'=' {
-        return None;
-    }
-    let value = &bytes[name_end + 1..];
-    if value.first() == Some(&b'"') {
-        let end = quoted_end(value)?;
-        return Some(&value[end..]);
-    }
-    let end = value
-        .iter()
-        .position(|&b| !is_tchar(b))
-        .unwrap_or(value.len());
-    (end > 0).then(|| &value[end..])
-}
-
-/// The length of the `quoted-string` at the start of `bytes`.
-fn quoted_end(bytes: &[u8]) -> Option<usize> {
-    let mut i = 1;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' => return Some(i + 1),
-            b'\\' => {
-                let next = *bytes.get(i + 1)?;
-                if !(next == b'\t' || next == b' ' || next.is_ascii_graphic()) {
-                    return None;
-                }
-                i += 2;
-            }
-            b'\t' | b' ' | 0x21 | 0x23..=0x5b | 0x5d..=0x7e => i += 1,
-            _ => return None,
-        }
-    }
-    None
-}
-
-/// Splits a list at the commas outside quoted strings; `None` for an
-/// unterminated quoted string.
-fn split_list(value: &[u8]) -> Option<Vec<&[u8]>> {
-    let mut items = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    while i < value.len() {
-        match value[i] {
-            b',' => {
-                items.push(&value[start..i]);
-                start = i + 1;
-                i += 1;
-            }
-            b'"' => i += quoted_end(&value[i..])?,
-            _ => i += 1,
-        }
-    }
-    items.push(&value[start..]);
-    Some(items)
 }
 
 #[cfg(test)]

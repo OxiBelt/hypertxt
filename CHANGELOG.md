@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the `delta` feature (passed on by `hypertxt`) with
+  `delta`, the negotiation of delta encoding (RFC 3229): `A-IM`, `IM`,
+  `Delta-Base`, delta requests and the 226 (IM Used) and 406 heads,
+  without the delta and compression formats.
 - `hypertxt-core`: the `patch` feature (passed on by `hypertxt`) with
   `patch::AcceptPatch`, the `Accept-Patch` field of RFC 5789 and its 415
   answer; the `early-data` feature with `early_data`, the `Early-Data`
