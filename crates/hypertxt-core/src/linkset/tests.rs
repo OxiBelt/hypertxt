@@ -153,6 +153,11 @@ fn converts_attributes_both_ways() {
         [("title", "a"), ("type", "t"), ("media", "m"), ("x", "x")]
     );
     assert_eq!(parse_text(to_text(&links).as_bytes()), links);
+    // `href` names the target with case; `HREF` is an attribute.
+    let json = br#"{"linkset":[{"next":[{"href":"/a","HREF":"h"}]}]}"#;
+    let links = parse_json(json).unwrap();
+    assert_eq!(links[0].attribute("href").map(|a| a.value()), Some("h"));
+    assert_eq!(parse_text(to_text(&links).as_bytes()), links);
     // As in lowercase, a once-only attribute must be a string.
     let json = br#"{"linkset":[{"next":[{"href":"/a","Title":["a"]}]}]}"#;
     assert_eq!(parse_json(json), Ok(Vec::new()));
