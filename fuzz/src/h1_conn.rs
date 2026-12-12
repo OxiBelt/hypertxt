@@ -395,8 +395,9 @@ pub(crate) fn server_seeds() -> Vec<Vec<u8>> {
             }
             seed.push(op::POLL);
             // 200 with a chunked body, or a 101 switch.
-            let status = if i == 3 { 2 } else { 0 };
-            seed.extend_from_slice(&[op::SEND_HEAD, status, 0]);
+            // A 101 names its protocol (flag 8 adds `Upgrade`).
+            let (status, flags) = if i == 3 { (2, 8) } else { (0, 0) };
+            seed.extend_from_slice(&[op::SEND_HEAD, status, flags]);
             seed.extend_from_slice(&[op::SEND_DATA]);
             put_short_field(&mut seed, b"body");
             seed.extend_from_slice(&[op::FINISH, 1, op::POLL, op::TAKE_OUTPUT]);

@@ -192,7 +192,8 @@ async fn raw_exchange(base: &str, request: &[u8]) -> String {
 #[tokio::test]
 async fn bad_requests_get_an_error_status() {
     let base = start(echo).await;
-    let cases: [(&[u8], &str); 4] = [
+    let long_target = format!("GET /{} HTTP/1.1\r\nHost: h\r\n\r\n", "a".repeat(70_000));
+    let cases: [(&[u8], &str); 6] = [
         (b"GET / HTTP/1.1\r\n\r\n", "HTTP/1.1 400 Bad Request\r\n"),
         (
             b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
@@ -203,11 +204,19 @@ async fn bad_requests_get_an_error_status() {
             b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
             "HTTP/1.1 501 Not Implemented\r\n",
         ),
+        // A request body without a final `chunked` (RFC 9112 §6.3).
+        (
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked, gzip\r\n\r\n",
+            "HTTP/1.1 400 Bad Request\r\n",
+        ),
+        (long_target.as_bytes(), "HTTP/1.1 414 URI Too Long\r\n"),
     ];
     for (request, status) in cases {
         let response = raw_exchange(&base, request).await;
         assert!(response.starts_with(status), "{response:?}");
         assert!(response.contains("connection: close\r\n"), "{response:?}");
+        // Error responses are dated too (RFC 9110 §6.6.1).
+        assert!(response.contains("date: "), "{response:?}");
     }
 }
 
@@ -484,10 +493,10 @@ async fn upgrade_after_a_request_body() {
         let _ = tx.send(upgraded);
     });
     let base = start_with(builder, |_request: Request<Body>| async {
-        Response::new(
-            ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS),
-            Body::empty(),
-        )
+        let mut head = ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS);
+        head.headers
+            .append(HeaderName::UPGRADE, HeaderValue::from_static("x"));
+        Response::new(head, Body::empty())
     })
     .await;
     let addr = base.trim_start_matches("http://");
@@ -577,4 +586,30 @@ async fn dropped_requests_do_not_wait_for_a_stuck_peer() {
         released.is_ok(),
         "the exchange still holds the request body"
     );
+}
+
+#[test]
+fn error_responses_need_no_timer() {
+    // Without timeouts the server uses no timer, which a runtime may lack.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let config = Server::builder()
+            .header_read_timeout(None)
+            .keep_alive_timeout(None)
+            .config();
+        let (mut client, server) = tokio::io::duplex(4096);
+        let serve = async {
+            let _ = hypertxt::server::serve_connection(server, &echo, &config).await;
+        };
+        let talk = async {
+            client.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+            let mut response = Vec::new();
+            client.read_to_end(&mut response).await.unwrap();
+            response
+        };
+        let ((), response) = tokio::join!(serve, talk);
+        assert!(response.starts_with(b"HTTP/1.1 400 Bad Request\r\n"));
+    });
 }

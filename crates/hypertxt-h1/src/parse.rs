@@ -4,8 +4,9 @@
 //! The parsers are strict where leniency would let two implementations
 //! read one message differently: every line ends with CRLF (a bare LF or
 //! CR is an error, RFC 9112 §2.2), a field name is followed by its colon
-//! without whitespace (§5.1), obsolete line folding is refused (§5.2), and
-//! field values hold no control characters other than HTAB.
+//! without whitespace (§5.1), obsolete line folding is refused in requests
+//! and trailers and replaced with SP in responses (§5.2), and field values
+//! hold no control characters other than HTAB.
 
 use hypertxt_core::{
     Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead,
@@ -61,8 +62,21 @@ pub fn parse_request(buf: &[u8], limits: &Limits) -> Parsed<RequestHead> {
         }
         .into());
     }
-    let Some(lines) = split_head(rest, &rest_limits)? else {
-        return Ok(None);
+    let lines = match split_head(rest, &rest_limits) {
+        Ok(Some(lines)) => lines,
+        Ok(None) => return Ok(None),
+        // A request line that alone exceeds the limit: 414 rather than
+        // 431 (RFC 9112 §3).
+        Err(error) if error.kind() == ErrorKind::HeadTooLarge => {
+            // The request line fills most of the limit, not the empty
+            // lines before it.
+            let window = &buf[skipped..buf.len().min(limits.max_head_size)];
+            if !window.contains(&b'\n') && window.len() > skipped {
+                return Err(ErrorKind::RequestLineTooLong.into());
+            }
+            return Err(error);
+        }
+        Err(error) => return Err(error),
     };
     let head = request_head(&lines, limits)?;
     Ok(Some((head, skipped + lines.len)))
@@ -248,7 +262,7 @@ fn response_head(lines: &Lines<'_>, limits: &Limits) -> Result<ResponseHead, Err
     if !reason.iter().all(|&b| is_field_byte(b)) {
         return Err(ErrorKind::StartLine.into());
     }
-    let headers = parse_fields(lines.fields, limits)?;
+    let headers = parse_folded_fields(lines.fields, limits)?;
     Ok(ResponseHead {
         status,
         version,
@@ -256,12 +270,18 @@ fn response_head(lines: &Lines<'_>, limits: &Limits) -> Result<ResponseHead, Err
     })
 }
 
-/// `HTTP/1.1` or `HTTP/1.0`. Another `HTTP/x.y` is a [`ErrorKind::Version`]
-/// error, anything else a malformed start line.
+/// `HTTP/1.0`, or `HTTP/1.1` for `HTTP/1.1` and higher minor versions.
+/// Another `HTTP/x.y` is a [`ErrorKind::Version`] error, anything else a
+/// malformed start line.
 fn parse_version(bytes: &[u8]) -> Result<Version, Error> {
     match bytes {
         b"HTTP/1.1" => Ok(Version::Http11),
         b"HTTP/1.0" => Ok(Version::Http10),
+        // A higher minor version is processed as the highest one supported
+        // (RFC 9110 §6.2).
+        [b'H', b'T', b'T', b'P', b'/', b'1', b'.', minor] if minor.is_ascii_digit() => {
+            Ok(Version::Http11)
+        }
         [b'H', b'T', b'T', b'P', b'/', major, b'.', minor]
             if major.is_ascii_digit() && minor.is_ascii_digit() =>
         {
@@ -272,22 +292,72 @@ fn parse_version(bytes: &[u8]) -> Result<Version, Error> {
 }
 
 /// Parses field lines, each ending with CRLF.
-fn parse_fields(mut bytes: &[u8], limits: &Limits) -> Result<HeaderMap, Error> {
+fn parse_fields(bytes: &[u8], limits: &Limits) -> Result<HeaderMap, Error> {
     let mut fields = HeaderMap::new();
-    while !bytes.is_empty() {
-        let end = bytes
-            .windows(2)
-            .position(|w| w == b"\r\n")
-            .ok_or(ErrorKind::LineEnding)?;
-        let line = &bytes[..end];
-        bytes = &bytes[end + 2..];
+    for line in field_lines(bytes) {
         if fields.len() == limits.max_fields {
             return Err(ErrorKind::TooManyFields.into());
         }
+        let (name, value) = parse_field(line?)?;
+        fields.append(name, value);
+    }
+    Ok(fields)
+}
+
+/// Parses the field lines of a response, where a user agent replaces
+/// obsolete line folding with SP rather than refusing it (RFC 9112 §5.2).
+fn parse_folded_fields(bytes: &[u8], limits: &Limits) -> Result<HeaderMap, Error> {
+    if !bytes
+        .windows(3)
+        .any(|w| matches!(w, [b'\r', b'\n', b' ' | b'\t']))
+    {
+        return parse_fields(bytes, limits);
+    }
+    let mut lines: Vec<Vec<u8>> = Vec::new();
+    for line in field_lines(bytes) {
+        let line = line?;
+        match (line.first(), lines.last_mut()) {
+            (Some(b' ' | b'\t'), Some(previous)) => {
+                // Drop the whitespace around the fold, then join with SP.
+                while let Some(b' ' | b'\t') = previous.last() {
+                    previous.pop();
+                }
+                let rest = trim_ows(line);
+                if !rest.is_empty() {
+                    previous.push(b' ');
+                    previous.extend_from_slice(rest);
+                }
+            }
+            _ => {
+                if lines.len() == limits.max_fields {
+                    return Err(ErrorKind::TooManyFields.into());
+                }
+                lines.push(line.to_vec());
+            }
+        }
+    }
+    let mut fields = HeaderMap::new();
+    for line in &lines {
         let (name, value) = parse_field(line)?;
         fields.append(name, value);
     }
     Ok(fields)
+}
+
+/// The field lines of `bytes`, each ending with CRLF, without it.
+fn field_lines(mut bytes: &[u8]) -> impl Iterator<Item = Result<&[u8], Error>> {
+    core::iter::from_fn(move || {
+        if bytes.is_empty() {
+            return None;
+        }
+        let Some(end) = bytes.windows(2).position(|w| w == b"\r\n") else {
+            bytes = &[];
+            return Some(Err(ErrorKind::LineEnding.into()));
+        };
+        let line = &bytes[..end];
+        bytes = &bytes[end + 2..];
+        Some(Ok(line))
+    })
 }
 
 fn parse_field(line: &[u8]) -> Result<(HeaderName, HeaderValue), Error> {

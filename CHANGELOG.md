@@ -6,6 +6,25 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-h1`: HTTP/1.1 conformance fixes (RFC 9112, RFC 9110):
+  - a request whose last transfer coding is not `chunked` gets `400`, not
+    `501`;
+  - a response whose last coding is not `chunked` is read until the
+    connection closes;
+  - a request line longer than the head limit gets `414`, with the new
+    `ErrorKind::RequestLineTooLong`;
+  - obsolete line folding in responses is replaced with SP instead of
+    being refused;
+  - `HTTP/1.x` with a higher minor version is read as HTTP/1.1;
+  - a `101` needs `Upgrade`;
+  - a bodiless response to an HTTP/1.0 request cannot carry
+    `Transfer-Encoding`;
+  - the response to an unparseable request is close-delimited, and
+    cannot use `Transfer-Encoding`.
+- `hypertxt`: the server dates its error responses, and after a peer
+  error it reads what the client still sends (for up to 2 s, when a head
+  timeout is set) before closing, so that the error response is not lost
+  to a reset. The client cache does not store transfer-coded bodies.
 - `hypertxt-core`: HTTP caching of RFC 9111 (`cache`, feature `cache`):
   `Cache-Control` directives, `delta-seconds`, `Age`, case-insensitive
   dates, and `CachePolicy`, which decides whether a response is

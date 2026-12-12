@@ -24,7 +24,7 @@ pub enum ErrorKind {
     Method,
     /// The request target is malformed or does not fit the method.
     Target,
-    /// The HTTP version is not HTTP/1.0 or HTTP/1.1.
+    /// The HTTP version is not HTTP/1.x.
     Version,
     /// The status code is not three digits from 100 to 999.
     Status,
@@ -37,14 +37,18 @@ pub enum ErrorKind {
     LineEnding,
     /// The start line and fields are larger than the configured limit.
     HeadTooLarge,
+    /// A request line, rather than the empty lines before it, fills the
+    /// head size limit without ending (a long request target).
+    RequestLineTooLong,
     /// There are more fields than the configured limit.
     TooManyFields,
     /// `Content-Length` is not a valid length or its values disagree.
     ContentLength,
-    /// `Transfer-Encoding` is malformed, used with HTTP/1.0, or combined
-    /// with `Content-Length` in a request.
+    /// `Transfer-Encoding` is malformed, used with HTTP/1.0, combined
+    /// with `Content-Length`, or, in a request, does not end in `chunked`.
     TransferEncoding,
-    /// A transfer coding other than `chunked` was requested.
+    /// A transfer coding other than `chunked` comes before a final
+    /// `chunked`.
     UnsupportedTransferCoding,
     /// A chunk of a chunked body is malformed.
     Chunk,
@@ -113,6 +117,7 @@ impl Error {
             ErrorKind::HeadTooLarge | ErrorKind::TooManyFields => {
                 StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE
             }
+            ErrorKind::RequestLineTooLong => StatusCode::URI_TOO_LONG,
             ErrorKind::Version => StatusCode::HTTP_VERSION_NOT_SUPPORTED,
             ErrorKind::UnsupportedTransferCoding => StatusCode::NOT_IMPLEMENTED,
             ErrorKind::UnexpectedEof | ErrorKind::User(_) => return None,
@@ -139,6 +144,7 @@ impl fmt::Display for Error {
             ErrorKind::Host => "missing, repeated or invalid Host field",
             ErrorKind::LineEnding => "HTTP/1.1 line does not end with CRLF",
             ErrorKind::HeadTooLarge => "HTTP message head too large",
+            ErrorKind::RequestLineTooLong => "HTTP request line too long",
             ErrorKind::TooManyFields => "too many HTTP fields",
             ErrorKind::ContentLength => "invalid Content-Length",
             ErrorKind::TransferEncoding => "invalid Transfer-Encoding",
