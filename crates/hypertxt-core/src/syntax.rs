@@ -123,7 +123,7 @@ pub(crate) fn write_qvalue(thousandths: u16, out: &mut alloc::string::String) {
 
 /// Whether `bytes` is an `entity-tag` (RFC 9110 §8.8.3), without
 /// obs-text.
-#[cfg(feature = "delta")]
+#[cfg(any(feature = "delta", feature = "tcn"))]
 pub(crate) fn is_entity_tag(bytes: &[u8]) -> bool {
     let opaque = bytes.strip_prefix(b"W/").unwrap_or(bytes);
     opaque.len() >= 2

@@ -91,6 +91,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt-core`: API catalogs (RFC 9727) in the `api_catalog` module,
   behind the `api-catalog` feature (on by default in `hypertxt`): the
   well-known path, profile, catalog documents and `api-catalog` links.
+- `hypertxt-core`: the `tcn` feature (passed on by `hypertxt`) with
+  `tcn`, transparent content negotiation (RFC 2295): `Negotiate`, `TCN`
+  and `Variant-Vary`, structured entity tags, list and choice responses,
+  and 506 (Variant Also Negotiates) for a variant that negotiates too.
 - `hypertxt-core`: the `delta` feature (passed on by `hypertxt`) with
   `delta`, the negotiation of delta encoding (RFC 3229): `A-IM`, `IM`,
   `Delta-Base`, delta requests and the 226 (IM Used) and 406 heads,
