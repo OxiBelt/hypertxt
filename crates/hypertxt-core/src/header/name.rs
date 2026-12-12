@@ -202,6 +202,12 @@ header_names! {
     VARIANT_VARY = "variant-vary";
 }
 
+// RFC 10008.
+header_names! {
+    /// `accept-query` (RFC 10008 §3).
+    ACCEPT_QUERY = "accept-query";
+}
+
 impl HeaderName {
     /// A name from a static string, for constants.
     ///

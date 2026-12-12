@@ -83,6 +83,9 @@ patch = []
 early-data = []
 # Delta encoding in HTTP (RFC 3229), its negotiation only: `delta`.
 delta = []
+# The QUERY method (RFC 10008): `hypertxt_core::query`, with the
+# `Accept-Query` Structured Field.
+query = ["sf"]
 
 [[test]]
 name = "sf_suite"

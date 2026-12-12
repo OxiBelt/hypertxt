@@ -180,6 +180,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt`: the `auth` feature, with `client::Authenticator` (given
   the request, the `401` head and its challenges) for sending a request
   again with credentials.
+- `hypertxt-core`: the QUERY method (RFC 10008). `Method::QUERY`, safe
+  and idempotent, in every build; the `query` module and feature (needs
+  `sf`; on by default in `hypertxt`, re-exported as `hypertxt::query`)
+  with the `Accept-Query` field (`AcceptQuery`, `MediaRange`), media type
+  parsing (`MediaType`), the request checks of RFC 10008 §2.1
+  (`check_request`: 400 without a valid `Content-Type`, 415 outside
+  `Accept-Query`) and `redirect_method` (§2.5);
+  `HeaderName::ACCEPT_QUERY`.
 - `hypertxt-h1`: optimistic protocol transitions (RFC 9931). A server
   response that refuses `CONNECT` closes the connection without reading
   the requests after it, whatever the request's `Connection` options;

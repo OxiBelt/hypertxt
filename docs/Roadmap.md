@@ -101,6 +101,15 @@ the `hypertxt` crate adds the Tokio API on top. It lands in this order:
 | Tokio API | `ws://` client and server over HTTP/1.1 `Upgrade` and `h2c` extended `CONNECT` (`hypertxt::websocket`) | Done; `wss://` waits for browntls |
 | End-to-end tests | WebSocket scenarios in the Docker matrix: curl, and nginx and Apache httpd as proxies | Done |
 
+## HTTP extensions
+
+| Step | Scope | Status |
+|---|---|---|
+| Optimistic protocol transitions | RFC 9931: refused `CONNECT` closes, no optimistic switch in the client, `hypertxt-h1` and `hypertxt` | Done |
+| QUERY method | RFC 10008: `Method::QUERY`, `query` module (sans-I/O) | Done |
+| QUERY in the high-level API | RFC 10008: client and server helpers, end-to-end scenarios | Planned |
+| Incremental forwarding | RFC 10036: `Incremental` field, sans-I/O and high-level | Planned |
+
 ## HTTP/3
 
 HTTP/3 runs over QUIC. It will be implemented once the project's own QUIC
