@@ -6,6 +6,22 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the Web origin concept of RFC 6454 (`origin`, feature
+  `origin`): origins of URI references, same-origin comparison, the ASCII
+  serialization and the `Origin` field (`HeaderName::ORIGIN`). The
+  `hypertxt` feature `origin` passes it through. A fuzz target
+  (`iri_origin`) covers IRIs and origins.
+- `hypertxt-core`: Internationalized Resource Identifiers of RFC 3987
+  (`iri`, feature `iri`): IRI references with the `ucschar` and
+  `iprivate` rules and without bidirectional formatting characters, their
+  mapping to URIs (§3.1), the conversion of URIs back to IRIs (§3.2),
+  resolution and comparison through normalized URIs. The `hypertxt`
+  feature `iri` passes it through.
+- `hypertxt-core`: URI references of RFC 3986 (`uri::Reference`): strict
+  parsing with user information and fragments, resolution against a base
+  (§5.2), syntax- and scheme-based normalization (§6.2.2, §6.2.3) and
+  conversion to and from request targets; host kinds (`uri::Host`); and
+  percent-encoding with component sets (`uri::percent`).
 - `hypertxt-core`: the authentication framework of RFC 9110 §11 (`auth`,
   feature `auth`): challenges, credentials, `token68` and authentication
   parameters, with secrets kept out of `Debug`.

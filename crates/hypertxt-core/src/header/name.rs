@@ -133,7 +133,8 @@ header_names! {
 }
 
 // Fields of the header-field modules (structured fields, links, content
-// disposition and related RFCs), kept apart from the RFC 9110 list.
+// disposition, origins and related RFCs), kept apart from the RFC 9110
+// list.
 header_names! {
     /// `accept-ch` (RFC 8942 §3.1).
     ACCEPT_CH = "accept-ch";
@@ -145,6 +146,8 @@ header_names! {
     LINK = "link";
     /// `link-template` (RFC 9652 §2).
     LINK_TEMPLATE = "link-template";
+    /// `origin` (RFC 6454 §7).
+    ORIGIN = "origin";
 }
 
 // HTTP extensions: RFC 9218 and RFC 7838.
