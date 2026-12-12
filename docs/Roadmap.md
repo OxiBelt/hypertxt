@@ -7,7 +7,10 @@
 | HTTP/1.1 | `hypertxt-h1`: RFC 9112 low-level layer | Done over TCP, in the Docker end-to-end matrix; TLS waits for browntls |
 | HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | `h2c` done, in the Docker end-to-end matrix; `h2` waits for browntls |
 | Security mechanisms | `hypertxt-security`: HTTP authentication, message signatures, digests, encrypted content coding | In progress |
+| Header fields | Optional field syntaxes of `hypertxt-core`: Structured Fields, links, content disposition, origins and related RFCs | In progress |
 | High-level API | `hypertxt`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
+| HTTP extensions | RFC 8441, RFC 9218, RFC 7838, RFC 8336 as cargo features | In progress |
+| WebSocket | `hypertxt-ws`: RFC 6455 over HTTP/1.1 and HTTP/2 (RFC 8441), and the `hypertxt` API | `ws://` done over HTTP/1.1 and `h2c`, in the Docker end-to-end matrix; `wss://` waits for browntls |
 | HTTP/3 | `hypertxt-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
 ## Foundation
@@ -66,6 +69,64 @@ then in the high-level API
 | Encrypted content coding | RFC 8188 | Done |
 | Digest Fields, Message Signatures | RFC 9530, RFC 9421 | Planned |
 | High-level API | Client and server integration | Planned |
+## Header fields
+
+Field syntaxes land in `hypertxt-core` as optional modules
+([Architecture](Architecture.md#header-fields)), each with its high-level
+use in `hypertxt` where one is needed:
+
+| Step | Scope | Status |
+|---|---|---|
+| Structured Fields | RFC 9651 (`sf`) | Done |
+| Extended parameter values | RFC 8187 (`ext-value`) | Done |
+| Content disposition | RFC 6266 (`content-disposition`) | Done |
+| Links | RFC 8288 (`link`, obsoletes RFC 5988) | Done |
+| URI Templates | RFC 6570 (`uri-template`) | Done |
+| `Link-Template` | RFC 9652 (`link-template`) | Done |
+| IRIs and origins | RFC 3987 (`iri`), RFC 6454 (`origin`), on the RFC 3986 parser; no IDNA | Done |
+| Client Hints | RFC 8942 (`client-hints`): `Accept-CH`; the client's opt-in store waits for TLS, since only secure transports may opt in | Done |
+| Deprecation and sunset | RFC 9745 (`deprecation`), RFC 8594 (`sunset`) | Done |
+| JSON | RFC 8259 (`json`), the base of the next row | Done |
+| Problem details | RFC 9457 (`problem-details`), JSON format | Done |
+| Link sets | RFC 9264 (`linkset`) | Done |
+| API catalogs | RFC 9727 (`api-catalog`); serving the well-known URI waits for TLS | Done |
+
+## HTTP extensions
+
+Each extension is a cargo feature with a sans-I/O part and a Tokio part,
+landed in that order ([extensions](Architecture.md#extensions)). Where an
+RFC defers to an older one that a newer RFC replaced, the newer one is
+followed: RFC 9113 for RFC 7540, and RFC 9110 for RFC 7230 and RFC 7231.
+
+| Extension | Scope | Status |
+|---|---|---|
+| Extended `CONNECT` (RFC 8441) | `SETTINGS_ENABLE_CONNECT_PROTOCOL`, `:protocol`, tunnels over `h2c` streams | Done (sans-I/O and Tokio), in the Docker end-to-end matrix with WebSockets through Apache httpd |
+| Priorities (RFC 9218) | `Priority` field, `PRIORITY_UPDATE`, `SETTINGS_NO_RFC7540_PRIORITIES`, server scheduling | Done (sans-I/O and Tokio `h2c` server) |
+| Alternative services (RFC 7838) | `Alt-Svc` and `Alt-Used` fields, `ALTSVC` frame, client cache | Done (sans-I/O and Tokio); using an alternative needs TLS (§2.1) |
+| `ORIGIN` frame (RFC 8336) | Frame and origin set | Sans-I/O done; the Tokio part waits for `h2` over TLS, since clients ignore the frame over `h2c` (§2.2) |
+
+## WebSocket
+
+The WebSocket Protocol (RFC 6455) lives in the published `hypertxt-ws`
+crate without I/O ([WebSocket](Architecture.md#websocket-hypertxt-ws)), and
+the `hypertxt` crate adds the Tokio API on top. It lands in this order:
+
+| Step | Scope | Status |
+|---|---|---|
+| Handshake and framing | Opening handshake over HTTP/1.1 and HTTP/2, frame headers, masking, close payloads | Done (sans-I/O) |
+| Connection | Messages, fragments, control frames, UTF-8 checks, the closing handshake, limits | Done (sans-I/O) |
+| Tokio API | `ws://` client and server over HTTP/1.1 `Upgrade` and `h2c` extended `CONNECT` (`hypertxt::websocket`) | Done; `wss://` waits for browntls |
+| End-to-end tests | WebSocket scenarios in the Docker matrix: curl, and nginx and Apache httpd as proxies | Done |
+
+## HTTP extensions
+
+| Step | Scope | Status |
+|---|---|---|
+| Optimistic protocol transitions | RFC 9931: refused `CONNECT` closes, no optimistic switch in the client, `hypertxt-h1` and `hypertxt` | Done |
+| QUERY method | RFC 10008: `Method::QUERY`, `query` module (sans-I/O) | Done |
+| QUERY in the high-level API | RFC 10008: `Client::query`, `server::query`, end-to-end scenarios | Done |
+| Incremental forwarding | RFC 10036: `Incremental` field and refusals, `incremental` module (sans-I/O) | Done |
+| Incremental forwarding in the high-level API | RFC 10036: streaming both ways without buffering, end-to-end scenarios | Done |
 
 ## HTTP/3
 
