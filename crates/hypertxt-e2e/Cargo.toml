@@ -28,6 +28,13 @@ hypertxt = { path = "../hypertxt", default-features = false, features = [
     "ws",
     # The WebDAV scenarios (src/webdav.rs).
     "webdav",
+    # The header-field scenarios (src/fields.rs).
+    "client-hints",
+    "content-disposition",
+    "deprecation",
+    "link",
+    "link-template",
+    "sunset",
 ] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 

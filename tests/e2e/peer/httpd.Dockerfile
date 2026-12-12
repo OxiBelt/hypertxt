@@ -13,4 +13,6 @@ COPY e2e.txt /usr/local/apache2/hypertxt-e2e/hints
 RUN mkdir /usr/local/apache2/hypertxt-e2e/dav /usr/local/apache2/hypertxt-e2e-dav-lock \
     && chown daemon:daemon /usr/local/apache2/hypertxt-e2e/dav \
         /usr/local/apache2/hypertxt-e2e-dav-lock
+# The body of the header-field scenarios, served with their fields.
+COPY e2e.txt /usr/local/apache2/hypertxt-e2e/fields
 CMD ["httpd-foreground", "-f", "/usr/local/apache2/conf/hypertxt-e2e.conf"]

@@ -17,7 +17,28 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-hypertxt-core = { path = "../crates/hypertxt-core", features = ["alt-svc", "auth", "cache", "conditional", "delta", "iri", "negotiation", "origin", "patch", "range", "redirect", "tcn", "webdav"] }
+hypertxt-core = { path = "../crates/hypertxt-core", features = [
+  "alt-svc",
+  "api-catalog",
+  "auth",
+  "cache",
+  "client-hints",
+  "conditional",
+  "content-disposition",
+  "delta",
+  "deprecation",
+  "iri",
+  "link-template",
+  "negotiation",
+  "origin",
+  "patch",
+  "problem-details",
+  "range",
+  "redirect",
+  "sunset",
+  "tcn",
+  "webdav",
+] }
 hypertxt-h1 = { path = "../crates/hypertxt-h1" }
 hypertxt-h2 = { path = "../crates/hypertxt-h2", features = ["alt-svc", "extended-connect", "origin-frame", "priority"] }
 hypertxt-ws = { path = "../crates/hypertxt-ws" }
@@ -193,6 +214,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "header_fields"
+path = "fuzz_targets/header_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ws_frame"
 path = "fuzz_targets/ws_frame.rs"
 test = false
@@ -200,8 +228,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "uri_templates"
+path = "fuzz_targets/uri_templates.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ws_handshake"
 path = "fuzz_targets/ws_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_formats"
+path = "fuzz_targets/json_formats.rs"
 test = false
 doc = false
 bench = false

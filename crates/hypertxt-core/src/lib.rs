@@ -46,9 +46,11 @@
 //! | `link-template` | [`link_template`] | The `Link-Template` field (RFC 9652); enables `sf`, `uri-template` and `link` |
 //! | `client-hints` | [`client_hints`] | The `Accept-CH` field (RFC 8942); enables `sf` |
 //! | `deprecation` | [`deprecation`] | The `Deprecation` field (RFC 9745); enables `sf` |
+//! | `sunset` | [`sunset`] | The `Sunset` field (RFC 8594) |
 //! | `json` | [`json`] | JSON (RFC 8259), strict, with the I-JSON rules |
 //! | `problem-details` | [`problem_details`] | Problem Details for HTTP APIs (RFC 9457); enables `json` |
 //! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
+//! | `api-catalog` | [`api_catalog`] | API catalogs (RFC 9727); enables `linkset` |
 //! | `priority` | [`priority`] | The `Priority` field (RFC 9218); enables `sf` |
 //! | `alt-svc` | [`alt_svc`] | The `Alt-Svc` field and a cache of alternative services (RFC 7838) |
 //! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
@@ -105,6 +107,8 @@ compile_error!(
 
 #[cfg(feature = "alt-svc")]
 pub mod alt_svc;
+#[cfg(feature = "api-catalog")]
+pub mod api_catalog;
 #[cfg(feature = "auth")]
 pub mod auth;
 #[cfg(feature = "cache")]
@@ -160,6 +164,8 @@ pub mod redirect;
 #[cfg(feature = "sf")]
 pub mod sf;
 mod status;
+#[cfg(feature = "sunset")]
+pub mod sunset;
 #[cfg(any(feature = "patch", feature = "delta", feature = "tcn"))]
 mod syntax;
 #[cfg(feature = "tcn")]

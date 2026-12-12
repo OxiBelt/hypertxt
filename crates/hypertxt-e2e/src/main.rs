@@ -12,8 +12,13 @@
 //!   or `2`), as the harness runs curl with
 //!   `--write-out '\n%{http_version}'`. With `h2c` the client uses HTTP/2
 //!   prior knowledge;
+//! - `fields <protocol> <url>`: sends `GET <url>` and prints what the
+//!   `hypertxt` parsers read from the header fields of a 2xx response
+//!   (the header-field scenarios of [`fields`]), followed by what
+//!   `client` prints;
 //! - `server <protocol> <port>`: answers `GET` and `HEAD` for any path on
-//!   `port` with [`BODY`] until it is stopped. With `http/1.1` the server
+//!   `port` with [`BODY`] until it is stopped, adding the fields of
+//!   [`fields::add`] for [`fields::PATH`]. With `http/1.1` the server
 //!   speaks HTTP/1.1 only; with `h2c` it also accepts the HTTP/2 preface
 //!   and `Upgrade: h2c`. It sends 103 (Early Hints) before its answer to
 //!   `GET /hints` ([`hints`]);
@@ -32,6 +37,7 @@
 //! accepts WebSocket handshakes, as [`websocket`] describes, and answers
 //! other requests like the `http/1.1` or `h2c` server.
 
+mod fields;
 mod hints;
 mod semantics;
 mod webdav;
@@ -43,7 +49,7 @@ use std::time::Duration;
 use hypertxt::client::Client;
 use hypertxt::server::Server;
 use hypertxt::{
-    Body, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode,
+    Body, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode,
 };
 
 /// Protocols this peer can run, in the harness's names (`http/1.1` over
@@ -70,8 +76,8 @@ const MAX_BODY: usize = 1 << 20;
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 const USAGE: &str = "usage: hypertxt-e2e <capabilities | version | \
-                     client <protocol> <url> | server <protocol> <port> | \
-                     hints <protocol> <url> | \
+                     client <protocol> <url> | fields <protocol> <url> | \
+                     server <protocol> <port> | hints <protocol> <url> | \
                      dav-client <protocol> <url> <basic | class2> | \
                      dav-server <protocol> <port> <root> | \
                      semantics-client <protocol> <base> | \
@@ -95,11 +101,15 @@ fn main() -> ExitCode {
             Ok(()) if [WS, WS_H2C].contains(protocol) => {
                 runtime(websocket::client(*protocol == WS_H2C, url))
             }
-            Ok(()) => runtime(client(protocol, url, false)),
+            Ok(()) => runtime(client(protocol, url, Output::Body)),
             Err(code) => code,
         },
         ["hints", protocol, url] => match check_protocol(protocol) {
-            Ok(()) => runtime(client(protocol, url, true)),
+            Ok(()) => runtime(client(protocol, url, Output::Hints)),
+            Err(code) => code,
+        },
+        ["fields", protocol, url] => match check_protocol(protocol) {
+            Ok(()) => runtime(client(protocol, url, Output::Fields)),
             Err(code) => code,
         },
         ["server", protocol, port] => {
@@ -187,29 +197,44 @@ fn runtime(task: impl Future<Output = ExitCode>) -> ExitCode {
     }
 }
 
-/// `GET url`; with `hints`, the interim responses are printed first.
-async fn client(protocol: &str, url: &str, hints: bool) -> ExitCode {
+/// What the client prints of a response.
+#[derive(Clone, Copy)]
+enum Output {
+    /// The body, a newline and the HTTP version.
+    Body,
+    /// The summary of the header fields ([`fields::summary`]), then
+    /// what [`Output::Body`] prints.
+    Fields,
+    /// The interim responses ([`hints::Received::lines`]), then what
+    /// [`Output::Body`] prints.
+    Hints,
+}
+
+async fn client(protocol: &str, url: &str, output: Output) -> ExitCode {
     let client = Client::builder()
         .http2_prior_knowledge(protocol == H2C)
         .build();
     let received = hints::Received::default();
     let exchange = async {
-        let response = if hints {
-            hints::get(&client, url, &received).await?
-        } else {
-            client
+        let response = match output {
+            Output::Hints => hints::get(&client, url, &received).await?,
+            Output::Body | Output::Fields => client
                 .get(url)
                 .await
-                .map_err(|error| format!("request failed: {error}"))?
+                .map_err(|error| format!("request failed: {error}"))?,
         };
         let status = response.status();
         let version = response.head.version;
+        let headers: HeaderMap = match output {
+            Output::Body | Output::Hints => HeaderMap::new(),
+            Output::Fields => response.head.headers.clone(),
+        };
         let body = response
             .body
             .collect_limited(MAX_BODY)
             .await
             .map_err(|error| format!("request failed: {error}"))?;
-        Ok::<_, String>((status, version, body))
+        Ok::<_, String>((status, version, headers, body))
     };
     match tokio::time::timeout(CLIENT_TIMEOUT, exchange).await {
         Err(_) => {
@@ -220,14 +245,25 @@ async fn client(protocol: &str, url: &str, hints: bool) -> ExitCode {
             eprintln!("{error}");
             ExitCode::FAILURE
         }
-        Ok(Ok((status, version, body))) => {
+        Ok(Ok((status, version, headers, body))) => {
             if !status.is_success() {
                 eprintln!("{version} {status}");
                 return ExitCode::FAILURE;
             }
+            let summary = match output {
+                Output::Body => String::new(),
+                Output::Hints => received.lines(),
+                Output::Fields => match fields::summary(&headers) {
+                    Ok(summary) => summary,
+                    Err(error) => {
+                        eprintln!("{error}");
+                        return ExitCode::FAILURE;
+                    }
+                },
+            };
             let body = String::from_utf8_lossy(&body);
             let version = version.as_str().trim_start_matches("HTTP/");
-            print!("{}{body}\n{version}", received.lines());
+            print!("{summary}{body}\n{version}");
             ExitCode::SUCCESS
         }
     }
@@ -286,7 +322,8 @@ async fn server(protocol: &str, port: u16) -> ExitCode {
     }
 }
 
-/// Answers `GET` and `HEAD` with [`BODY`] and any other method with 405;
+/// Answers `GET` and `HEAD` with [`BODY`] (and the fields of
+/// [`fields::add`] for [`fields::PATH`]) and any other method with 405;
 /// `GET /hints` gets 103 (Early Hints) first.
 async fn answer(request: Request<Body>) -> Response<Body> {
     eprintln!(
@@ -311,5 +348,15 @@ async fn answer(request: Request<Body>) -> Response<Body> {
         HeaderName::CONTENT_TYPE,
         HeaderValue::from_static("text/plain"),
     );
+    let path = request.head.path.as_ref().map(|p| p.path());
+    if path == Some(fields::PATH)
+        && let Err(error) = fields::add(&mut head.headers)
+    {
+        eprintln!("cannot write the fields: {error}");
+        return Response::new(
+            ResponseHead::new(StatusCode::INTERNAL_SERVER_ERROR),
+            Body::empty(),
+        );
+    }
     Response::new(head, Body::full(BODY))
 }

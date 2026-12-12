@@ -43,6 +43,16 @@ by digest in `tests/e2e/peer/` and updated by Dependabot.
   the baseline does. They run for the protocols that
   `hypertxt-e2e capabilities` reports and are pending for the others; the
   run fails if the binary reports a name no protocol of the harness has.
+- **Header fields**: `GET /fields` from curl against the suite's server for
+  every protocol but `ws` and `ws-h2c` (`curl -> nginx (h2, fields)`), and
+  the two hypertxt directions for the protocols hypertxt reports
+  (`hypertxt -> nginx (http1, fields)`). The suites' servers and the
+  `hypertxt-e2e` server answer it with fixed `Link`, `Link-Template`,
+  `Content-Disposition`, `Accept-CH`, `Deprecation` and `Sunset` fields
+  (`FIELDS` in `e2e.py`). The hypertxt client parses them and prints one line
+  per field, which the harness compares with `FIELDS_SUMMARY` before it checks
+  the body and the version; curl reports what it received with
+  `%{header_json}`, which must match `FIELDS`.
 - **Semantics** (`semantics.py`): HTTP semantics and caching for the
   cleartext protocols hypertxt has. `hypertxt-e2e semantics-client` checks
   conditional requests (`If-None-Match` and `If-Modified-Since`, matching
@@ -87,7 +97,9 @@ The peer's commands are `client <capability> <url>`, which prints the body,
 a newline and the HTTP version as the harness runs curl, and
 `server <capability> <port>`, which answers `GET` and `HEAD` for any path
 with the same body as the suites' servers (and, for `ws` and `ws-h2c`,
-WebSocket handshakes as above). The harness starts one
+WebSocket handshakes as above) and adds the header fields for `/fields`.
+`fields <capability> <url>` fetches like `client` and prints the parsed
+fields before what `client` prints. The harness starts one
 `hypertxt-e2e` server per protocol, reachable as `hypertxt-<protocol>` on
 port 8080, when the first scenario needs it. `semantics-client <capability>
 <base>` and `semantics-server <capability> <port>` run the semantics
