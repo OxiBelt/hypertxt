@@ -26,7 +26,10 @@ mod h1_conn;
 mod h1_head;
 mod h2_conn;
 mod h2_frame;
+mod header_fields;
 mod hpack;
+mod json_formats;
+mod uri_templates;
 
 pub use core_encoding::core_encoding;
 pub use core_field::core_field;
@@ -37,7 +40,10 @@ pub use h1_conn::{h1_client_conn, h1_server_conn};
 pub use h1_head::{h1_request_head, h1_response_head};
 pub use h2_conn::{h2_client_conn, h2_server_conn};
 pub use h2_frame::h2_frame;
+pub use header_fields::header_fields;
 pub use hpack::hpack;
+pub use json_formats::json_formats;
+pub use uri_templates::uri_templates;
 
 use hypertxt_h1::Limits;
 

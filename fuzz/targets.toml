@@ -97,3 +97,46 @@ sources = ["crates/hypertxt-h2/src/**", "crates/hypertxt-core/src/**"]
 harness = ["fuzz/src/h2_conn.rs", "fuzz/src/h2_conn/**"]
 topic = "h2"
 sources = ["crates/hypertxt-h2/src/**", "crates/hypertxt-core/src/**"]
+
+[targets.header_fields]
+topic = "fields"
+sources = [
+  "crates/hypertxt-core/src/sf/**",
+  "crates/hypertxt-core/src/ext_value.rs",
+  "crates/hypertxt-core/src/content_disposition.rs",
+  "crates/hypertxt-core/src/content_disposition/**",
+  "crates/hypertxt-core/src/link/**",
+  "crates/hypertxt-core/src/client_hints.rs",
+  "crates/hypertxt-core/src/deprecation.rs",
+  "crates/hypertxt-core/src/header.rs",
+  "crates/hypertxt-core/src/header/**",
+  "crates/hypertxt-core/src/token.rs",
+]
+
+[targets.uri_templates]
+topic = "fields"
+sources = [
+  "crates/hypertxt-core/src/uri_template.rs",
+  "crates/hypertxt-core/src/link_template.rs",
+  "crates/hypertxt-core/src/sf/**",
+  "crates/hypertxt-core/src/link/**",
+  "crates/hypertxt-core/src/ext_value.rs",
+  "crates/hypertxt-core/src/header.rs",
+  "crates/hypertxt-core/src/header/**",
+  "crates/hypertxt-core/src/token.rs",
+]
+
+[targets.json_formats]
+topic = "fields"
+sources = [
+  "crates/hypertxt-core/src/json/**",
+  "crates/hypertxt-core/src/problem_details.rs",
+  "crates/hypertxt-core/src/linkset.rs",
+  "crates/hypertxt-core/src/linkset/**",
+  "crates/hypertxt-core/src/api_catalog.rs",
+  "crates/hypertxt-core/src/link/**",
+  "crates/hypertxt-core/src/ext_value.rs",
+  "crates/hypertxt-core/src/header.rs",
+  "crates/hypertxt-core/src/header/**",
+  "crates/hypertxt-core/src/token.rs",
+]

@@ -45,6 +45,9 @@ pub const TARGETS: &[Target] = &[
         crate::h2_client_conn,
         crate::h2_conn::client_seeds,
     ),
+    ("header_fields", crate::header_fields, header_fields),
+    ("uri_templates", crate::uri_templates, uri_templates),
+    ("json_formats", crate::json_formats, json_formats),
 ];
 
 fn core_encoding() -> Vec<Vec<u8>> {
@@ -87,6 +90,51 @@ fn core_semantics() -> Vec<Vec<u8>> {
         br#"multipart/form-data;boundary="a b""#,
         br#"W/"xyzzy""#,
         br#""a", W/"b,c" ,, "d""#,
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn header_fields() -> Vec<Vec<u8>> {
+    [
+        &b"u=2, i"[..],
+        b"a=(1 2.5 \"s\" tok :YWJj: ?0 @1659578233 %\"%c3%a9\");x=1, b",
+        b"UTF-8'de'n%c3%a4chstes%20Kapitel",
+        b"iso-8859-1'en'%A3%20rates",
+        b"attachment; filename=\"EURO rates\"; filename*=utf-8''%e2%82%ac%20rates",
+        b"inline; filename=\"../../etc/passwd\"",
+        b"</TheBook/chapter2>; rel=\"previous\"; title*=UTF-8'de'letztes%20Kapitel, \
+          <http://example.org/>; rel=\"start http://example.net/relation/other\"; anchor=\"#x\"",
+        b"Sec-CH-UA, Sec-CH-UA-Platform;x=1",
+        b"@1688169599",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn uri_templates() -> Vec<Vec<u8>> {
+    [
+        &b"{var}/{+path}{?list*,keys}{#hello}"[..],
+        b"X{.list}{/keys*}{;keys,empty}{&var:3}",
+        b"{long}{long}{long}{long}{long}",
+        b"\"/{username}\"; rel=\"item\", \"/books/{book_id}/author\"; anchor=\"#{book_id}\"; title=%\"%c3%a9\"",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn json_formats() -> Vec<Vec<u8>> {
+    [
+        &br#"{"type":"https://example.com/probs/out-of-credit","status":403,"title":"x","balance":30,"accounts":["/a","/b"]}"#[..],
+        br#"[1, -0.5e3, true, null, "\u00e9\ud83d\ude00", {"a": {}}]"#,
+        br#"{"linkset":[{"anchor":"https://example.net/bar","next":[{"href":"https://example.com/foo","type":"text/html","hreflang":["en","de"],"title*":[{"value":"n\u00e4chstes","language":"de"}],"foo":["a","b"]}]}]}"#,
+        br#"{"linkset":[{"anchor":"https://www.example.com/.well-known/api-catalog","item":[{"href":"https://developer.example.com/apis/foo_api"}],"api-catalog":"https://www.example.net/.well-known/api-catalog"}]}"#,
+        b"<https://example.org/a>\n; rel=\"author\"\n; anchor=\"https://example.org/r\",\n<https://example.org/b>; rel=memento",
+        br#"{"linkset":[{"next":[{"href":"/a","type":"a","type*":[{"value":"b"},{"value":"c"}],"media*":[{"value":"m"},{"value":"n","language":"en"}]}]}]}"#,
+        br#"{"linkset":[{"next":[{"href":"/a","title":"a","TITLE":"b","Media*":[{"value":"m"},{"value":"n"}]}]}]}"#,
     ]
     .iter()
     .map(|s| s.to_vec())
