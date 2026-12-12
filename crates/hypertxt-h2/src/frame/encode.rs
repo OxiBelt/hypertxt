@@ -49,7 +49,13 @@ impl core::error::Error for EncodeError {}
 
 /// Appends a frame header. Every caller checks `length` with `check_len`
 /// (or bounds it by a clamped maximum frame size) first.
-fn put_header(out: &mut Vec<u8>, length: usize, frame_type: FrameType, flags: u8, id: StreamId) {
+pub(super) fn put_header(
+    out: &mut Vec<u8>,
+    length: usize,
+    frame_type: FrameType,
+    flags: u8,
+    id: StreamId,
+) {
     debug_assert!(length <= MAX_MAX_FRAME_SIZE as usize);
     let length = u32::try_from(length).unwrap_or(u32::MAX);
     let header = FrameHeader {
@@ -61,7 +67,7 @@ fn put_header(out: &mut Vec<u8>, length: usize, frame_type: FrameType, flags: u8
     out.extend_from_slice(&header.encode());
 }
 
-fn check_len(len: usize) -> Result<(), EncodeError> {
+pub(super) fn check_len(len: usize) -> Result<(), EncodeError> {
     if len > MAX_MAX_FRAME_SIZE as usize {
         Err(EncodeError::PayloadTooLarge)
     } else {
@@ -69,7 +75,7 @@ fn check_len(len: usize) -> Result<(), EncodeError> {
     }
 }
 
-fn check_stream(id: StreamId) -> Result<(), EncodeError> {
+pub(super) fn check_stream(id: StreamId) -> Result<(), EncodeError> {
     if id.is_zero() {
         Err(EncodeError::StreamZero)
     } else {
