@@ -38,6 +38,17 @@ published crate of the workspace (docs/Maintenance.md#releases).
   it, RFC 9700 §4.3.2), one method per request, and `WWW-Authenticate`
   challenges with `realm`, `scope`, `error`, `error_description` and
   `error_uri` and the status code of each error.
+- `hypertxt-security`: SCRAM authentication (RFC 7804) in the `scram`
+  module (feature `scram`): SCRAM-SHA-256 and the legacy SCRAM-SHA-1,
+  client and server state machines over the messages of RFC 5802
+  without channel binding (a GS2 header other than `n` is refused, as
+  RFC 7804 §5 requires), a check of the mechanism and `sid` of
+  credentials that does not spend the server's session, stored
+  credentials derived from a password,
+  the `realm`, `sid`, `data`, `sr`, `ttl` and `stale` parameters of
+  `WWW-Authenticate`, `Authorization` and `Authentication-Info`, PRECIS
+  profiles for usernames and passwords (RFC 8265), constant-time
+  checks, and bounds on message sizes and iteration counts.
 - `hypertxt-security`: HTTP Message Signatures (RFC 9421) in the
   `signatures` module (feature `signatures`): derived and field component
   values (`sf`, `key`, `bs`, `tr`, `req`), signature bases,
