@@ -200,7 +200,7 @@ impl BearerToken {
 
     /// The credentials to send in `Authorization`: `Bearer` and the token
     /// (§2.1). Send them with
-    /// [`Credentials::to_sensitive_header_value`], over TLS only.
+    /// [`Credentials::to_header_value`], over TLS only.
     // A `b64token` is a `token68` and `Bearer` a token: building cannot
     // fail.
     #[allow(clippy::expect_used)]
