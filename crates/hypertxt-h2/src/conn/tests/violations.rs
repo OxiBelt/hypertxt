@@ -139,6 +139,7 @@ fn malformed_requests_reset_the_stream() {
             (":authority", "a:1"),
         ],
         &[(":method", "CONNECT")],
+        &[(":method", "CONNECT"), (":authority", "example.com")],
         &[(":method", "GET"), (":scheme", "http"), (":path", "*")],
         &[
             (":method", "GET"),

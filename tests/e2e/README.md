@@ -19,20 +19,23 @@ jobs; their CI coverage is the unit test matrix of the
 
 | Suite | Server | Protocols |
 |---|---|---|
-| `nginx` | nginx 1.30 | `http1`, `h2c`, `http1-tls`, `h2` |
-| `httpd` | Apache httpd 2.4 | `http1`, `h2c`, `h2c-upgrade`, `http1-tls`, `h2` |
+| `nginx` | nginx 1.30 | `http1`, `h2c`, `http1-tls`, `h2`, `ws` |
+| `httpd` | Apache httpd 2.4 | `http1`, `h2c`, `h2c-upgrade`, `http1-tls`, `h2`, `ws`, `ws-h2c` |
 
 The protocols are HTTP/1.1 over TCP (`http1`), h2c with prior knowledge
 (`h2c`), h2c by the HTTP/1.1 `Upgrade` of RFC 7540 (`h2c-upgrade`, deprecated
 by RFC 9113 and run as a peer baseline only), and HTTP/1.1 and h2 over TLS
-selected with ALPN (`http1-tls`, `h2`). curl 8.24 is the reference client of
-every suite. The peer images are the official images, pinned by digest in
-`tests/e2e/peer/` and updated by Dependabot.
+selected with ALPN (`http1-tls`, `h2`). The WebSocket protocols are RFC
+6455 over HTTP/1.1 (`ws`) and over `h2c` by the extended `CONNECT` of RFC
+8441 (`ws-h2c`). curl 8.24 is the reference client of every suite; it has
+no WebSocket over HTTP/2. The peer images are the official images, pinned
+by digest in `tests/e2e/peer/` and updated by Dependabot.
 
 ## Scenarios
 
-- **Baseline**: curl against the suite's server, for each protocol. These
-  check the matrix itself (images, network, test PKI, ports) and that the
+- **Baseline**: curl against the suite's server, for each protocol that
+  the server answers itself (not the WebSocket ones below). These check
+  the matrix itself (images, network, test PKI, ports) and that the
   expected protocol version was negotiated.
 - **hypertxt**: the `hypertxt-e2e` peer (`crates/hypertxt-e2e`) as the client
   against the suite's server (`hypertxt -> nginx`), and as the server for
@@ -51,18 +54,40 @@ every suite. The peer images are the official images, pinned by digest in
   `If-Range` with a tag and a date, 416, a redirect, content negotiation
   with 406, and an HTTP/1.0 request. The suites' servers serve `/e2e.txt`
   as a static file and redirect `/redirect` to it.
+- **WebSocket**: neither nginx nor httpd is a WebSocket server, so the
+  suite's server is a proxy on port 8082 to the `hypertxt-e2e` server of
+  `ws`, reachable as `hypertxt-ws`: nginx and httpd over HTTP/1.1, and
+  httpd also takes RFC 8441 from the client (`H2WebSockets`) and turns it
+  into an HTTP/1.1 `Upgrade`. The scenarios of `ws` are curl and the
+  `hypertxt-e2e` client through the proxy (`hypertxt -> httpd ->
+  hypertxt`), and curl against the `hypertxt-e2e` server. curl cannot
+  speak `ws-h2c`, so its scenarios are the `hypertxt-e2e` client through
+  httpd, and that client against a `hypertxt-e2e` server of `ws-h2c`
+  (`hypertxt-ws-h2c`). The
+  hypertxt server sends the body as a text message first. On `/greeting`
+  it then closes with no status code, for curl, which cannot send and
+  writes the payload of every frame it receives, close frames included,
+  to its output. On `/` it echoes messages: the hypertxt client sends a
+  message of its own, expects the greeting and the echo, closes normally
+  and prints the greeting. The client
+  sends first because httpd 2.4.72 may hold the server's first message of
+  an RFC 8441 tunnel until the client sends (seen with a plain Python
+  backend too). The version checked is the one of the handshake's
+  response: `1.1` for the 101 of `ws`, `2` for the 200 of `ws-h2c`.
 
 The capability names are `http/1.1` (`http1`), `h2c` (`h2c`),
-`http/1.1-tls` (`http1-tls`) and `h2` (`h2`); `h2c-upgrade` is a peer
-baseline only. hypertxt reports `http/1.1` and `h2c`, both ways: the
-`h2c` client uses prior knowledge, and the `h2c` server also accepts
-`Upgrade: h2c`, which the harness does not run against it. TLS waits for
+`http/1.1-tls` (`http1-tls`), `h2` (`h2`), `ws` (`ws`) and `ws-h2c`
+(`ws-h2c`); `h2c-upgrade` is a peer baseline only. hypertxt reports
+`http/1.1`, `h2c`, `ws` and `ws-h2c`, both ways: the `h2c` client uses
+prior knowledge, and the `h2c` server also accepts `Upgrade: h2c`, which
+the harness does not run against it. TLS, and with it `wss://`, waits for
 the TLS integration.
 
 The peer's commands are `client <capability> <url>`, which prints the body,
 a newline and the HTTP version as the harness runs curl, and
 `server <capability> <port>`, which answers `GET` and `HEAD` for any path
-with the same body as the suites' servers. The harness starts one
+with the same body as the suites' servers (and, for `ws` and `ws-h2c`,
+WebSocket handshakes as above). The harness starts one
 `hypertxt-e2e` server per protocol, reachable as `hypertxt-<protocol>` on
 port 8080, when the first scenario needs it. `semantics-client <capability>
 <base>` and `semantics-server <capability> <port>` run the semantics

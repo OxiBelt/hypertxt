@@ -240,6 +240,7 @@ fn request_head(lines: &Lines<'_>, limits: &Limits) -> Result<RequestHead, Error
         scheme,
         authority,
         path,
+        protocol: None,
         version,
         headers,
     })

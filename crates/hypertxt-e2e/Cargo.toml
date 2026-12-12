@@ -24,6 +24,8 @@ hypertxt = { path = "../hypertxt", default-features = false, features = [
     "negotiation",
     "range",
     "redirect",
+    "extended-connect",
+    "ws",
 ] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 
