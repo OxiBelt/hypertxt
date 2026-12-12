@@ -140,6 +140,37 @@ fn origins() {
             "https://xn--bcher-kva.example:443",
             "https://xn--bcher-kva.example:443",
         ),
+        // RFC 5952 §4: IPv6 literals in their canonical form, whatever
+        // form of RFC 4291 §2.2 they come in.
+        ("https://[0:0:0:0:0:0:0:1]:443", "https://[::1]:443"),
+        (
+            "https://[2001:0DB8:0::0001]:443",
+            "https://[2001:db8::1]:443",
+        ),
+        (
+            "https://[2001:db8:0:0:1:0:0:1]:443",
+            "https://[2001:db8::1:0:0:1]:443",
+        ),
+        (
+            "https://[2001:0:0:1:0:0:0:1]:443",
+            "https://[2001:0:0:1::1]:443",
+        ),
+        (
+            "https://[2001:db8::1:1:1:1:1]:443",
+            "https://[2001:db8:0:1:1:1:1:1]:443",
+        ),
+        ("https://[::]:443", "https://[::]:443"),
+        // RFC 5952 §5: IPv4-mapped addresses in mixed notation.
+        (
+            "https://[::FFFF:C000:0201]:443",
+            "https://[::ffff:192.0.2.1]:443",
+        ),
+        (
+            "https://[2001:db8::192.0.2.1]:443",
+            "https://[2001:db8::c000:201]:443",
+        ),
+        // A trailing dot is kept: it names another origin.
+        ("https://example.com.:443", "https://example.com.:443"),
     ] {
         assert_eq!(
             normalize_origin(input).as_deref(),
@@ -180,6 +211,18 @@ fn origins() {
         "https://[::1:443",
         "https://::1]:443",
         "https://a[::1]:443",
+        // Not IPv6 addresses.
+        "https://[:]:443",
+        "https://[:::]:443",
+        "https://[1:2:3:4:5:6:7:8:9]:443",
+        "https://[1::2::3]:443",
+        "https://[12345::1]:443",
+        "https://[::1.2.3]:443",
+        // Zone identifiers and percent-encoding.
+        "https://[fe80::1%25eth0]:443",
+        "https://[fe80::1%eth0]:443",
+        "https://ex%61mple.com:443",
+        "https://%:443",
         // Non-ASCII hosts go as A-labels.
         "https://b\u{fc}cher.example:443",
     ] {
@@ -195,6 +238,11 @@ fn to_be_signed_normalizes_the_origin() {
     let canonical = blob("https://example.com:443").unwrap();
     assert_eq!(blob("HTTPS://Example.Com:443").unwrap(), canonical);
     assert_eq!(blob("https://example.com:0443"), Err(Error::InvalidOrigin));
+    // Two forms of one IPv6 address sign the same octets.
+    assert_eq!(
+        blob("https://[2001:DB8:0:0::1]:443").unwrap(),
+        blob("https://[2001:db8::1]:443").unwrap()
+    );
 }
 
 #[test]

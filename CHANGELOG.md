@@ -43,12 +43,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
   parameters of the challenge, the to-be-signed blob of RFC 7486 §2, the
   `kid.challenge.nonce.sig` client result in the `result` parameter,
   signing with a client key and verification against the registered key,
-  the server's origin (normalized as RFC 6454 serializes origins) and the
-  challenge's age (RSA-SHA256 and RSA-SHA1 through the provider), with a
-  consuming verification of the issued challenge that spends a
-  `max-age=0` challenge and bounds its life by a server-chosen lifetime,
-  the `Hobareg` field and the fresh challenge
-  body, with bounds on every field. Registration, logout and HOBA-js are
+  the server's origin (normalized as RFC 6454 serializes origins, with
+  IPv6 literals in the form of RFC 5952) and the challenge's age
+  (RSA-SHA256 and RSA-SHA1 through the provider), challenges that a
+  server issues into a state that is not `Clone`, with a consuming
+  verification of the issued challenge that spends a `max-age=0`
+  challenge and bounds its life by a server-chosen lifetime, the
+  `Hobareg` field and the fresh challenge body, with bounds on every
+  field. Registration, logout and HOBA-js are
   left to applications.
 - `hypertxt-security`: SCRAM authentication (RFC 7804) in the `scram`
   module (feature `scram`): SCRAM-SHA-256 and the legacy SCRAM-SHA-1,
