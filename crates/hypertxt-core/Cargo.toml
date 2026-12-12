@@ -27,6 +27,9 @@ ext-value = []
 # The `Content-Disposition` field (RFC 6266):
 # `hypertxt_core::content_disposition`.
 content-disposition = ["ext-value"]
+# Web Linking, the `Link` field (RFC 8288, which obsoletes RFC 5988):
+# `hypertxt_core::link`.
+link = ["ext-value"]
 
 [[test]]
 name = "sf_suite"

@@ -26,6 +26,7 @@
 //! | `sf` | [`sf`] | Structured Field Values (RFC 9651) |
 //! | `ext-value` | [`ext_value`] | Extended parameter values (RFC 8187) |
 //! | `content-disposition` | [`content_disposition`] | `Content-Disposition` (RFC 6266); enables `ext-value` |
+//! | `link` | [`link`] | The `Link` field (RFC 8288); enables `ext-value` |
 
 #![no_std]
 
@@ -76,6 +77,8 @@ pub mod etag;
 pub mod ext_value;
 pub mod field;
 pub mod header;
+#[cfg(feature = "link")]
+pub mod link;
 pub mod media_type;
 mod message;
 mod method;
