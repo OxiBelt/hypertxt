@@ -31,6 +31,7 @@
 //! | `link-template` | [`link_template`] | The `Link-Template` field (RFC 9652); enables `sf`, `uri-template` and `link` |
 //! | `client-hints` | [`client_hints`] | The `Accept-CH` field (RFC 8942); enables `sf` |
 //! | `deprecation` | [`deprecation`] | The `Deprecation` field (RFC 9745); enables `sf` |
+//! | `sunset` | [`sunset`] | The `Sunset` field (RFC 8594) |
 //! | `json` | [`json`] | JSON (RFC 8259), strict, with the I-JSON rules |
 //! | `problem-details` | [`problem_details`] | Problem Details for HTTP APIs (RFC 9457); enables `json` |
 //! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
@@ -107,6 +108,8 @@ pub mod problem_details;
 #[cfg(feature = "sf")]
 pub mod sf;
 mod status;
+#[cfg(feature = "sunset")]
+pub mod sunset;
 mod token;
 pub mod uri;
 #[cfg(feature = "uri-template")]

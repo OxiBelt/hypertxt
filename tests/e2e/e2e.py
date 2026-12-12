@@ -60,6 +60,7 @@ FIELDS = {
                            "filename*=UTF-8''%E2%82%AC%20rates.txt",
     "accept-ch": "sec-ch-ua-platform, sec-ch-ua-model",
     "deprecation": "@1688169599",
+    "sunset": "Mon, 31 Dec 2018 23:59:59 GMT",
 }
 FIELDS_SUMMARY = (
     'link next </chapter2>; title="n\u00e4chstes Kapitel" (de)\n'
@@ -68,6 +69,7 @@ FIELDS_SUMMARY = (
     'content-disposition attachment filename="\u20ac rates.txt" safe="\u20ac rates.txt"\n'
     "accept-ch sec-ch-ua-platform sec-ch-ua-model\n"
     "deprecation 1688169599\n"
+    "sunset Mon, 31 Dec 2018 23:59:59 GMT\n"
 )
 LABEL = "hypertxt-e2e.run"
 

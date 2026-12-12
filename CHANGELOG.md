@@ -6,10 +6,15 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the `Sunset` field (RFC 8594) in the `sunset` module,
+  behind the `sunset` feature (on by default in `hypertxt`): an HTTP-date
+  read in any of its formats and written as an IMF-fixdate, compared with
+  the current time and, with `deprecation`, a `Deprecation` date; and
+  `HeaderName::SUNSET`.
 - Docker end-to-end tests: header-field scenarios (`GET /fields`) in both
   directions for HTTP/1.1 and `h2c`; `hypertxt-e2e` parses the `Link`,
-  `Link-Template`, `Content-Disposition`, `Accept-CH` and `Deprecation`
-  fields that nginx and Apache httpd send and sends them to curl.
+  `Link-Template`, `Content-Disposition`, `Accept-CH`, `Deprecation` and
+  `Sunset` fields that nginx and Apache httpd send and sends them to curl.
 - `hypertxt-core`: API catalogs (RFC 9727) in the `api_catalog` module,
   behind the `api-catalog` feature (on by default in `hypertxt`): the
   well-known path, profile, catalog documents and `api-catalog` links.
