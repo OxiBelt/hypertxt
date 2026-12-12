@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- Docker end-to-end tests: WebDAV and Early Hints scenarios. curl and the
+  hypertxt WebDAV client run the same requests (collections, files,
+  properties, `COPY`, `MOVE` and locks) against nginx's WebDAV module,
+  Apache httpd's mod_dav and the hypertxt file system server; curl and the
+  hypertxt client read 103 (Early Hints) from the hypertxt server and,
+  on HTTP/2, from httpd. The
+  httpd suite moves to the Debian httpd image, whose APR has the DBM
+  driver that mod_dav_fs needs for dead properties.
 - `hypertxt-core`: the `tcn` feature (passed on by `hypertxt`) with
   `tcn`, transparent content negotiation (RFC 2295): `Negotiate`, `TCN`
   and `Variant-Vary`, structured entity tags, list and choice responses,
