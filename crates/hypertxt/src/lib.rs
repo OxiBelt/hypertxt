@@ -10,7 +10,8 @@
 //! - [`client::Client`]: sends requests, with a pool of persistent
 //!   connections;
 //! - [`server::Server`]: answers requests with a [`server::Service`];
-//! - [`Body`]: request and response bodies, in memory or streamed.
+//! - [`Body`]: request and response bodies, in memory or streamed;
+//! - [`clock`]: the system clock for the [`date::HttpDate`] of fields.
 //!
 //! The high-level API speaks HTTP/1.1 over TCP, and HTTP/2 over cleartext
 //! (`h2c`) with the `h2` feature: the server with prior knowledge or after
@@ -56,8 +57,7 @@
 mod body;
 #[cfg(feature = "h1")]
 pub mod client;
-#[cfg(feature = "h1")]
-mod date;
+pub mod clock;
 mod error;
 #[cfg(all(feature = "h1", feature = "h2"))]
 mod http2;
