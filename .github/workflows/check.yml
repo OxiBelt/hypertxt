@@ -2,10 +2,19 @@ name: Repository checks
 
 on:
   push:
+    branches: [main]
+    tags: ['**']
   pull_request:
   schedule:
     - cron: '0 0 * * 1'
   workflow_dispatch:
+
+# A newer push to the same pull request replaces the run of the older
+# one; runs on main, tags and schedules are never cancelled. Branches
+# other than main are checked through their pull requests.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   repository-checks:
@@ -35,8 +44,12 @@ jobs:
       - name: Check that the MSRV is declared consistently
         run: python3 -B scripts/ci/check_msrv.py --repo-root .
 
-      - name: Test the repository check and release scripts
+      # Includes the fuzz scripts' tests (test_fuzz_*.py).
+      - name: Test the repository check, release and fuzz scripts
         run: python3 -B -m unittest discover -s tests/scripts -p 'test_*.py'
+
+      - name: Check the fuzz target list
+        run: python3 -B scripts/fuzz/plan.py check
 
       - name: Install verified actionlint
         env:

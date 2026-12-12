@@ -36,6 +36,174 @@ published crate of the workspace (docs/Maintenance.md#releases).
   closed, as it does for `PUT` and `DELETE`; a repeated `COPY` or `MOVE`
   may then report a different status, such as 404 when the first attempt
   had moved the source.
+- `hypertxt-h1`: HTTP/1.1 conformance fixes (RFC 9112, RFC 9110):
+  - a request whose last transfer coding is not `chunked` gets `400`, not
+    `501`;
+  - a response whose last coding is not `chunked` is read until the
+    connection closes;
+  - a request line longer than the head limit gets `414`, with the new
+    `ErrorKind::RequestLineTooLong`;
+  - obsolete line folding in responses is replaced with SP instead of
+    being refused;
+  - `HTTP/1.x` with a higher minor version is read as HTTP/1.1;
+  - a `101` needs `Upgrade`;
+  - a bodiless response to an HTTP/1.0 request cannot carry
+    `Transfer-Encoding`;
+  - the response to an unparseable request is close-delimited, and
+    cannot use `Transfer-Encoding`.
+- Docker E2E: HTTP semantics and caching scenarios (`tests/e2e/semantics.py`)
+  for HTTP/1.1 and h2c: the hypertxt client's conditional requests, ranges,
+  redirects and cache against nginx, httpd and hypertxt, and curl against
+  the hypertxt server for preconditions, ranges, redirects, negotiation and
+  HTTP/1.0.
+- `hypertxt-h2`: HTTP/2 conformance fixes (RFC 9113):
+  - split `cookie` fields are joined into one with `; ` (§8.2.3);
+  - fields that `connection` names are not sent (§8.2.2);
+  - `http` and `https` requests without `:authority` or `host` are
+    malformed, and cannot be sent (§8.3.1);
+  - content that does not match the `content-length` sent cannot be sent,
+    reported as the new `SendError::ContentLength` (§8.1.1);
+  - `HEADERS` on a lower peer stream identifier that is not among the
+    recently closed streams is a `PROTOCOL_ERROR` (§5.1.1);
+  - streams the peer makes this endpoint reset before it answered count
+    against `max_cancelled_streams` ("MadeYouReset", CVE-2025-8671).
+- `hypertxt`: the HTTP/2 server answers `500` when a response's
+  `content-length` differs from its body's known length, and a closing
+  HTTP/2 server connection reads what the client still sends for up to a
+  second.
+- `hypertxt`: the server dates its error responses, and after a peer
+  error it reads what the client still sends (for up to 2 s, when a head
+  timeout is set) before closing, so that the error response is not lost
+  to a reset. The client cache does not store transfer-coded bodies.
+- `hypertxt-core`: HTTP caching of RFC 9111 (`cache`, feature `cache`):
+  `Cache-Control` directives, `delta-seconds`, `Age`, case-insensitive
+  dates, and `CachePolicy`, which decides whether a response is
+  storable, its freshness lifetime and age, how a later request may use
+  it (with `Vary` and the request directives), its revalidation request
+  and its update from a `304`; `CacheKey` (with an optional request
+  content digest) and `invalidated` for unsafe methods.
+- `hypertxt`: the `cache` feature, passing the policy through, and a
+  private client cache: `client::Builder::cache` with an in-memory
+  `client::MemoryCache` for `GET` and `HEAD` (size limit, least
+  recently used eviction, revalidation, stale responses on errors,
+  invalidation by unsafe methods).
+- `hypertxt-core`: content negotiation of RFC 9110 §12 (`negotiation`,
+  feature `negotiation`): `Accept` media ranges with specificity,
+  `Accept-Charset`, `Accept-Encoding` (with the implicit `identity`) and
+  `Accept-Language` (RFC 4647 basic filtering), each giving qualities and
+  the best of a server's alternatives, and `add_vary`.
+- `hypertxt`: the `negotiation` feature, with `server::choose_media_type`
+  answering `406`.
+- `hypertxt-core`: range requests of RFC 9110 §14 (`range`, feature
+  `range`): `Range` in the `bytes` unit resolved against a length (with
+  overlapping and touching ranges merged in request order),
+  `Content-Range`, and `multipart/byteranges` parts with a checked
+  `Boundary`.
+- `hypertxt`: the `range` feature, with `server::respond_with_ranges`
+  answering `206` and `416` for a representation held in memory.
+- `hypertxt-core`: conditional requests of RFC 9110 §13 (`conditional`,
+  feature `conditional`): preconditions read from the request fields and
+  evaluated in the order of §13.2.2, `If-Range`, and the head of a `304`.
+- `hypertxt`: the `conditional` feature, with
+  `server::check_preconditions` answering `304` and `412`.
+- `hypertxt-core`: redirects of RFC 9110 §15.4 (`redirect`, feature
+  `redirect`): the next target, method and content of a `301`, `302`,
+  `303`, `307` or `308`, and the fields to drop across origins.
+- `hypertxt`: the `redirect` feature, with
+  `client::Builder::follow_redirects` (off by default) and
+  `client::RedirectPolicy` for refusing redirects or changing the next
+  request. A body held in memory is shared, not copied, when the client
+  keeps it for sending again.
+- `hypertxt-core`: the Web origin concept of RFC 6454 (`origin`, feature
+  `origin`): origins of URI references, same-origin comparison, the ASCII
+  serialization and the `Origin` field (`HeaderName::ORIGIN`). The
+  `hypertxt` feature `origin` passes it through. A fuzz target
+  (`iri_origin`) covers IRIs and origins.
+- `hypertxt-core`: Internationalized Resource Identifiers of RFC 3987
+  (`iri`, feature `iri`): IRI references with the `ucschar` and
+  `iprivate` rules and without bidirectional formatting characters, their
+  mapping to URIs (§3.1), the conversion of URIs back to IRIs (§3.2),
+  resolution and comparison through normalized URIs. The `hypertxt`
+  feature `iri` passes it through.
+- `hypertxt-core`: URI references of RFC 3986 (`uri::Reference`): strict
+  parsing with user information and fragments, resolution against a base
+  (§5.2), syntax- and scheme-based normalization (§6.2.2, §6.2.3) and
+  conversion to and from request targets; host kinds (`uri::Host`); and
+  percent-encoding with component sets (`uri::percent`).
+- `hypertxt-core`: the authentication framework of RFC 9110 §11 (`auth`,
+  feature `auth`): challenges, credentials, `token68` and authentication
+  parameters, with secrets kept out of `Debug`.
+- `hypertxt`: the `auth` feature, with `client::Authenticator` (given
+  the request, the `401` head and its challenges) for sending a request
+  again with credentials.
+- `hypertxt-h1`: optimistic protocol transitions (RFC 9931). A server
+  response that refuses `CONNECT` closes the connection without reading
+  the requests after it, whatever the request's `Connection` options;
+  `CONNECT` requests with `Transfer-Encoding` or a non-zero
+  `Content-Length` are refused with 400 (RFC 9110 §9.3.6); a
+  client refuses `CONNECT` requests with content and does not keep the
+  connection after a refused `CONNECT`; a request line whose method
+  bytes cannot form a token, such as a TLS record sent before a refused
+  `Upgrade`, fails at once instead of waiting for the end of a head.
+- `hypertxt`: the high-level client refuses a `CONNECT` request with a
+  body before connecting and documents that it takes no protocol switch,
+  so it never sends data optimistically (RFC 9931); integration tests
+  cover the high-level server against the RFC 9931 smuggling example.
+- `hypertxt-core`: link sets (RFC 9264) in the `linkset` module, behind the
+  `linkset` feature (on by default in `hypertxt`): `application/linkset`
+  and `application/linkset+json`, read into and written from `Link`s.
+- `hypertxt-core`: Problem Details for HTTP APIs (RFC 9457) in the
+  `problem_details` module, behind the `problem-details` feature (on by
+  default in `hypertxt`): reading and writing `application/problem+json`.
+- `hypertxt-core`: JSON (RFC 8259) in the `json` module, behind the `json`
+  feature (on by default in `hypertxt`): a strict parser with the I-JSON
+  rules (RFC 7493) and a nesting limit, and a compact serializer.
+- `hypertxt-core`: the `Deprecation` field (RFC 9745) in the `deprecation`
+  module, behind the `deprecation` feature (on by default in `hypertxt`),
+  with a check against a `Sunset` date, and `HeaderName::DEPRECATION`.
+- `hypertxt-core`: HTTP Client Hints (RFC 8942) in the `client_hints`
+  module, behind the `client-hints` feature (on by default in
+  `hypertxt`): the `Accept-CH` field and `HeaderName::ACCEPT_CH`.
+- `hypertxt-core`: the `Link-Template` field (RFC 9652) in the
+  `link_template` module, behind the `link-template` feature (on by
+  default in `hypertxt`): parsing, building and expansion into `Link`s,
+  and `HeaderName::LINK_TEMPLATE`.
+- `hypertxt-core`: URI Templates (RFC 6570, levels 1 to 4) in the
+  `uri_template` module, behind the `uri-template` feature (on by default
+  in `hypertxt`), tested against the uritemplate-test suite.
+- `hypertxt-core`: Web Linking (RFC 8288, which obsoletes RFC 5988) in the
+  `link` module, behind the `link` feature (on by default in `hypertxt`):
+  the `Link` field parsed as RFC 8288 Appendix B describes, with `title*`
+  and other extended attributes decoded, a builder, constants for common
+  relation types, and `HeaderName::LINK`.
+- `hypertxt-core`: the `Content-Disposition` field (RFC 6266) in the
+  `content_disposition` module, behind the `content-disposition` feature
+  (on by default in `hypertxt`): parsing with `filename*` preferred over
+  `filename`, a sanitized file name, and building with a UTF-8
+  `filename*` and an ASCII fallback; `HeaderName::CONTENT_DISPOSITION`.
+- `hypertxt-core`: extended parameter values (RFC 8187) in the
+  `ext_value` module, behind the `ext-value` feature (on by default in
+  `hypertxt`): decoding of UTF-8 and ISO-8859-1 values with their language
+  tag, and UTF-8 encoding.
+- `hypertxt-core`: Structured Field Values for HTTP (RFC 9651) in the
+  `sf` module, behind the `sf` feature (on by default in `hypertxt`, which
+  re-exports it as `hypertxt::sf`): parsing of Items, Lists and
+  Dictionaries, also from several field lines, and canonical
+  serialization, tested against the HTTP working group's
+  structured-field-tests.
+- `hypertxt-core`: HTTP dates (`date::HttpDate`) in the three formats of
+  RFC 9110 §5.6.7 with two-digit years read relative to a given time,
+  `Retry-After` values, media types (`media_type::MediaType`) and entity
+  tags with their strong and weak comparisons (`etag::EntityTag`).
+- `hypertxt`: `clock` converts between `HttpDate` and `SystemTime`; the
+  server's `Date` field uses it.
+- `hypertxt-core`: the common field value syntax of RFC 9110 §5.6
+  (`field`): comma-separated lists, tokens, quoted strings, comments,
+  parameters and weights; and the field names of RFC 9110 and RFC 9111 as
+  `HeaderName` constants.
+- `hypertxt-core`: the RFC 4648 data encodings (`encoding`): base64,
+  base64url, base32, base32hex and base16, with and without padding, and
+  strict canonical decoding.
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
   `.cargo/config.toml`.
@@ -83,6 +251,55 @@ published crate of the workspace (docs/Maintenance.md#releases).
   connection per host; requests a closing connection did not send go to
   a new one, and small in-memory requests the server refused unprocessed
   are sent once more.
+- Fuzzing: a cargo-fuzz project (`fuzz/`, outside the workspace) with
+  property-checking targets for the `hypertxt-core` parsers, the HTTP/1.1
+  heads, chunked coding and connection state machines, and the HTTP/2
+  frames, HPACK and connection state machine; a Fuzz workflow that fuzzes
+  changed targets on pull requests and every target weekly, sealing
+  findings to the maintainers' certificate; and a stable-toolchain check
+  of the harnesses in the Rust workflow.
 - Docker end-to-end tests: `hypertxt-e2e` also runs `h2c` with prior
   knowledge as a client against nginx and Apache httpd and as a server
   for curl.
+- Extended `CONNECT` (RFC 8441), feature `extended-connect`:
+  `RequestHead::protocol` in `hypertxt-core`,
+  `SETTINGS_ENABLE_CONNECT_PROTOCOL` and `:protocol` in `hypertxt-h2`,
+  and tunnels such as WebSockets in the bodies of the `h2c` client and
+  server of `hypertxt` (`server::Builder::extended_connect`). `CONNECT`
+  streams refuse content lengths and trailers where RFC 9110 and RFC 9113
+  forbid them, and a plain `CONNECT` needs an authority with a port.
+- Extensible priorities (RFC 9218), feature `priority`: the `Priority`
+  field in `hypertxt_core::priority`, `PRIORITY_UPDATE`,
+  `SETTINGS_NO_RFC7540_PRIORITIES` and a response `Scheduler` in
+  `hypertxt-h2`, and the `h2c` server of `hypertxt` sends responses in
+  the order of their priorities.
+- Alternative services (RFC 7838), feature `alt-svc`: the `Alt-Svc`
+  field and a bounded cache of advertised alternatives in
+  `hypertxt_core::alt_svc`, re-exported as `hypertxt::alt_svc`, and the
+  `ALTSVC` frame in `hypertxt-h2` (`Event::AltSvc`,
+  `Connection::send_altsvc`); the server advertises alternatives
+  (`server::Builder::alt_svc`) and the client keeps what servers advertise
+  (`Client::alternatives`, `Client::network_changed`) without connecting
+  to them.
+- The WebSocket Protocol (RFC 6455) in the new crate `hypertxt-ws`, without
+  I/O: the opening handshake over HTTP/1.1 and over an HTTP/2 extended
+  `CONNECT` (`handshake::ClientHandshake`, `handshake::ServerHandshake`),
+  frame headers, masking and close payloads (`frame`), and the connection
+  state machine (`conn::Connection`): messages, fragments, control
+  frames, UTF-8 checks, a message size limit and the closing handshake.
+- WebSocket connections on Tokio, feature `ws` of `hypertxt` (which also
+  re-exports `hypertxt-ws` as `hypertxt::ws`): `websocket::WebSocket`
+  with its `Sender` and `Receiver` halves, `Client::websocket` and
+  `Client::websocket_with` for `ws://` URIs, and `websocket::Accept` and
+  `websocket::Upgrade` for services, over HTTP/1.1 `Upgrade` and, with
+  `extended-connect`, over `h2c` (RFC 8441). `server::Upgraded::deliver`
+  hands a connection over for callers of `serve_connection`, and
+  `server::Upgraded` is now `#[non_exhaustive]`; new error kinds
+  `WebSocketHandshake`, `WebSocket` and `WebSocketSend`.
+- The `ORIGIN` frame (RFC 8336), feature `origin-frame` of `hypertxt-h2`
+  and `hypertxt`: `frame::OriginFrame`, `frame::encode_origin`, the
+  bounded `origin::OriginSet`, `Config::initial_origin`,
+  `Connection::origin_set`, `Connection::origin_misdirected`,
+  `Connection::send_origin` and `SendError::InvalidOrigin`, for `h2`
+  connections; without an initial origin, as over `h2c` (the `hypertxt`
+  client clears it), the frame is ignored.
