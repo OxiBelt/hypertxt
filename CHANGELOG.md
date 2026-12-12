@@ -55,6 +55,48 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt`: the `auth` feature, with `client::Authenticator` (given
   the request, the `401` head and its challenges) for sending a request
   again with credentials.
+- `hypertxt-core`: link sets (RFC 9264) in the `linkset` module, behind the
+  `linkset` feature (on by default in `hypertxt`): `application/linkset`
+  and `application/linkset+json`, read into and written from `Link`s.
+- `hypertxt-core`: Problem Details for HTTP APIs (RFC 9457) in the
+  `problem_details` module, behind the `problem-details` feature (on by
+  default in `hypertxt`): reading and writing `application/problem+json`.
+- `hypertxt-core`: JSON (RFC 8259) in the `json` module, behind the `json`
+  feature (on by default in `hypertxt`): a strict parser with the I-JSON
+  rules (RFC 7493) and a nesting limit, and a compact serializer.
+- `hypertxt-core`: the `Deprecation` field (RFC 9745) in the `deprecation`
+  module, behind the `deprecation` feature (on by default in `hypertxt`),
+  with a check against a `Sunset` date, and `HeaderName::DEPRECATION`.
+- `hypertxt-core`: HTTP Client Hints (RFC 8942) in the `client_hints`
+  module, behind the `client-hints` feature (on by default in
+  `hypertxt`): the `Accept-CH` field and `HeaderName::ACCEPT_CH`.
+- `hypertxt-core`: the `Link-Template` field (RFC 9652) in the
+  `link_template` module, behind the `link-template` feature (on by
+  default in `hypertxt`): parsing, building and expansion into `Link`s,
+  and `HeaderName::LINK_TEMPLATE`.
+- `hypertxt-core`: URI Templates (RFC 6570, levels 1 to 4) in the
+  `uri_template` module, behind the `uri-template` feature (on by default
+  in `hypertxt`), tested against the uritemplate-test suite.
+- `hypertxt-core`: Web Linking (RFC 8288, which obsoletes RFC 5988) in the
+  `link` module, behind the `link` feature (on by default in `hypertxt`):
+  the `Link` field parsed as RFC 8288 Appendix B describes, with `title*`
+  and other extended attributes decoded, a builder, constants for common
+  relation types, and `HeaderName::LINK`.
+- `hypertxt-core`: the `Content-Disposition` field (RFC 6266) in the
+  `content_disposition` module, behind the `content-disposition` feature
+  (on by default in `hypertxt`): parsing with `filename*` preferred over
+  `filename`, a sanitized file name, and building with a UTF-8
+  `filename*` and an ASCII fallback; `HeaderName::CONTENT_DISPOSITION`.
+- `hypertxt-core`: extended parameter values (RFC 8187) in the
+  `ext_value` module, behind the `ext-value` feature (on by default in
+  `hypertxt`): decoding of UTF-8 and ISO-8859-1 values with their language
+  tag, and UTF-8 encoding.
+- `hypertxt-core`: Structured Field Values for HTTP (RFC 9651) in the
+  `sf` module, behind the `sf` feature (on by default in `hypertxt`, which
+  re-exports it as `hypertxt::sf`): parsing of Items, Lists and
+  Dictionaries, also from several field lines, and canonical
+  serialization, tested against the HTTP working group's
+  structured-field-tests.
 - `hypertxt-core`: HTTP dates (`date::HttpDate`) in the three formats of
   RFC 9110 §5.6.7 with two-digit years read relative to a given time,
   `Retry-After` values, media types (`media_type::MediaType`) and entity
