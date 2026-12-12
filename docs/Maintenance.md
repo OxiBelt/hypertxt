@@ -3,8 +3,8 @@
 ## Current baseline
 
 hypertxt has a Cargo workspace (`hypertxt-core`, `hypertxt-h1`,
-`hypertxt-h2`, `hypertxt-ws`, the unpublished placeholder `hypertxt-h3`,
-the crate
+`hypertxt-h2`, `hypertxt-security`, `hypertxt-ws`, the unpublished
+placeholder `hypertxt-h3`, the crate
 applications depend on, `hypertxt`, and the unpublished end-to-end peer
 `hypertxt-e2e`) described in
 [Architecture](Architecture.md), with no published releases. The
@@ -86,7 +86,10 @@ dependency for its features, sources, build scripts, licences, maintenance
 and `unsafe` code, and record the reason for it here.
 
 `hypertxt-core`, `hypertxt-h1`, `hypertxt-h2` and `hypertxt-ws` have no
-external dependencies.
+external dependencies. `hypertxt-security` keeps its cryptography behind a
+provider interface, like browntls; its RustCrypto provider (feature
+`rustcrypto`) holds the cryptographic dependencies until the project's own
+browntls primitives are released and can back a second provider.
 
 | Manifest | Lockfile | Checked by |
 |---|---|---|
@@ -96,6 +99,11 @@ external dependencies.
 | Dependency | Used by | Why | Review notes |
 |---|---|---|---|
 | `tokio` (`>= 1.53`, the newest LTS line, as in browntls) | `hypertxt` | The runtime of the high-level API: TCP sockets, I/O traits, tasks, channels and timers (features `net`, `io-util`, `rt`, `sync`, `time`, `macros`) | MIT; the de facto Rust async runtime, maintained by the Tokio project. Its transitive dependencies (`mio`, `socket2`, `libc` or `windows-sys`, `bytes`, `pin-project-lite`, and `tokio-macros` with `syn`, `quote`, `proc-macro2`, `unicode-ident` at build time) are MIT or Apache-2.0 (`unicode-ident` also Unicode-3.0) and come from crates.io. They contain `unsafe` code for system calls and buffers; no build scripts run beyond the proc-macro crates. |
+| `zeroize` (`1.8`) | `hypertxt-security` | Clears key material (the padded HMAC key block, PBKDF2 blocks, hash outputs) when dropped; the RustCrypto hashes use its `zeroize` feature to clear their states, which hold keyed HMAC states | Apache-2.0 OR MIT; RustCrypto. No dependencies with the `alloc` feature; `unsafe` volatile writes and a compiler fence, which is its purpose. Already a dependency of `aes-gcm`. |
+| `md-5`, `sha1`, `sha2` (`0.11`, feature `zeroize`) | `hypertxt-security` (`rustcrypto`) | Hashes of the RustCrypto provider: MD5 for Digest authentication with older peers (RFC 7616), SHA-1 for SCRAM-SHA-1 and HOBA (RFC 7804, RFC 7486), the SHA-2 family for everything else | MIT OR Apache-2.0; RustCrypto. `no_std`, default features off. They pull `digest`, `block-buffer`, `crypto-common`, `hybrid-array`, `typenum`, `ctutils`, `cmov`, `cpubits`, `cfg-if` and `cpufeatures` (CPU detection with `unsafe` `cpuid`, a build script that only reads the target), all MIT OR Apache-2.0 from crates.io; `sha2` and `sha1` use `unsafe` SIMD intrinsics behind runtime detection. |
+| `aes-gcm` (`0.11`, features `aes`, `zeroize`) | `hypertxt-security` (`rustcrypto`) | AES-128-GCM of the RustCrypto provider, for the `aes128gcm` content coding (RFC 8188) | Apache-2.0 OR MIT; RustCrypto, constant-time AES and GHASH with hardware backends (AES-NI, PCLMULQDQ, ARMv8) behind runtime detection, which use `unsafe` intrinsics. It pulls `aead`, `aes`, `cipher`, `ctr`, `ghash`, `polyval`, `universal-hash` and `inout`, all MIT OR Apache-2.0 from crates.io. Default features (`alloc`, `getrandom`) are off. |
+| `getrandom` (`0.4`, default features off) | `hypertxt-security` (`rustcrypto`) | Random bytes from the operating system for nonces, salts and keys | MIT OR Apache-2.0; rust-random. System calls through `libc` (or `windows-sys`, `r-efi`, `wasip2` on those targets) in `unsafe` code; its build script and `libc`'s only read the target. |
+| `hmac` (`0.13`, dev-dependency) | `hypertxt-security` tests | Differential oracle for the provider-generic HMAC with every hash | MIT OR Apache-2.0; RustCrypto. Tests only, never built into the library. |
 | `libfuzzer-sys` (`0.4`) | `fuzz/` only | The libFuzzer runtime and `fuzz_target!` of the cargo-fuzz targets | Development tooling, never part of a hypertxt build. "(MIT OR Apache-2.0) AND NCSA": it bundles LLVM's libFuzzer (C++, NCSA licence), which `deny.toml` admits for the exact locked version only; the exception is due for review by 2027-06-11 and has to be revisited whenever the version changes. It builds the C++ sources with `cc` (with `jobserver`, `shlex`, `find-msvc-tools`) and depends on `arbitrary`; all MIT or Apache-2.0, from crates.io. |
 
 ### Fuzzing
@@ -135,11 +143,11 @@ between the workspace crates are `=0.0.0-dev`, and nothing is published
 (`publish = false` in `[workspace.package]`). The released crates are listed
 in publication order in `RELEASE_CRATES` of
 `scripts/release/release_contract.py`: `hypertxt-core`, `hypertxt-h1`,
-`hypertxt-h2`, `hypertxt-ws`, then `hypertxt`. `hypertxt-h3` and
-`hypertxt-e2e` are not released. The repository checks run
-`release_contract.py check-dev` on every change, and the Rust workflow's
-package job runs `release_contract.py package-check`, which stages HEAD as
-version `0.0.0` and packages and builds the released crates.
+`hypertxt-h2`, `hypertxt-security`, `hypertxt-ws`, then `hypertxt`.
+`hypertxt-h3` and `hypertxt-e2e` are not released. The repository checks
+run `release_contract.py check-dev` on every change, and the Rust
+workflow's package job runs `release_contract.py package-check`, which
+stages HEAD as version `0.0.0` and packages and builds the released crates.
 
 `release_contract.py stage` checks the tag (`X.Y.Z` or `X.Y.Z-beta.N`, no
 `v`), that its commit is on `main` and is a development tree, and that
@@ -213,7 +221,7 @@ same staged archives:
 
    ```sh
    cd "$release_tmp/stage"
-   for crate in hypertxt-core hypertxt-h1 hypertxt-h2 hypertxt-ws hypertxt; do
+   for crate in hypertxt-core hypertxt-h1 hypertxt-h2 hypertxt-security hypertxt-ws hypertxt; do
      cargo publish --package "$crate" --allow-dirty --locked \
        --registry crates-io --no-verify --target-dir "$release_tmp/target"
    done

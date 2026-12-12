@@ -87,6 +87,10 @@
 //! wrapper that answers 425 (Too Early); `delta` adds `hypertxt::delta`,
 //! the negotiation of delta encoding (RFC 3229).
 //!
+//! The `security` feature adds the HTTP security mechanisms of
+//! `hypertxt-security` as `hypertxt::security`, with the cryptography
+//! provider of the `rustcrypto` feature (on by default).
+//!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {
@@ -130,6 +134,9 @@ pub use hypertxt_h1 as h1;
 #[doc(inline)]
 pub use hypertxt_h2 as h2;
 
+#[cfg(feature = "security")]
+#[doc(inline)]
+pub use hypertxt_security as security;
 #[cfg(feature = "ws")]
 #[doc(inline)]
 pub use hypertxt_ws as ws;
