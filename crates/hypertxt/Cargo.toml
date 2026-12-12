@@ -36,6 +36,8 @@ patch = ["hypertxt-core/patch"]
 early-data = ["hypertxt-core/early-data"]
 # Delta encoding negotiation (RFC 3229): `hypertxt::delta`.
 delta = ["hypertxt-core/delta"]
+# Transparent content negotiation (RFC 2295): `hypertxt::tcn`.
+tcn = ["hypertxt-core/tcn"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
