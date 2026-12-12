@@ -1,0 +1,126 @@
+//! HTTP caching (RFC 9111).
+//!
+//! A cache keeps responses to reuse them for later requests: a private
+//! cache serves one user (a client's cache), a shared cache serves many
+//! (a proxy or a gateway). This module holds what such a cache decides,
+//! without the storage, which each cache keeps its own way:
+//!
+//! - [`CacheControl`] reads the directives of `Cache-Control` (§5.2).
+//! - [`CachePolicy`] is computed from a request and its response. It says
+//!   whether the response may be stored ([`is_storable`]), how a later
+//!   request may use it ([`before_request`]: fresh, stale but allowed,
+//!   to revalidate, or not usable for that request), the head to send
+//!   with its current `Age` ([`response_head`]), the conditional request
+//!   that revalidates it ([`revalidation_request`]), and what to store
+//!   after the response to that request ([`after_revalidation`]).
+//! - [`CacheKey`] is what a cache looks responses up by: the target URI,
+//!   and for methods with request content that can be cached (such as
+//!   `QUERY`), a digest of that content chosen by the caller.
+//! - [`invalidated`] lists the target URIs a response to an unsafe
+//!   method makes stale (§4.4).
+//!
+//! The times are [`HttpDate`]s from the caller's clock, to the second;
+//! durations are seconds that saturate at 2^31 (§1.2.2).
+//!
+//! [`is_storable`]: CachePolicy::is_storable
+//! [`before_request`]: CachePolicy::before_request
+//! [`response_head`]: CachePolicy::response_head
+//! [`revalidation_request`]: CachePolicy::revalidation_request
+//! [`after_revalidation`]: CachePolicy::after_revalidation
+//!
+//! ```
+//! use hypertxt_core::cache::{BeforeRequest, CacheOptions, CachePolicy};
+//! use hypertxt_core::date::HttpDate;
+//! use hypertxt_core::{HeaderName, HeaderValue, Method, RequestHead, ResponseHead, StatusCode, Uri};
+//!
+//! let uri = Uri::from_bytes(b"http://example.com/a").unwrap();
+//! let request = RequestHead::from_uri(Method::GET, uri);
+//! let mut response = ResponseHead::new(StatusCode::OK);
+//! response.headers.append(HeaderName::CACHE_CONTROL, HeaderValue::from_static("max-age=60"));
+//!
+//! let t0 = HttpDate::from_unix_secs(1_000_000).unwrap();
+//! let policy = CachePolicy::new(&CacheOptions::private(), &request, &response, t0, t0);
+//! assert!(policy.is_storable());
+//!
+//! let later = t0.checked_add_secs(30).unwrap();
+//! assert_eq!(policy.before_request(&request, later), BeforeRequest::Fresh);
+//! let head = policy.response_head(later);
+//! assert_eq!(head.headers.get(HeaderName::AGE).unwrap().as_bytes(), b"30");
+//!
+//! let stale = t0.checked_add_secs(61).unwrap();
+//! assert_eq!(policy.before_request(&request, stale), BeforeRequest::Revalidate);
+//! ```
+
+mod control;
+mod policy;
+
+use alloc::vec::Vec;
+
+pub use control::{CacheControl, Directive, FieldNames};
+pub use policy::{BeforeRequest, CacheKey, CacheOptions, CachePolicy, Revalidation, invalidated};
+
+use crate::HeaderMap;
+use crate::HeaderName;
+use crate::date::HttpDate;
+use crate::field::{self, InvalidField};
+
+/// The greatest number of seconds that this module computes with: 2^31,
+/// which §1.2.2 uses for any `delta-seconds` that overflows (over 68
+/// years).
+pub const MAX_DELTA_SECONDS: u64 = 1 << 31;
+
+/// Parses `delta-seconds` (§1.2.2): one or more digits, at most
+/// [`MAX_DELTA_SECONDS`] (a greater value becomes that).
+pub fn parse_delta_seconds(bytes: &[u8]) -> Result<u64, InvalidField> {
+    if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
+        return Err(InvalidField);
+    }
+    let mut value: u64 = 0;
+    for &digit in bytes {
+        value = value * 10 + u64::from(digit - b'0');
+        if value >= MAX_DELTA_SECONDS {
+            return Ok(MAX_DELTA_SECONDS);
+        }
+    }
+    Ok(value)
+}
+
+/// Parses an HTTP-date as a cache does (§4.2): without regard to case,
+/// with RFC 850 years read relative to `now`; `None` if it is invalid.
+pub fn parse_date(bytes: &[u8], now: HttpDate) -> Option<HttpDate> {
+    let bytes = field::trim_ows(bytes);
+    // The date formats spell names with one capital: `Sun`, `Sunday`,
+    // `Nov`, and `GMT` in capitals.
+    let mut normal = Vec::with_capacity(bytes.len());
+    let mut word_start = true;
+    for &byte in bytes {
+        if byte.is_ascii_alphabetic() {
+            normal.push(if word_start {
+                byte.to_ascii_uppercase()
+            } else {
+                byte.to_ascii_lowercase()
+            });
+            word_start = false;
+        } else {
+            normal.push(byte);
+            word_start = true;
+        }
+    }
+    if let Some(at) = normal.windows(3).position(|w| w == b"Gmt") {
+        normal[at + 1] = b'M';
+        normal[at + 2] = b'T';
+    }
+    HttpDate::parse_at(&normal, now).ok()
+}
+
+/// The `Age` of a response (§5.1): the first member of the field, or
+/// `None` without a valid one.
+pub fn age(headers: &HeaderMap) -> Option<u64> {
+    let value = headers.get(HeaderName::AGE)?;
+    let first = field::list(value.as_bytes()).next()?;
+    parse_delta_seconds(first).ok()
+}
+
+#[cfg(test)]
+#[path = "cache_tests.rs"]
+mod tests;

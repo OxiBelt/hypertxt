@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: HTTP caching of RFC 9111 (`cache`, feature `cache`):
+  `Cache-Control` directives, `delta-seconds`, `Age`, case-insensitive
+  dates, and `CachePolicy`, which decides whether a response is
+  storable, its freshness lifetime and age, how a later request may use
+  it (with `Vary` and the request directives), its revalidation request
+  and its update from a `304`; `CacheKey` (with an optional request
+  content digest) and `invalidated` for unsafe methods.
+- `hypertxt`: the `cache` feature, passing the policy through.
 - `hypertxt-core`: content negotiation of RFC 9110 §12 (`negotiation`,
   feature `negotiation`): `Accept` media ranges with specificity,
   `Accept-Charset`, `Accept-Encoding` (with the implicit `identity`) and
