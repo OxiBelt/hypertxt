@@ -21,6 +21,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, Sleep, sleep_until};
 
+use super::OnInformational;
 use super::pool::Key;
 use crate::body::Body;
 use crate::error::{Error, ErrorKind};
@@ -42,6 +43,7 @@ pub(super) struct Command {
     head: RequestHead,
     body: Body,
     reply: Reply,
+    on_informational: Option<OnInformational>,
 }
 
 /// What became of a request.
@@ -80,6 +82,7 @@ impl Connections {
         head: RequestHead,
         body: Body,
         connector: &Connector,
+        on_informational: Option<OnInformational>,
     ) -> Result<Response<Body>, Error> {
         let copy = body
             .length()
@@ -87,9 +90,15 @@ impl Connections {
             .then(|| body.try_clone())
             .flatten()
             .map(|body| (head.clone(), body));
-        match self.send_once(key, head, body, connector).await {
+        match self
+            .send_once(key, head, body, connector, on_informational.clone())
+            .await
+        {
             Err(error) if is_refused(&error) => match copy {
-                Some((head, body)) => self.send_once(key, head, body, connector).await,
+                Some((head, body)) => {
+                    self.send_once(key, head, body, connector, on_informational)
+                        .await
+                }
                 None => Err(error),
             },
             result => result,
@@ -102,12 +111,19 @@ impl Connections {
         mut head: RequestHead,
         mut body: Body,
         connector: &Connector,
+        on_informational: Option<OnInformational>,
     ) -> Result<Response<Body>, Error> {
         for _ in 0..ATTEMPTS {
             let tx = self.connection(key, connector);
             let (reply, outcome) = oneshot::channel();
-            if let Err(mpsc::error::SendError(command)) =
-                tx.send(Command { head, body, reply }).await
+            if let Err(mpsc::error::SendError(command)) = tx
+                .send(Command {
+                    head,
+                    body,
+                    reply,
+                    on_informational: on_informational.clone(),
+                })
+                .await
             {
                 self.forget(key, &tx);
                 (head, body) = (command.head, command.body);
@@ -234,6 +250,8 @@ struct Exchange {
     connect: bool,
     /// Why the request body failed, for `advance` to act on.
     failed: Option<Error>,
+    /// Where interim responses go.
+    on_informational: Option<OnInformational>,
 }
 
 struct Driver {
@@ -334,6 +352,17 @@ impl Driver {
     fn process_events(&mut self) {
         while let Some(event) = self.conn.poll_event() {
             match event {
+                Event::Informational { stream_id, head } => {
+                    if let Some(Exchange {
+                        reply: Some(reply),
+                        on_informational: Some(on_informational),
+                        ..
+                    }) = self.streams.get(&stream_id)
+                        && !reply.is_closed()
+                    {
+                        on_informational(head);
+                    }
+                }
                 Event::Response {
                     stream_id,
                     head,
@@ -446,6 +475,7 @@ impl Driver {
                 head,
                 mut body,
                 reply,
+                on_informational,
             } = command;
             if reply.is_closed() {
                 continue;
@@ -454,11 +484,21 @@ impl Driver {
             let id = match self.conn.send_request(&head, end_stream) {
                 Ok(id) => id,
                 Err(SendError::ConcurrencyLimit) => {
-                    self.waiting.push_front(Command { head, body, reply });
+                    self.waiting.push_front(Command {
+                        head,
+                        body,
+                        reply,
+                        on_informational,
+                    });
                     break;
                 }
                 Err(SendError::Closed | SendError::StreamIdsExhausted) => {
-                    self.waiting.push_front(Command { head, body, reply });
+                    self.waiting.push_front(Command {
+                        head,
+                        body,
+                        reply,
+                        on_informational,
+                    });
                     self.stop_taking();
                     break;
                 }
@@ -485,6 +525,7 @@ impl Driver {
                     no_content: head.method == Method::HEAD,
                     connect: head.method == Method::CONNECT,
                     failed: None,
+                    on_informational,
                 },
             );
         }

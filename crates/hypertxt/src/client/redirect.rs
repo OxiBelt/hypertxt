@@ -70,17 +70,22 @@ impl Client {
         &self,
         request: Request<Body>,
         max: usize,
+        on_informational: Option<&super::OnInformational>,
     ) -> Result<Response<Body>, crate::Error> {
         let (mut head, mut body) = request.into_parts();
         let Some(mut base) = request_target(&head) else {
             // `send` reports the missing scheme or authority.
-            return self.authenticated(Request::new(head, body)).await;
+            return self
+                .authenticated(Request::new(head, body), on_informational)
+                .await;
         };
         let mut followed = 0;
         loop {
             let replay = body.try_clone();
             let sent = head.clone();
-            let response = self.authenticated(Request::new(head, body)).await?;
+            let response = self
+                .authenticated(Request::new(head, body), on_informational)
+                .await?;
             if followed == max {
                 return Ok(response);
             }

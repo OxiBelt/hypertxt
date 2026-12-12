@@ -70,7 +70,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hypertxt_core::{
-    HeaderName, HeaderValue, Method, Request, RequestHead, Response, Scheme, Uri, Version,
+    HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead, Scheme, Uri,
+    Version,
 };
 use hypertxt_h1::Limits;
 use hypertxt_h1::conn::ClientConnection;
@@ -86,6 +87,10 @@ pub use auth::{Authenticator, Unauthorized};
 pub use cache::MemoryCache;
 #[cfg(feature = "redirect")]
 pub use redirect::{RedirectAttempt, RedirectPolicy};
+
+/// What the caller of [`Client::request_with_informational`] does with
+/// interim responses.
+type OnInformational = Arc<dyn Fn(ResponseHead) + Send + Sync>;
 
 /// Client settings.
 #[derive(Clone, Debug)]
@@ -364,20 +369,65 @@ impl Client {
     /// extended `CONNECT` with the `extended-connect` feature (RFC 8441),
     /// whose body is the tunnel's data (see the module docs).
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
+        self.route(request, None).await
+    }
+
+    /// Sends `request` as [`request`](Self::request) does, and calls
+    /// `on_informational` with each interim (1xx) response that comes
+    /// before the final one, such as 103 (Early Hints, RFC 8297), whose
+    /// `Link` fields name resources worth loading while the server
+    /// prepares its answer.
+    ///
+    /// `on_informational` runs on the task that drives the connection, so
+    /// it should return quickly and must not panic: in HTTP/2 that task
+    /// carries every request to the host, and a panic fails them all.
+    /// Nothing limits how many interim responses a server sends, so a
+    /// callback that keeps them should bound what it keeps (for example
+    /// with a bounded channel and `try_send`). 100 (Continue) is passed on
+    /// too. When the request is sent again (see [`request`](Self::request):
+    /// after a stale connection, a challenge or a redirect), interim
+    /// responses to every attempt are passed on; a response the cache
+    /// answers has none.
+    pub async fn request_with_informational<F>(
+        &self,
+        request: Request<Body>,
+        on_informational: F,
+    ) -> Result<Response<Body>, Error>
+    where
+        F: Fn(ResponseHead) + Send + Sync + 'static,
+    {
+        let on_informational: OnInformational = Arc::new(on_informational);
+        self.route(request, Some(&on_informational)).await
+    }
+
+    /// Sends `request`, following redirects if they are to be followed.
+    async fn route(
+        &self,
+        request: Request<Body>,
+        on_informational: Option<&OnInformational>,
+    ) -> Result<Response<Body>, Error> {
         #[cfg(feature = "redirect")]
         if self.inner.config.max_redirects > 0 {
-            return self.follow(request, self.inner.config.max_redirects).await;
+            return self
+                .follow(request, self.inner.config.max_redirects, on_informational)
+                .await;
         }
-        self.authenticated(request).await
+        self.authenticated(request, on_informational).await
     }
 
     /// Sends `request`, answering a challenge if an authenticator is set.
-    async fn authenticated(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
+    async fn authenticated(
+        &self,
+        request: Request<Body>,
+        on_informational: Option<&OnInformational>,
+    ) -> Result<Response<Body>, Error> {
         #[cfg(feature = "auth")]
         if let Some(authenticator) = &self.inner.config.authenticator {
             let (head, body) = request.into_parts();
             let replay = body.try_clone().map(|body| (head.clone(), body));
-            let response = self.send(Request::new(head, body)).await?;
+            let response = self
+                .send(Request::new(head, body), on_informational)
+                .await?;
             let Some((mut head, body)) = replay else {
                 return Ok(response);
             };
@@ -399,25 +449,33 @@ impl Client {
             }
             drop(response);
             auth::authorize(&mut head, &credentials);
-            return self.send(Request::new(head, body)).await;
+            return self.send(Request::new(head, body), on_informational).await;
         }
-        self.send(request).await
+        self.send(request, on_informational).await
     }
 
     /// Sends `request` through the cache, if there is one.
-    async fn send(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
+    async fn send(
+        &self,
+        request: Request<Body>,
+        on_informational: Option<&OnInformational>,
+    ) -> Result<Response<Body>, Error> {
         #[cfg(feature = "cache")]
         if let Some(cache) = &self.inner.config.cache {
-            return cache::send(self, cache, request).await;
+            return cache::send(self, cache, request, on_informational).await;
         }
-        self.transmit(request).await
+        self.transmit(request, on_informational).await
     }
 
     /// Sends `request` to the server.
-    async fn transmit(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
+    async fn transmit(
+        &self,
+        request: Request<Body>,
+        on_informational: Option<&OnInformational>,
+    ) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
-        let response = self.dispatch(&key, head, body).await;
+        let response = self.dispatch(&key, head, body, on_informational).await;
         #[cfg(feature = "alt-svc")]
         if let Ok(response) = &response {
             self.inner
@@ -457,6 +515,7 @@ impl Client {
         key: &Key,
         head: RequestHead,
         body: Body,
+        on_informational: Option<&OnInformational>,
     ) -> Result<Response<Body>, Error> {
         #[cfg(feature = "h2")]
         if let Some(config) = &self.inner.config.http2 {
@@ -467,7 +526,11 @@ impl Client {
                 #[cfg(feature = "alt-svc")]
                 alt_svc: self.inner.alt_svc.clone(),
             };
-            return self.inner.h2.send(key, head, body, &connector).await;
+            return self
+                .inner
+                .h2
+                .send(key, head, body, &connector, on_informational.cloned())
+                .await;
         }
         let retry = if head.method.is_idempotent() {
             body.try_clone()
@@ -479,11 +542,24 @@ impl Client {
             None => (self.connect(key).await?, false),
         };
         let retry_head = retry.as_ref().map(|_| head.clone());
-        let result = exchange::run(pooled, Request::new(head, body), self.pool_slot(key)).await;
+        let result = exchange::run(
+            pooled,
+            Request::new(head, body),
+            self.pool_slot(key),
+            on_informational.cloned(),
+        )
+        .await;
         match (result, retry, retry_head) {
             (Err(error), Some(body), Some(head)) if reused && exchange::is_stale(&error) => {
                 let pooled = self.connect(key).await?;
-                exchange::run(pooled, Request::new(head, body), self.pool_slot(key)).await
+                let request = Request::new(head, body);
+                exchange::run(
+                    pooled,
+                    request,
+                    self.pool_slot(key),
+                    on_informational.cloned(),
+                )
+                .await
             }
             (result, _, _) => result,
         }

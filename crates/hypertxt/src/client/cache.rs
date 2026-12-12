@@ -12,7 +12,7 @@ use hypertxt_core::{
     HeaderName, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri,
 };
 
-use super::Client;
+use super::{Client, OnInformational};
 use crate::body::{Body, Frame};
 use crate::clock;
 use crate::error::Error;
@@ -271,6 +271,7 @@ pub(super) async fn send(
     client: &Client,
     cache: &MemoryCache,
     request: Request<Body>,
+    on_informational: Option<&OnInformational>,
 ) -> Result<Response<Body>, Error> {
     let (head, body) = request.into_parts();
     let control = CacheControl::from_headers(&head.headers).ok();
@@ -288,7 +289,7 @@ pub(super) async fn send(
         if only_if_cached {
             return Ok(gateway_timeout());
         }
-        return forward(client, cache, head, body).await;
+        return forward(client, cache, head, body, on_informational).await;
     };
 
     let now = clock::now();
@@ -296,7 +297,7 @@ pub(super) async fn send(
         if only_if_cached {
             return Ok(gateway_timeout());
         }
-        return fetch(client, cache, key, head, body).await;
+        return fetch(client, cache, key, head, body, on_informational).await;
     };
     match hit.decision {
         BeforeRequest::Fresh | BeforeRequest::Stale => {
@@ -310,7 +311,7 @@ pub(super) async fn send(
     let conditional = hit.policy.revalidation_request(&head);
     let sent = clock::now();
     let response = match client
-        .transmit(Request::new(conditional.clone(), body))
+        .transmit(Request::new(conditional.clone(), body), on_informational)
         .await
     {
         Ok(response) => response,
@@ -350,7 +351,7 @@ pub(super) async fn send(
         _ => {
             cache.remove(hit.id);
             drop(response);
-            fetch(client, cache, key, head, replay).await
+            fetch(client, cache, key, head, replay, on_informational).await
         }
     }
 }
@@ -373,9 +374,12 @@ async fn forward(
     cache: &MemoryCache,
     head: RequestHead,
     body: Body,
+    on_informational: Option<&OnInformational>,
 ) -> Result<Response<Body>, Error> {
     let request_head = (!head.method.is_safe()).then(|| head.clone());
-    let response = client.transmit(Request::new(head, body)).await?;
+    let response = client
+        .transmit(Request::new(head, body), on_informational)
+        .await?;
     if let Some(request_head) = request_head {
         for key in invalidated(&cache.options, &request_head, &response.head) {
             cache.invalidate(key.uri());
@@ -392,9 +396,12 @@ async fn fetch(
     key: CacheKey,
     head: RequestHead,
     body: Body,
+    on_informational: Option<&OnInformational>,
 ) -> Result<Response<Body>, Error> {
     let sent = clock::now();
-    let response = client.transmit(Request::new(head.clone(), body)).await?;
+    let response = client
+        .transmit(Request::new(head.clone(), body), on_informational)
+        .await?;
     let received = clock::now();
     let policy = CachePolicy::new(&cache.options, &head, &response.head, sent, received);
     Ok(store(cache, key, &head, policy, response))

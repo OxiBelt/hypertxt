@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hypertxt_core::HeaderMap;
+use hypertxt_core::{HeaderMap, ResponseHead};
 use tokio::sync::{Notify, mpsc};
 
 use crate::error::{Error, ErrorKind};
@@ -29,6 +29,10 @@ pub struct Body {
     inner: Inner,
     length: Option<u64>,
     trailers: Option<HeaderMap>,
+    /// On a request body the server made: where the service sends interim
+    /// responses (`server::Informational`).
+    #[cfg_attr(not(feature = "h1"), allow(dead_code))]
+    informational: Option<mpsc::Sender<ResponseHead>>,
     /// Where an HTTP/1.1 server connection goes once this body's response
     /// switched protocols.
     upgrade: Option<Claim>,
@@ -67,6 +71,7 @@ impl Body {
             length: Some(data.len() as u64),
             inner: Inner::Full((!data.is_empty()).then(|| Arc::new(data))),
             trailers: None,
+            informational: None,
             upgrade: None,
         }
     }
@@ -110,9 +115,24 @@ impl Body {
             },
             length,
             trailers: None,
+            informational: None,
             upgrade: None,
         };
         (sender, body)
+    }
+
+    /// Lets the service of this request send interim responses through
+    /// `sender`.
+    #[cfg(feature = "h1")]
+    pub(crate) fn set_informational(&mut self, sender: mpsc::Sender<ResponseHead>) {
+        self.informational = Some(sender);
+    }
+
+    /// Where interim responses to this request go, on a request body the
+    /// server made.
+    #[cfg(feature = "h1")]
+    pub(crate) fn informational(&self) -> Option<&mpsc::Sender<ResponseHead>> {
+        self.informational.as_ref()
     }
 
     /// A copy of a body held in memory, for retrying a request. The data
@@ -124,6 +144,7 @@ impl Body {
                 inner: Inner::Full(data.clone()),
                 length: self.length,
                 trailers: None,
+                informational: None,
                 upgrade: None,
             }),
             Inner::Channel { .. } => None,
@@ -137,6 +158,7 @@ impl Body {
             length: Some(data.len() as u64),
             inner: Inner::Full((!data.is_empty()).then_some(data)),
             trailers: None,
+            informational: None,
             upgrade: None,
         }
     }

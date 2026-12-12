@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt`: interim responses in the high-level API, in HTTP/1.1 and
+  `h2c`: a service sends 103 (Early Hints, RFC 8297) and other 1xx
+  responses before its final response through `server::Informational`,
+  and `Client::request_with_informational` passes the interim responses
+  it receives to a callback. New error kind `ErrorKind::Informational`.
 - `hypertxt-core`: the WebDAV methods (RFC 4918) and binding methods
   (RFC 5842) as `Method` constants, safe and idempotent as the IANA method
   registry records them; the status codes 207, 208, 226, 423, 424, 425,

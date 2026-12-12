@@ -20,7 +20,9 @@
 //!
 //! A request that expects `100-continue` gets the 100 response only when
 //! the service starts reading its body; a service that answers without
-//! reading it refuses the body, and the connection then closes.
+//! reading it refuses the body, and the connection then closes. Other
+//! interim responses, such as 103 (Early Hints), go through the request's
+//! [`Informational`] sender.
 //!
 //! Limits to keep in mind: there is no time limit on writing a response
 //! to a peer that stops reading, nor on receiving a request body, and no
@@ -49,6 +51,7 @@ mod conditional;
 mod conn;
 #[cfg(feature = "h2")]
 mod h2;
+mod informational;
 #[cfg(feature = "negotiation")]
 mod negotiation;
 #[cfg(feature = "range")]
@@ -69,6 +72,7 @@ use crate::body::Body;
 #[cfg(feature = "conditional")]
 pub use conditional::check_preconditions;
 pub use conn::serve_connection;
+pub use informational::Informational;
 #[cfg(feature = "negotiation")]
 pub use negotiation::choose_media_type;
 #[cfg(feature = "range")]

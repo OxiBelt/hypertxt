@@ -47,6 +47,10 @@ pub enum ErrorKind {
     /// WebSocket connection closed without the closing handshake (status
     /// 1006, RFC 6455 §7.1.5).
     ConnectionClosed,
+    /// An interim response could not be sent: its status is not 1xx or is
+    /// 100 (Continue) or 101 (Switching Protocols), which the server sends
+    /// itself, or the final response was already sent.
+    Informational,
     /// The WebSocket opening handshake failed: the server refused it (the
     /// status is in [`HandshakeError::Status`]) or broke RFC 6455 §4.1,
     /// or the subprotocols to offer are invalid.
@@ -156,6 +160,7 @@ impl fmt::Display for Error {
             ErrorKind::WebSocketHandshake(error) => {
                 write!(f, "WebSocket handshake failed: {error}")
             }
+            ErrorKind::Informational => f.write_str("interim response not sent"),
             #[cfg(feature = "ws")]
             ErrorKind::WebSocket(error) => error.fmt(f),
             #[cfg(feature = "ws")]
