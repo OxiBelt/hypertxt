@@ -6,6 +6,22 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-security`: the `Basic` authentication scheme (RFC 7617) in
+  the `basic` module (feature `basic`): challenges with `realm` and
+  `charset="UTF-8"`, client credentials with the PRECIS
+  UsernameCasePreserved and OpaqueString profiles (RFC 8265) under
+  `charset="UTF-8"`, and strict decoding of received credentials, bounded
+  to 4096 octets by default, with a constant-time password comparison.
+- `hypertxt-security`: `Bearer` tokens (RFC 6750 as updated by RFC 9700)
+  in the `bearer` module (feature `bearer`): `b64token` checks,
+  `Authorization: Bearer` credentials, the `access_token` of form bodies
+  (refused with a body that is not ASCII or with `GET`, `HEAD`, `DELETE`,
+  `TRACE` or `CONNECT`, whose content has no defined semantics, RFC 6750
+  §2.2),
+  the URI query only by an explicit server opt-in (clients must not send
+  it, RFC 9700 §4.3.2), one method per request, and `WWW-Authenticate`
+  challenges with `realm`, `scope`, `error`, `error_description` and
+  `error_uri` and the status code of each error.
 - `hypertxt-security`: HTTP Message Signatures (RFC 9421) in the
   `signatures` module (feature `signatures`): derived and field component
   values (`sf`, `key`, `bs`, `tr`, `req`), signature bases,
@@ -41,12 +57,35 @@ published crate of the workspace (docs/Maintenance.md#releases).
   as the sans-I/O `ece` module (feature `ece`): a streaming `Encoder` and
   `Decoder` with key lookup by key ID, `encrypt` and `decrypt`, and a
   record size limit for the decoder (1 MiB by default).
+- `hypertxt-core`: extended parameter values (RFC 8187) in the
+  `ext_value` module, behind the `ext-value` feature (on by default in
+  `hypertxt`): decoding of UTF-8 and ISO-8859-1 values with their language
+  tag, and UTF-8 encoding.
 - `hypertxt-core`: Structured Field Values for HTTP (RFC 9651) in the
   `sf` module, behind the `sf` feature (on by default in `hypertxt`, which
   re-exports it as `hypertxt::sf`): parsing of Items, Lists and
   Dictionaries, also from several field lines, and canonical
   serialization, tested against the HTTP working group's
   structured-field-tests.
+- `hypertxt-core`: the authentication framework of RFC 9110 §11 (`auth`,
+  feature `auth`): challenges, credentials, `token68` and authentication
+  parameters, with secrets kept out of `Debug`.
+- `hypertxt`: the `auth` feature, with `client::Authenticator` (given
+  the request, the `401` head and its challenges) for sending a request
+  again with credentials.
+- `hypertxt-core`: HTTP dates (`date::HttpDate`) in the three formats of
+  RFC 9110 §5.6.7 with two-digit years read relative to a given time,
+  `Retry-After` values, media types (`media_type::MediaType`) and entity
+  tags with their strong and weak comparisons (`etag::EntityTag`).
+- `hypertxt`: `clock` converts between `HttpDate` and `SystemTime`; the
+  server's `Date` field uses it.
+- `hypertxt-core`: the common field value syntax of RFC 9110 §5.6
+  (`field`): comma-separated lists, tokens, quoted strings, comments,
+  parameters and weights; and the field names of RFC 9110 and RFC 9111 as
+  `HeaderName` constants.
+- `hypertxt-core`: the RFC 4648 data encodings (`encoding`): base64,
+  base64url, base32, base32hex and base16, with and without padding, and
+  strict canonical decoding.
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
   `.cargo/config.toml`.
@@ -94,6 +133,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
   connection per host; requests a closing connection did not send go to
   a new one, and small in-memory requests the server refused unprocessed
   are sent once more.
+- Fuzzing: a cargo-fuzz project (`fuzz/`, outside the workspace) with
+  property-checking targets for the `hypertxt-core` parsers, the HTTP/1.1
+  heads, chunked coding and connection state machines, and the HTTP/2
+  frames, HPACK and connection state machine; a Fuzz workflow that fuzzes
+  changed targets on pull requests and every target weekly, sealing
+  findings to the maintainers' certificate; and a stable-toolchain check
+  of the harnesses in the Rust workflow.
 - Docker end-to-end tests: `hypertxt-e2e` also runs `h2c` with prior
   knowledge as a client against nginx and Apache httpd and as a server
   for curl.

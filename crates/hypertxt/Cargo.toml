@@ -20,7 +20,7 @@ all-features = true
 # Each protocol is a feature that adds its low-level crate as a module
 # (docs/Architecture.md).
 [features]
-default = ["h1", "h2", "sf", "rustcrypto"]
+default = ["h1", "h2", "sf", "ext-value", "rustcrypto"]
 # HTTP/1.1: `hypertxt::h1` (`hypertxt-h1`).
 h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
@@ -34,6 +34,8 @@ security = ["dep:hypertxt-security"]
 rustcrypto = ["hypertxt-security?/rustcrypto"]
 # The mechanisms of `hypertxt::security`, each with its module; see the
 # manifest of `hypertxt-security`.
+basic = ["security", "hypertxt-security/basic"]
+bearer = ["security", "hypertxt-security/bearer"]
 digest-fields = ["security", "hypertxt-security/digest-fields"]
 ece = ["security", "hypertxt-security/ece"]
 precis = ["security", "hypertxt-security/precis"]
@@ -43,6 +45,14 @@ signatures = ["security", "hypertxt-security/signatures"]
 # manifest.
 # Structured Field Values (RFC 9651): `hypertxt::sf`.
 sf = ["hypertxt-core/sf"]
+# Extended parameter values (RFC 8187): `hypertxt::ext_value`.
+ext-value = ["hypertxt-core/ext-value"]
+
+# Optional HTTP semantics: the sans-I/O module of `hypertxt-core` with the
+# same name, plus what the client and server do with it.
+# The authentication framework (RFC 9110 §11): `hypertxt::auth`, and
+# `client::Authenticator` for answering `401` challenges.
+auth = ["hypertxt-core/auth"]
 
 [dependencies]
 hypertxt-core = { workspace = true }

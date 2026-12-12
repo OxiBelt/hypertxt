@@ -17,13 +17,17 @@ which layers are implemented.
 
 | Crate | Level | Contents | Published |
 |---|---|---|---|
-| `hypertxt-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads (RFC 9110); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
+| `hypertxt-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads, field value syntax, dates, media types, entity tags (RFC 9110), data encodings (RFC 4648); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
 | `hypertxt-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
 | `hypertxt-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
 | `hypertxt-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
 | `hypertxt-security` | low | HTTP authentication schemes, message signatures, digests and encrypted content coding, behind a cryptography provider interface | yes |
 | `hypertxt` | high | Client and server API; re-exports the low-level crates by feature | yes |
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
+
+The cargo-fuzz project in `fuzz/` is not a workspace member: it depends on
+`hypertxt-core`, `hypertxt-h1` and `hypertxt-h2` by path and fuzzes their
+untrusted-input surfaces ([Fuzz targets](../fuzz/README.md)).
 
 The dependency graph points one way: `hypertxt` depends on the protocol
 crates and re-exports `hypertxt-core` at its root, and each protocol crate
@@ -321,8 +325,8 @@ from the newest RFC where two disagree:
 |---|---|---|
 | `crypto` | Provider interface, HMAC (RFC 2104), HKDF (RFC 5869), PBKDF2 (RFC 8018) | Done |
 | `precis` | PRECIS username and password profiles (RFC 8265, obsoleting RFC 7613; RFC 8264) | Done |
-| `basic` | `Basic` authentication (RFC 7617) | Planned |
-| `bearer` | `Bearer` tokens (RFC 6750 as updated by RFC 9700: no tokens in the query) | Planned |
+| `basic` | `Basic` authentication (RFC 7617), with the PRECIS profiles of RFC 8265 for `charset="UTF-8"` and a bound on decoded credentials | Done |
+| `bearer` | `Bearer` tokens (RFC 6750 as updated by RFC 9700): `Authorization`, the form body (only with methods whose content has defined semantics, ASCII only), the URI query by server opt-in only (RFC 9700 §4.3.2 forbids clients to send it), and `WWW-Authenticate` challenges with error codes | Done |
 | `digest` | `Digest` access authentication (RFC 7616) with `Authentication-Info` (RFC 9110 §11.6.3, obsoleting RFC 7615) | Planned |
 | `scram` | SCRAM authentication (RFC 7804) | Planned |
 | `hoba` | HTTP Origin-Bound Authentication (RFC 7486) | Planned |
@@ -351,6 +355,7 @@ on them.
 | Feature | Module | Contents | Status |
 |---|---|---|---|
 | `sf` | `sf` | Structured Field Values (RFC 9651): Items, Lists, Dictionaries, every bare item type, canonical serialization | Done |
+| `ext-value` | `ext_value` | Extended parameter values (RFC 8187): `charset'language'value-chars`, decoding UTF-8 and ISO-8859-1, encoding UTF-8 | Done |
 
 `sf` parses exactly as RFC 9651 §4.2 says, without recursion and with
 allocations proportional to the input, so the field size limits of the

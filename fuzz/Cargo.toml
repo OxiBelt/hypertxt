@@ -1,0 +1,136 @@
+# cargo-fuzz project for hypertxt. It is not a member of the workspace
+# (the root Cargo.toml excludes it): it has its own lockfile and is built
+# with `cargo fuzz` (nightly) or checked with the pinned stable toolchain.
+# See README.md.
+[package]
+name = "hypertxt-fuzz"
+description = "Fuzz targets for the hypertxt parsers, codecs and connection state machines"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100.0"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+hypertxt-core = { path = "../crates/hypertxt-core", features = ["auth"] }
+hypertxt-h1 = { path = "../crates/hypertxt-h1" }
+hypertxt-h2 = { path = "../crates/hypertxt-h2" }
+libfuzzer-sys = "0.4"
+
+[lints.rust]
+unsafe_code = "forbid"
+# `cargo fuzz` passes `--cfg fuzzing`.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
+
+[lints.clippy]
+unwrap_used = "allow"
+expect_used = "allow"
+
+[lib]
+path = "src/lib.rs"
+
+[profile.release]
+debug = "line-tables-only"
+
+[[bin]]
+name = "core_auth"
+path = "fuzz_targets/core_auth.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_encoding"
+path = "fuzz_targets/core_encoding.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_field"
+path = "fuzz_targets/core_field.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_semantics"
+path = "fuzz_targets/core_semantics.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_types"
+path = "fuzz_targets/core_types.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "h1_request_head"
+path = "fuzz_targets/h1_request_head.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "h1_response_head"
+path = "fuzz_targets/h1_response_head.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "h1_chunked"
+path = "fuzz_targets/h1_chunked.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "h1_server_conn"
+path = "fuzz_targets/h1_server_conn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "h1_client_conn"
+path = "fuzz_targets/h1_client_conn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "h2_frame"
+path = "fuzz_targets/h2_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hpack"
+path = "fuzz_targets/hpack.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "h2_server_conn"
+path = "fuzz_targets/h2_server_conn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "h2_client_conn"
+path = "fuzz_targets/h2_client_conn.rs"
+test = false
+doc = false
+bench = false
