@@ -24,6 +24,7 @@ hypertxt = { path = "../hypertxt", default-features = false, features = [
   "deprecation",
   "link",
   "link-template",
+  "sunset",
 ] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 

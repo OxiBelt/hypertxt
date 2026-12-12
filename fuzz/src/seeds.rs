@@ -108,6 +108,8 @@ fn header_fields() -> Vec<Vec<u8>> {
           <http://example.org/>; rel=\"start http://example.net/relation/other\"; anchor=\"#x\"",
         b"Sec-CH-UA, Sec-CH-UA-Platform;x=1",
         b"@1688169599",
+        b"Sat, 31 Dec 2018 23:59:59 GMT",
+        b"Monday, 31-Dec-18 23:59:59 GMT",
     ]
     .iter()
     .map(|s| s.to_vec())

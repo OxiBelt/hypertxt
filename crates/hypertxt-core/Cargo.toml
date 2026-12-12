@@ -48,6 +48,8 @@ linkset = ["link", "json"]
 api-catalog = ["linkset"]
 # The `Deprecation` field (RFC 9745): `hypertxt_core::deprecation`.
 deprecation = ["sf"]
+# The `Sunset` field (RFC 8594): `hypertxt_core::sunset`.
+sunset = []
 
 [[test]]
 name = "sf_suite"

@@ -1,17 +1,20 @@
 //! `header_fields`: the field parsers of the header-field modules of
 //! `hypertxt-core`: Structured Fields (RFC 9651), extended parameter values
 //! (RFC 8187), `Content-Disposition` (RFC 6266), `Link` (RFC 8288),
-//! `Accept-CH` (RFC 8942) and `Deprecation` (RFC 9745).
+//! `Accept-CH` (RFC 8942), `Deprecation` (RFC 9745) and `Sunset` (RFC
+//! 8594).
 //!
 //! The whole input is given to every parser. What a parser accepts must
 //! serialize to a valid field value that parses again to an equal value.
 
 use hypertxt_core::client_hints::AcceptCh;
 use hypertxt_core::content_disposition::{ContentDisposition, ParamValue};
+use hypertxt_core::date::HttpDate;
 use hypertxt_core::deprecation::Deprecation;
 use hypertxt_core::ext_value::{Charset, ExtValue};
 use hypertxt_core::link::{self, Link};
 use hypertxt_core::sf::{Dictionary, Item, List};
+use hypertxt_core::sunset::Sunset;
 
 /// The `header_fields` fuzz target.
 pub fn header_fields(data: &[u8]) {
@@ -21,6 +24,7 @@ pub fn header_fields(data: &[u8]) {
     links(data);
     accept_ch(data);
     deprecation(data);
+    sunset(data);
 }
 
 fn structured_fields(data: &[u8]) {
@@ -102,4 +106,20 @@ fn deprecation(data: &[u8]) {
     let v = d.to_header_value();
     assert_eq!(Deprecation::parse_lines([v.as_bytes()]).unwrap(), d);
     assert_eq!(Deprecation::new(d.date()), Ok(d));
+}
+
+fn sunset(data: &[u8]) {
+    let Ok(s) = Sunset::parse_lines([data]) else {
+        return;
+    };
+    // An IMF-fixdate of 29 bytes that reads back as the same date, also
+    // relative to any time.
+    let v = s.to_header_value();
+    assert_eq!(v.as_bytes().len(), 29);
+    assert_eq!(Sunset::parse_lines([v.as_bytes()]), Ok(s));
+    assert_eq!(
+        Sunset::parse_lines_at([v.as_bytes()], HttpDate::UNIX_EPOCH),
+        Ok(s)
+    );
+    assert_eq!(HttpDate::parse(data.trim_ascii()).ok(), Some(s.date()));
 }

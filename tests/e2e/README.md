@@ -43,13 +43,13 @@ every suite. The peer images are the official images, pinned by digest in
 - **Header fields**: `GET /fields` from curl against the suite's server for
   every protocol (`curl -> nginx (h2, fields)`), and the two hypertxt
   directions for the protocols hypertxt reports
-  (`hypertxt -> nginx (http1, fields)`). The
-  suites' servers and the `hypertxt-e2e` server answer it with fixed `Link`,
-  `Link-Template`, `Content-Disposition`, `Accept-CH` and `Deprecation`
-  fields (`FIELDS` in `e2e.py`). The hypertxt client parses them and prints
-  one line per field, which the harness compares with `FIELDS_SUMMARY`
-  before it checks the body and the version; curl
-  reports what it received with `%{header_json}`, which must match `FIELDS`.
+  (`hypertxt -> nginx (http1, fields)`). The suites' servers and the
+  `hypertxt-e2e` server answer it with fixed `Link`, `Link-Template`,
+  `Content-Disposition`, `Accept-CH`, `Deprecation` and `Sunset` fields
+  (`FIELDS` in `e2e.py`). The hypertxt client parses them and prints one line
+  per field, which the harness compares with `FIELDS_SUMMARY` before it checks
+  the body and the version; curl reports what it received with
+  `%{header_json}`, which must match `FIELDS`.
 
 The capability names are `http/1.1` (`http1`), `h2c` (`h2c`),
 `http/1.1-tls` (`http1-tls`) and `h2` (`h2`); `h2c-upgrade` is a peer
