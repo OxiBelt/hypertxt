@@ -45,6 +45,32 @@ PEER_DIR = E2E_DIR / "peer"
 
 # The body every peer server returns, and its path on each server.
 BODY = "hypertxt-e2e\n"
+
+# The header-field scenarios: every server (the suites' and hypertxt's)
+# answers `GET FIELDS_PATH` with `FIELDS`, which the suites' servers send
+# as configured (peer/nginx-fields.conf, peer/httpd.conf) and the
+# hypertxt server writes with its serializers. `FIELDS_SUMMARY` is what
+# the hypertxt parsers read from them (`hypertxt-e2e fields`).
+FIELDS_PATH = "/fields"
+FIELDS = {
+    "link": '</chapter2>; rel="next"; title*=UTF-8\'de\'n%C3%A4chstes%20Kapitel, '
+            '<https://example.com/api>; rel="service-desc"; type="application/openapi+json"',
+    "link-template": '"/users/{username}";rel="https://example.org/rel/user"',
+    "content-disposition": 'attachment; filename="_ rates.txt"; '
+                           "filename*=UTF-8''%E2%82%AC%20rates.txt",
+    "accept-ch": "sec-ch-ua-platform, sec-ch-ua-model",
+    "deprecation": "@1688169599",
+    "sunset": "Mon, 31 Dec 2018 23:59:59 GMT",
+}
+FIELDS_SUMMARY = (
+    'link next </chapter2>; title="n\u00e4chstes Kapitel" (de)\n'
+    'link service-desc <https://example.com/api>; type="application/openapi+json"\n'
+    "link-template https://example.org/rel/user /users/{username} -> </users/alice>\n"
+    'content-disposition attachment filename="\u20ac rates.txt" safe="\u20ac rates.txt"\n'
+    "accept-ch sec-ch-ua-platform sec-ch-ua-model\n"
+    "deprecation 1688169599\n"
+    "sunset Mon, 31 Dec 2018 23:59:59 GMT\n"
+)
 LABEL = "hypertxt-e2e.run"
 
 
@@ -133,6 +159,9 @@ class Scenario:
     client: str
     # "peer" or "hypertxt".
     server: str
+    # A header-field scenario: `GET FIELDS_PATH`, checked against `FIELDS`
+    # (curl) or `FIELDS_SUMMARY` (hypertxt).
+    fields: bool = False
 
     @property
     def needs_hypertxt(self) -> bool:
@@ -145,11 +174,24 @@ def scenarios(suite: str) -> list[Scenario]:
         Scenario(f"curl -> {suite} ({name})", name, "curl", "peer")
         for name in SUITES[suite].ports
     ]
+    result += [
+        Scenario(f"curl -> {suite} ({name}, fields)", name, "curl", "peer", True)
+        for name in SUITES[suite].ports
+    ]
     for name in SUITES[suite].ports:
         if PROTOCOLS[name].capability is None:
             continue
         result.append(Scenario(f"hypertxt -> {suite} ({name})", name, "hypertxt", "peer"))
         result.append(Scenario(f"curl -> hypertxt ({name})", name, "curl", "hypertxt"))
+    for name in SUITES[suite].ports:
+        if PROTOCOLS[name].capability is None:
+            continue
+        result.append(Scenario(
+            f"hypertxt -> {suite} ({name}, fields)", name, "hypertxt", "peer", True
+        ))
+        result.append(Scenario(
+            f"curl -> hypertxt ({name}, fields)", name, "curl", "hypertxt", True
+        ))
     return result
 
 
@@ -290,6 +332,36 @@ class Run:
         )
         return result.returncode, result.stdout, result.stderr
 
+    def curl_fields(self, protocol: str, port: int, host: str) -> tuple[int, str, str]:
+        """Run the reference client for `FIELDS_PATH`; its output is the
+        body, a newline, the HTTP version, a newline and the response
+        fields as curl's `%{header_json}`."""
+        spec = PROTOCOLS[protocol]
+        url = f"{spec.scheme}://{host}:{port}{FIELDS_PATH}"
+        result = docker(
+            "run", "--rm", "--network", self.network,
+            "--volume", f"{self.volume}:/pki:ro",
+            CLIENT_IMAGE,
+            "--silent", "--show-error", "--fail", "--max-time", "10",
+            "--cacert", "/pki/ca.crt", *spec.curl_flags,
+            "--write-out", "\n%{http_version}\n%{header_json}", url,
+            check=False, capture=True,
+        )
+        return result.returncode, result.stdout, result.stderr
+
+    def hypertxt_fields(self, protocol: str, port: int) -> tuple[int, str, str]:
+        """Run `hypertxt-e2e fields` against the suite's server."""
+        spec = PROTOCOLS[protocol]
+        assert spec.capability is not None
+        url = f"{spec.scheme}://server:{port}{FIELDS_PATH}"
+        result = docker(
+            "run", "--rm", "--network", self.network,
+            "--volume", f"{self.volume}:/pki:ro",
+            hypertxt_image(self.arch), "fields", spec.capability, url,
+            check=False, capture=True,
+        )
+        return result.returncode, result.stdout, result.stderr
+
     def hypertxt_client(
         self, protocol: str, port: int, path: str
     ) -> tuple[int, str, str]:
@@ -361,6 +433,8 @@ def check_output(
     scenario: Scenario, status: int, output: str, errors: str
 ) -> str | None:
     """Check a client's result; return the failure, or None on success."""
+    if scenario.fields:
+        return check_fields_output(scenario, status, output, errors)
     spec = PROTOCOLS[scenario.protocol]
     body, _, negotiated = output.rpartition("\n")
     if status != 0:
@@ -368,6 +442,38 @@ def check_output(
     if negotiated != spec.version or body != BODY:
         return (f"HTTP/{negotiated} {body!r}, "
                 f"expected HTTP/{spec.version} {BODY!r}")
+    return None
+
+
+def check_fields_output(
+    scenario: Scenario, status: int, output: str, errors: str
+) -> str | None:
+    """Check the result of a header-field scenario."""
+    if status != 0:
+        return f"{scenario.client} exited with {status}: {errors.strip()}"
+    spec = PROTOCOLS[scenario.protocol]
+    if scenario.client == "hypertxt":
+        # The summary, then the body and the version as `client` prints.
+        summary = output[:len(FIELDS_SUMMARY)]
+        if summary != FIELDS_SUMMARY:
+            return f"read {output!r}, expected {FIELDS_SUMMARY!r} first"
+        rest, header_json = output[len(FIELDS_SUMMARY):], None
+    else:
+        # curl writes `%{header_json}` over several lines, from a `{`.
+        rest, brace, header_json = output.partition("\n{")
+        header_json = brace[1:] + header_json
+    body, _, negotiated = rest.rpartition("\n")
+    if negotiated != spec.version or body != BODY:
+        return f"HTTP/{negotiated} {body!r}, expected HTTP/{spec.version} {BODY!r}"
+    if header_json is None:
+        return None
+    try:
+        headers = json.loads(header_json)
+    except json.JSONDecodeError as error:
+        return f"curl wrote no header JSON ({error}): {header_json!r}"
+    for name, value in FIELDS.items():
+        if headers.get(name) != [value]:
+            return f"{name}: {headers.get(name)!r}, expected {[value]!r}"
     return None
 
 
@@ -381,6 +487,8 @@ def run_scenario(
     call starts. Raises RuntimeError when the server is not running.
     """
     protocol = scenario.protocol
+    if scenario.fields and scenario.client == "hypertxt":
+        return current.hypertxt_fields(protocol, suite.ports[protocol])
     if scenario.client == "hypertxt":
         return current.hypertxt_client(protocol, suite.ports[protocol], suite.path)
     if scenario.server == "hypertxt":
@@ -393,7 +501,11 @@ def run_scenario(
         host = servers[protocol]
         if host is None:
             raise RuntimeError(f"the hypertxt server of {protocol} did not start")
+        if scenario.fields:
+            return current.curl_fields(protocol, HYPERTXT_PORT, host)
         return current.curl(protocol, HYPERTXT_PORT, HYPERTXT_PATH, host)
+    if scenario.fields:
+        return current.curl_fields(protocol, suite.ports[protocol], "server")
     return current.curl(protocol, suite.ports[protocol], suite.path)
 
 

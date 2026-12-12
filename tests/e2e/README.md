@@ -40,6 +40,16 @@ every suite. The peer images are the official images, pinned by digest in
   the baseline does. They run for the protocols that
   `hypertxt-e2e capabilities` reports and are pending for the others; the
   run fails if the binary reports a name no protocol of the harness has.
+- **Header fields**: `GET /fields` from curl against the suite's server for
+  every protocol (`curl -> nginx (h2, fields)`), and the two hypertxt
+  directions for the protocols hypertxt reports
+  (`hypertxt -> nginx (http1, fields)`). The suites' servers and the
+  `hypertxt-e2e` server answer it with fixed `Link`, `Link-Template`,
+  `Content-Disposition`, `Accept-CH`, `Deprecation` and `Sunset` fields
+  (`FIELDS` in `e2e.py`). The hypertxt client parses them and prints one line
+  per field, which the harness compares with `FIELDS_SUMMARY` before it checks
+  the body and the version; curl reports what it received with
+  `%{header_json}`, which must match `FIELDS`.
 
 The capability names are `http/1.1` (`http1`), `h2c` (`h2c`),
 `http/1.1-tls` (`http1-tls`) and `h2` (`h2`); `h2c-upgrade` is a peer
@@ -51,7 +61,9 @@ the TLS integration.
 The peer's commands are `client <capability> <url>`, which prints the body,
 a newline and the HTTP version as the harness runs curl, and
 `server <capability> <port>`, which answers `GET` and `HEAD` for any path
-with the same body as the suites' servers. The harness starts one
+with the same body as the suites' servers and adds the header fields for
+`/fields`. `fields <capability> <url>` fetches like `client` and prints the
+parsed fields before what `client` prints. The harness starts one
 `hypertxt-e2e` server per protocol, reachable as `hypertxt-<protocol>` on
 port 8080, when the first scenario needs it. When a protocol lands, add it
 to `CAPABILITIES` and to both commands in the same change; the harness unit

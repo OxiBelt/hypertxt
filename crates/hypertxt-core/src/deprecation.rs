@@ -15,8 +15,9 @@
 //! resource behaves, and a client must work without it. A `Link` with the
 //! `deprecation` relation type (§3; `link::rel::DEPRECATION` with the
 //! `link` feature) points to the deprecation policy. When a `Sunset`
-//! field (RFC 8594) comes with it, the sunset must not be earlier than the
-//! deprecation (§4); [`Deprecation::allows_sunset`] checks that.
+//! field (RFC 8594; `sunset` with the `sunset` feature) comes with it, the
+//! sunset must not be earlier than the deprecation (§4);
+//! [`Deprecation::allows_sunset`] checks that.
 
 use core::fmt;
 
