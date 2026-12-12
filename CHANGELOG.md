@@ -12,9 +12,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `qop` `auth` and `auth-int` (with an incremental entity digest),
   `userhash`, `username*` (RFC 8187), the PRECIS profiles under
   `charset=UTF-8`, `stale`, `opaque` and `domain`. The client picks the
-  strongest challenge, refuses a new challenge with a weaker algorithm,
-  keeps the nonce count, checks the `rspauth` of `Authentication-Info` in
-  constant time, and takes its `nextnonce` only after a successful check;
+  strongest challenge, refuses a new challenge in the session with a
+  weaker algorithm, without the `userhash` it had or without the
+  `auth-int` it used, keeps the nonce count, checks the `rspauth` of
+  `Authentication-Info` in constant time, and takes its `nextnonce` only
+  after a successful check;
   the server builds challenges, verifies credentials against a password
   or a stored `H(A1)` with the same work for unknown users and a caller
   hook for nonce freshness and replays, builds `Authentication-Info`, and
@@ -29,7 +31,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt-security`: `Bearer` tokens (RFC 6750 as updated by RFC 9700)
   in the `bearer` module (feature `bearer`): `b64token` checks,
   `Authorization: Bearer` credentials, the `access_token` of form bodies
-  (refused with `GET` or a body that is not ASCII, RFC 6750 §2.2),
+  (refused with a body that is not ASCII or with `GET`, `HEAD`, `DELETE`,
+  `TRACE` or `CONNECT`, whose content has no defined semantics, RFC 6750
+  §2.2),
   the URI query only by an explicit server opt-in (clients must not send
   it, RFC 9700 §4.3.2), one method per request, and `WWW-Authenticate`
   challenges with `realm`, `scope`, `error`, `error_description` and
