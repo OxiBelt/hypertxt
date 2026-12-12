@@ -241,7 +241,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   private client cache: `client::Builder::cache` with an in-memory
   `client::MemoryCache` for `GET` and `HEAD` (size limit, least
   recently used eviction, revalidation, stale responses on errors,
-  invalidation by unsafe methods).
+  invalidation by unsafe methods), and for `QUERY` when
+  `CacheOptions::method` allows it, keyed on the request content held in
+  memory and its `Content-*` fields (RFC 10008 §2.7).
 - `hypertxt-core`: content negotiation of RFC 9110 §12 (`negotiation`,
   feature `negotiation`): `Accept` media ranges with specificity,
   `Accept-Charset`, `Accept-Encoding` (with the implicit `identity`) and
@@ -315,11 +317,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt-core`: the QUERY method (RFC 10008). `Method::QUERY`, safe
   and idempotent, in every build; the `query` module and feature (needs
   `sf`; on by default in `hypertxt`, re-exported as `hypertxt::query`)
-  with the `Accept-Query` field (`AcceptQuery`, `MediaRange`), media type
-  parsing (`MediaType`), the request checks of RFC 10008 §2.1
-  (`check_request`: 400 without a valid `Content-Type`, 415 outside
-  `Accept-Query`) and `redirect_method` (§2.5);
-  `HeaderName::ACCEPT_QUERY`.
+  with the `Accept-Query` field (`AcceptQuery`, `MediaRange`, matched
+  against the shared `media_type::MediaType`), the request checks of RFC
+  10008 §2.1 (`check_request`: 400 without a valid `Content-Type` or with
+  a media range such as `text/*`, 415 outside `Accept-Query`; quoted
+  parameter values may hold obs-text, as RFC 9110 §5.6.4 allows) and
+  `redirect_method` (§2.5); `HeaderName::ACCEPT_QUERY`.
 - `hypertxt-h1`: optimistic protocol transitions (RFC 9931). A server
   response that refuses `CONNECT` closes the connection without reading
   the requests after it, whatever the request's `Connection` options;
