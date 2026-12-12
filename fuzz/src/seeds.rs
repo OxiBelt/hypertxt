@@ -175,6 +175,9 @@ fn core_negotiation() -> Vec<Vec<u8>> {
         b"gzip;q=1.0, identity; q=0.5, *;q=0",
         b"da, en-gb;q=0.8, en;q=0.7\n*;q=0.1",
         b"Accept-Language",
+        b"Origin, ACCEPT\naccept",
+        b"*\nUser-Agent",
+        b"x-gzip;q=0.5, gzip, x-compress;q=0",
     ]
     .iter()
     .map(|s| s.to_vec())

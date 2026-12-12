@@ -9,9 +9,16 @@
 //! way names the fields it depended on in `Vary` ([`add_vary`], §12.5.5).
 //!
 //! A request without one of these fields accepts anything for that
-//! dimension; callers skip the check then. A field that does not parse may
-//! be ignored, as §12.5 allows; the parsers report it so that callers can
-//! choose.
+//! dimension; callers skip the check then. An empty `Accept`,
+//! `Accept-Charset` or `Accept-Language` states no preference either,
+//! while an empty `Accept-Encoding` asks for no content coding (§12.5.3).
+//! The parsers report a field that does not parse, so that callers choose
+//! what to do with it ([`choose_media_type`] of the `hypertxt` crate
+//! disregards it); when a field accepts none of the alternatives, the
+//! server may also disregard it rather than answer `406 Not Acceptable`
+//! (§12.4.1).
+//!
+//! [`choose_media_type`]: https://docs.rs/hypertxt/latest/hypertxt/server/fn.choose_media_type.html
 //!
 //! ```
 //! use hypertxt_core::media_type::MediaType;
@@ -48,29 +55,29 @@ impl MediaRange {
     pub fn parse_prefix(cursor: &mut Cursor<'_>) -> Result<Self, InvalidField> {
         let start = cursor.clone();
         let result = (|| {
-            let media = MediaType::parse_prefix(cursor)?;
-            if media.type_() == "*" && media.subtype() != "*" {
+            let mut range = MediaType::parse_prefix(cursor)?;
+            if range.type_() == "*" && range.subtype() != "*" {
                 return Err(InvalidField);
             }
-            // Parameters after `q` are not part of the media range.
-            let mut params = Vec::new();
-            let mut weight = Weight::ONE;
-            for (name, value) in media.params().iter() {
-                if name == "q" {
-                    weight = Weight::parse(value.as_bytes())?;
-                    break;
+            // Parameters from `q` on are not part of the media range.
+            let q = range.params().iter().position(|(name, _)| name == "q");
+            let weight = match q {
+                Some(i) => {
+                    let (_, value) = range.params().iter().nth(i).ok_or(InvalidField)?;
+                    Weight::parse(value.as_bytes())?
                 }
-                // A parameter named twice (RFC 6838 §4.3 calls it an
-                // error) would make the range match nothing.
-                if params.iter().any(|(n, _): &(String, _)| n == name) {
-                    return Err(InvalidField);
-                }
-                params.push((String::from(name), value.clone()));
+                None => Weight::ONE,
+            };
+            let kept = q.unwrap_or(range.params().len());
+            // A parameter named twice (RFC 6838 §4.3 calls it an error)
+            // would make the range match nothing. Sorting keeps the check
+            // `O(n log n)` for a peer that sends thousands.
+            let mut names: Vec<&str> = range.params().iter().take(kept).map(|(n, _)| n).collect();
+            names.sort_unstable();
+            if names.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(InvalidField);
             }
-            let mut range = MediaType::new(media.type_(), media.subtype())?;
-            for (name, value) in params {
-                range = range.with_param(&name, value.as_bytes())?;
-            }
+            range.truncate_params(kept);
             Ok(Self { range, weight })
         })();
         if result.is_err() {
@@ -99,10 +106,17 @@ impl MediaRange {
         self.weight
     }
 
-    /// How specifically the range matches `media`, if it does: `*/*` is 0,
-    /// `type/*` 1, `type/subtype` 2, and each parameter (which `media` must
-    /// have with an equal value, compared without regard to case) adds 1.
-    pub fn specificity(&self, media: &MediaType) -> Option<usize> {
+    /// Whether the range matches `media`: the type and subtype are equal
+    /// or `*`, and `media` has every parameter of the range with an equal
+    /// value (compared without regard to case).
+    pub fn matches(&self, media: &MediaType) -> bool {
+        self.specificity(media).is_some()
+    }
+
+    /// How specifically the range matches `media`, if it does: a concrete
+    /// type beats `*/*`, a concrete subtype beats `type/*`, and only then
+    /// do more parameters beat fewer (§12.5.1).
+    fn specificity(&self, media: &MediaType) -> Option<(u8, usize)> {
         let type_ok = self.type_() == "*" || self.type_() == media.type_();
         let subtype_ok = self.subtype() == "*" || self.subtype() == media.subtype();
         if !type_ok || !subtype_ok {
@@ -116,12 +130,12 @@ impl MediaRange {
         if !params_ok {
             return None;
         }
-        let base = match (self.type_(), self.subtype()) {
+        let level = match (self.type_(), self.subtype()) {
             ("*", _) => 0,
             (_, "*") => 1,
             _ => 2,
         };
-        Some(base + self.params().len())
+        Some((level, self.params().len()))
     }
 }
 
@@ -191,9 +205,14 @@ impl Accept {
     }
 
     /// The quality of `media`: the weight of the most specific range that
-    /// matches it (the first of equally specific ones), or 0.
+    /// matches it (the first of equally specific ones), or 0. An empty
+    /// `Accept` states no preference, like a missing one: every media type
+    /// has quality 1.
     pub fn quality(&self, media: &MediaType) -> Weight {
-        let mut best: Option<(usize, Weight)> = None;
+        if self.0.is_empty() {
+            return Weight::ONE;
+        }
+        let mut best: Option<((u8, usize), Weight)> = None;
         for range in &self.0 {
             if let Some(specificity) = range.specificity(media)
                 && best.is_none_or(|(s, _)| specificity > s)
@@ -294,19 +313,23 @@ macro_rules! preferences {
 
             /// The index of the best of `available` (in the server's order
             /// of preference), if any is acceptable.
-            pub fn best(&self, available: &[&str]) -> Option<usize> {
-                best_of(available, |value| self.quality(value))
+            pub fn best<S: AsRef<str>>(&self, available: &[S]) -> Option<usize> {
+                best_of(available, |value| self.quality(value.as_ref()))
             }
         }
     };
 }
 
-/// The weight of the element equal to `value` (without regard to case),
-/// else of `*`, else `None`.
-fn token_weight(preferences: &[Preference], value: &str) -> Option<Weight> {
+/// The weight of the first element `same` as `value`, else of `*`, else
+/// `None`.
+fn token_weight(
+    preferences: &[Preference],
+    value: &str,
+    same: fn(&str, &str) -> bool,
+) -> Option<Weight> {
     preferences
         .iter()
-        .find(|p| p.value.eq_ignore_ascii_case(value))
+        .find(|p| p.value != "*" && same(&p.value, value))
         .or_else(|| preferences.iter().find(|p| p.value == "*"))
         .map(|p| p.weight)
 }
@@ -318,9 +341,13 @@ preferences! {
 }
 
 impl AcceptCharset {
-    /// The quality of `charset`: its weight, else that of `*`, else 0.
+    /// The quality of `charset`: its weight, else that of `*`, else 0; 1
+    /// for any charset if the field is empty.
     pub fn quality(&self, charset: &str) -> Weight {
-        token_weight(&self.0, charset).unwrap_or(Weight::ZERO)
+        if self.0.is_empty() {
+            return Weight::ONE;
+        }
+        token_weight(&self.0, charset, str::eq_ignore_ascii_case).unwrap_or(Weight::ZERO)
     }
 }
 
@@ -334,14 +361,28 @@ impl AcceptEncoding {
     /// The quality of the content coding `coding` (`identity` for none):
     /// its weight, else that of `*`, else 0; but `identity` is acceptable
     /// (weight 1) unless the field excludes it with `identity;q=0` or
-    /// `*;q=0`.
+    /// `*;q=0`. `x-gzip` and `x-compress` are the same codings as `gzip`
+    /// and `compress` (§8.4.1).
     pub fn quality(&self, coding: &str) -> Weight {
-        match token_weight(&self.0, coding) {
+        match token_weight(&self.0, coding, same_coding) {
             Some(weight) => weight,
             None if coding.eq_ignore_ascii_case("identity") => Weight::ONE,
             None => Weight::ZERO,
         }
     }
+}
+
+/// Whether two content codings are the same, `x-gzip` and `x-compress`
+/// being `gzip` and `compress` (RFC 9110 §8.4.1.1, §8.4.1.3).
+pub fn same_coding(a: &str, b: &str) -> bool {
+    fn canonical(coding: &str) -> &str {
+        match coding.len() {
+            6 if coding.eq_ignore_ascii_case("x-gzip") => "gzip",
+            10 if coding.eq_ignore_ascii_case("x-compress") => "compress",
+            _ => coding,
+        }
+    }
+    canonical(a).eq_ignore_ascii_case(canonical(b))
 }
 
 preferences! {
@@ -354,8 +395,11 @@ impl AcceptLanguage {
     /// The quality of the language tag `tag` by basic filtering (RFC 4647
     /// §3.3.1): the weight of the longest range that equals the tag or a
     /// prefix of it ending before a `-` (without regard to case), else of
-    /// `*`, else 0.
+    /// `*`, else 0; 1 for any tag if the field is empty.
     pub fn quality(&self, tag: &str) -> Weight {
+        if self.0.is_empty() {
+            return Weight::ONE;
+        }
         let mut best: Option<(usize, Weight)> = None;
         for preference in &self.0 {
             let range = preference.value.as_str();
@@ -382,11 +426,7 @@ pub fn add_vary(headers: &mut HeaderMap, name: &HeaderName) {
         })
     });
     if !present {
-        headers.append(
-            HeaderName::VARY,
-            HeaderValue::from_vec(name.as_str().as_bytes().to_vec())
-                .unwrap_or_else(|_| HeaderValue::from_static("*")),
-        );
+        headers.append(HeaderName::VARY, HeaderValue::from(name));
     }
 }
 

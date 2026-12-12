@@ -38,10 +38,44 @@ fn media_range_parts() {
     assert_eq!(range.params().len(), 1);
     assert_eq!(range.params().get("level").unwrap().as_bytes(), b"1");
     assert_eq!(q(range.weight()), 500);
-    assert_eq!(range.specificity(&media("text/html;level=1")), Some(3));
-    assert_eq!(range.specificity(&media("text/html;LEVEL=1")), Some(3));
-    assert_eq!(range.specificity(&media("text/html")), None);
-    assert_eq!(range.specificity(&media("text/html;level=2")), None);
+    assert!(range.matches(&media("text/html;level=1")));
+    assert!(range.matches(&media("text/html;LEVEL=1;charset=utf-8")));
+    assert!(!range.matches(&media("text/html")));
+    assert!(!range.matches(&media("text/html;level=2")));
+    assert!(!range.matches(&media("text/plain;level=1")));
+}
+
+#[test]
+fn concrete_types_beat_parameters() {
+    // A concrete subtype is more specific than any number of parameters.
+    let accept = Accept::parse(b"text/*;a=1;b=1;q=0.1, text/html;q=0.5").unwrap();
+    assert_eq!(q(accept.quality(&media("text/html;a=1;b=1"))), 500);
+    let accept = Accept::parse(b"*/*;charset=utf-8;q=0.1, text/*;q=0.5").unwrap();
+    assert_eq!(q(accept.quality(&media("text/plain;charset=utf-8"))), 500);
+}
+
+#[test]
+fn many_parameters_parse_in_linear_time() {
+    // A 64 KiB head full of parameters: quadratic work would take seconds.
+    let mut value = b"a/b".to_vec();
+    let mut i = 0;
+    while value.len() < 64 * 1024 {
+        value.extend_from_slice(alloc::format!(";p{i}=1").as_bytes());
+        i += 1;
+    }
+    let accept = Accept::parse(&value).unwrap();
+    assert_eq!(accept.ranges()[0].params().len(), i);
+    value.extend_from_slice(b";p0=2");
+    assert_eq!(Accept::parse(&value), Err(InvalidField));
+}
+
+#[test]
+fn empty_fields_state_no_preference() {
+    let html = media("text/html");
+    assert_eq!(q(Accept::parse(b"").unwrap().quality(&html)), 1000);
+    assert_eq!(Accept::parse(b" , ,").unwrap().best(&[html]), Some(0));
+    assert_eq!(q(AcceptCharset::parse(b"").unwrap().quality("utf-8")), 1000);
+    assert_eq!(q(AcceptLanguage::parse(b"").unwrap().quality("ko")), 1000);
 }
 
 #[test]
@@ -74,6 +108,8 @@ fn accept_lists() {
     let accept = Accept::parse_lines([&b"text/html;q=0.1"[..], b"application/json"]).unwrap();
     assert_eq!(accept.ranges().len(), 2);
     assert_eq!(Accept::parse(b"").unwrap().ranges().len(), 0);
+    let accept = Accept::parse(b"text/html").unwrap();
+    assert_eq!(accept.best(&[] as &[MediaType]), None);
 }
 
 #[test]
@@ -90,6 +126,8 @@ fn accept_best() {
     let accept = Accept::parse(b"image/*").unwrap();
     assert_eq!(accept.best(&available), None);
     assert_eq!(accept.best(&[]), None);
+    let accept = Accept::parse(b"text/html;q=0.5;level=1").unwrap();
+    assert_eq!(q(accept.quality(&media("text/html"))), 500);
 }
 
 #[test]
@@ -136,6 +174,14 @@ fn accept_encoding_identity() {
     assert_eq!(q(accept.quality("identity")), 0);
     let accept = AcceptEncoding::parse(b"identity;q=0").unwrap();
     assert_eq!(accept.best(&["identity"]), None);
+    let available = vec![String::from("br"), "gzip".into()];
+    let accept = AcceptEncoding::parse(b"x-gzip;q=0.5, br;q=0.4").unwrap();
+    assert_eq!(accept.best(&available), Some(1));
+    let accept = AcceptEncoding::parse(b"gzip, X-Compress;q=0.2").unwrap();
+    assert_eq!(q(accept.quality("x-gzip")), 1000);
+    assert_eq!(q(accept.quality("compress")), 200);
+    assert!(same_coding("X-GZIP", "gzip"));
+    assert!(!same_coding("gzip", "x-compress"));
 }
 
 #[test]

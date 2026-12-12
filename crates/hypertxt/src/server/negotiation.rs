@@ -11,9 +11,12 @@ use crate::body::Body;
 /// or a `406 Not Acceptable` (with `Vary: Accept`) if `Accept` accepts
 /// none of them.
 ///
-/// A request without `Accept` accepts anything, and an `Accept` that does
-/// not parse is disregarded (§12.5): both choose the first media type.
-/// Only an empty `available` gives a `406` then.
+/// A request without `Accept`, or with an empty one, accepts anything,
+/// and this function disregards an `Accept` that does not parse rather
+/// than refuse the request: all three choose the first media type, and
+/// only an empty `available` gives a `406` then. A service that would
+/// rather send a representation the client did not ask for than a `406`
+/// (§12.4.1) uses the first media type on `Err`.
 ///
 /// The service names `Accept` in the `Vary` of the response it sends
 /// ([`add_vary`]) whenever it has more than one representation to choose

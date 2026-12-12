@@ -69,6 +69,10 @@ async fn chooses_by_accept() {
         b"application/json"
     );
 
+    // An empty `Accept` states no preference.
+    let response = get(&base, Some("")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
     // An `Accept` that does not parse is disregarded.
     let response = get(&base, Some("*/json")).await;
     assert_eq!(
