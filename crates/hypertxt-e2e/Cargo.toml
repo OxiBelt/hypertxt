@@ -15,7 +15,29 @@ path = "src/main.rs"
 
 [dependencies]
 # The peer runs the high-level API, one feature per protocol it speaks.
-hypertxt = { path = "../hypertxt", default-features = false, features = ["h1", "h2", "query", "incremental"] }
+hypertxt = { path = "../hypertxt", default-features = false, features = [
+    "h1",
+    "h2",
+    # The semantics scenarios (src/semantics.rs).
+    "cache",
+    "conditional",
+    "negotiation",
+    "range",
+    "redirect",
+    "extended-connect",
+    "ws",
+    # The header-field scenarios (src/fields.rs).
+    "client-hints",
+    "content-disposition",
+    "deprecation",
+    "link",
+    "link-template",
+    "sunset",
+    # The QUERY scenarios (RFC 10008).
+    "query",
+    # The incremental POST scenarios (RFC 10036).
+    "incremental",
+] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 
 [lints]

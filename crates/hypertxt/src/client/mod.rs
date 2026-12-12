@@ -26,6 +26,24 @@
 //! stream. The connection closes after the idle timeout, or when the
 //! server sends `GOAWAY`. The HTTP/1.1 `Upgrade` to `h2c` is not used.
 //!
+//! With the `alt-svc` feature, the client keeps the alternative services
+//! that servers advertise (RFC 7838), which [`Client::alternatives`]
+//! returns; it does not connect to them, which needs TLS.
+//!
+//! With the `extended-connect` feature and HTTP/2, a `CONNECT` request
+//! with a [`RequestHead::protocol`], such as `websocket`, is an extended
+//! `CONNECT` (RFC 8441): it waits for the server's settings and fails with
+//! `SendError::ExtendedConnectDisabled` if the server does not accept it.
+//! After a 2xx response, the request body carries the tunnel's data to
+//! the server and the response body the data from it; finishing the
+//! request body closes the client's direction. Dropping the response body
+//! resets the stream with `CANCEL`, which ends both directions. HTTP/1.1
+//! cannot carry a protocol, so the request fails there.
+//!
+//! With the `ws` feature, [`Client::websocket`] opens WebSocket
+//! connections ([`crate::websocket`]); other protocol switches (101
+//! responses, plain `CONNECT` tunnels over HTTP/1.1) end the exchange.
+//!
 //! ```no_run
 //! use hypertxt::client::Client;
 //! use hypertxt::{Body, Method, Request, RequestHead, Uri};
@@ -42,16 +60,27 @@
 //! # }
 //! ```
 
+#[cfg(feature = "alt-svc")]
+mod alt_svc;
+#[cfg(feature = "auth")]
+mod auth;
+#[cfg(feature = "cache")]
+mod cache;
 mod exchange;
 #[cfg(feature = "h2")]
 mod h2;
 mod pool;
+#[cfg(feature = "redirect")]
+mod redirect;
+#[cfg(feature = "ws")]
+mod websocket;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use hypertxt_core::{
-    HeaderName, HeaderValue, Method, Request, RequestHead, Response, Scheme, Uri, Version,
+    HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead, Scheme, Uri,
+    Version,
 };
 use hypertxt_h1::Limits;
 use hypertxt_h1::conn::ClientConnection;
@@ -60,6 +89,17 @@ use tokio::net::TcpStream;
 use crate::body::Body;
 use crate::error::{Error, ErrorKind};
 use pool::{Key, Pool};
+
+#[cfg(feature = "auth")]
+pub use auth::{Authenticator, Unauthorized};
+#[cfg(feature = "cache")]
+pub use cache::MemoryCache;
+#[cfg(feature = "redirect")]
+pub use redirect::{RedirectAttempt, RedirectPolicy};
+
+/// What the caller of [`Client::request_with_informational`] does with
+/// interim responses.
+type OnInformational = Arc<dyn Fn(ResponseHead) + Send + Sync>;
 
 /// Client settings.
 #[derive(Clone, Debug)]
@@ -72,6 +112,21 @@ struct Config {
     /// The HTTP/2 settings, when requests use `h2c` with prior knowledge.
     #[cfg(feature = "h2")]
     http2: Option<hypertxt_h2::Config>,
+    /// Answers `401` challenges.
+    #[cfg(feature = "auth")]
+    authenticator: Option<auth::Shared>,
+    /// The most redirects a request follows; 0 follows none.
+    #[cfg(feature = "redirect")]
+    max_redirects: usize,
+    /// Decides which redirects are followed.
+    #[cfg(feature = "redirect")]
+    redirect_policy: Option<redirect::Shared>,
+    /// Answers requests from stored responses.
+    #[cfg(feature = "cache")]
+    cache: Option<MemoryCache>,
+    /// How many origins the cache of alternative services holds.
+    #[cfg(feature = "alt-svc")]
+    alt_svc_origins: usize,
 }
 
 impl Default for Config {
@@ -87,6 +142,16 @@ impl Default for Config {
             ))),
             #[cfg(feature = "h2")]
             http2: None,
+            #[cfg(feature = "auth")]
+            authenticator: None,
+            #[cfg(feature = "redirect")]
+            max_redirects: 0,
+            #[cfg(feature = "redirect")]
+            redirect_policy: None,
+            #[cfg(feature = "cache")]
+            cache: None,
+            #[cfg(feature = "alt-svc")]
+            alt_svc_origins: 256,
         }
     }
 }
@@ -151,10 +216,81 @@ impl Builder {
     }
 
     /// The HTTP/2 settings and limits, and turns HTTP/2 with prior
-    /// knowledge on.
+    /// knowledge on. Over `h2c` a client MUST ignore `ORIGIN` frames
+    /// (RFC 8336 §2.2), so `Config::initial_origin` is cleared.
     #[cfg(feature = "h2")]
-    pub fn http2_config(mut self, config: hypertxt_h2::Config) -> Self {
+    #[cfg_attr(not(feature = "origin-frame"), allow(unused_mut))]
+    pub fn http2_config(mut self, mut config: hypertxt_h2::Config) -> Self {
+        #[cfg(feature = "origin-frame")]
+        {
+            config.initial_origin = None;
+        }
         self.config.http2 = Some(config);
+        self
+    }
+
+    /// Follows up to `max` redirects (`301`, `302`, `303`, `307`, `308`,
+    /// RFC 9110 §15.4) for each request, returning the last response; 0,
+    /// the default, follows none. A request that ran out of redirects
+    /// returns the last redirect response.
+    ///
+    /// A redirect to a scheme the client does not support, a `Location`
+    /// that is missing or invalid, and a `307` or `308` for a request whose
+    /// body is not held in memory are not followed: the redirect response
+    /// is returned. When the origin changes, `Authorization`,
+    /// `Proxy-Authorization`, cookies and `Host` are not sent to the new
+    /// one; a `303` (and a `301` or `302` for `POST`) turns the request
+    /// into a `GET` without content
+    /// ([`Redirect::apply`](crate::redirect::Redirect::apply)). Other
+    /// fields are sent on: a [`RedirectPolicy`] removes the ones that must
+    /// not reach another origin. With redirects on, a body held in memory
+    /// is kept for sending it again, shared until it is sent.
+    #[cfg(feature = "redirect")]
+    pub fn follow_redirects(mut self, max: usize) -> Self {
+        self.config.max_redirects = max;
+        self
+    }
+
+    /// Asks `policy` before following each redirect
+    /// ([`follow_redirects`](Self::follow_redirects)): it can refuse it or
+    /// change the next request. Without one, every redirect to `http` is
+    /// followed, up to the limit.
+    #[cfg(feature = "redirect")]
+    pub fn redirect_policy(mut self, policy: impl RedirectPolicy + 'static) -> Self {
+        self.config.redirect_policy = Some(redirect::Shared(Arc::new(policy)));
+        self
+    }
+
+    /// Answers the challenges of `401 Unauthorized` responses: the request
+    /// is sent once more with the credentials `authenticator` returns
+    /// (RFC 9110 §11.6.2), if its body is held in memory. Off by default.
+    ///
+    /// The authenticator must scope its credentials to the origin and realm
+    /// they are for ([`Authenticator`]). With an authenticator, the client
+    /// keeps a reference to every body held in memory until the response
+    /// head arrives, so that it can send it again; the data is shared
+    /// while it is kept and copied when it is sent.
+    #[cfg(feature = "auth")]
+    pub fn authenticator(mut self, authenticator: impl Authenticator + 'static) -> Self {
+        self.config.authenticator = Some(auth::Shared(Arc::new(authenticator)));
+        self
+    }
+
+    /// Answers requests from `cache` when it can, revalidating and storing
+    /// responses as RFC 9111 allows ([`MemoryCache`]). Off by default.
+    /// Each hop of a redirect and each attempt after a challenge goes
+    /// through the cache on its own.
+    #[cfg(feature = "cache")]
+    pub fn cache(mut self, cache: MemoryCache) -> Self {
+        self.config.cache = Some(cache);
+        self
+    }
+
+    /// How many origins the client keeps the alternative services of
+    /// (RFC 7838, default 256; 0 keeps none). See [`Client::alternatives`].
+    #[cfg(feature = "alt-svc")]
+    pub fn alt_svc_origins(mut self, max: usize) -> Self {
+        self.config.alt_svc_origins = max;
         self
     }
 
@@ -165,6 +301,8 @@ impl Builder {
                 pool: Pool::new(self.config.max_idle_per_host, self.config.idle_timeout),
                 #[cfg(feature = "h2")]
                 h2: h2::Connections::default(),
+                #[cfg(feature = "alt-svc")]
+                alt_svc: Arc::new(alt_svc::Known::new(self.config.alt_svc_origins)),
                 config: self.config,
             }),
         }
@@ -183,6 +321,8 @@ struct Inner {
     pool: Pool,
     #[cfg(feature = "h2")]
     h2: h2::Connections,
+    #[cfg(feature = "alt-svc")]
+    alt_svc: Arc<alt_svc::Known>,
 }
 
 impl Default for Client {
@@ -235,11 +375,19 @@ impl Client {
     ///
     /// The request needs an `http` scheme and an authority. `Host`,
     /// `User-Agent` and the body framing (`Content-Length` for a body of
-    /// known length, chunked otherwise) are added when absent. A request
+    /// known length, chunked otherwise) are added when absent. The chunked
+    /// coding assumes an HTTP/1.1 server (RFC 9112 §6.1); for a server
+    /// that may only speak HTTP/1.0, send a body of known length. A request
     /// whose body is held in memory is sent again, once, on a new
     /// connection when a pooled connection turns out to be closed before
     /// any response arrives, if its method is idempotent (RFC 9110 §9.2.2):
     /// the server may have acted on the first attempt.
+    ///
+    /// With an authenticator (`Builder::authenticator`, feature `auth`), a
+    /// `401` response whose challenges it answers is dropped and the
+    /// request sent again, once, with the credentials in `Authorization`.
+    /// With `Builder::follow_redirects` (feature `redirect`), redirects are
+    /// followed, each hop answering challenges on its own.
     ///
     /// A `CONNECT` request must have an empty body and no framing fields
     /// (RFC 9110 §9.3.6). Over HTTP/1.1, protocol switches are not taken: a
@@ -247,34 +395,201 @@ impl Client {
     /// ends the exchange with an empty body and the connection is dropped,
     /// so no data of another protocol is ever sent optimistically
     /// (RFC 9931), and the connection of a refused `CONNECT` is not reused.
-    /// With HTTP/2 prior knowledge, `CONNECT` is not supported.
+    /// With HTTP/2 prior knowledge, `CONNECT` is not supported, except an
+    /// extended `CONNECT` with the `extended-connect` feature (RFC 8441),
+    /// whose body is the tunnel's data (see the module docs).
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
+        self.route(request, None).await
+    }
+
+    /// Sends `request` as [`request`](Self::request) does, and calls
+    /// `on_informational` with each interim (1xx) response that comes
+    /// before the final one, such as 103 (Early Hints, RFC 8297), whose
+    /// `Link` fields name resources worth loading while the server
+    /// prepares its answer.
+    ///
+    /// `on_informational` runs on the task that drives the connection, so
+    /// it should return quickly and must not panic: in HTTP/2 that task
+    /// carries every request to the host, and a panic fails them all.
+    /// Nothing limits how many interim responses a server sends, so a
+    /// callback that keeps them should bound what it keeps (for example
+    /// with a bounded channel and `try_send`). 100 (Continue) is passed on
+    /// too. When the request is sent again (see [`request`](Self::request):
+    /// after a stale connection, a challenge or a redirect), interim
+    /// responses to every attempt are passed on; a response the cache
+    /// answers has none.
+    pub async fn request_with_informational<F>(
+        &self,
+        request: Request<Body>,
+        on_informational: F,
+    ) -> Result<Response<Body>, Error>
+    where
+        F: Fn(ResponseHead) + Send + Sync + 'static,
+    {
+        let on_informational: OnInformational = Arc::new(on_informational);
+        self.route(request, Some(&on_informational)).await
+    }
+
+    /// Sends `request`, following redirects if they are to be followed.
+    async fn route(
+        &self,
+        request: Request<Body>,
+        on_informational: Option<&OnInformational>,
+    ) -> Result<Response<Body>, Error> {
+        #[cfg(feature = "redirect")]
+        if self.inner.config.max_redirects > 0 {
+            return self
+                .follow(request, self.inner.config.max_redirects, on_informational)
+                .await;
+        }
+        self.authenticated(request, on_informational).await
+    }
+
+    /// Sends `request`, answering a challenge if an authenticator is set.
+    async fn authenticated(
+        &self,
+        request: Request<Body>,
+        on_informational: Option<&OnInformational>,
+    ) -> Result<Response<Body>, Error> {
+        #[cfg(feature = "auth")]
+        if let Some(authenticator) = &self.inner.config.authenticator {
+            let (head, body) = request.into_parts();
+            let replay = body.try_clone().map(|body| (head.clone(), body));
+            let response = self
+                .send(Request::new(head, body), on_informational)
+                .await?;
+            let Some((mut head, body)) = replay else {
+                return Ok(response);
+            };
+            let Some(challenges) = auth::challenges(&response) else {
+                return Ok(response);
+            };
+            let unauthorized = Unauthorized {
+                request: &head,
+                response: &response.head,
+                challenges: &challenges,
+            };
+            let Some(credentials) = authenticator.0.respond(&unauthorized) else {
+                return Ok(response);
+            };
+            let value = credentials.to_header_value();
+            if head.headers.get(HeaderName::AUTHORIZATION) == Some(&value) {
+                // These credentials were refused already.
+                return Ok(response);
+            }
+            drop(response);
+            auth::authorize(&mut head, &credentials);
+            return self.send(Request::new(head, body), on_informational).await;
+        }
+        self.send(request, on_informational).await
+    }
+
+    /// Sends `request` through the cache, if there is one.
+    async fn send(
+        &self,
+        request: Request<Body>,
+        on_informational: Option<&OnInformational>,
+    ) -> Result<Response<Body>, Error> {
+        #[cfg(feature = "cache")]
+        if let Some(cache) = &self.inner.config.cache {
+            return cache::send(self, cache, request, on_informational).await;
+        }
+        self.transmit(request, on_informational).await
+    }
+
+    /// Sends `request` to the server.
+    async fn transmit(
+        &self,
+        request: Request<Body>,
+        on_informational: Option<&OnInformational>,
+    ) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
+        let response = self.dispatch(&key, head, body, on_informational).await;
+        #[cfg(feature = "alt-svc")]
+        if let Ok(response) = &response {
+            self.inner
+                .alt_svc
+                .record_response(&alt_svc::origin_of(&key), &response.head);
+        }
+        response
+    }
+
+    /// The fresh alternative services that the origin of `uri` advertised
+    /// (RFC 7838), the most preferred first: from the `Alt-Svc` field of
+    /// its responses other than 421 (Misdirected Request), and over HTTP/2
+    /// from `ALTSVC` frames for it. The client does not use them, since
+    /// that needs a TLS certificate valid for the origin (§2.1); they are
+    /// there for the application to see.
+    #[cfg(feature = "alt-svc")]
+    pub fn alternatives(&self, uri: &Uri) -> Vec<hypertxt_core::alt_svc::Alternative> {
+        match (uri.scheme(), uri.authority()) {
+            (Some(scheme), Some(authority)) => self
+                .inner
+                .alt_svc
+                .get(&hypertxt_core::alt_svc::origin(scheme, authority)),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Forgets the alternative services not marked `persist`, as a client
+    /// should when its network changes (RFC 7838 §2.2).
+    #[cfg(feature = "alt-svc")]
+    pub fn network_changed(&self) {
+        self.inner.alt_svc.network_changed();
+    }
+
+    /// Sends a prepared request to the server.
+    async fn dispatch(
+        &self,
+        key: &Key,
+        head: RequestHead,
+        body: Body,
+        on_informational: Option<&OnInformational>,
+    ) -> Result<Response<Body>, Error> {
         #[cfg(feature = "h2")]
         if let Some(config) = &self.inner.config.http2 {
             let connector = h2::Connector {
                 connect_timeout: self.inner.config.connect_timeout,
                 config: config.clone(),
                 idle_timeout: self.inner.config.idle_timeout,
+                #[cfg(feature = "alt-svc")]
+                alt_svc: self.inner.alt_svc.clone(),
             };
-            return self.inner.h2.send(&key, head, body, &connector).await;
+            return self
+                .inner
+                .h2
+                .send(key, head, body, &connector, on_informational.cloned())
+                .await;
         }
         let retry = if head.method.is_idempotent() {
             body.try_clone()
         } else {
             None
         };
-        let (pooled, reused) = match self.inner.pool.take(&key) {
+        let (pooled, reused) = match self.inner.pool.take(key) {
             Some(pooled) => (pooled, true),
-            None => (self.connect(&key).await?, false),
+            None => (self.connect(key).await?, false),
         };
         let retry_head = retry.as_ref().map(|_| head.clone());
-        let result = exchange::run(pooled, Request::new(head, body), self.pool_slot(&key)).await;
+        let result = exchange::run(
+            pooled,
+            Request::new(head, body),
+            self.pool_slot(key),
+            on_informational.cloned(),
+        )
+        .await;
         match (result, retry, retry_head) {
             (Err(error), Some(body), Some(head)) if reused && exchange::is_stale(&error) => {
-                let pooled = self.connect(&key).await?;
-                exchange::run(pooled, Request::new(head, body), self.pool_slot(&key)).await
+                let pooled = self.connect(key).await?;
+                let request = Request::new(head, body);
+                exchange::run(
+                    pooled,
+                    request,
+                    self.pool_slot(key),
+                    on_informational.cloned(),
+                )
+                .await
             }
             (result, _, _) => result,
         }
@@ -309,8 +624,12 @@ impl Client {
         }
         // A CONNECT request has no content (RFC 9110 §9.3.6); data meant for
         // the tunnel waits for the 2xx response (RFC 9931 §8), which this
-        // client does not take: it is refused before any connection.
+        // client does not take: it is refused before any connection. An
+        // extended CONNECT (RFC 8441) is HTTP/2 only, where the stream's
+        // DATA frames carry the tunnel (RFC 9113 §8.5); HTTP/1.1, which
+        // RFC 9931 is about, refuses its protocol.
         if head.method == Method::CONNECT
+            && head.protocol.is_none()
             && (body.length() != Some(0)
                 || head.headers.contains(HeaderName::CONTENT_LENGTH)
                 || head.headers.contains(HeaderName::TRANSFER_ENCODING))
@@ -364,5 +683,17 @@ impl Client {
                 hypertxt_h1::write::TargetForm::Origin,
             ),
         })
+    }
+}
+
+#[cfg(all(test, feature = "origin-frame"))]
+mod tests {
+    #[test]
+    fn h2c_ignores_origin_frames() {
+        let mut config = hypertxt_h2::Config::default();
+        config.initial_origin = Some("https://example.com".into());
+        let builder = super::Client::builder().http2_config(config);
+        let http2 = builder.config.http2.as_ref();
+        assert!(http2.is_some_and(|c| c.initial_origin.is_none()));
     }
 }

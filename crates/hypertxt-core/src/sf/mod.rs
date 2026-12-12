@@ -42,7 +42,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-mod base64;
 mod parse;
 mod serialize;
 #[cfg(test)]

@@ -5,8 +5,8 @@ use core::fmt::{self, Write};
 
 use super::{
     BareItem, Decimal, Dictionary, InnerList, Item, List, ListEntry, MAX_INTEGER, Parameters,
-    base64,
 };
+use crate::encoding::BASE64;
 use crate::header::HeaderValue;
 
 /// A structure that RFC 9651 §4.1 cannot serialize.
@@ -155,7 +155,7 @@ pub(super) fn bare_item(out: &mut String, item: &BareItem) -> Result<(), Seriali
         BareItem::Token(t) => out.push_str(t.as_str()),
         BareItem::ByteSequence(b) => {
             out.push(':');
-            base64::encode_into(out, b);
+            BASE64.encode_to(b, out);
             out.push(':');
         }
         BareItem::Boolean(b) => out.push_str(if *b { "?1" } else { "?0" }),
