@@ -6,7 +6,7 @@ on a Docker network created for the run. The matrix is the product of the
 target architectures (`ARCHES`) and the peer suites (`SUITES`); one CI job
 runs one suite on one architecture.
 
-Two kinds of scenario exist:
+Two kinds of plain scenario exist:
 
 - baseline scenarios run the suite's reference client (curl) against its
   server. They check the matrix itself: images, network, test PKI, ports
@@ -18,7 +18,9 @@ Two kinds of scenario exist:
 
 The scenarios of HTTP semantics and caching (conditional requests, ranges,
 redirects, negotiation, HTTP/1.0 and the client cache) run after them;
-`semantics.py` defines their checks.
+`semantics.py` defines their checks. Scenarios of HTTP extensions (WebDAV
+and Early Hints) run the same way as the plain ones, for the HTTP protocols
+hypertxt has; `extensions.py` defines their requests and checks.
 
 The WebSocket protocols have no server among the peers: the suite's server
 is a proxy to a `hypertxt-e2e` server, so their curl scenario through the
@@ -48,6 +50,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import extensions
 import semantics
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -214,6 +217,11 @@ class Scenario:
     # A header-field scenario: `GET FIELDS_PATH`, checked against `FIELDS`
     # (curl) or `FIELDS_SUMMARY` (hypertxt).
     fields: bool = False
+    # The extension the scenario tests (`extensions.EXTENSIONS`), or None
+    # for a plain `GET`.
+    extension: str | None = None
+    # The WebDAV profile of the server (`extensions.PROFILES`).
+    profile: str = ""
     # One of METHODS; QUERY and POST scenarios run between hypertxt and
     # curl or hypertxt only, since the suites' servers serve static files.
     method: str = "GET"
@@ -285,6 +293,41 @@ def scenarios(suite: str) -> list[Scenario]:
                     f"{client} -> hypertxt ({name}{METHOD_LABELS[method]})",
                     name, client, "hypertxt", method=method,
                 ))
+    return result + extension_scenarios(suite)
+
+
+def extension_scenarios(suite: str) -> list[Scenario]:
+    """The WebDAV and Early Hints scenarios of a suite, for the HTTP
+    protocols hypertxt has or will have (not the WebSocket ones). curl also
+    runs them against the suite's server, which checks its configuration;
+    these baselines run for every such protocol."""
+    peer_profile = extensions.SUITE_PROFILES[suite]
+    dav = extensions.HYPERTXT_PROFILE
+    result = []
+    for name in SUITES[suite].ports:
+        spec = PROTOCOLS[name]
+        if spec.capability is None or spec.websocket:
+            continue
+        for client, server, profile in (
+            ("curl", "peer", peer_profile),
+            ("hypertxt", "peer", peer_profile),
+            ("curl", "hypertxt", dav),
+            ("hypertxt", "hypertxt", dav),
+        ):
+            target = suite if server == "peer" else "hypertxt"
+            result.append(Scenario(
+                f"{client} -> {target} ({name}, webdav)", name, client, server,
+                extension="webdav", profile=profile,
+            ))
+        hints = [("curl", "hypertxt"), ("hypertxt", "hypertxt")]
+        if spec.version in extensions.SUITE_HINTS[suite]:
+            hints = [("curl", "peer"), ("hypertxt", "peer"), *hints]
+        for client, server in hints:
+            target = suite if server == "peer" else "hypertxt"
+            result.append(Scenario(
+                f"{client} -> {target} ({name}, hints)", name, client, server,
+                extension="hints",
+            ))
     return result
 
 
@@ -396,17 +439,56 @@ class Run:
             docker("rm", name, capture=True)
             self.containers.remove(name)
 
-    def start_server(self, image: str, alias: str = "server", *args: str) -> str:
-        """Start a server reachable as `alias` on the run's network."""
+    def start_server(
+        self, image: str, alias: str = "server", *args: str,
+        options: tuple[str, ...] = (),
+    ) -> str:
+        """Start a server reachable as `alias` on the run's network, with
+        `options` for `docker run`."""
         name = f"{self.id}-{alias}"
         self.containers.append(name)
         docker(
             "run", "--detach", "--name", name,
             "--network", self.network, "--network-alias", alias,
-            "--volume", f"{self.volume}:/pki:ro",
+            "--volume", f"{self.volume}:/pki:ro", *options,
             image, *args, capture=True,
         )
         return name
+
+    def client(self, image: str, *args: str) -> tuple[int, str, str]:
+        """Run a client container; return its exit status, output and errors."""
+        result = docker(
+            "run", "--rm", "--network", self.network,
+            "--volume", f"{self.volume}:/pki:ro",
+            image, *args, check=False, capture=True,
+        )
+        return result.returncode, result.stdout, result.stderr
+
+    def curl_with(
+        self, protocol: str, *args: str
+    ) -> tuple[int, str, str]:
+        """Run the reference client with `args` after the protocol's."""
+        flags = PROTOCOLS[protocol].curl_flags
+        assert flags is not None
+        return self.client(
+            CLIENT_IMAGE, "--silent", "--show-error", "--max-time", "10",
+            "--cacert", "/pki/ca.crt", *flags, *args,
+        )
+
+    def start_hypertxt_dav_server(self, protocol: str) -> str:
+        """Start the `hypertxt-e2e` WebDAV server of `protocol` on an empty
+        tmpfs; return its host."""
+        spec = PROTOCOLS[protocol]
+        assert spec.capability is not None
+        alias = f"hypertxt-dav-{protocol}"
+        self.start_server(
+            hypertxt_image(self.arch), alias,
+            "dav-server", spec.capability, str(extensions.HYPERTXT_DAV_PORT),
+            extensions.HYPERTXT_DAV_ROOT,
+            options=("--tmpfs", extensions.HYPERTXT_DAV_TMPFS),
+        )
+        wait_ready(self, protocol, extensions.HYPERTXT_DAV_PORT, "/", alias)
+        return alias
 
     def curl(
         self, protocol: str, port: int, path: str, host: str = "server",
@@ -543,6 +625,12 @@ def check_output(
     if scenario.fields:
         return check_fields_output(scenario, status, output, errors)
     spec = PROTOCOLS[scenario.protocol]
+    if scenario.extension == "webdav":
+        return extensions.check_webdav(
+            scenario.client, scenario.profile, status, output, errors
+        )
+    if scenario.extension == "hints":
+        return extensions.check_hints(scenario.client, spec.version, status, output, errors)
     body, _, negotiated = output.rpartition("\n")
     if status != 0:
         return f"{scenario.client} exited with {status}: {errors.strip()}"
@@ -594,25 +682,16 @@ def run_scenario(
     call starts: the scenario's own, or the one the suite's server proxies
     to. Raises RuntimeError when that server is not running.
     """
-    def hypertxt_server(protocol: str) -> str:
-        if protocol not in servers:
-            servers[protocol] = None
-            try:
-                servers[protocol] = current.start_hypertxt_server(protocol)
-            except subprocess.CalledProcessError as error:
-                raise RuntimeError(f"the hypertxt server did not start: {error}") from error
-        host = servers[protocol]
-        if host is None:
-            raise RuntimeError(f"the hypertxt server of {protocol} did not start")
-        return host
-
     protocol = scenario.protocol
     spec = PROTOCOLS[protocol]
+    if scenario.extension is not None:
+        return run_extension(current, suite, scenario, servers)
     if scenario.server == "hypertxt":
-        host, port, path = hypertxt_server(protocol), HYPERTXT_PORT, HYPERTXT_PATH
+        host = hypertxt_server(current, protocol, servers)
+        port, path = HYPERTXT_PORT, HYPERTXT_PATH
     else:
         if spec.backend is not None:
-            hypertxt_server(spec.backend)
+            hypertxt_server(current, spec.backend, servers)
         host, port, path = "server", suite.ports[protocol], suite.path
     if spec.websocket:
         path = WS_GREETING_PATH if scenario.client == "curl" else WS_ECHO_PATH
@@ -627,6 +706,61 @@ def run_scenario(
     if scenario.client == "hypertxt":
         return current.hypertxt_client(protocol, port, path, host)
     return current.curl(protocol, port, path, host)
+
+
+def hypertxt_server(
+    current: Run, protocol: str, servers: dict[str, str | None], dav: bool = False
+) -> str:
+    """The host of the hypertxt server (or WebDAV server) of `protocol`,
+    started at the first call; see `run_scenario`."""
+    key = f"dav:{protocol}" if dav else protocol
+    if key not in servers:
+        servers[key] = None
+        start = current.start_hypertxt_dav_server if dav else current.start_hypertxt_server
+        try:
+            servers[key] = start(protocol)
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError(f"the hypertxt server did not start: {error}") from error
+    host = servers[key]
+    if host is None:
+        raise RuntimeError(f"the hypertxt server of {key} did not start")
+    return host
+
+
+def run_extension(
+    current: Run, suite: Suite, scenario: Scenario, servers: dict[str, str | None]
+) -> tuple[int, str, str]:
+    """Run an extension scenario's client, as `run_scenario` does."""
+    protocol = scenario.protocol
+    spec = PROTOCOLS[protocol]
+    capability = spec.capability or ""
+    if scenario.extension == "hints":
+        if scenario.server == "hypertxt":
+            host, port = hypertxt_server(current, protocol, servers), HYPERTXT_PORT
+        else:
+            host, port = "server", suite.ports[protocol]
+        url = f"{spec.scheme}://{host}:{port}{extensions.HINTS_PATH}"
+        if scenario.client == "hypertxt":
+            return current.client(hypertxt_image(current.arch), "hints", capability, url)
+        return current.curl_with(protocol, *extensions.curl_hints_arguments(), url)
+    if scenario.server == "hypertxt":
+        host = hypertxt_server(current, protocol, servers, dav=True)
+        port, path = extensions.HYPERTXT_DAV_PORT, extensions.HYPERTXT_DAV_PATH
+    else:
+        host, port, path = "server", suite.ports[protocol], extensions.PEER_DAV_PATH
+    collection = extensions.collection(path, scenario.client, protocol)
+    base = f"{spec.scheme}://{host}:{port}{collection}"
+    if scenario.client == "hypertxt":
+        return current.client(
+            hypertxt_image(current.arch), "dav-client", capability, base, scenario.profile
+        )
+    session = extensions.CurlSession(base, scenario.profile, spec.version)
+    for step in extensions.steps(scenario.profile):
+        status, output, errors = current.curl_with(protocol, *session.arguments(step))
+        failure = session.check(step, status, output, errors)
+        if failure is not None:
+            return 1, "\n".join(session.passed), f"step {step.name} failed: {failure}"
+    return 0, "\n".join(session.passed), ""
 
 
 def check_host(arch_name: str) -> None:

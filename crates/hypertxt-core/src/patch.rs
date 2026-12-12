@@ -25,8 +25,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::syntax::{parameter, split_list, trim_ows};
-use crate::token::is_token;
+use crate::syntax::{media_type_essence, split_list, trim_ows};
 use crate::{HeaderMap, HeaderName, HeaderValue, ResponseHead, StatusCode};
 
 /// The `Accept-Patch` field (RFC 5789 §3.1): the media types of the patch
@@ -104,7 +103,7 @@ impl AcceptPatch {
     /// regard to case; parameters are not compared, since their meaning
     /// depends on the type.
     pub fn accepts(&self, content_type: &[u8]) -> bool {
-        let Some(wanted) = essence(trim_ows(content_type)) else {
+        let Some(wanted) = media_type_essence(content_type) else {
             return false;
         };
         self.types.iter().any(|(_, listed)| *listed == wanted)
@@ -137,36 +136,10 @@ impl AcceptPatch {
 
 /// A listed media type: its text and its type and subtype.
 fn media(bytes: &[u8]) -> Result<(String, String), InvalidAcceptPatch> {
-    let essence = essence(bytes).ok_or(InvalidAcceptPatch)?;
+    let essence = media_type_essence(bytes).ok_or(InvalidAcceptPatch)?;
     // A valid media type here is visible ASCII, spaces and tabs.
     let text = core::str::from_utf8(bytes).map_err(|_| InvalidAcceptPatch)?;
     Ok((String::from(text), essence))
-}
-
-/// The type and subtype of a `media-type`, in lowercase, if `bytes` is
-/// one (RFC 9110 §8.3.1). Quoted strings with obs-text (bytes over 0x7F),
-/// which RFC 9110 keeps only for old senders, are refused.
-fn essence(bytes: &[u8]) -> Option<String> {
-    let end = bytes.iter().position(|&b| b == b';').unwrap_or(bytes.len());
-    let (head, mut rest) = bytes.split_at(end);
-    let (kind, subtype) = trim_ows(head).split_at(head.iter().position(|&b| b == b'/')?);
-    let subtype = &subtype[1..];
-    if !is_token(kind) || !is_token(subtype) {
-        return None;
-    }
-    // Parameters: `*( OWS ";" OWS [ parameter ] )`.
-    while let Some(after) = rest.strip_prefix(b";") {
-        rest = trim_ows(parameter(trim_ows(after))?);
-    }
-    if !rest.is_empty() {
-        return None;
-    }
-    let mut out = String::with_capacity(head.len());
-    out.push_str(core::str::from_utf8(kind).ok()?);
-    out.push('/');
-    out.push_str(core::str::from_utf8(subtype).ok()?);
-    out.make_ascii_lowercase();
-    Some(out)
 }
 
 #[cfg(test)]

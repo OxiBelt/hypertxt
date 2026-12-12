@@ -83,6 +83,8 @@ patch = []
 early-data = []
 # Delta encoding in HTTP (RFC 3229), its negotiation only: `delta`.
 delta = []
+# Transparent content negotiation (RFC 2295): `tcn`.
+tcn = []
 # The QUERY method (RFC 10008): `hypertxt_core::query`, with the
 # `Accept-Query` Structured Field.
 query = ["sf"]
