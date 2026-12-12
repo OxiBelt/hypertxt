@@ -6,6 +6,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: API catalogs (RFC 9727) in the `api_catalog` module,
+  behind the `api-catalog` feature (on by default in `hypertxt`): the
+  well-known path, profile, catalog documents and `api-catalog` links.
 - `hypertxt-core`: link sets (RFC 9264) in the `linkset` module, behind the
   `linkset` feature (on by default in `hypertxt`): `application/linkset`
   and `application/linkset+json`, read into and written from `Link`s.

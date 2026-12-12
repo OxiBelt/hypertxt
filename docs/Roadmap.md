@@ -70,7 +70,7 @@ use in `hypertxt` where one is needed:
 | JSON | RFC 8259 (`json`), the base of the next row | Done |
 | Problem details | RFC 9457 (`problem-details`), JSON format | Done |
 | Link sets | RFC 9264 (`linkset`) | Done |
-| API catalogs | RFC 9727 | Planned |
+| API catalogs | RFC 9727 (`api-catalog`); serving the well-known URI waits for TLS | Done |
 
 ## HTTP/3
 

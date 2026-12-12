@@ -34,6 +34,7 @@
 //! | `json` | [`json`] | JSON (RFC 8259), strict, with the I-JSON rules |
 //! | `problem-details` | [`problem_details`] | Problem Details for HTTP APIs (RFC 9457); enables `json` |
 //! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
+//! | `api-catalog` | [`api_catalog`] | API catalogs (RFC 9727); enables `linkset` |
 
 #![no_std]
 
@@ -75,6 +76,8 @@ compile_error!(
      `[target.'cfg(target_arch = \"x86_64\")']` in `.cargo/config.toml`)"
 );
 
+#[cfg(feature = "api-catalog")]
+pub mod api_catalog;
 #[cfg(feature = "client-hints")]
 pub mod client_hints;
 #[cfg(feature = "content-disposition")]

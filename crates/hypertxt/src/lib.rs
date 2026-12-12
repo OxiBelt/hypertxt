@@ -41,6 +41,7 @@
 //! | `json` (default) | `hypertxt::json` | JSON (RFC 8259) |
 //! | `problem-details` (default) | `hypertxt::problem_details` | Problem Details for HTTP APIs (RFC 9457) |
 //! | `linkset` (default) | `hypertxt::linkset` | Link sets (RFC 9264) |
+//! | `api-catalog` (default) | `hypertxt::api_catalog` | API catalogs (RFC 9727) |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
