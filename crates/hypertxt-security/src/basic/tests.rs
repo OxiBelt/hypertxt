@@ -32,7 +32,7 @@ fn rfc7617_section_2_challenge_and_credentials() {
         credentials.to_header_value(),
         "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="
     );
-    assert!(credentials.to_sensitive_header_value().is_sensitive());
+    assert!(credentials.to_header_value().is_sensitive());
     let user_pass = decode(b"Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==").unwrap();
     assert_eq!(user_pass.user_id(), b"Aladdin");
     assert_eq!(user_pass.password(), b"open sesame");

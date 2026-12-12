@@ -93,7 +93,7 @@
 //! let challenge = DigestChallenge::choose(&challenges, provider(), false).unwrap();
 //! let mut client = DigestClient::new(provider(), challenge, "Mufasa", "Circle of Life")?;
 //! let authorization = client.authorize("GET", "/dir/index.html", None)?;
-//! let sent = authorization.credentials.to_sensitive_header_value();
+//! let sent = authorization.credentials.to_header_value();
 //!
 //! // Server: check the credentials.
 //! let received = DigestCredentials::parse(&Credentials::parse(sent.as_bytes())?)?;
