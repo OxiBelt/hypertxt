@@ -280,10 +280,11 @@ impl Keys {
     }
 
     /// Whether `signature` is the signature of `base` with this key,
-    /// checked without the library's verification.
+    /// checked without the library's verification: Ed25519 signatures are
+    /// deterministic (RFC 8032 §5.1.6), so the key signs `base` again.
     fn signs(&self, base: &str, signature: &[u8]) -> bool {
         if self.ed25519 {
-            ed25519().1.verify(base.as_bytes(), signature).is_ok()
+            ed25519().0.sign(base.as_bytes()).unwrap() == signature
         } else {
             self.hmac.sign(&[base.as_bytes()]).as_bytes() == signature
         }

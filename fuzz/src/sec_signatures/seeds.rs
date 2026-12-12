@@ -138,7 +138,8 @@ pub(crate) fn seeds() -> Vec<Vec<u8>> {
     );
     // An absolute target, a small base length limit and a declared
     // Structured Field; the Signature-Input of RFC 9421 §4.3 with two
-    // labels.
+    // labels, the first signed again and verified, then its `@target-uri`
+    // changed.
     seeds.push(
         Seed {
             flags: 0x20,
@@ -151,14 +152,50 @@ pub(crate) fn seeds() -> Vec<Vec<u8>> {
                 ";created=1618884480;alg=\"rsa-v1_5-sha256\"",
             ),
             signature: "sig1=:YWJj:, proxy_sig=:ZGVm:",
-            config: 0x09,
+            // A 996-byte base length limit; the first field is a List.
+            config: 0xf9,
             spec: &[],
             param_flags: 0x0c,
             value: "other",
-            policy: [0x50, 0, 0],
+            policy: [0x10, 0, 0],
+            tamper: 1,
             ..rfc
         }
         .bytes(),
     );
     seeds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Seed;
+
+    /// A component line that fits in the base of all components but not,
+    /// with its own `@signature-params` line, in the base of it alone: the
+    /// base fails with the error of the next component.
+    #[test]
+    fn a_component_alone_may_exceed_the_base_length_limit() {
+        let request = format!("x-a: {}\n", "a".repeat(65_520));
+        let seed = Seed {
+            flags: 0,
+            method: "GET",
+            target: "/",
+            authority: "",
+            status: 200,
+            request: &request,
+            response: "",
+            trailers: "",
+            signature_input: "sig=(\"x-a\" \"x-b\")",
+            signature: "",
+            key: b"k",
+            config: 0,
+            now: 1_618_884_480,
+            spec: &[],
+            param_flags: 0,
+            value: "",
+            policy: [0, 0, 0],
+            tamper: 0,
+        };
+        super::super::sec_signatures(&seed.bytes());
+    }
 }
