@@ -13,7 +13,10 @@
 //! RFC 2295 is Experimental, and defines no remote variant selection
 //! algorithm; hypertxt does not run one. [`VariantList`] builds list and
 //! choice responses, and [`Negotiate`] tells which of them the request
-//! allows (§12.1).
+//! allows (§12.1). Feature negotiation (§6) describes variants by the
+//! features they need ([`FeatureList`]) and user agents by the features
+//! they have ([`FeatureSet`], and [`AcceptFeatures`] for what a request
+//! tells of them).
 //!
 //! ```
 //! use hypertxt_core::tcn::{Negotiate, Tcn, ResponseType, VariantList};
@@ -44,8 +47,12 @@ use crate::syntax::{quoted_end, split_list, trim_ows};
 use crate::token::is_token;
 use crate::{HeaderMap, HeaderName, HeaderValue};
 
+mod accept;
+mod feature;
 mod response;
 
+pub use accept::{AcceptFeatures, FeatureExpr};
+pub use feature::{FeatureElement, FeatureList, FeatureSet, FeatureTag, Predicate, TagValue};
 pub use response::{
     ResponseType, ServerOverride, Tcn, VariantList, VariantVary, split_structured, structured_etag,
     variant_also_negotiates,
