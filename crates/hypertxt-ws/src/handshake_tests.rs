@@ -287,3 +287,20 @@ fn applying_replaces_earlier_fields() {
     assert!(!request.headers.contains(SEC_WEBSOCKET_EXTENSIONS));
     assert_eq!(get(&request.headers, &HeaderName::UPGRADE), ["websocket"]);
 }
+
+#[test]
+fn repeated_subprotocols_count_once() {
+    let mut request = target();
+    ClientHandshake::http1(NONCE).apply(&mut request);
+    for value in ["chat, superchat", "chat"] {
+        request.headers.append(
+            SEC_WEBSOCKET_PROTOCOL,
+            HeaderValue::from_bytes(value.as_bytes()).unwrap(),
+        );
+    }
+    let server = ServerHandshake::read(&request).unwrap();
+    assert_eq!(
+        server.protocols().collect::<Vec<_>>(),
+        ["chat", "superchat"]
+    );
+}

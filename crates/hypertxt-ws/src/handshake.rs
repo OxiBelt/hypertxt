@@ -343,7 +343,11 @@ impl ServerHandshake {
             if !is_token(p) {
                 return Err(HandshakeError::InvalidProtocol);
             }
-            protocols.push(p.into());
+            // A client MUST NOT offer one twice (§4.1); a repeat adds
+            // nothing, so it is ignored rather than refused.
+            if !protocols.iter().any(|o: &String| o == p) {
+                protocols.push(p.into());
+            }
         }
         Ok(Self { carrier, protocols })
     }
@@ -354,7 +358,8 @@ impl ServerHandshake {
         self.carrier == Carrier::Connect
     }
 
-    /// The subprotocols the client offered, in its order of preference.
+    /// The subprotocols the client offered, in its order of preference,
+    /// each once.
     pub fn protocols(&self) -> impl Iterator<Item = &str> {
         self.protocols.iter().map(String::as_str)
     }
