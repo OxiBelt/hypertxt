@@ -288,7 +288,6 @@ impl Client {
     /// With `Builder::follow_redirects` (feature `redirect`), redirects are
     /// followed, each hop answering challenges on its own.
     ///
-    ///
     /// A `CONNECT` request must have an empty body and no framing fields
     /// (RFC 9110 §9.3.6). Over HTTP/1.1, protocol switches are not taken: a
     /// 101 (Switching Protocols) response or a 2xx response to `CONNECT`
