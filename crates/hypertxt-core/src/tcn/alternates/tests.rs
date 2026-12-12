@@ -104,6 +104,7 @@ fn reads_every_attribute() {
         .collect();
     assert_eq!(directives, [("x-ext", Some("\"q\"")), ("other", None)]);
     assert_eq!(alternates.proxy_rvsa(), None);
+    assert!(alternates.has_extension_attributes());
     assert!(alternates.proxy_allows(version(9, 9)));
     let written = alternates.to_header_value();
     assert_eq!(
@@ -162,6 +163,15 @@ fn builds_lists() {
         Err(InvalidTcn)
     );
     assert_eq!(base().with_type("text").map(drop), Err(InvalidTcn));
+    for typed in ["text/html; charset=utf-8", "text/html;a=\"b\"; CharSet = x"] {
+        assert_eq!(
+            base().with_type(typed).map(drop),
+            Err(InvalidTcn),
+            "{typed}"
+        );
+    }
+    let quoted = base().with_type("text/html; a=\";charset=x\"").unwrap();
+    assert_eq!(quoted.media_type(), Some("text/html; a=\";charset=x\""));
     assert_eq!(base().with_charset("a b").map(drop), Err(InvalidTcn));
     assert_eq!(base().with_languages(&[]).map(drop), Err(InvalidTcn));
     for tag in ["", "e1", "toolongtag", "en-", "en--us", "*"] {
@@ -178,6 +188,9 @@ fn builds_lists() {
         ("x", "{"),
         ("x", "\"open"),
         ("x", "a\r\nb"),
+        ("x", " a"),
+        ("x", "a\t"),
+        ("x", "  "),
     ] {
         assert_eq!(
             base().with_extension(name, value).map(drop),
@@ -231,6 +244,10 @@ fn refuses_invalid_lists() {
         b"proxy-rvsa=\"1.0\", proxy-rvsa=\"2.0\"",
         b"a b",
         b"{\"a\" 1 {type \xc3\xa4/b}}",
+        b"{\"a\" 1 {type text/html;charset=x}}",
+        // Stricter than RFC 2068's implied whitespace, by choice.
+        b"{\"a\" 1 {description\"x\"}}",
+        b"proxy-rvsa",
     ] {
         assert_eq!(
             Alternates::parse(bad).map(drop),
@@ -262,4 +279,22 @@ fn reads_lines() {
         Alternates::from_headers(&headers).map(drop),
         Err(InvalidTcn)
     );
+}
+
+#[test]
+fn reads_many_attributes_in_linear_time() {
+    let mut value = String::from("{\"a\" 1");
+    for i in 0..20_000 {
+        value.push_str(&alloc::format!(" {{x{i}}}"));
+    }
+    value.push('}');
+    let alternates = Alternates::parse(value.as_bytes()).unwrap();
+    assert_eq!(alternates.variants()[0].extensions().count(), 20_000);
+    value.insert_str(value.len() - 1, " {x7}");
+    assert_eq!(
+        Alternates::parse(value.as_bytes()).map(drop),
+        Err(InvalidTcn)
+    );
+    let plain = Alternates::parse(b"{\"a\" 1 {type a/b}}").unwrap();
+    assert!(!plain.has_extension_attributes());
 }

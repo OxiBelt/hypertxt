@@ -1,6 +1,7 @@
 //! The `Alternates` response field (RFC 2295 §8.3) and the variant
 //! descriptions it lists (§5).
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -47,10 +48,14 @@ impl VariantDescription {
         })
     }
 
-    /// `self` with the `type` attribute: a media type, whose charset
-    /// goes in the `charset` attribute instead (§5.4).
+    /// `self` with the `type` attribute: a media type without a
+    /// `charset` parameter, which goes in the `charset` attribute
+    /// instead (§5.4).
     pub fn with_type(mut self, media_type: &str) -> Result<Self, InvalidTcn> {
         media_type_essence(media_type.as_bytes()).ok_or(InvalidTcn)?;
+        if has_charset(media_type.as_bytes()) {
+            return Err(InvalidTcn);
+        }
         self.media_type = Some(String::from(media_type.trim_matches([' ', '\t'])));
         Ok(self)
     }
@@ -101,23 +106,36 @@ impl VariantDescription {
     }
 
     /// `self` with an extension attribute (§5.7): `name`, a token other
-    /// than the attributes above, and `value`, raw as it is to be
-    /// written (tokens, quoted-strings, whitespace and separators other
-    /// than `}`). Servers use names that start with `x-` for
-    /// experiments.
+    /// than the attributes above and those already added, and `value`,
+    /// raw as it is to be written (tokens, quoted-strings, inner
+    /// whitespace and separators other than braces). Servers use names
+    /// that start with `x-` for experiments.
     pub fn with_extension(mut self, name: &str, value: &str) -> Result<Self, InvalidTcn> {
         let name = name.to_ascii_lowercase();
-        let known = KNOWN.contains(&name.as_str());
-        let repeated = self.extensions.iter().any(|(known, _)| *known == name);
-        if !is_token(name.as_bytes()) || known || repeated || !is_extension_value(value.as_bytes())
+        if self.extensions.iter().any(|(known, _)| *known == name) {
+            return Err(InvalidTcn);
+        }
+        self.push_extension(name, value)?;
+        Ok(self)
+    }
+
+    /// Adds an extension attribute whose name is known to be new.
+    fn push_extension(&mut self, name: String, value: &str) -> Result<(), InvalidTcn> {
+        let padded = value.starts_with([' ', '\t']) || value.ends_with([' ', '\t']);
+        if !is_token(name.as_bytes())
+            || KNOWN.contains(&name.as_str())
+            || padded
+            || !is_extension_value(value.as_bytes())
         {
             return Err(InvalidTcn);
         }
         self.extensions.push((name, String::from(value)));
-        Ok(self)
+        Ok(())
     }
 
-    /// The URI of the variant, as written.
+    /// The URI of the variant, as written: relative to the request URI,
+    /// or absolute and on any host (§5.2). From a peer, it is unchecked
+    /// data; see §14.2 before using or caching what it names.
     pub fn uri(&self) -> &str {
         &self.uri
     }
@@ -152,7 +170,9 @@ impl VariantDescription {
         self.features.as_ref()
     }
 
-    /// The description, decoded, and the tag of its language.
+    /// The description, decoded, and the tag of its language. From a
+    /// peer, the text may hold any character, controls and line breaks
+    /// included: sanitise it before showing it.
     pub fn description(&self) -> Option<(&str, Option<&str>)> {
         self.description
             .as_ref()
@@ -168,7 +188,7 @@ impl VariantDescription {
 
     /// Reads the attributes after the URI and source quality.
     fn read_attributes(mut self, mut rest: &[u8]) -> Result<Self, InvalidTcn> {
-        let mut seen: Vec<String> = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
         loop {
             rest = trim_ows(rest);
             if rest.is_empty() {
@@ -186,16 +206,15 @@ impl VariantDescription {
                 .unwrap_or(attribute.len());
             let name = text(&attribute[..name_end])?.to_ascii_lowercase();
             let value = trim_ows(&attribute[name_end..]);
-            if seen.contains(&name) {
+            if !seen.insert(name.clone()) {
                 return Err(InvalidTcn);
             }
-            self = self.read_attribute(&name, value)?;
-            seen.push(name);
+            self = self.read_attribute(name, value)?;
         }
     }
 
-    fn read_attribute(self, name: &str, value: &[u8]) -> Result<Self, InvalidTcn> {
-        match name {
+    fn read_attribute(mut self, name: String, value: &[u8]) -> Result<Self, InvalidTcn> {
+        match name.as_str() {
             "type" => self.with_type(text(value)?),
             "charset" => self.with_charset(text(value)?),
             "language" => {
@@ -233,7 +252,10 @@ impl VariantDescription {
                 let language = (!language.is_empty()).then(|| text(language)).transpose()?;
                 self.with_description(&decoded, language)
             }
-            _ => self.with_extension(name, text(value)?),
+            _ => {
+                self.push_extension(name, text(value)?)?;
+                Ok(self)
+            }
         }
     }
 
@@ -284,6 +306,31 @@ impl VariantDescription {
         }
         out.push('}');
     }
+}
+
+/// Whether a media type has a `charset` parameter.
+fn has_charset(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    let mut start = None;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += quoted_end(&bytes[i..]).unwrap_or(bytes.len() - i);
+                continue;
+            }
+            b';' => start = Some(i + 1),
+            b'=' => {
+                if let Some(start) = start.take()
+                    && trim_ows(&bytes[start..i]).eq_ignore_ascii_case(b"charset")
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// The attribute names of §5.1.
@@ -498,7 +545,8 @@ impl Alternates {
         &self.variants
     }
 
-    /// The URI of the fallback variant.
+    /// The URI of the fallback variant, as written; unchecked data from
+    /// a peer, like [`VariantDescription::uri`].
     pub fn fallback(&self) -> Option<&str> {
         self.fallback.as_deref()
     }
@@ -513,10 +561,19 @@ impl Alternates {
         &self.directives
     }
 
+    /// Whether any variant has an extension attribute. Proxies run no
+    /// remote variant selection algorithm on a list with one they do not
+    /// know (§5.7).
+    pub fn has_extension_attributes(&self) -> bool {
+        self.variants
+            .iter()
+            .any(|variant| !variant.extensions.is_empty())
+    }
+
     /// Whether a proxy may run the algorithm `algorithm` on this list,
     /// as far as `proxy-rvsa` restricts it; the request's `Negotiate`
-    /// restricts it too (§8.3). Proxies run no algorithm on a list with
-    /// an unknown extension attribute (§5.7), which this does not check.
+    /// restricts it too (§8.3), and so do unknown extension attributes
+    /// (see [`has_extension_attributes`](Self::has_extension_attributes)).
     pub fn proxy_allows(&self, algorithm: RvsaVersion) -> bool {
         self.proxy_rvsa
             .as_ref()
