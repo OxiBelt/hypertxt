@@ -1,0 +1,135 @@
+//! The header-field scenarios of the Docker end-to-end tests.
+//!
+//! The peers' servers and the `hypertxt-e2e` server answer `GET` of
+//! [`PATH`] with the same response fields: `Link` (RFC 8288, with an RFC
+//! 8187 `title*`), `Link-Template` (RFC 9652), `Content-Disposition` (RFC
+//! 6266), `Accept-CH` (RFC 8942) and `Deprecation` (RFC 9745). The
+//! `fields` command fetches them and prints what the `hypertxt` parsers
+//! read from them, one line per item, which the harness compares with
+//! `FIELDS_SUMMARY` in `tests/e2e/e2e.py`; the harness compares the values
+//! that the `hypertxt-e2e` server writes with `FIELDS` there.
+
+use std::fmt::Write as _;
+
+use hypertxt::client_hints::AcceptCh;
+use hypertxt::content_disposition::ContentDisposition;
+use hypertxt::deprecation::Deprecation;
+use hypertxt::link::{self, Link};
+use hypertxt::link_template::{self, LinkTemplate};
+use hypertxt::uri_template::{UriTemplate, Variables};
+use hypertxt::{HeaderMap, HeaderName};
+
+/// The path of the header-field scenarios.
+pub(crate) const PATH: &str = "/fields";
+
+/// The date of the `Deprecation` field: 2023-06-30T23:59:59Z.
+const DEPRECATION: i64 = 1_688_169_599;
+
+/// Adds the response fields of [`PATH`], written by the `hypertxt`
+/// serializers.
+pub(crate) fn add(headers: &mut HeaderMap) -> Result<(), String> {
+    let links = [
+        Link::new("/chapter2")
+            .and_then(|l| l.with_rel("next"))
+            .and_then(|l| l.with_title_in("nächstes Kapitel", "de")),
+        Link::new("https://example.com/api")
+            .and_then(|l| l.with_rel("service-desc"))
+            .and_then(|l| l.with_media_type("application/openapi+json")),
+    ]
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(|e| format!("link: {e}"))?;
+    headers.append(HeaderName::LINK, link::to_header_value(&links));
+
+    let template = UriTemplate::parse("/users/{username}")
+        .map_err(|e| format!("uri template: {e}"))
+        .and_then(|t| LinkTemplate::new(t).map_err(|e| format!("link template: {e}")))
+        .and_then(|t| {
+            t.with_rel("https://example.org/rel/user")
+                .map_err(|e| format!("link template: {e}"))
+        })?;
+    let value = link_template::to_header_value(&[template]).ok_or("no link template")?;
+    headers.append(HeaderName::LINK_TEMPLATE, value);
+
+    let disposition = ContentDisposition::attachment().with_filename("€ rates.txt");
+    headers.append(
+        HeaderName::CONTENT_DISPOSITION,
+        disposition.to_header_value(),
+    );
+
+    let hints = ["sec-ch-ua-platform", "sec-ch-ua-model"]
+        .into_iter()
+        .map(|h| HeaderName::from_bytes(h.as_bytes()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("accept-ch: {e}"))?;
+    let accept_ch = AcceptCh::new(hints).map_err(|e| format!("accept-ch: {e}"))?;
+    headers.append(
+        HeaderName::ACCEPT_CH,
+        accept_ch.to_header_value().ok_or("no client hints")?,
+    );
+
+    let deprecation = Deprecation::new(DEPRECATION).map_err(|e| format!("deprecation: {e}"))?;
+    headers.append(HeaderName::DEPRECATION, deprecation.to_header_value());
+    Ok(())
+}
+
+/// What the `hypertxt` parsers read from the response fields of
+/// [`PATH`], one line per item.
+pub(crate) fn summary(headers: &HeaderMap) -> Result<String, String> {
+    let mut out = String::new();
+    let values = |name: &HeaderName| {
+        let name = String::from(name.as_str());
+        headers.get_all(name).map(|v| v.as_bytes())
+    };
+
+    for l in Link::parse_lines(values(&HeaderName::LINK)) {
+        let _ = write!(out, "link {} <{}>", l.rel().join(" "), l.target());
+        for a in l.attributes() {
+            let _ = write!(out, "; {}={:?}", a.name(), a.value());
+            if let Some(language) = a.language() {
+                let _ = write!(out, " ({language})");
+            }
+        }
+        out.push('\n');
+    }
+
+    let templates = LinkTemplate::parse_lines(values(&HeaderName::LINK_TEMPLATE))
+        .map_err(|e| format!("link-template: {e}"))?;
+    let mut vars = Variables::new();
+    vars.set("username", "alice");
+    for t in &templates {
+        let expanded = t
+            .expand(&vars, 4096)
+            .map_err(|e| format!("link-template: {e}"))?;
+        let _ = writeln!(
+            out,
+            "link-template {} {} -> <{}>",
+            t.rel().join(" "),
+            t.template(),
+            expanded.target()
+        );
+    }
+
+    let disposition = headers
+        .get(HeaderName::CONTENT_DISPOSITION.as_str())
+        .ok_or("no content-disposition")?;
+    let disposition = ContentDisposition::parse(disposition.as_bytes())
+        .map_err(|e| format!("content-disposition: {e}"))?;
+    let _ = writeln!(
+        out,
+        "content-disposition {} filename={:?} safe={:?}",
+        disposition.disposition().as_str(),
+        disposition.filename().unwrap_or(""),
+        disposition.safe_filename().unwrap_or_default()
+    );
+
+    let accept_ch = AcceptCh::parse_lines(values(&HeaderName::ACCEPT_CH))
+        .map_err(|e| format!("accept-ch: {e}"))?;
+    let hints: Vec<&str> = accept_ch.hints().iter().map(HeaderName::as_str).collect();
+    let _ = writeln!(out, "accept-ch {}", hints.join(" "));
+
+    let deprecation = Deprecation::parse_lines(values(&HeaderName::DEPRECATION))
+        .map_err(|e| format!("deprecation: {e}"))?;
+    let _ = writeln!(out, "deprecation {}", deprecation.date());
+    Ok(out)
+}

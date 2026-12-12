@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- Docker end-to-end tests: header-field scenarios (`GET /fields`) in both
+  directions for HTTP/1.1 and `h2c`; `hypertxt-e2e` parses the `Link`,
+  `Link-Template`, `Content-Disposition`, `Accept-CH` and `Deprecation`
+  fields that nginx and Apache httpd send and sends them to curl.
 - `hypertxt-core`: API catalogs (RFC 9727) in the `api_catalog` module,
   behind the `api-catalog` feature (on by default in `hypertxt`): the
   well-known path, profile, catalog documents and `api-catalog` links.

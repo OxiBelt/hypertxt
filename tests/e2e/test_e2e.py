@@ -128,6 +128,14 @@ class FakeRun:
         self.calls.append(("hypertxt", protocol, port, path))
         return 0, f"{e2e.BODY}\n1.1", ""
 
+    def curl_fields(self, protocol: str, port: int, host: str):
+        self.calls.append(("curl fields", protocol, port, host))
+        return 0, "", ""
+
+    def hypertxt_fields(self, protocol: str, port: int):
+        self.calls.append(("hypertxt fields", protocol, port))
+        return 0, e2e.FIELDS_SUMMARY, ""
+
     def start_hypertxt_server(self, protocol: str) -> str:
         self.calls.append(("start", protocol))
         return f"hypertxt-{protocol}"
@@ -147,6 +155,8 @@ class RunScenarioTest(unittest.TestCase):
             ("hypertxt", "http1", 8080, "/e2e.txt"),
             ("start", "http1"),
             ("curl", "http1", port, e2e.HYPERTXT_PATH, "hypertxt-http1"),
+            ("hypertxt fields", "http1", 8080),
+            ("curl fields", "http1", port, "hypertxt-http1"),
         ])
         self.assertEqual(servers, {"http1": "hypertxt-http1"})
 
@@ -173,6 +183,57 @@ class RunScenarioTest(unittest.TestCase):
         self.assertIn("other", e2e.check_output(scenario, 0, "other\n1.1", ""))
         failure = e2e.check_output(scenario, 1, "", "refused\n")
         self.assertEqual(failure, "hypertxt exited with 1: refused")
+
+
+class FieldsTest(unittest.TestCase):
+    def test_peers_send_the_fields(self) -> None:
+        """The suites' configurations send `FIELDS` as they are."""
+        nginx = (e2e.PEER_DIR / "nginx-fields.conf").read_text()
+        httpd = (e2e.PEER_DIR / "httpd.conf").read_text()
+        for name, value in e2e.FIELDS.items():
+            with self.subTest(field=name):
+                quoted = value.replace('"', '\\"')
+                self.assertIn(f'add_header {name} "{quoted}" always;'.lower(), nginx.lower())
+                self.assertIn(
+                    f'header always set {name} "{quoted.replace("%", "%%")}"'.lower(),
+                    httpd.lower(),
+                )
+
+    def test_every_suite_runs_the_fields_both_ways(self) -> None:
+        for suite in e2e.SUITES:
+            with self.subTest(suite=suite):
+                kinds = {
+                    (s.client, s.server, s.protocol)
+                    for s in e2e.scenarios(suite) if s.fields
+                }
+                self.assertEqual(kinds, {
+                    (client, server, protocol)
+                    for client, server in (("hypertxt", "peer"), ("curl", "hypertxt"))
+                    for protocol in e2e.SUITES[suite].ports
+                    if e2e.PROTOCOLS[protocol].capability is not None
+                })
+
+    def test_check_fields_output(self) -> None:
+        hypertxt = e2e.Scenario("s", "h2c", "hypertxt", "peer", True)
+        self.assertIsNone(e2e.check_fields_output(hypertxt, 0, e2e.FIELDS_SUMMARY, ""))
+        self.assertIn("expected", e2e.check_fields_output(hypertxt, 0, "link\n", ""))
+        self.assertIn("exited", e2e.check_fields_output(hypertxt, 1, "", "no"))
+
+        curl = e2e.Scenario("s", "h2c", "curl", "hypertxt", True)
+        headers = {name: [value] for name, value in e2e.FIELDS.items()}
+        # As curl writes it, one field per line.
+        output = f"{e2e.BODY}\n2\n{json.dumps(headers, indent=0)}"
+        self.assertIsNone(e2e.check_fields_output(curl, 0, output, ""))
+        self.assertIsNone(e2e.check_output(curl, 0, output, ""))
+        headers["deprecation"] = ["@0"]
+        output = f"{e2e.BODY}\n2\n{json.dumps(headers)}"
+        self.assertIn("deprecation", e2e.check_fields_output(curl, 0, output, ""))
+        self.assertIn("HTTP/1.1", e2e.check_fields_output(
+            curl, 0, f"{e2e.BODY}\n1.1\n{{}}", ""
+        ))
+        self.assertIn("header JSON", e2e.check_fields_output(
+            curl, 0, f"{e2e.BODY}\n2\n{{not json", ""
+        ))
 
 
 if __name__ == "__main__":

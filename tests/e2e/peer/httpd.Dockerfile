@@ -5,4 +5,6 @@
 FROM httpd:2.4-alpine@sha256:a974601d1fc8ff8bb5e4e0dd5533b059d87ff42888ec95706638710958f61f8e
 COPY httpd.conf /usr/local/apache2/conf/hypertxt-e2e.conf
 COPY e2e.txt /usr/local/apache2/hypertxt-e2e/e2e.txt
+# The body of the header-field scenarios, served with their fields.
+COPY e2e.txt /usr/local/apache2/hypertxt-e2e/fields
 CMD ["httpd-foreground", "-f", "/usr/local/apache2/conf/hypertxt-e2e.conf"]
