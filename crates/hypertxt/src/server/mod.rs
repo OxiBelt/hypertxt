@@ -49,6 +49,8 @@ mod conditional;
 mod conn;
 #[cfg(feature = "h2")]
 mod h2;
+#[cfg(feature = "range")]
+mod range;
 
 use std::future::Future;
 use std::io;
@@ -65,6 +67,8 @@ use crate::body::Body;
 #[cfg(feature = "conditional")]
 pub use conditional::check_preconditions;
 pub use conn::serve_connection;
+#[cfg(feature = "range")]
+pub use range::{MAX_RANGES, respond_with_ranges};
 
 /// Answers requests.
 ///

@@ -42,6 +42,14 @@ sources = ["crates/hypertxt-core/src/alt_svc.rs", "crates/hypertxt-core/src/alt_
 topic = "core"
 sources = ["crates/hypertxt-core/src/field.rs", "crates/hypertxt-core/src/field_tests.rs", "crates/hypertxt-core/src/token.rs"]
 
+[targets.core_range]
+topic = "core"
+sources = [
+  "crates/hypertxt-core/src/range.rs",
+  "crates/hypertxt-core/src/range_tests.rs",
+  "crates/hypertxt-core/src/field.rs",
+]
+
 [targets.core_redirect]
 topic = "core"
 sources = [

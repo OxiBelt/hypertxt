@@ -18,6 +18,7 @@
 //! |---|---|---|
 //! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
 //! | `conditional` | `conditional` | Conditional requests (RFC 9110 §13) |
+//! | `range` | `range` | Range requests (RFC 9110 §14) |
 //! | `redirect` | `redirect` | Following redirects (RFC 9110 §15.4) |
 //! | `iri` | `iri` | Internationalized Resource Identifiers (RFC 3987) |
 //! | `origin` | `origin` | The Web origin concept and the `Origin` field (RFC 6454) |
@@ -128,6 +129,8 @@ pub mod priority;
 #[cfg(feature = "problem-details")]
 pub mod problem_details;
 mod protocol;
+#[cfg(feature = "range")]
+pub mod range;
 #[cfg(feature = "redirect")]
 pub mod redirect;
 #[cfg(feature = "sf")]
