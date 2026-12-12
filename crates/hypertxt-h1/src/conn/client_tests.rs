@@ -311,3 +311,85 @@ fn http10_upgrade_is_not_requested() {
         ErrorKind::UnexpectedData
     );
 }
+
+fn connect(authority: &str) -> RequestHead {
+    let mut head = RequestHead::new(Method::CONNECT, hypertxt_core::PathAndQuery::ROOT);
+    head.path = None;
+    head.authority = Some(hypertxt_core::Authority::from_bytes(authority.as_bytes()).unwrap());
+    head
+}
+
+#[test]
+fn no_tunnel_bytes_before_the_switch() {
+    // RFC 9931 §8: nothing but the request head goes out before the 2xx.
+    let mut conn = ClientConnection::new();
+    conn.send_request(connect("h:443")).unwrap();
+    assert_eq!(
+        conn.send_data(b"POST /upload HTTP/1.1\r\n")
+            .unwrap_err()
+            .kind(),
+        ErrorKind::User(UserError::BodyNotAllowed)
+    );
+    conn.finish(&HeaderMap::new()).unwrap();
+    assert!(conn.send_data(b"x").is_err());
+    assert!(conn.take_upgraded().is_none());
+    assert_eq!(
+        output(&mut conn),
+        "CONNECT h:443 HTTP/1.1\r\nhost: h:443\r\n\r\n"
+    );
+}
+
+#[test]
+fn connect_request_has_no_content() {
+    for (name, value) in [
+        (HeaderName::CONTENT_LENGTH, "5"),
+        (HeaderName::CONTENT_LENGTH, "0"),
+        (HeaderName::TRANSFER_ENCODING, "chunked"),
+    ] {
+        let mut conn = ClientConnection::new();
+        let mut head = connect("h:443");
+        head.headers.append(name, HeaderValue::from_static(value));
+        assert_eq!(
+            conn.send_request(head).unwrap_err().kind(),
+            ErrorKind::User(UserError::InvalidHead)
+        );
+        assert!(!conn.has_output());
+        assert!(conn.is_ready());
+    }
+}
+
+#[test]
+fn refused_connect_closes() {
+    let mut conn = ClientConnection::new();
+    conn.send_request(connect("h:443")).unwrap();
+    conn.finish(&HeaderMap::new()).unwrap();
+    conn.take_output();
+    conn.receive(b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n");
+    let got = events(&mut conn);
+    assert_eq!(status(&got[0]), 407);
+    assert_eq!(got[1], ClientEvent::End(HeaderMap::new()));
+    assert!(conn.is_closed());
+    assert!(!conn.is_upgraded());
+    assert!(conn.take_upgraded().is_none());
+    assert!(conn.send_request(get("http://h/")).is_err());
+}
+
+#[test]
+fn refused_upgrade_continues_in_http11() {
+    let mut conn = ClientConnection::new();
+    let mut head = get("http://h/");
+    head.headers
+        .append(HeaderName::CONNECTION, HeaderValue::from_static("upgrade"));
+    head.headers
+        .append(HeaderName::UPGRADE, HeaderValue::from_static("websocket"));
+    conn.send_request(head).unwrap();
+    conn.finish(&HeaderMap::new()).unwrap();
+    assert!(conn.take_upgraded().is_none());
+    conn.take_output();
+    conn.receive(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+    assert_eq!(events(&mut conn).len(), 2);
+    assert!(!conn.is_upgraded());
+    assert!(conn.is_ready());
+    conn.send_request(get("http://h/next")).unwrap();
+    assert_eq!(output(&mut conn), "GET /next HTTP/1.1\r\nhost: h\r\n\r\n");
+}
