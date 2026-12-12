@@ -39,9 +39,15 @@ const OWN_PRECONDITIONS: [HeaderName; 6] = [
 /// it whole; it does not store a body larger than
 /// [`max_body`](Self::max_body), or one whose reader dropped it first.
 ///
-/// Only `GET` and `HEAD` are answered from the cache: other methods
-/// (even those that [`CacheOptions`] makes cacheable, such as `QUERY`)
-/// go to the origin, as their keys would need the request content.
+/// `GET` and `HEAD` are answered from the cache, and so is `QUERY` (RFC
+/// 10008 §2.7) when [`CacheOptions::method`] makes it cacheable. A QUERY
+/// request is keyed on its content and on the fields that describe it
+/// (`Content-Type`, `Content-Encoding`, `Content-Language` and
+/// `Content-Location`), compared byte for byte and not normalized (so
+/// `Text/Plain` and `text/plain` are kept apart); only content held in memory
+/// ([`Body::full`]), without trailers and of at most
+/// [`max_body`](Self::max_body) bytes, is cached, and the key's copy of
+/// it counts towards the cache's size. Other methods go to the origin.
 /// Responses to unsafe methods invalidate what they change (§4.4).
 /// Requests with their own preconditions or `Range` go to the origin
 /// untouched, and so do targets that normalization would change (such as
@@ -106,8 +112,10 @@ impl MemoryCache {
     /// This cache with `options` (such as heuristic freshness). A
     /// client's cache serves one user: keep it private
     /// ([`CacheOptions::private`]) unless the client serves many users,
-    /// as a proxy does. Methods other than `GET` and `HEAD` are not
-    /// cached by the client, whatever `options` allow.
+    /// as a proxy does. Methods other than `GET`, `HEAD` and `QUERY` are
+    /// not cached by the client, whatever `options` allow; `QUERY` is
+    /// cached once `options` make it cacheable
+    /// (`CacheOptions::private().method(Method::QUERY)`).
     pub fn with_options(mut self, options: CacheOptions) -> Self {
         self.options = options;
         self
@@ -171,7 +179,7 @@ impl MemoryCache {
     /// Stores `body` for `policy` under `key`, replacing the responses
     /// that `request` would have chosen.
     fn insert(&self, key: CacheKey, request: &RequestHead, policy: CachePolicy, body: Vec<u8>) {
-        let size = body.len() + head_size(policy.head());
+        let size = body.len() + head_size(policy.head()) + key_size(&key);
         let mut store = self.lock();
         if size > store.max_bytes {
             return;
@@ -199,7 +207,7 @@ impl MemoryCache {
         let mut store = self.lock();
         let mut grown = 0;
         if let Some(entry) = store.entries.iter_mut().find(|entry| entry.id == id) {
-            let size = entry.body.len() + head_size(policy.head());
+            let size = entry.body.len() + head_size(policy.head()) + key_size(&entry.key);
             grown = size as isize - entry.size as isize;
             entry.size = size;
             entry.policy = policy;
@@ -244,6 +252,11 @@ impl Store {
     }
 }
 
+/// The memory a key's copy of the request content takes.
+fn key_size(key: &CacheKey) -> usize {
+    key.content_digest().map_or(0, <[u8]>::len)
+}
+
 /// An estimate of the memory a stored head takes.
 fn head_size(head: &ResponseHead) -> usize {
     head.headers
@@ -278,12 +291,17 @@ pub(super) async fn send(
     let only_if_cached = control
         .as_ref()
         .is_some_and(|control| control.contains("only-if-cached"));
-    // Other methods would need the request content in their keys.
-    let cacheable = head.method == Method::GET || head.method == Method::HEAD;
+    let query = head.method == Method::QUERY;
+    let cacheable = head.method == Method::GET
+        || head.method == Method::HEAD
+        || (query && cache.options.methods().contains(&head.method));
     let own = OWN_PRECONDITIONS
         .iter()
         .any(|name| head.headers.contains(name));
-    let key = CacheKey::new(&head).filter(|key| sent_as(key, &head));
+    let mut key = CacheKey::new(&head).filter(|key| sent_as(key, &head));
+    if query && cacheable && !own {
+        key = key.and_then(|key| with_content(key, &head, &body, cache.max_body));
+    }
     let replay = body.try_clone();
     let (Some(key), Some(replay), true, false) = (key, replay, cacheable, own) else {
         if only_if_cached {
@@ -354,6 +372,40 @@ pub(super) async fn send(
             fetch(client, cache, key, head, replay, on_informational).await
         }
     }
+}
+
+/// The fields that describe request content (RFC 9110 §8), which the key
+/// of a QUERY request covers with the content (RFC 10008 §2.7).
+const CONTENT_FIELDS: [HeaderName; 4] = [
+    HeaderName::CONTENT_TYPE,
+    HeaderName::CONTENT_ENCODING,
+    HeaderName::CONTENT_LANGUAGE,
+    HeaderName::CONTENT_LOCATION,
+];
+
+/// `key` for a QUERY request with `body`: its content and the fields that
+/// describe it, length-prefixed so that different requests never give
+/// the same bytes. `None` (the request goes to the origin) when the
+/// content is streamed, has trailers or is larger than `max`.
+fn with_content(key: CacheKey, head: &RequestHead, body: &Body, max: usize) -> Option<CacheKey> {
+    let content = body.in_memory()?;
+    if body.trailers().is_some() || content.len() > max {
+        return None;
+    }
+    let mut digest = Vec::with_capacity(content.len() + 64);
+    let mut put = |bytes: &[u8]| {
+        digest.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+        digest.extend_from_slice(bytes);
+    };
+    for name in &CONTENT_FIELDS {
+        let lines: Vec<_> = head.headers.get_all(name).collect();
+        put(&(lines.len() as u64).to_be_bytes());
+        for line in lines {
+            put(line.as_bytes());
+        }
+    }
+    put(content);
+    Some(key.with_content_digest(digest))
 }
 
 /// Whether `key` names the target that `head` is sent with, so that a
