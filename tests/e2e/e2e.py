@@ -499,9 +499,13 @@ def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None)
             servers: dict[str, str | None] = {}
             for scenario in scenarios(suite_name):
                 spec = PROTOCOLS[scenario.protocol]
-                if not scenario.capabilities <= capabilities:
+                missing = scenario.capabilities - capabilities
+                if missing:
+                    names = ", ".join(sorted(
+                        p.description for p in PROTOCOLS.values() if p.capability in missing
+                    ))
                     log(f"PENDING {scenario.name}: hypertxt does not implement "
-                        f"{spec.description} yet")
+                        f"{names} yet")
                     continue
                 try:
                     status, output, errors = run_scenario(

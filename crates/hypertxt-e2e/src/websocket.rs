@@ -6,8 +6,9 @@
 //! other path it sends every text and binary message back until the
 //! client closes. Other requests get the answer of the HTTP server.
 //!
-//! The client sends [`BODY`], expects the greeting and then the echo,
-//! closes normally and waits for the server's close frame. It sends first
+//! The client sends [`MESSAGE`], expects the greeting and then the echo,
+//! closes normally, waits for the server's close frame and prints the
+//! greeting. It sends first
 //! because Apache httpd's RFC 8441 proxy (`H2WebSockets`, 2.4.72) may
 //! hold the server's first message until the client sends one.
 
@@ -19,11 +20,15 @@ use hypertxt::{Body, Method, Request, RequestHead, Response, ResponseHead, Statu
 
 use crate::{BODY, CLIENT_TIMEOUT};
 
+/// The message the client sends, unlike the greeting so that the echo
+/// shows which way each went.
+const MESSAGE: &str = "hypertxt-e2e client\n";
+
 /// The path on which the server closes right after its greeting.
 pub(crate) const GREETING_PATH: &str = "/greeting";
 
 /// Runs the client against `url` (`ws://`), over `h2c` with RFC 8441 when
-/// `h2c` is set, and prints the echo, a newline and the HTTP version of
+/// `h2c` is set, and prints the greeting, a newline and the HTTP version of
 /// the handshake's response.
 pub(crate) async fn client(h2c: bool, url: &str) -> ExitCode {
     let client = Client::builder().http2_prior_knowledge(h2c).build();
@@ -36,9 +41,9 @@ pub(crate) async fn client(h2c: bool, url: &str) -> ExitCode {
             eprintln!("WebSocket failed: {error}");
             ExitCode::FAILURE
         }
-        Ok(Ok((echo, version))) => {
+        Ok(Ok((greeting, version))) => {
             let version = version.trim_start_matches("HTTP/");
-            print!("{echo}\n{version}");
+            print!("{greeting}\n{version}");
             ExitCode::SUCCESS
         }
     }
@@ -54,14 +59,14 @@ async fn exchange(client: &Client, url: &str) -> Result<(String, String), String
         .map_err(|error| format!("handshake: {error}"))?;
     let version = response.version.as_str().to_owned();
     socket
-        .send_text(BODY)
+        .send_text(MESSAGE)
         .await
         .map_err(|error| format!("send: {error}"))?;
     let greeting = text(&mut socket).await?;
-    if greeting != BODY {
-        return Err(format!("greeting {greeting:?}, expected {BODY:?}"));
-    }
     let echo = text(&mut socket).await?;
+    if echo != MESSAGE {
+        return Err(format!("echo {echo:?}, expected {MESSAGE:?}"));
+    }
     socket
         .close(Some((CloseCode::NORMAL, "")))
         .await
@@ -74,7 +79,7 @@ async fn exchange(client: &Client, url: &str) -> Result<(String, String), String
             }
             Some(Ok(_)) => {}
             Some(Err(error)) => return Err(format!("closing: {error}")),
-            None => return Ok((echo, version)),
+            None => return Ok((greeting, version)),
         }
     }
 }

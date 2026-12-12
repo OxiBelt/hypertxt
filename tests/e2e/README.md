@@ -33,8 +33,9 @@ by digest in `tests/e2e/peer/` and updated by Dependabot.
 
 ## Scenarios
 
-- **Baseline**: curl against the suite's server, for each protocol. These
-  check the matrix itself (images, network, test PKI, ports) and that the
+- **Baseline**: curl against the suite's server, for each protocol that
+  the server answers itself (not the WebSocket ones below). These check
+  the matrix itself (images, network, test PKI, ports) and that the
   expected protocol version was negotiated.
 - **hypertxt**: the `hypertxt-e2e` peer (`crates/hypertxt-e2e`) as the client
   against the suite's server (`hypertxt -> nginx`), and as the server for
@@ -42,20 +43,22 @@ by digest in `tests/e2e/peer/` and updated by Dependabot.
   the baseline does. They run for the protocols that
   `hypertxt-e2e capabilities` reports and are pending for the others; the
   run fails if the binary reports a name no protocol of the harness has.
-
 - **WebSocket**: neither nginx nor httpd is a WebSocket server, so the
   suite's server is a proxy on port 8082 to the `hypertxt-e2e` server of
   `ws`, reachable as `hypertxt-ws`: nginx and httpd over HTTP/1.1, and
   httpd also takes RFC 8441 from the client (`H2WebSockets`) and turns it
-  into an HTTP/1.1 `Upgrade`. The scenarios are curl and the `hypertxt-e2e`
-  client through the proxy (`hypertxt -> httpd -> hypertxt`), and curl
-  against the `hypertxt-e2e` server; for `ws-h2c`, which curl cannot
-  speak, the `hypertxt-e2e` client checks that server instead. The
+  into an HTTP/1.1 `Upgrade`. The scenarios of `ws` are curl and the
+  `hypertxt-e2e` client through the proxy (`hypertxt -> httpd ->
+  hypertxt`), and curl against the `hypertxt-e2e` server. curl cannot
+  speak `ws-h2c`, so its scenarios are the `hypertxt-e2e` client through
+  httpd, and that client against a `hypertxt-e2e` server of `ws-h2c`
+  (`hypertxt-ws-h2c`). The
   hypertxt server sends the body as a text message first. On `/greeting`
   it then closes with no status code, for curl, which cannot send and
   writes the payload of every frame it receives, close frames included,
-  to its output. On `/` it echoes messages: the hypertxt client sends the
-  body, expects the greeting and the echo, and closes normally. The client
+  to its output. On `/` it echoes messages: the hypertxt client sends a
+  message of its own, expects the greeting and the echo, closes normally
+  and prints the greeting. The client
   sends first because httpd 2.4.72 may hold the server's first message of
   an RFC 8441 tunnel until the client sends (seen with a plain Python
   backend too). The version checked is the one of the handshake's

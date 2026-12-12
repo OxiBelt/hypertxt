@@ -19,7 +19,7 @@
 //!
 //! The WebSocket capabilities are `ws` (RFC 6455 over HTTP/1.1) and
 //! `ws-h2c` (RFC 8441 over `h2c` with prior knowledge). Their client takes
-//! a `ws://` URL and prints the echo of its message in the same shape, the
+//! a `ws://` URL and prints the server's greeting in the same shape, the
 //! HTTP version being that of the handshake's response; their server also
 //! accepts WebSocket handshakes, as [`websocket`] describes, and answers
 //! other requests like the `http/1.1` or `h2c` server.
