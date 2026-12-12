@@ -641,15 +641,25 @@ fn invalidation() {
     );
     assert!(invalidated(&options, &post, &response(500, &[])).is_empty());
     assert!(invalidated(&options, &get("http://example.com/"), &res).is_empty());
+    // QUERY is safe (RFC 10008 §2).
     let mut query = post.clone();
-    query.method = Method::from_bytes(b"QUERY").unwrap();
-    assert_eq!(invalidated(&options, &query, &res).len(), 2);
+    query.method = Method::QUERY;
+    assert!(invalidated(&options, &query, &res).is_empty());
+    // An extension method that `Method` does not know to be safe.
+    let mut search = post.clone();
+    search.method = Method::from_bytes(b"SEARCH").unwrap();
+    assert_eq!(invalidated(&options, &search, &res).len(), 2);
     assert_eq!(
-        invalidated(&options.clone().method(query.method.clone()), &query, &res).len(),
+        invalidated(
+            &options.clone().method(search.method.clone()),
+            &search,
+            &res
+        )
+        .len(),
         2
     );
-    let options = options.safe_method(query.method.clone());
-    assert!(invalidated(&options, &query, &res).is_empty());
+    let options = options.safe_method(search.method.clone());
+    assert!(invalidated(&options, &search, &res).is_empty());
 }
 
 #[test]

@@ -5,6 +5,15 @@
 //! that streams the request body out and the response body in, so a
 //! response is returned as soon as its head arrives.
 //!
+//! Content is never buffered whole: each piece of a streamed request body
+//! is written when the caller sends it, and each piece of the response is
+//! handed out as it is read, while the request is still being sent if the
+//! server answers early. Over HTTP/1.1 the response keeps being read while
+//! request output waits to be written, so a server that echoes the request
+//! cannot stall the exchange. A request and its response can therefore
+//! carry a bidirectional exchange, which `Incremental: ?1` (RFC 10036, the
+//! `hypertxt::incremental` module) asks intermediaries to preserve.
+//!
 //! Only connecting has a time limit: wrap a request or a body read in
 //! `tokio::time::timeout` to bound the rest. Dropping the request future
 //! or the response body closes the connection. Idle pooled connections
@@ -338,6 +347,27 @@ impl Client {
         let uri = Uri::from_bytes(uri.as_bytes()).map_err(|_| ErrorKind::InvalidUri)?;
         let head = RequestHead::from_uri(Method::GET, uri);
         self.request(Request::new(head, Body::empty())).await
+    }
+
+    /// Sends a `QUERY` request (RFC 10008) for `uri` whose content, of
+    /// media type `content_type`, describes the query.
+    ///
+    /// QUERY is safe and idempotent: when `content` is held in memory, the
+    /// request is sent again on a new connection if a pooled one turns out
+    /// to be closed, as [`request`](Self::request) does for any idempotent
+    /// request; a streamed `content` is not retried. `Content-Type` is
+    /// required: a server must refuse a QUERY request without one
+    /// (RFC 10008 §2).
+    pub async fn query(
+        &self,
+        uri: &str,
+        content_type: HeaderValue,
+        content: impl Into<Body>,
+    ) -> Result<Response<Body>, Error> {
+        let uri = Uri::from_bytes(uri.as_bytes()).map_err(|_| ErrorKind::InvalidUri)?;
+        let mut head = RequestHead::from_uri(Method::QUERY, uri);
+        head.headers.insert(HeaderName::CONTENT_TYPE, content_type);
+        self.request(Request::new(head, content.into())).await
     }
 
     /// Sends `request` and returns the response once its head arrives; its

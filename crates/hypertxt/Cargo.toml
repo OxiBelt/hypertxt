@@ -20,7 +20,7 @@ all-features = true
 # Each protocol is a feature that adds its low-level crate as a module
 # (docs/Architecture.md).
 [features]
-default = ["h1", "h2", "sf", "ext-value", "content-disposition", "link", "uri-template", "link-template", "client-hints", "deprecation", "sunset", "json", "problem-details", "linkset", "api-catalog", "iri", "origin"]
+default = ["h1", "h2", "sf", "ext-value", "content-disposition", "link", "uri-template", "link-template", "client-hints", "deprecation", "sunset", "json", "problem-details", "linkset", "api-catalog", "iri", "origin", "query", "incremental"]
 # HTTP/1.1: `hypertxt::h1` (`hypertxt-h1`).
 h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
@@ -117,6 +117,10 @@ early-data = ["hypertxt-core/early-data"]
 delta = ["hypertxt-core/delta"]
 # Transparent content negotiation (RFC 2295): `hypertxt::tcn`.
 tcn = ["hypertxt-core/tcn"]
+# The QUERY method (RFC 10008): `hypertxt::query`; enables `sf`.
+query = ["sf", "hypertxt-core/query"]
+# Incremental forwarding (RFC 10036): `hypertxt::incremental`; enables `sf`.
+incremental = ["sf", "hypertxt-core/incremental"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
