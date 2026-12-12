@@ -2,8 +2,10 @@
 //!
 //! This crate holds what every protocol layer and the high-level API have
 //! in common (RFC 9110 semantics): [`Method`], [`StatusCode`], [`Version`],
-//! the fields of [`header`], the target URI components of [`uri`], and the
-//! [`RequestHead`] and [`ResponseHead`] of a message. It also holds the
+//! the fields of [`header`], the target URI components of [`uri`] (with
+//! the rest of RFC 3986: URI references, their resolution and
+//! normalization, and percent-encoding), and the [`RequestHead`] and
+//! [`ResponseHead`] of a message. It also holds the
 //! common syntax of field values in [`field`] (RFC 9110 §5.6), which the
 //! parsers of individual fields build on, the values that many fields
 //! share (dates in [`date`], media types in [`media_type`], entity tags in
@@ -15,6 +17,13 @@
 //! | Feature | Module | Specification |
 //! |---|---|---|
 //! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
+//! | `cache` | `cache` | HTTP caching (RFC 9111) |
+//! | `conditional` | `conditional` | Conditional requests (RFC 9110 §13) |
+//! | `negotiation` | `negotiation` | Content negotiation (RFC 9110 §12) |
+//! | `range` | `range` | Range requests (RFC 9110 §14) |
+//! | `redirect` | `redirect` | Following redirects (RFC 9110 §15.4) |
+//! | `iri` | `iri` | Internationalized Resource Identifiers (RFC 3987) |
+//! | `origin` | `origin` | The Web origin concept and the `Origin` field (RFC 6454) |
 //!
 //! The protocol crates (`hypertxt-h1`, `hypertxt-h2` and later
 //! `hypertxt-h3`) map their wire formats onto these types, so code written
@@ -25,12 +34,37 @@
 //! The crate needs only `alloc` and has no dependencies.
 //!
 //! Header field syntaxes that not every application needs are optional
-//! modules, each behind the Cargo feature of the same name:
+//! modules, each behind a Cargo feature:
 //!
 //! | Feature | Module | Specification |
 //! |---|---|---|
 //! | `sf` | [`sf`] | Structured Field Values (RFC 9651) |
 //! | `ext-value` | [`ext_value`] | Extended parameter values (RFC 8187) |
+//! | `content-disposition` | [`content_disposition`] | `Content-Disposition` (RFC 6266); enables `ext-value` |
+//! | `link` | [`link`] | The `Link` field (RFC 8288); enables `ext-value` |
+//! | `uri-template` | [`uri_template`] | URI Templates (RFC 6570) |
+//! | `link-template` | [`link_template`] | The `Link-Template` field (RFC 9652); enables `sf`, `uri-template` and `link` |
+//! | `client-hints` | [`client_hints`] | The `Accept-CH` field (RFC 8942); enables `sf` |
+//! | `deprecation` | [`deprecation`] | The `Deprecation` field (RFC 9745); enables `sf` |
+//! | `sunset` | [`sunset`] | The `Sunset` field (RFC 8594) |
+//! | `json` | [`json`] | JSON (RFC 8259), strict, with the I-JSON rules |
+//! | `problem-details` | [`problem_details`] | Problem Details for HTTP APIs (RFC 9457); enables `json` |
+//! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
+//! | `query` | [`query`] | The QUERY method's fields and checks (RFC 10008) |
+//! | `incremental` | [`incremental`] | Incremental forwarding of messages (RFC 10036) |
+//! | `api-catalog` | [`api_catalog`] | API catalogs (RFC 9727); enables `linkset` |
+//! | `priority` | [`priority`] | The `Priority` field (RFC 9218); enables `sf` |
+//! | `alt-svc` | [`alt_svc`] | The `Alt-Svc` field and a cache of alternative services (RFC 7838) |
+//! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
+//! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
+//! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
+//! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
+//!
+//! Without a feature, since it needs no more than a status code and a
+//! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers
+//! (RFC 7725). The status codes of RFC 6585 (428, 429,
+//! 431, 511) are [`StatusCode`] constants; the HTTP/1.1 and HTTP/2
+//! layers answer 431 to field sections over their limits.
 
 #![no_std]
 
@@ -72,29 +106,86 @@ compile_error!(
      `[target.'cfg(target_arch = \"x86_64\")']` in `.cargo/config.toml`)"
 );
 
+#[cfg(feature = "alt-svc")]
+pub mod alt_svc;
+#[cfg(feature = "api-catalog")]
+pub mod api_catalog;
 #[cfg(feature = "auth")]
 pub mod auth;
+#[cfg(feature = "cache")]
+pub mod cache;
+#[cfg(feature = "client-hints")]
+pub mod client_hints;
+#[cfg(feature = "conditional")]
+pub mod conditional;
+#[cfg(feature = "content-disposition")]
+pub mod content_disposition;
 pub mod date;
+#[cfg(feature = "delta")]
+pub mod delta;
+#[cfg(feature = "deprecation")]
+pub mod deprecation;
+#[cfg(feature = "early-data")]
+pub mod early_data;
 pub mod encoding;
 pub mod etag;
 #[cfg(feature = "ext-value")]
 pub mod ext_value;
 pub mod field;
 pub mod header;
+#[cfg(feature = "incremental")]
+pub mod incremental;
+#[cfg(feature = "iri")]
+pub mod iri;
+#[cfg(feature = "json")]
+pub mod json;
+pub mod legal;
+#[cfg(feature = "link")]
+pub mod link;
+#[cfg(feature = "link-template")]
+pub mod link_template;
+#[cfg(feature = "linkset")]
+pub mod linkset;
 pub mod media_type;
 mod message;
 mod method;
+#[cfg(feature = "negotiation")]
+pub mod negotiation;
+#[cfg(feature = "origin")]
+pub mod origin;
+#[cfg(feature = "patch")]
+pub mod patch;
+#[cfg(feature = "priority")]
+pub mod priority;
+#[cfg(feature = "problem-details")]
+pub mod problem_details;
+mod protocol;
+#[cfg(feature = "query")]
+pub mod query;
+#[cfg(feature = "range")]
+pub mod range;
+#[cfg(feature = "redirect")]
+pub mod redirect;
 #[cfg(feature = "sf")]
 pub mod sf;
 mod status;
+#[cfg(feature = "sunset")]
+pub mod sunset;
+#[cfg(any(feature = "patch", feature = "delta"))]
+mod syntax;
 mod token;
 pub mod uri;
+#[cfg(feature = "uri-template")]
+pub mod uri_template;
 mod version;
+#[cfg(feature = "webdav")]
+pub mod webdav;
 
 #[doc(inline)]
 pub use header::{HeaderMap, HeaderName, HeaderValue};
 pub use message::{Request, RequestHead, Response, ResponseHead};
 pub use method::{InvalidMethod, Method};
+pub use protocol::{InvalidProtocol, Protocol};
 pub use status::{InvalidStatusCode, StatusCode};
 #[doc(inline)]
 pub use uri::{Authority, PathAndQuery, Scheme, Uri};

@@ -29,6 +29,7 @@ Current layout:
 - `crates/hypertxt-security/`: sans-I/O HTTP security mechanisms
   (authentication schemes, message signatures, digests, encrypted content
   coding) behind a cryptography provider interface.
+- `crates/hypertxt-ws/`: WebSocket Protocol (RFC 6455) without I/O.
 - `crates/hypertxt-h3/`: HTTP/3 placeholder (unpublished, no items).
 - `crates/hypertxt-e2e/`: HTTP peer of the Docker end-to-end tests (test
   tooling, not published).
