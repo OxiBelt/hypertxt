@@ -53,6 +53,8 @@
 
 #[cfg(feature = "alt-svc")]
 mod alt_svc;
+#[cfg(feature = "auth")]
+mod auth;
 mod exchange;
 #[cfg(feature = "h2")]
 mod h2;
@@ -74,6 +76,9 @@ use crate::body::Body;
 use crate::error::{Error, ErrorKind};
 use pool::{Key, Pool};
 
+#[cfg(feature = "auth")]
+pub use auth::{Authenticator, Unauthorized};
+
 /// Client settings.
 #[derive(Clone, Debug)]
 struct Config {
@@ -85,6 +90,9 @@ struct Config {
     /// The HTTP/2 settings, when requests use `h2c` with prior knowledge.
     #[cfg(feature = "h2")]
     http2: Option<hypertxt_h2::Config>,
+    /// Answers `401` challenges.
+    #[cfg(feature = "auth")]
+    authenticator: Option<auth::Shared>,
     /// How many origins the cache of alternative services holds.
     #[cfg(feature = "alt-svc")]
     alt_svc_origins: usize,
@@ -103,6 +111,8 @@ impl Default for Config {
             ))),
             #[cfg(feature = "h2")]
             http2: None,
+            #[cfg(feature = "auth")]
+            authenticator: None,
             #[cfg(feature = "alt-svc")]
             alt_svc_origins: 256,
         }
@@ -182,6 +192,20 @@ impl Builder {
         self
     }
 
+    /// Answers the challenges of `401 Unauthorized` responses: the request
+    /// is sent once more with the credentials `authenticator` returns
+    /// (RFC 9110 §11.6.2), if its body is held in memory. Off by default.
+    ///
+    /// The authenticator must scope its credentials to the origin and realm
+    /// they are for ([`Authenticator`]). With an authenticator, the client
+    /// keeps a copy of every body held in memory until the response head
+    /// arrives, so that it can send it again.
+    #[cfg(feature = "auth")]
+    pub fn authenticator(mut self, authenticator: impl Authenticator + 'static) -> Self {
+        self.config.authenticator = Some(auth::Shared(Arc::new(authenticator)));
+        self
+    }
+
     /// How many origins the client keeps the alternative services of
     /// (RFC 7838, default 256; 0 keeps none). See [`Client::alternatives`].
     #[cfg(feature = "alt-svc")]
@@ -256,6 +280,10 @@ impl Client {
     /// any response arrives, if its method is idempotent (RFC 9110 §9.2.2):
     /// the server may have acted on the first attempt.
     ///
+    /// With an authenticator (`Builder::authenticator`, feature `auth`), a
+    /// `401` response whose challenges it answers is dropped and the
+    /// request sent again, once, with the credentials in `Authorization`.
+    ///
     /// A `CONNECT` request must have an empty body and no framing fields
     /// (RFC 9110 §9.3.6). Over HTTP/1.1, protocol switches are not taken: a
     /// 101 (Switching Protocols) response or a 2xx response to `CONNECT`
@@ -266,9 +294,41 @@ impl Client {
     /// extended `CONNECT` with the `extended-connect` feature (RFC 8441),
     /// whose body is the tunnel's data (see the module docs).
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
+        #[cfg(feature = "auth")]
+        if let Some(authenticator) = &self.inner.config.authenticator {
+            let (head, body) = request.into_parts();
+            let replay = body.try_clone().map(|body| (head.clone(), body));
+            let response = self.send(Request::new(head, body)).await?;
+            let Some((mut head, body)) = replay else {
+                return Ok(response);
+            };
+            let Some(challenges) = auth::challenges(&response) else {
+                return Ok(response);
+            };
+            let unauthorized = Unauthorized {
+                request: &head,
+                response: &response.head,
+                challenges: &challenges,
+            };
+            let Some(credentials) = authenticator.0.respond(&unauthorized) else {
+                return Ok(response);
+            };
+            let value = credentials.to_header_value();
+            if head.headers.get(HeaderName::AUTHORIZATION) == Some(&value) {
+                // These credentials were refused already.
+                return Ok(response);
+            }
+            drop(response);
+            auth::authorize(&mut head, &credentials);
+            return self.send(Request::new(head, body)).await;
+        }
+        self.send(request).await
+    }
+
+    async fn send(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
-        let response = self.send(&key, head, body).await;
+        let response = self.dispatch(&key, head, body).await;
         #[cfg(feature = "alt-svc")]
         if let Ok(response) = &response {
             self.inner
@@ -302,7 +362,8 @@ impl Client {
         self.inner.alt_svc.network_changed();
     }
 
-    async fn send(
+    /// Sends a prepared request to the server.
+    async fn dispatch(
         &self,
         key: &Key,
         head: RequestHead,

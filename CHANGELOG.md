@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the authentication framework of RFC 9110 §11 (`auth`,
+  feature `auth`): challenges, credentials, `token68` and authentication
+  parameters, with secrets kept out of `Debug`.
+- `hypertxt`: the `auth` feature, with `client::Authenticator` (given
+  the request, the `401` head and its challenges) for sending a request
+  again with credentials.
 - `hypertxt-h1`: optimistic protocol transitions (RFC 9931). A server
   response that refuses `CONNECT` closes the connection without reading
   the requests after it, whatever the request's `Connection` options;

@@ -44,6 +44,11 @@ origin-frame = ["h2", "hypertxt-h2/origin-frame"]
 # `extended-connect` (RFC 8441).
 ws = ["dep:hypertxt-ws"]
 
+# Optional HTTP semantics: the sans-I/O module of `hypertxt-core` with the
+# same name, plus what the client and server do with it.
+# The authentication framework (RFC 9110 §11): `hypertxt::auth`, and
+# `client::Authenticator` for answering `401` challenges.
+auth = ["hypertxt-core/auth"]
 # Optional header field syntaxes of `hypertxt-core`, passed through; see its
 # manifest.
 # Structured Field Values (RFC 9651): `hypertxt::sf`.

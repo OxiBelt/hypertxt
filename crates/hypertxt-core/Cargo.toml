@@ -17,9 +17,12 @@ include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 [package.metadata.docs.rs]
 all-features = true
 
-# Optional header field syntaxes, one module each (src/lib.rs). None has a
-# dependency.
+# Optional parts of the HTTP semantics and optional header field syntaxes,
+# one module each (src/lib.rs). None has a dependency. The `hypertxt`
+# crate passes each one through and adds what it needs at run time.
 [features]
+# The authentication framework (RFC 9110 §11): `hypertxt_core::auth`.
+auth = []
 # Structured Field Values for HTTP (RFC 9651): `hypertxt_core::sf`.
 sf = []
 # Extended parameter values (RFC 8187): `hypertxt_core::ext_value`.

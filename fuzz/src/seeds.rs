@@ -13,6 +13,7 @@ pub type Target = (&'static str, fn(&[u8]), fn() -> Vec<Vec<u8>>);
 /// Every fuzz target.
 pub const TARGETS: &[Target] = &[
     ("core_types", crate::core_types, core_types),
+    ("core_auth", crate::core_auth, core_auth),
     ("core_encoding", crate::core_encoding, core_encoding),
     ("core_alt_svc", crate::core_alt_svc, core_alt_svc),
     ("core_field", crate::core_field, core_field),
@@ -134,6 +135,19 @@ fn ws_handshake() -> Vec<Vec<u8>> {
           Sec-WebSocket-Protocol: chat\r\n\r\n",
         b"\x01HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
           Connection: Upgrade\r\nSec-WebSocket-Accept: x\r\n\r\n",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_auth() -> Vec<Vec<u8>> {
+    [
+        &br#"Newauth realm="apps", type=1, title="Login to \"apps\"", Basic realm="simple""#[..],
+        b"Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==",
+        br#"Digest username="Mufasa", realm="http-auth@example.org", nc=00000001"#,
+        b"Negotiate, Bearer , Other x=\"\"",
+        br#"nextnonce="abc", qop=auth"#,
     ]
     .iter()
     .map(|s| s.to_vec())
