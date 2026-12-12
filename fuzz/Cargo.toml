@@ -320,3 +320,24 @@ path = "fuzz_targets/sec_digest_auth.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sec_scram"
+path = "fuzz_targets/sec_scram.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sec_hoba"
+path = "fuzz_targets/sec_hoba.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sec_mutual"
+path = "fuzz_targets/sec_mutual.rs"
+test = false
+doc = false
+bench = false
