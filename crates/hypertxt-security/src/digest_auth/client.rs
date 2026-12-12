@@ -36,6 +36,9 @@ pub struct DigestClient {
     password: Zeroizing<String>,
     pub(super) nc: u32,
     session: Option<Session>,
+    /// Whether a request of the session used `auth-int`, which a new
+    /// challenge must then still offer.
+    used_auth_int: bool,
 }
 
 /// The session key of a `-sess` algorithm: the cnonce of the first
@@ -93,6 +96,14 @@ pub enum MutualAuth {
 impl DigestClient {
     /// A session for `challenge`, with the user's name and password.
     ///
+    /// The session takes `challenge` as it is: the checks of
+    /// [`update_challenge`](Self::update_challenge) against a weaker
+    /// algorithm, a dropped `userhash` or a dropped `auth-int` hold
+    /// within a session only. A caller that builds a new session after a
+    /// challenge without `stale=true` (§3.6) keeps its own minimum, such
+    /// as the algorithm and `userhash` of the previous session, and checks
+    /// the new challenge against it before calling this.
+    ///
     /// With `charset=UTF-8`, the user name is enforced as
     /// UsernameCasePreserved (part by part, for space-separated userparts)
     /// and the password as OpaqueString (§4). Fails if the provider lacks
@@ -113,6 +124,7 @@ impl DigestClient {
             password,
             nc: 0,
             session: None,
+            used_auth_int: false,
         })
     }
 
@@ -139,12 +151,27 @@ impl DigestClient {
     /// `SHA-256` to `MD5`: `MD5` is taken only by a session that was
     /// already `MD5`. A `-sess` variant of the same hash, or a stronger
     /// hash, is taken.
+    ///
+    /// For the same reason, it fails with [`Error::UserhashDowngrade`] if
+    /// the session's challenge had `userhash=true` and the new one does
+    /// not, which would send the user name in the clear (§3.4.4), and
+    /// with [`Error::QopDowngrade`] if a request of the session used
+    /// `auth-int` and the new challenge does not offer it, which would
+    /// leave request bodies without integrity protection. A challenge
+    /// that adds `userhash` or `auth-int` is taken. On any error the
+    /// session is unchanged.
     pub fn update_challenge(&mut self, challenge: DigestChallenge) -> Result<(), Error> {
         if challenge.realm() != self.challenge.realm() {
             return Err(Error::RealmMismatch);
         }
         if challenge.algorithm().rank() < self.challenge.algorithm().rank() {
             return Err(Error::AlgorithmDowngrade);
+        }
+        if self.challenge.userhash() && !challenge.userhash() {
+            return Err(Error::UserhashDowngrade);
+        }
+        if self.used_auth_int && !challenge.supports_qop(Qop::AuthInt) {
+            return Err(Error::QopDowngrade);
         }
         challenge.algorithm().hash(self.provider)?;
         let (username, password) =
@@ -296,6 +323,7 @@ impl DigestClient {
             });
         }
         self.nc = nc;
+        self.used_auth_int |= qop == Qop::AuthInt;
         Ok(Authorization {
             credentials,
             check: ResponseCheck {

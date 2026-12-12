@@ -169,15 +169,24 @@ fn form_body_with_a_bad_token() {
 #[test]
 fn rfc6750_section_2_2_form_body_rules() {
     let body = b"access_token=mF_9.B5f-4.1JqM";
-    // The method MUST NOT be `GET`.
-    let e = BearerToken::from_form_body(&Method::GET, FORM, body).unwrap_err();
-    assert_eq!(e, Error::FormBodyWithGet);
-    assert_eq!(e.error_code(), Some(ErrorCode::InvalidRequest));
+    // The method MUST give the content defined semantics: not `GET`,
+    // `HEAD`, `DELETE`, `TRACE` or `CONNECT` (RFC 9110 §9.3).
+    for method in [
+        Method::GET,
+        Method::HEAD,
+        Method::DELETE,
+        Method::TRACE,
+        Method::CONNECT,
+    ] {
+        let e = BearerToken::from_form_body(&method, FORM, body).unwrap_err();
+        assert_eq!(e, Error::FormBodyMethod, "{method:?}");
+        assert_eq!(e.error_code(), Some(ErrorCode::InvalidRequest));
+    }
     // Even with a malformed or repeated token.
     for body in [&b"access_token=a+b"[..], b"access_token=a&access_token=b"] {
         assert_eq!(
             BearerToken::from_form_body(&Method::GET, FORM, body).unwrap_err(),
-            Error::FormBodyWithGet
+            Error::FormBodyMethod
         );
     }
     // A `GET` body without a token is not this method.
@@ -186,8 +195,10 @@ fn rfc6750_section_2_2_form_body_rules() {
             .unwrap()
             .is_none()
     );
-    // Other methods with a body.
-    for method in [Method::PUT, Method::PATCH, Method::DELETE] {
+    // Methods whose content has defined semantics, and extension
+    // methods.
+    let extension = Method::from_bytes(b"PROPFIND").unwrap();
+    for method in [Method::POST, Method::PUT, Method::PATCH, extension] {
         assert!(
             BearerToken::from_form_body(&method, FORM, body)
                 .unwrap()
@@ -221,7 +232,7 @@ fn rfc6750_section_2_2_form_body_rules() {
         .form_body(&Method::GET, FORM, body)
         .extract()
         .unwrap_err();
-    assert_eq!(e, Error::FormBodyWithGet);
+    assert_eq!(e, Error::FormBodyMethod);
 }
 
 #[test]

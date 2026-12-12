@@ -22,9 +22,13 @@ use crate::userpass;
 
 /// The user name and password whose work [`DigestServer::verify`] does
 /// for a user it cannot check against a stored password. Both pass the
-/// PRECIS profiles and any `charset`.
-const DUMMY_USERNAME: &str = "hypertxt-digest-dummy-user";
-const DUMMY_PASSWORD: &str = "hypertxt digest dummy password";
+/// PRECIS profiles and any `charset`. They are short (4 and 8 octets),
+/// so that the `H(A1)` input `name ":" realm ":" password` takes no more
+/// hash blocks than typical credentials do: MD5 and SHA-256 hash blocks
+/// of 64 octets, and one block holds at most 55 octets of input; a long
+/// dummy pair would make an unknown user slower than a known one.
+const DUMMY_USERNAME: &str = "user";
+const DUMMY_PASSWORD: &str = "password";
 
 /// The user name of credentials (§3.4, §3.4.4).
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -581,9 +585,15 @@ impl DigestServer {
     ///
     /// What remains is outside this function or small: the time `lookup`
     /// takes, which the caller should make independent of whether the
-    /// user exists, and the PRECIS preparation, whose time depends on the
+    /// user exists; the PRECIS preparation, whose time depends on the
     /// length and characters of the stored name and password rather than
-    /// the dummy ones.
+    /// the dummy ones; and the hashing, whose time depends on the length
+    /// of its input, one hash block per 64 octets (128 for SHA-512-256).
+    /// The dummy pair is short (4 and 8 octets), so that an unknown user
+    /// costs no more hash blocks than typical credentials; a user stored
+    /// with a name, realm and password that together need more blocks
+    /// than the dummy pair takes longer than an unknown user, by a few
+    /// hash block computations per extra block.
     pub fn verify<L, N>(
         &self,
         credentials: &DigestCredentials,

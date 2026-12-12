@@ -8,8 +8,10 @@
 //!   [`BearerToken::to_credentials`] and [`BearerToken::from_credentials`];
 //! - the `access_token` parameter of an
 //!   `application/x-www-form-urlencoded` request body (§2.2), which
-//!   resource servers may support, never with `GET` and with an ASCII
-//!   body only: [`BearerToken::from_form_body`];
+//!   resource servers may support, only with a method whose content has
+//!   defined semantics (not `GET`, `HEAD`, `DELETE`, `TRACE` or
+//!   `CONNECT`) and with an ASCII body only:
+//!   [`BearerToken::from_form_body`];
 //! - the `access_token` parameter of the URI query (§2.3). RFC 9700
 //!   §4.3.2 now says that clients MUST NOT send tokens this way, since
 //!   URIs end up in logs and browser histories: no client API here builds
@@ -113,9 +115,12 @@ pub enum Error {
     DuplicateToken,
     /// The request carries a token in more than one way (§2).
     MultipleMethods,
-    /// A `GET` request carries `access_token` in its form body, which
-    /// §2.2 forbids.
-    FormBodyWithGet,
+    /// A request carries `access_token` in its form body with a method
+    /// whose content has no defined semantics (RFC 9110 §9.3): `GET`,
+    /// `HEAD`, `DELETE`, `TRACE` or `CONNECT`. §2.2 allows the form body
+    /// only with a method "for which the request-body has defined
+    /// semantics".
+    FormBodyMethod,
     /// A form body that carries `access_token` holds octets other than
     /// ASCII, which §2.2 forbids.
     NonAsciiFormBody,
@@ -147,7 +152,7 @@ impl Error {
             Self::InvalidToken | Self::TokenTooLong => Some(ErrorCode::InvalidToken),
             Self::DuplicateToken
             | Self::MultipleMethods
-            | Self::FormBodyWithGet
+            | Self::FormBodyMethod
             | Self::NonAsciiFormBody => Some(ErrorCode::InvalidRequest),
             Self::NotBearer | Self::InvalidChallenge | Self::EmptyChallenge => None,
         }
@@ -162,7 +167,9 @@ impl fmt::Display for Error {
             Self::TokenTooLong => "Bearer: the token is too long",
             Self::DuplicateToken => "Bearer: access_token appears more than once",
             Self::MultipleMethods => "Bearer: the token is sent in more than one way",
-            Self::FormBodyWithGet => "Bearer: a GET request carries the token in its body",
+            Self::FormBodyMethod => {
+                "Bearer: the request method gives its body no defined semantics"
+            }
             Self::NonAsciiFormBody => "Bearer: the form body with the token is not ASCII",
             Self::InvalidChallenge => "Bearer: invalid challenge",
             Self::EmptyChallenge => "Bearer: a challenge needs a parameter",
@@ -233,10 +240,13 @@ impl BearerToken {
     /// that its `+` and `/` arrive percent-encoded.
     ///
     /// A body that carries `access_token` must follow §2.2: the method
-    /// MUST NOT be `GET` ([`Error::FormBodyWithGet`]) and the body MUST
-    /// be ASCII only ([`Error::NonAsciiFormBody`]); both are an
-    /// `invalid_request`. These rules do not apply to a body without
-    /// `access_token`, which does not use this method.
+    /// MUST be one for which the request content has defined semantics,
+    /// so not `GET`, `HEAD`, `DELETE`, `TRACE` or `CONNECT`, whose
+    /// content RFC 9110 §9.3 leaves without defined semantics
+    /// ([`Error::FormBodyMethod`]), and the body MUST be ASCII only
+    /// ([`Error::NonAsciiFormBody`]); both are an `invalid_request`.
+    /// These rules do not apply to a body without `access_token`, which
+    /// does not use this method.
     ///
     /// The caller passes the body single-part, after any content and
     /// transfer coding is removed, and with its size bounded (§2.2).
