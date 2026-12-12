@@ -33,6 +33,8 @@
 //! | Feature | Module | Client and server |
 //! |---|---|---|
 //! | `auth` | `hypertxt::auth` (RFC 9110 §11) | `client::Authenticator` answers `401` challenges |
+//! | `iri` | `hypertxt::iri` (RFC 3987) | |
+//! | `origin` | `hypertxt::origin` (RFC 6454) | |
 //!
 //! The optional field syntaxes of `hypertxt-core` are features of the same
 //! name, re-exported at the root with the other shared types:

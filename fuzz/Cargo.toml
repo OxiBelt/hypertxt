@@ -17,7 +17,7 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-hypertxt-core = { path = "../crates/hypertxt-core", features = ["alt-svc", "auth"] }
+hypertxt-core = { path = "../crates/hypertxt-core", features = ["alt-svc", "auth", "iri", "origin"] }
 hypertxt-h1 = { path = "../crates/hypertxt-h1" }
 hypertxt-h2 = { path = "../crates/hypertxt-h2", features = ["alt-svc", "extended-connect", "origin-frame", "priority"] }
 hypertxt-ws = { path = "../crates/hypertxt-ws" }
@@ -76,6 +76,20 @@ bench = false
 [[bin]]
 name = "core_types"
 path = "fuzz_targets/core_types.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_uri"
+path = "fuzz_targets/core_uri.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "iri_origin"
+path = "fuzz_targets/iri_origin.rs"
 test = false
 doc = false
 bench = false

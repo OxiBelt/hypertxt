@@ -23,6 +23,11 @@ all-features = true
 [features]
 # The authentication framework (RFC 9110 §11): `hypertxt_core::auth`.
 auth = []
+# Internationalized Resource Identifiers (RFC 3987): `hypertxt_core::iri`.
+iri = []
+# The Web origin concept and the `Origin` field (RFC 6454):
+# `hypertxt_core::origin`.
+origin = []
 # Structured Field Values for HTTP (RFC 9651): `hypertxt_core::sf`.
 sf = []
 # Extended parameter values (RFC 8187): `hypertxt_core::ext_value`.

@@ -18,6 +18,8 @@ pub const TARGETS: &[Target] = &[
     ("core_alt_svc", crate::core_alt_svc, core_alt_svc),
     ("core_field", crate::core_field, core_field),
     ("core_semantics", crate::core_semantics, core_semantics),
+    ("core_uri", crate::core_uri, core_uri),
+    ("iri_origin", crate::iri_origin, iri_origin),
     ("h1_request_head", crate::h1_request_head, h1_request_head),
     (
         "h1_response_head",
@@ -207,6 +209,46 @@ fn core_semantics() -> Vec<Vec<u8>> {
         br#"multipart/form-data;boundary="a b""#,
         br#"W/"xyzzy""#,
         br#""a", W/"b,c" ,, "d""#,
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn iri_origin() -> Vec<Vec<u8>> {
+    [
+        "http://r\u{e9}sum\u{e9}.example.org/\u{3c0}?\u{e000}#\u{1f600}",
+        "http://\u{e1}/b/c/d;p?q\n../\u{3c0}/./g?y#s",
+        "http://www.example.org/D%C3%BCrst%FC%e2%80%ae",
+        "x:/a/b\n..//\u{3c0}",
+        "https://Example.COM:8443",
+        "https://a.example http://[::1]:81",
+        "null",
+        "foo://h:1",
+        "http://%31.2.3.4/%D8%9C",
+        "http://[V1.A]:80",
+        "Ws://M:84403",
+    ]
+    .iter()
+    .map(|s| s.as_bytes().to_vec())
+    .collect()
+}
+
+fn core_uri() -> Vec<Vec<u8>> {
+    [
+        &b"https://user:pw@[::1]:8080/a/./b/../c?q=1#f"[..],
+        b"http://a/b/c/d;p?q\n../../g?y#s",
+        b"eXAMPLE://a/./b/../b/%63/%7bfoo%7d",
+        b"x:/a/b\n..//g",
+        b"mailto:a@example.com",
+        b"http://a/b\nftp:x",
+        b"urn:example:a/../b",
+        b"http://h/a b/?x=<1>#f#g",
+        b"//h:/p",
+        b"192.0.2.1",
+        b"[v7.a:b]",
+        b"/a{b}%zz?c|d",
+        b"%41%2f%",
     ]
     .iter()
     .map(|s| s.to_vec())

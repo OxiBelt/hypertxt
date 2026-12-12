@@ -2,8 +2,10 @@
 //!
 //! This crate holds what every protocol layer and the high-level API have
 //! in common (RFC 9110 semantics): [`Method`], [`StatusCode`], [`Version`],
-//! the fields of [`header`], the target URI components of [`uri`], and the
-//! [`RequestHead`] and [`ResponseHead`] of a message. It also holds the
+//! the fields of [`header`], the target URI components of [`uri`] (with
+//! the rest of RFC 3986: URI references, their resolution and
+//! normalization, and percent-encoding), and the [`RequestHead`] and
+//! [`ResponseHead`] of a message. It also holds the
 //! common syntax of field values in [`field`] (RFC 9110 §5.6), which the
 //! parsers of individual fields build on, the values that many fields
 //! share (dates in [`date`], media types in [`media_type`], entity tags in
@@ -15,6 +17,8 @@
 //! | Feature | Module | Specification |
 //! |---|---|---|
 //! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
+//! | `iri` | `iri` | Internationalized Resource Identifiers (RFC 3987) |
+//! | `origin` | `origin` | The Web origin concept and the `Origin` field (RFC 6454) |
 //!
 //! The protocol crates (`hypertxt-h1`, `hypertxt-h2` and later
 //! `hypertxt-h3`) map their wire formats onto these types, so code written
@@ -100,6 +104,8 @@ pub mod etag;
 pub mod ext_value;
 pub mod field;
 pub mod header;
+#[cfg(feature = "iri")]
+pub mod iri;
 #[cfg(feature = "json")]
 pub mod json;
 #[cfg(feature = "link")]
@@ -111,6 +117,8 @@ pub mod linkset;
 pub mod media_type;
 mod message;
 mod method;
+#[cfg(feature = "origin")]
+pub mod origin;
 #[cfg(feature = "priority")]
 pub mod priority;
 #[cfg(feature = "problem-details")]
