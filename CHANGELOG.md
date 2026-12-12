@@ -6,6 +6,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: link sets (RFC 9264) in the `linkset` module, behind the
+  `linkset` feature (on by default in `hypertxt`): `application/linkset`
+  and `application/linkset+json`, read into and written from `Link`s.
 - `hypertxt-core`: Problem Details for HTTP APIs (RFC 9457) in the
   `problem_details` module, behind the `problem-details` feature (on by
   default in `hypertxt`): reading and writing `application/problem+json`.

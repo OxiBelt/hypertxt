@@ -216,7 +216,7 @@ impl LinkTemplate {
         }
         // Keys are unique Structured Field keys, so nothing is replaced.
         for (key, value) in &self.attributes {
-            let _ = link.push_attribute(key.as_str(), value);
+            let _ = link.push_attribute_in(key.as_str(), value, None);
         }
         Ok(link)
     }

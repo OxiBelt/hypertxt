@@ -33,6 +33,7 @@
 //! | `deprecation` | [`deprecation`] | The `Deprecation` field (RFC 9745); enables `sf` |
 //! | `json` | [`json`] | JSON (RFC 8259), strict, with the I-JSON rules |
 //! | `problem-details` | [`problem_details`] | Problem Details for HTTP APIs (RFC 9457); enables `json` |
+//! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
 
 #![no_std]
 
@@ -93,6 +94,8 @@ pub mod json;
 pub mod link;
 #[cfg(feature = "link-template")]
 pub mod link_template;
+#[cfg(feature = "linkset")]
+pub mod linkset;
 pub mod media_type;
 mod message;
 mod method;

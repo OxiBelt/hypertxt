@@ -254,12 +254,70 @@ impl Link {
     }
 
     /// Appends target attribute `name` after the checks of
-    /// [`Link::with_attribute`], without replacing an attribute of that
-    /// name: for callers whose names are already unique, in O(1).
-    pub(crate) fn push_attribute(&mut self, name: &str, value: &str) -> Result<(), InvalidLink> {
-        let attribute = Self::checked_attribute(name, value)?;
+    /// [`Link::with_attribute`], with the language of its value, if any,
+    /// without replacing an attribute of that name: for callers whose
+    /// names are already unique or repeatable, in O(1). A value with a
+    /// language is sent as `name*` (RFC 8187).
+    #[cfg_attr(
+        not(any(feature = "link-template", feature = "linkset")),
+        allow(dead_code)
+    )]
+    pub(crate) fn push_attribute_in(
+        &mut self,
+        name: &str,
+        value: &str,
+        language: Option<&str>,
+    ) -> Result<(), InvalidLink> {
+        let mut attribute = Self::checked_attribute(name, value)?;
+        if let Some(language) = language {
+            ExtValue::new("")
+                .with_language(language)
+                .map_err(|_| InvalidLink("invalid language tag"))?;
+            attribute.language = Some(language.into());
+        }
         self.attributes.push(attribute);
         Ok(())
+    }
+
+    /// Adds a relation type that [`Link::is_valid_rel`] accepted and the
+    /// link does not have yet, in O(1).
+    #[cfg_attr(not(feature = "linkset"), allow(dead_code))]
+    pub(crate) fn push_rel(&mut self, rel: &str) {
+        self.rel.push(rel.to_ascii_lowercase());
+    }
+
+    /// Sets target attribute `name`, replacing any of that name, after the
+    /// checks of [`Link::push_attribute_in`].
+    #[cfg_attr(not(feature = "linkset"), allow(dead_code))]
+    pub(crate) fn set_attribute_in(
+        &mut self,
+        name: &str,
+        value: &str,
+        language: Option<&str>,
+    ) -> Result<(), InvalidLink> {
+        let mut probe = Self::default();
+        probe.push_attribute_in(name, value, language)?;
+        let attribute = probe.attributes.remove(0);
+        self.set_attribute(attribute);
+        Ok(())
+    }
+
+    /// Whether the target and anchor pass the checks of [`Link::new`] and
+    /// [`Link::with_anchor`]: links read from a field are not checked.
+    #[cfg_attr(not(feature = "linkset"), allow(dead_code))]
+    pub(crate) fn is_buildable(&self) -> bool {
+        is_uri_reference_chars(&self.target)
+            && self.anchor.as_deref().is_none_or(is_uri_reference_chars)
+    }
+
+    /// Whether `attribute` passes the checks of [`Link::push_attribute_in`].
+    #[cfg_attr(not(feature = "linkset"), allow(dead_code))]
+    pub(crate) fn is_buildable_attribute(attribute: &TargetAttribute) -> bool {
+        Self::checked_attribute(&attribute.name, &attribute.value).is_ok()
+            && attribute
+                .language
+                .as_deref()
+                .is_none_or(|l| ExtValue::new("").with_language(l).is_ok())
     }
 
     fn checked_attribute(name: &str, value: &str) -> Result<TargetAttribute, InvalidLink> {

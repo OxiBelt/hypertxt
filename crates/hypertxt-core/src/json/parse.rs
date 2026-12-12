@@ -333,7 +333,7 @@ impl Parser<'_> {
 }
 
 /// A Unicode noncharacter, which I-JSON refuses (RFC 7493 §2.1).
-fn is_noncharacter(c: char) -> bool {
+pub(crate) fn is_noncharacter(c: char) -> bool {
     let c = u32::from(c);
     (0xFDD0..=0xFDEF).contains(&c) || c & 0xFFFE == 0xFFFE
 }
