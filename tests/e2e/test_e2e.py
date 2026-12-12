@@ -68,12 +68,42 @@ class SuiteTest(unittest.TestCase):
                 self.assertEqual(len(names), len(set(names)))
                 baseline = [s for s in scenarios if not s.needs_hypertxt]
                 self.assertEqual(
-                    {s.protocol for s in baseline}, set(e2e.SUITES[name].ports)
+                    {s.protocol for s in baseline},
+                    {p for p in e2e.SUITES[name].ports if not e2e.PROTOCOLS[p].backend},
                 )
+                known = {p.capability for p in e2e.PROTOCOLS.values()}
                 for scenario in scenarios:
-                    if scenario.needs_hypertxt:
-                        capability = e2e.PROTOCOLS[scenario.protocol].capability
-                        self.assertIsNotNone(capability)
+                    self.assertTrue(scenario.capabilities <= known)
+                    if scenario.client == "curl":
+                        spec = e2e.PROTOCOLS[scenario.protocol]
+                        self.assertIsNotNone(spec.curl_flags)
+
+    def test_proxies_reach_their_backend(self) -> None:
+        """A suite's server proxies each WebSocket port to its backend."""
+        configs = {"nginx": "nginx.conf", "httpd": "httpd.conf"}
+        self.assertEqual(set(configs), set(e2e.SUITES))
+        for name, suite in e2e.SUITES.items():
+            config = (e2e.PEER_DIR / configs[name]).read_text()
+            for protocol, port in suite.ports.items():
+                spec = e2e.PROTOCOLS[protocol]
+                if spec.backend is None:
+                    continue
+                with self.subTest(suite=name, protocol=protocol):
+                    self.assertTrue(spec.websocket)
+                    self.assertRegex(config, rf"(?m)^\s*(listen|Listen) {port}\b")
+                    self.assertIn(f"hypertxt-{spec.backend}:{e2e.HYPERTXT_PORT}", config)
+
+    def test_websocket_scenarios(self) -> None:
+        names = {s.name: s for s in e2e.scenarios("httpd")}
+        proxied = names["curl -> httpd -> hypertxt (ws)"]
+        self.assertEqual(proxied.capabilities, {"ws"})
+        self.assertEqual(
+            names["hypertxt -> httpd -> hypertxt (ws-h2c)"].capabilities,
+            {"ws", "ws-h2c"},
+        )
+        # curl has no WebSocket over HTTP/2: hypertxt checks its own server.
+        self.assertIn("hypertxt -> hypertxt (ws-h2c)", names)
+        self.assertNotIn("curl -> hypertxt (ws-h2c)", names)
 
 
 def binary_capabilities() -> set[str]:
@@ -94,20 +124,28 @@ class CapabilitiesTest(unittest.TestCase):
         """Every capability runs in at least one suite, both ways."""
         for name in binary_capabilities():
             with self.subTest(capability=name):
+                protocols = [
+                    key for key, spec in e2e.PROTOCOLS.items() if spec.capability == name
+                ]
+                self.assertEqual(len(protocols), 1)
+                spec = e2e.PROTOCOLS[protocols[0]]
                 kinds = {
                     (scenario.client, scenario.server)
                     for suite in e2e.SUITES
                     for scenario in e2e.scenarios(suite)
-                    if scenario.needs_hypertxt
-                    and scenario.method == "GET"
-                    and e2e.PROTOCOLS[scenario.protocol].capability == name
+                    if scenario.protocol == protocols[0]
                 }
-                self.assertEqual(kinds, {("hypertxt", "peer"), ("curl", "hypertxt")})
+                client = "curl" if spec.curl_flags is not None else "hypertxt"
+                self.assertTrue({("hypertxt", "peer"), (client, "hypertxt")} <= kinds)
 
     def test_query_scenarios(self) -> None:
-        """Every capability runs QUERY against the hypertxt server, from curl
-        and from hypertxt, and QUERY never goes to a static peer server."""
+        """Every capability but the WebSocket ones runs QUERY against the
+        hypertxt server, from curl and from hypertxt, and QUERY never goes
+        to a static peer server."""
         for name in binary_capabilities():
+            protocols = [p for p in e2e.PROTOCOLS.values() if p.capability == name]
+            if any(p.websocket for p in protocols):
+                continue
             with self.subTest(capability=name):
                 kinds = {
                     (scenario.client, scenario.server)
@@ -131,9 +169,10 @@ class CapabilitiesTest(unittest.TestCase):
 
     def test_tls_and_cleartext_capabilities_differ(self) -> None:
         """A cleartext peer never enables the TLS scenarios."""
-        tls = {p.capability for p in e2e.PROTOCOLS.values() if p.scheme == "https"}
-        clear = {p.capability for p in e2e.PROTOCOLS.values() if p.scheme == "http"}
+        tls = {p.capability for p in e2e.PROTOCOLS.values() if p.scheme in ("https", "wss")}
+        clear = {p.capability for p in e2e.PROTOCOLS.values() if p.scheme in ("http", "ws")}
         self.assertEqual(tls & clear, set())
+        self.assertEqual({p.scheme for p in e2e.PROTOCOLS.values()}, {"http", "https", "ws"})
 
     def test_unknown_capabilities(self) -> None:
         self.assertEqual(e2e.unknown_capabilities({"http/1.1", "h2c"}), set())
@@ -150,15 +189,25 @@ class FakeRun:
         self, protocol: str, port: int, path: str, host: str = "server",
         method: str = "GET",
     ):
-        self.calls.append(("curl", protocol, port, path, host, method))
+        call = ("curl", protocol, port, path, host)
+        self.calls.append(call if method == "GET" else (*call, method))
         return 0, f"{e2e.BODY}\n1.1", ""
 
     def hypertxt_client(
         self, protocol: str, port: int, path: str, host: str = "server",
         method: str = "GET",
     ):
-        self.calls.append(("hypertxt", protocol, port, path, host, method))
+        call = ("hypertxt", protocol, port, path, host)
+        self.calls.append(call if method == "GET" else (*call, method))
         return 0, f"{e2e.BODY}\n1.1", ""
+
+    def curl_fields(self, protocol: str, port: int, host: str):
+        self.calls.append(("curl fields", protocol, port, host))
+        return 0, "", ""
+
+    def hypertxt_fields(self, protocol: str, port: int):
+        self.calls.append(("hypertxt fields", protocol, port))
+        return 0, f"{e2e.FIELDS_SUMMARY}{e2e.BODY}\n1.1", ""
 
     def start_hypertxt_server(self, protocol: str) -> str:
         self.calls.append(("start", protocol))
@@ -174,16 +223,38 @@ class RunScenarioTest(unittest.TestCase):
             if scenario.protocol == "http1":
                 e2e.run_scenario(fake, suite, scenario, servers)  # type: ignore[arg-type]
         port = e2e.HYPERTXT_PORT
-        path = e2e.HYPERTXT_PATH
         self.assertEqual(fake.calls, [
-            ("curl", "http1", 8080, "/e2e.txt", "server", "GET"),
-            ("hypertxt", "http1", 8080, "/e2e.txt", "server", "GET"),
+            ("curl", "http1", 8080, "/e2e.txt", "server"),
+            ("hypertxt", "http1", 8080, "/e2e.txt", "server"),
             ("start", "http1"),
-            ("curl", "http1", port, path, "hypertxt-http1", "GET"),
-            ("curl", "http1", port, path, "hypertxt-http1", "QUERY"),
-            ("hypertxt", "http1", port, path, "hypertxt-http1", "QUERY"),
+            ("curl", "http1", port, e2e.HYPERTXT_PATH, "hypertxt-http1"),
+            ("curl fields", "http1", 8080, "server"),
+            ("hypertxt fields", "http1", 8080),
+            ("curl fields", "http1", port, "hypertxt-http1"),
+            ("curl", "http1", port, e2e.HYPERTXT_PATH, "hypertxt-http1", "QUERY"),
+            ("hypertxt", "http1", port, e2e.HYPERTXT_PATH, "hypertxt-http1", "QUERY"),
         ])
         self.assertEqual(servers, {"http1": "hypertxt-http1"})
+
+    def test_websocket_scenarios_start_the_backend_and_pick_paths(self) -> None:
+        fake = FakeRun()
+        suite = e2e.SUITES["httpd"]
+        servers: dict[str, str | None] = {}
+        for scenario in e2e.scenarios("httpd"):
+            if e2e.PROTOCOLS[scenario.protocol].websocket:
+                e2e.run_scenario(fake, suite, scenario, servers)  # type: ignore[arg-type]
+        port = e2e.HYPERTXT_PORT
+        echo, greeting = e2e.WS_ECHO_PATH, e2e.WS_GREETING_PATH
+        self.assertEqual(fake.calls, [
+            ("start", "ws"),
+            ("curl", "ws", 8082, greeting, "server"),
+            ("hypertxt", "ws", 8082, echo, "server"),
+            ("curl", "ws", port, greeting, "hypertxt-ws"),
+            ("hypertxt", "ws-h2c", 8082, echo, "server"),
+            ("start", "ws-h2c"),
+            ("hypertxt", "ws-h2c", port, echo, "hypertxt-ws-h2c"),
+        ])
+        self.assertEqual(servers, {"ws": "hypertxt-ws", "ws-h2c": "hypertxt-ws-h2c"})
 
     def test_a_server_that_did_not_start_fails_each_scenario(self) -> None:
         class Broken(FakeRun):
@@ -208,6 +279,89 @@ class RunScenarioTest(unittest.TestCase):
         self.assertIn("other", e2e.check_output(scenario, 0, "other\n1.1", ""))
         failure = e2e.check_output(scenario, 1, "", "refused\n")
         self.assertEqual(failure, "hypertxt exited with 1: refused")
+
+
+class FieldsTest(unittest.TestCase):
+    def test_peers_send_the_fields(self) -> None:
+        """The suites' configurations send `FIELDS` as they are."""
+        nginx = (e2e.PEER_DIR / "nginx-fields.conf").read_text()
+        httpd = (e2e.PEER_DIR / "httpd.conf").read_text()
+        for name, value in e2e.FIELDS.items():
+            with self.subTest(field=name):
+                # Field names are case-insensitive; values are not.
+                quoted = value.replace('"', '\\"')
+                nginx_lines = [
+                    line.strip().split(" ", 2)
+                    for line in nginx.splitlines()
+                    if line.strip().startswith("add_header ")
+                ]
+                self.assertIn(
+                    ["add_header", name, f'"{quoted}" always;'],
+                    [[k, n.lower(), v] for k, n, v in nginx_lines],
+                )
+                httpd_lines = [
+                    line.strip().split(" ", 4)
+                    for line in httpd.splitlines()
+                    if line.strip().startswith("Header always set ")
+                ]
+                self.assertIn(
+                    f'"{quoted.replace("%", "%%")}"',
+                    [v for *_, n, v in httpd_lines if n.lower() == name],
+                )
+        self.assertEqual(len(nginx_lines), len(e2e.FIELDS))
+        self.assertEqual(len(httpd_lines), len(e2e.FIELDS))
+
+    def test_every_suite_runs_the_fields_both_ways(self) -> None:
+        """curl reads the peer's fields for every port; hypertxt reads
+        them and serves them for every protocol it can run."""
+        for suite in e2e.SUITES:
+            with self.subTest(suite=suite):
+                kinds = {
+                    (s.client, s.server, s.protocol)
+                    for s in e2e.scenarios(suite) if s.fields
+                }
+                # WebSocket ports are proxies to a WebSocket backend.
+                ports = [
+                    p for p in e2e.SUITES[suite].ports
+                    if not e2e.PROTOCOLS[p].websocket
+                ]
+                self.assertEqual(kinds, {
+                    ("curl", "peer", protocol) for protocol in ports
+                } | {
+                    (client, server, protocol)
+                    for client, server in (("hypertxt", "peer"), ("curl", "hypertxt"))
+                    for protocol in ports
+                    if e2e.PROTOCOLS[protocol].capability is not None
+                })
+
+    def test_check_fields_output(self) -> None:
+        hypertxt = e2e.Scenario("s", "h2c", "hypertxt", "peer", True)
+        read = f"{e2e.FIELDS_SUMMARY}{e2e.BODY}\n2"
+        self.assertIsNone(e2e.check_fields_output(hypertxt, 0, read, ""))
+        self.assertIn("expected", e2e.check_fields_output(hypertxt, 0, "link\n", ""))
+        self.assertIn("HTTP/2", e2e.check_fields_output(
+            hypertxt, 0, f"{e2e.FIELDS_SUMMARY}{e2e.BODY}\n1.1", ""
+        ))
+        self.assertIn("HTTP/2", e2e.check_fields_output(
+            hypertxt, 0, e2e.FIELDS_SUMMARY, ""
+        ))
+        self.assertIn("exited", e2e.check_fields_output(hypertxt, 1, "", "no"))
+
+        curl = e2e.Scenario("s", "h2c", "curl", "hypertxt", True)
+        headers = {name: [value] for name, value in e2e.FIELDS.items()}
+        # As curl writes it, one field per line.
+        output = f"{e2e.BODY}\n2\n{json.dumps(headers, indent=0)}"
+        self.assertIsNone(e2e.check_fields_output(curl, 0, output, ""))
+        self.assertIsNone(e2e.check_output(curl, 0, output, ""))
+        headers["deprecation"] = ["@0"]
+        output = f"{e2e.BODY}\n2\n{json.dumps(headers)}"
+        self.assertIn("deprecation", e2e.check_fields_output(curl, 0, output, ""))
+        self.assertIn("HTTP/1.1", e2e.check_fields_output(
+            curl, 0, f"{e2e.BODY}\n1.1\n{{}}", ""
+        ))
+        self.assertIn("header JSON", e2e.check_fields_output(
+            curl, 0, f"{e2e.BODY}\n2\n{{not json", ""
+        ))
 
 
 if __name__ == "__main__":
