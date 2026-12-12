@@ -88,6 +88,13 @@
 //! the negotiation of delta encoding (RFC 3229); `tcn` adds
 //! `hypertxt::tcn`, transparent content negotiation (RFC 2295).
 //!
+//! The `security` feature adds the HTTP security mechanisms of
+//! `hypertxt-security` as `hypertxt::security`, with the cryptography
+//! provider of the `rustcrypto` feature (on by default). Each mechanism is
+//! a feature of the same name that turns `security` on: `basic`, `bearer`,
+//! `digest-auth`, `digest-fields`, `ece`, `hoba`, `mutual`, `precis`,
+//! `scram` and `signatures`.
+//!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {
@@ -131,6 +138,9 @@ pub use hypertxt_h1 as h1;
 #[doc(inline)]
 pub use hypertxt_h2 as h2;
 
+#[cfg(feature = "security")]
+#[doc(inline)]
+pub use hypertxt_security as security;
 #[cfg(feature = "ws")]
 #[doc(inline)]
 pub use hypertxt_ws as ws;

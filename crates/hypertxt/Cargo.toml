@@ -20,7 +20,7 @@ all-features = true
 # Each protocol is a feature that adds its low-level crate as a module
 # (docs/Architecture.md).
 [features]
-default = ["h1", "h2", "sf", "ext-value", "content-disposition", "link", "uri-template", "link-template", "client-hints", "deprecation", "sunset", "json", "problem-details", "linkset", "api-catalog", "iri", "origin", "query", "incremental"]
+default = ["h1", "h2", "sf", "ext-value", "content-disposition", "link", "uri-template", "link-template", "client-hints", "deprecation", "sunset", "json", "problem-details", "linkset", "api-catalog", "iri", "origin", "query", "incremental", "rustcrypto"]
 # HTTP/1.1: `hypertxt::h1` (`hypertxt-h1`).
 h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
@@ -122,10 +122,31 @@ query = ["sf", "hypertxt-core/query"]
 # Incremental forwarding (RFC 10036): `hypertxt::incremental`; enables `sf`.
 incremental = ["sf", "hypertxt-core/incremental"]
 
+# HTTP security mechanisms (authentication schemes, message signatures,
+# digests, encrypted content coding): `hypertxt::security`
+# (`hypertxt-security`).
+security = ["dep:hypertxt-security"]
+# The RustCrypto provider of `hypertxt::security`
+# (`hypertxt::security::crypto::rustcrypto`); nothing without `security`.
+rustcrypto = ["hypertxt-security?/rustcrypto"]
+# The mechanisms of `hypertxt::security`, each with its module; see the
+# manifest of `hypertxt-security`.
+basic = ["security", "hypertxt-security/basic"]
+bearer = ["security", "hypertxt-security/bearer"]
+digest-auth = ["security", "hypertxt-security/digest-auth"]
+digest-fields = ["security", "hypertxt-security/digest-fields"]
+ece = ["security", "hypertxt-security/ece"]
+hoba = ["security", "hypertxt-security/hoba"]
+mutual = ["security", "hypertxt-security/mutual"]
+precis = ["security", "hypertxt-security/precis"]
+scram = ["security", "hypertxt-security/scram"]
+signatures = ["security", "hypertxt-security/signatures"]
+
 [dependencies]
 hypertxt-core = { workspace = true }
 hypertxt-h1 = { workspace = true, optional = true }
 hypertxt-h2 = { workspace = true, optional = true }
+hypertxt-security = { workspace = true, optional = true }
 hypertxt-ws = { workspace = true, optional = true }
 # The asynchronous runtime of the high-level API: TCP sockets, I/O traits,
 # tasks, channels and timers. The application starts the runtime.
