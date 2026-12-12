@@ -18,6 +18,16 @@
 //! With the `query` feature, [`query`] checks QUERY requests (RFC 10008)
 //! and builds the responses that refuse them.
 //!
+//! Request and response bodies are never buffered whole: a service reads
+//! the request content as it arrives and can send its response, and
+//! stream it, before the request ends, which is how a message marked
+//! `Incremental: ?1` (RFC 10036) is served. Over HTTP/1.1 the request is
+//! read on while the response is written, as long as the client reads the
+//! response; a client that writes its whole request before reading
+//! anything stalls an exchange larger than the transport's buffers. A
+//! server that refuses to work that way answers instead with the refusal of
+//! `hypertxt::incremental::refusal`, with the `incremental` feature.
+//!
 //! A request that expects `100-continue` gets the 100 response only when
 //! the service starts reading its body; a service that answers without
 //! reading it refuses the body, and the connection then closes.
