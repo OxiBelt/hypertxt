@@ -21,6 +21,15 @@ sources = [
   "crates/hypertxt-core/src/token.rs",
 ]
 
+[targets.core_conditional]
+topic = "core"
+sources = [
+  "crates/hypertxt-core/src/conditional.rs",
+  "crates/hypertxt-core/src/conditional_tests.rs",
+  "crates/hypertxt-core/src/etag.rs",
+  "crates/hypertxt-core/src/date.rs",
+]
+
 [targets.core_encoding]
 topic = "core"
 sources = ["crates/hypertxt-core/src/encoding.rs", "crates/hypertxt-core/src/encoding_tests.rs"]

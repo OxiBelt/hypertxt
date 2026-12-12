@@ -17,6 +17,7 @@
 //! | Feature | Module | Specification |
 //! |---|---|---|
 //! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
+//! | `conditional` | `conditional` | Conditional requests (RFC 9110 §13) |
 //! | `redirect` | `redirect` | Following redirects (RFC 9110 §15.4) |
 //! | `iri` | `iri` | Internationalized Resource Identifiers (RFC 3987) |
 //! | `origin` | `origin` | The Web origin concept and the `Origin` field (RFC 6454) |
@@ -94,6 +95,8 @@ pub mod alt_svc;
 pub mod auth;
 #[cfg(feature = "client-hints")]
 pub mod client_hints;
+#[cfg(feature = "conditional")]
+pub mod conditional;
 #[cfg(feature = "content-disposition")]
 pub mod content_disposition;
 pub mod date;

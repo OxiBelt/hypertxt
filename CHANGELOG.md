@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: conditional requests of RFC 9110 §13 (`conditional`,
+  feature `conditional`): preconditions read from the request fields and
+  evaluated in the order of §13.2.2, `If-Range`, and the head of a `304`.
+- `hypertxt`: the `conditional` feature, with
+  `server::check_preconditions` answering `304` and `412`.
 - `hypertxt-core`: redirects of RFC 9110 §15.4 (`redirect`, feature
   `redirect`): the next target, method and content of a `301`, `302`,
   `303`, `307` or `308`, and the fields to drop across origins.
