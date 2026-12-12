@@ -14,5 +14,70 @@ keywords = ["http"]
 categories = ["network-programming", "web-programming::http-client", "web-programming::http-server"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 
+[package.metadata.docs.rs]
+all-features = true
+
+# Optional parts of the HTTP semantics and optional header field syntaxes,
+# one module each (src/lib.rs). None has a dependency. The `hypertxt`
+# crate passes each one through and adds what it needs at run time.
+[features]
+# The authentication framework (RFC 9110 §11): `hypertxt_core::auth`.
+auth = []
+# HTTP caching (RFC 9111): `hypertxt_core::cache`.
+cache = []
+# Conditional requests (RFC 9110 §13): `hypertxt_core::conditional`.
+conditional = []
+# Content negotiation (RFC 9110 §12): `hypertxt_core::negotiation`.
+negotiation = []
+# Range requests (RFC 9110 §14): `hypertxt_core::range`.
+range = []
+# Following redirects (RFC 9110 §15.4): `hypertxt_core::redirect`.
+redirect = []
+# Internationalized Resource Identifiers (RFC 3987): `hypertxt_core::iri`.
+iri = []
+# The Web origin concept and the `Origin` field (RFC 6454):
+# `hypertxt_core::origin`.
+origin = []
+# Structured Field Values for HTTP (RFC 9651): `hypertxt_core::sf`.
+sf = []
+# Extended parameter values (RFC 8187): `hypertxt_core::ext_value`.
+ext-value = []
+# The `Content-Disposition` field (RFC 6266):
+# `hypertxt_core::content_disposition`.
+content-disposition = ["ext-value"]
+# Web Linking, the `Link` field (RFC 8288, which obsoletes RFC 5988):
+# `hypertxt_core::link`.
+link = ["ext-value"]
+# URI Templates (RFC 6570): `hypertxt_core::uri_template`.
+uri-template = []
+# The `Link-Template` field (RFC 9652): `hypertxt_core::link_template`.
+link-template = ["sf", "uri-template", "link"]
+# HTTP Client Hints, the `Accept-CH` field (RFC 8942):
+# `hypertxt_core::client_hints`.
+client-hints = ["sf"]
+# JSON (RFC 8259) for problem details and link sets: `hypertxt_core::json`.
+json = []
+# Problem Details for HTTP APIs (RFC 9457):
+# `hypertxt_core::problem_details`.
+problem-details = ["json"]
+# Link sets (RFC 9264): `hypertxt_core::linkset`.
+linkset = ["link", "json"]
+# The `Deprecation` field (RFC 9745): `hypertxt_core::deprecation`.
+deprecation = ["sf"]
+# Extensible priorities (RFC 9218): `hypertxt_core::priority`, the
+# `Priority` field on Structured Fields.
+priority = ["sf"]
+# Alternative services (RFC 7838): `hypertxt_core::alt_svc`, the `Alt-Svc`
+# field and a cache of advertised alternatives.
+alt-svc = []
+
+[[test]]
+name = "sf_suite"
+required-features = ["sf"]
+
+[[test]]
+name = "uri_template_suite"
+required-features = ["uri-template"]
+
 [lints]
 workspace = true

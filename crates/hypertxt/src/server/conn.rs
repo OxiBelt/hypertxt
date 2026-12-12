@@ -2,7 +2,6 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::time::SystemTime;
 
 use hypertxt_core::{
     HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
@@ -20,6 +19,10 @@ use crate::error::Error;
 /// Frames buffered between the connection and a request body.
 const BODY_CHANNEL: usize = 4;
 const READ_BUF: usize = 16 * 1024;
+/// How long, and for how many bytes, a connection closed after a peer
+/// error still reads what the peer sends.
+const LINGER: std::time::Duration = std::time::Duration::from_secs(2);
+const LINGER_BYTES: usize = 1 << 20;
 
 type Handler<'a> = Pin<Box<dyn Future<Output = Response<Body>> + Send + 'a>>;
 
@@ -67,10 +70,12 @@ where
         pending: None,
         response_body: None,
         upgrade_request: None,
+        claim: None,
         request_method: Method::GET,
         deadline: None,
         awaiting_demand: false,
         error: None,
+        linger: false,
         #[cfg(feature = "h2")]
         h2_upgrade: None,
     };
@@ -140,6 +145,9 @@ struct Driver<'a, T> {
     pending: Option<Pending>,
     response_body: Option<Body>,
     upgrade_request: Option<RequestHead>,
+    /// Where the response that switched protocols asked the connection
+    /// to go.
+    claim: Option<crate::body::Claim>,
     request_method: Method,
     /// When the peer must have sent the next request head.
     deadline: Option<Instant>,
@@ -148,6 +156,10 @@ struct Driver<'a, T> {
     /// reads it.
     awaiting_demand: bool,
     error: Option<Error>,
+    /// The connection closes after a peer error, possibly with unread
+    /// request bytes: read them for a while after the close, so that the
+    /// error response is not lost to a reset (RFC 9112 §9.6).
+    linger: bool,
     /// The HTTP/2 connection that takes over once the 101 response to an
     /// `Upgrade: h2c` request is sent.
     #[cfg(feature = "h2")]
@@ -184,11 +196,15 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                     request,
                     io: self.io,
                     read_buf: upgraded.input,
+                    claim: self.claim.take(),
                 }));
             }
             if self.conn.is_closed() {
                 self.io.flush().await?;
                 let _ = self.io.shutdown().await;
+                if self.linger {
+                    self.drain().await;
+                }
                 return match self.error.take() {
                     Some(error) => Err(error),
                     None => Ok(None),
@@ -201,6 +217,26 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             self.update_deadline();
             self.wait().await?;
         }
+    }
+
+    /// Reads and drops what the peer still sends, until it closes, for at
+    /// most `LINGER` (or the head timeout, if shorter) and `LINGER_BYTES`.
+    /// Without a head timeout the server uses no timer, which the runtime
+    /// may lack, and closes at once.
+    async fn drain(&mut self) {
+        let Some(head_timeout) = self.config.header_read_timeout else {
+            return;
+        };
+        let drain = async {
+            let mut total = 0;
+            while total < LINGER_BYTES {
+                match self.io.read(&mut self.read_buf).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => total += n,
+                }
+            }
+        };
+        let _ = tokio::time::timeout(LINGER.min(head_timeout), drain).await;
     }
 
     /// Takes the connection's events until it needs more input, or until a
@@ -326,6 +362,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         if !error.is_peer() {
             return Err(error.into());
         }
+        self.linger = true;
         if let Some(sender) = self.request_body.take() {
             // The handler sees a truncated body.
             drop(sender);
@@ -338,6 +375,12 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             let mut head = ResponseHead::new(status);
             head.headers
                 .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(0));
+            // An origin server with a clock dates its error responses too
+            // (RFC 9110 §6.6.1).
+            if self.config.date_header {
+                head.headers
+                    .append(HeaderName::DATE, crate::clock::now().to_header_value());
+            }
             if self.conn.send_response(head).is_ok() {
                 let _ = self.conn.finish(&HeaderMap::new());
             }
@@ -444,7 +487,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
 
     fn send_response(&mut self, response: Response<Body>) -> Result<(), Error> {
         self.awaiting_demand = false;
-        let (mut head, body) = response.into_parts();
+        let (mut head, mut body) = response.into_parts();
         let status = head.status;
         let switching = status == StatusCode::SWITCHING_PROTOCOLS
             || (self.request_method == Method::CONNECT && status.is_success());
@@ -465,10 +508,14 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(length));
         }
         if self.config.date_header && !head.headers.contains(HeaderName::DATE) {
-            let date = crate::date::imf_fixdate(SystemTime::now());
-            if let Ok(value) = HeaderValue::try_from(date) {
-                head.headers.append(HeaderName::DATE, value);
-            }
+            head.headers
+                .append(HeaderName::DATE, crate::clock::now().to_header_value());
+        }
+        #[cfg(feature = "alt-svc")]
+        if let Some((_, value)) = &self.config.alt_svc
+            && advertises(&head, self.request_method == Method::CONNECT)
+        {
+            head.headers.append(HeaderName::ALT_SVC, value.clone());
         }
         if status != StatusCode::SWITCHING_PROTOCOLS
             && !(self.request_method == Method::CONNECT && status.is_success())
@@ -480,6 +527,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         }
         if switching {
             // The switch takes effect once the request is read.
+            self.claim = body.take_upgrade();
             return Ok(());
         }
         if !has_body {
@@ -553,4 +601,40 @@ enum Woke {
     Demand,
     Deadline,
     Stuck,
+}
+
+/// Whether the advertised alternative services go into `head` (RFC 7838):
+/// not when it has its own `Alt-Svc`, nor in 421 (Misdirected Request),
+/// whose field clients ignore (§6), nor in interim responses, nor in the
+/// 2xx response to a plain `CONNECT`, which opens a tunnel to another
+/// origin.
+#[cfg(feature = "alt-svc")]
+pub(super) fn advertises(head: &ResponseHead, plain_connect: bool) -> bool {
+    !head.headers.contains(HeaderName::ALT_SVC)
+        && head.status != StatusCode::MISDIRECTED_REQUEST
+        && !head.status.is_informational()
+        && !(plain_connect && head.status.is_success())
+}
+
+#[cfg(all(test, feature = "alt-svc"))]
+mod tests {
+    use super::advertises;
+    use hypertxt_core::{HeaderName, HeaderValue, ResponseHead, StatusCode};
+
+    #[test]
+    fn which_responses_advertise() {
+        let ok = ResponseHead::new(StatusCode::OK);
+        assert!(advertises(&ok, false));
+        // A tunnel, not a response a client reads fields of.
+        assert!(!advertises(&ok, true));
+        assert!(advertises(&ResponseHead::new(StatusCode::NOT_FOUND), true));
+        let misdirected = ResponseHead::new(StatusCode::MISDIRECTED_REQUEST);
+        assert!(!advertises(&misdirected, false));
+        let early = ResponseHead::new(StatusCode::CONTINUE);
+        assert!(!advertises(&early, false));
+        let mut own = ResponseHead::new(StatusCode::OK);
+        own.headers
+            .append(HeaderName::ALT_SVC, HeaderValue::from_static("clear"));
+        assert!(!advertises(&own, false));
+    }
 }
