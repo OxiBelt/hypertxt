@@ -9,7 +9,7 @@
 | Header fields | Optional field syntaxes of `hypertxt-core`: Structured Fields, links, content disposition, origins and related RFCs | In progress |
 | High-level API | `hypertxt`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
 | HTTP extensions | RFC 8441, RFC 9218, RFC 7838, RFC 8336 as cargo features | In progress |
-| WebSocket | `hypertxt-ws`: RFC 6455 over HTTP/1.1 and HTTP/2 (RFC 8441), and the `hypertxt` API | In progress; `wss` waits for browntls |
+| WebSocket | `hypertxt-ws`: RFC 6455 over HTTP/1.1 and HTTP/2 (RFC 8441), and the `hypertxt` API | `ws://` done over HTTP/1.1 and `h2c`, in the Docker end-to-end matrix; `wss://` waits for browntls |
 | HTTP/3 | `hypertxt-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
 ## Foundation
@@ -76,7 +76,7 @@ followed: RFC 9113 for RFC 7540, and RFC 9110 for RFC 7230 and RFC 7231.
 
 | Extension | Scope | Status |
 |---|---|---|
-| Extended `CONNECT` (RFC 8441) | `SETTINGS_ENABLE_CONNECT_PROTOCOL`, `:protocol`, tunnels over `h2c` streams | Done (sans-I/O and Tokio); Docker E2E pending |
+| Extended `CONNECT` (RFC 8441) | `SETTINGS_ENABLE_CONNECT_PROTOCOL`, `:protocol`, tunnels over `h2c` streams | Done (sans-I/O and Tokio), in the Docker end-to-end matrix with WebSockets through Apache httpd |
 | Priorities (RFC 9218) | `Priority` field, `PRIORITY_UPDATE`, `SETTINGS_NO_RFC7540_PRIORITIES`, server scheduling | Done (sans-I/O and Tokio `h2c` server) |
 | Alternative services (RFC 7838) | `Alt-Svc` and `Alt-Used` fields, `ALTSVC` frame, client cache | Done (sans-I/O and Tokio); using an alternative needs TLS (§2.1) |
 | `ORIGIN` frame (RFC 8336) | Frame and origin set | Sans-I/O done; the Tokio part waits for `h2` over TLS, since clients ignore the frame over `h2c` (§2.2) |
@@ -92,7 +92,7 @@ the `hypertxt` crate adds the Tokio API on top. It lands in this order:
 | Handshake and framing | Opening handshake over HTTP/1.1 and HTTP/2, frame headers, masking, close payloads | Done (sans-I/O) |
 | Connection | Messages, fragments, control frames, UTF-8 checks, the closing handshake, limits | Done (sans-I/O) |
 | Tokio API | `ws://` client and server over HTTP/1.1 `Upgrade` and `h2c` extended `CONNECT` (`hypertxt::websocket`) | Done; `wss://` waits for browntls |
-| End-to-end tests | WebSocket scenarios in the Docker matrix | Next |
+| End-to-end tests | WebSocket scenarios in the Docker matrix: curl, and nginx and Apache httpd as proxies | Done |
 
 ## HTTP/3
 
