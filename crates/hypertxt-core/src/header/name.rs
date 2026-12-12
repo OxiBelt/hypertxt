@@ -132,6 +132,13 @@ header_names! {
     WWW_AUTHENTICATE = "www-authenticate";
 }
 
+// Fields of the header-field modules (structured fields, links, content
+// disposition and related RFCs), kept apart from the RFC 9110 list.
+header_names! {
+    /// `content-disposition` (RFC 6266 §4).
+    CONTENT_DISPOSITION = "content-disposition";
+}
+
 impl HeaderName {
     /// A name from a static string, for constants.
     ///

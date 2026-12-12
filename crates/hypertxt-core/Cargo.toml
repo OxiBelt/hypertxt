@@ -24,6 +24,9 @@ all-features = true
 sf = []
 # Extended parameter values (RFC 8187): `hypertxt_core::ext_value`.
 ext-value = []
+# The `Content-Disposition` field (RFC 6266):
+# `hypertxt_core::content_disposition`.
+content-disposition = ["ext-value"]
 
 [[test]]
 name = "sf_suite"

@@ -20,7 +20,7 @@ all-features = true
 # Each protocol is a feature that adds its low-level crate as a module
 # (docs/Architecture.md).
 [features]
-default = ["h1", "h2", "sf", "ext-value"]
+default = ["h1", "h2", "sf", "ext-value", "content-disposition"]
 # HTTP/1.1: `hypertxt::h1` (`hypertxt-h1`).
 h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
@@ -32,6 +32,8 @@ h2 = ["dep:hypertxt-h2"]
 sf = ["hypertxt-core/sf"]
 # Extended parameter values (RFC 8187): `hypertxt::ext_value`.
 ext-value = ["hypertxt-core/ext-value"]
+# `Content-Disposition` (RFC 6266): `hypertxt::content_disposition`.
+content-disposition = ["ext-value", "hypertxt-core/content-disposition"]
 
 [dependencies]
 hypertxt-core = { workspace = true }

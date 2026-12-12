@@ -11,8 +11,9 @@ It holds `Method`, `StatusCode`, `Version`, the field types `HeaderName`,
 base32, base16) that field values carry binary data in. The types validate
 what every HTTP version shares; each protocol layer adds its own wire
 rules. Optional field syntaxes come by feature: `sf`, Structured Field
-Values (RFC 9651), and `ext-value`, extended parameter values (RFC 8187).
-The crate is `no_std` (it needs `alloc`) and has no dependencies. See the
+Values (RFC 9651), `ext-value`, extended parameter values (RFC 8187), and
+`content-disposition` (RFC 6266). The crate is `no_std` (it needs `alloc`)
+and has no dependencies. See the
 [project README](https://github.com/OxiBelt/hypertxt#readme).
 
 On x86-64, the x86-64-v3 CPU level is required (AVX2, BMI2 and FMA, among

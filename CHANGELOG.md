@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the `Content-Disposition` field (RFC 6266) in the
+  `content_disposition` module, behind the `content-disposition` feature
+  (on by default in `hypertxt`): parsing with `filename*` preferred over
+  `filename`, a sanitized file name, and building with a UTF-8
+  `filename*` and an ASCII fallback; `HeaderName::CONTENT_DISPOSITION`.
 - `hypertxt-core`: extended parameter values (RFC 8187) in the
   `ext_value` module, behind the `ext-value` feature (on by default in
   `hypertxt`): decoding of UTF-8 and ISO-8859-1 values with their language

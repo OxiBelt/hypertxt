@@ -305,6 +305,7 @@ on them.
 |---|---|---|---|
 | `sf` | `sf` | Structured Field Values (RFC 9651): Items, Lists, Dictionaries, every bare item type, canonical serialization | Done |
 | `ext-value` | `ext_value` | Extended parameter values (RFC 8187): `charset'language'value-chars`, decoding UTF-8 and ISO-8859-1, encoding UTF-8 | Done |
+| `content-disposition` | `content_disposition` | `Content-Disposition` (RFC 6266): disposition type, `filename` and `filename*`, sanitized file names; enables `ext-value` | Done |
 
 `sf` parses exactly as RFC 9651 §4.2 says, without recursion and with
 allocations proportional to the input, so the field size limits of the
