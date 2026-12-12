@@ -163,9 +163,15 @@ impl Builder {
     }
 
     /// The HTTP/2 settings and limits, and turns HTTP/2 with prior
-    /// knowledge on.
+    /// knowledge on. Over `h2c` a client MUST ignore `ORIGIN` frames
+    /// (RFC 8336 §2.2), so `Config::initial_origin` is cleared.
     #[cfg(feature = "h2")]
-    pub fn http2_config(mut self, config: hypertxt_h2::Config) -> Self {
+    #[cfg_attr(not(feature = "origin-frame"), allow(unused_mut))]
+    pub fn http2_config(mut self, mut config: hypertxt_h2::Config) -> Self {
+        #[cfg(feature = "origin-frame")]
+        {
+            config.initial_origin = None;
+        }
         self.config.http2 = Some(config);
         self
     }
@@ -415,5 +421,17 @@ impl Client {
                 hypertxt_h1::write::TargetForm::Origin,
             ),
         })
+    }
+}
+
+#[cfg(all(test, feature = "origin-frame"))]
+mod tests {
+    #[test]
+    fn h2c_ignores_origin_frames() {
+        let mut config = hypertxt_h2::Config::default();
+        config.initial_origin = Some("https://example.com".into());
+        let builder = super::Client::builder().http2_config(config);
+        let http2 = builder.config.http2.as_ref();
+        assert!(http2.is_some_and(|c| c.initial_origin.is_none()));
     }
 }

@@ -6,6 +6,8 @@ mod altsvc;
 mod exchange;
 #[cfg(feature = "extended-connect")]
 mod extended_connect;
+#[cfg(feature = "origin-frame")]
+mod origin;
 #[cfg(feature = "priority")]
 mod priority;
 mod upgrade;

@@ -25,6 +25,7 @@
 //! | `extended-connect` | RFC 8441 | `Config::enable_connect_protocol`, `:protocol` in requests |
 //! | `priority` | RFC 9218 | `PRIORITY_UPDATE`, stream priorities, the `priority` scheduler |
 //! | `alt-svc` | RFC 7838 | The `ALTSVC` frame: `Event::AltSvc`, `Connection::send_altsvc` |
+//! | `origin-frame` | RFC 8336 | The `ORIGIN` frame and `origin::OriginSet`, for `h2` connections only |
 //!
 //! See the
 //! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md).
@@ -33,6 +34,8 @@
 pub mod conn;
 pub mod frame;
 pub mod hpack;
+#[cfg(any(feature = "alt-svc", feature = "origin-frame"))]
+pub mod origin;
 #[cfg(feature = "priority")]
 pub mod priority;
 

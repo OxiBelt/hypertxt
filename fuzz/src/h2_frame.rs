@@ -16,6 +16,7 @@ use hypertxt_h2::frame::{
     self, DEFAULT_MAX_FRAME_SIZE, FRAME_HEADER_LEN, Frame, FrameError, FrameHeader,
     MAX_MAX_FRAME_SIZE,
 };
+use hypertxt_h2::origin::OriginSet;
 
 /// The `h2_frame` fuzz target.
 pub fn h2_frame(data: &[u8]) {
@@ -144,6 +145,23 @@ fn extension(u: &frame::Unknown<'_>) {
         };
         assert_eq!(2 + f.origin.len() + f.field_value.len(), u.payload.len());
         frame::encode_altsvc(&mut out, u.header.stream_id, f.origin, f.field_value).unwrap();
+    } else if let Some(result) = frame::OriginFrame::decode(u) {
+        let Ok(f) = result else {
+            return;
+        };
+        assert!(u.header.stream_id.is_zero());
+        let entries: Vec<&[u8]> = f.entries().collect();
+        let mut set = OriginSet::new("https://example.com").unwrap();
+        assert_eq!(set.receive(&f), f.is_understood());
+        assert!(set.origins().count() <= OriginSet::MAX_ORIGINS);
+        assert!(set.origins().all(|o| o.len() <= OriginSet::MAX_ORIGIN_LEN));
+        if !f.is_understood() {
+            // Not checked, so its payload need not be entries.
+            return;
+        }
+        let len: usize = entries.iter().map(|e| 2 + e.len()).sum();
+        assert_eq!(len, u.payload.len());
+        frame::encode_origin(&mut out, &entries).unwrap();
     } else if let Some(result) = frame::PriorityUpdate::decode(u) {
         let Ok(f) = result else {
             return;

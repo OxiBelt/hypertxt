@@ -151,3 +151,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   (`server::Builder::alt_svc`) and the client keeps what servers advertise
   (`Client::alternatives`, `Client::network_changed`) without connecting
   to them.
+- The `ORIGIN` frame (RFC 8336), feature `origin-frame` of `hypertxt-h2`
+  and `hypertxt`: `frame::OriginFrame`, `frame::encode_origin`, the
+  bounded `origin::OriginSet`, `Config::initial_origin`,
+  `Connection::origin_set`, `Connection::origin_misdirected`,
+  `Connection::send_origin` and `SendError::InvalidOrigin`, for `h2`
+  connections; without an initial origin, as over `h2c` (the `hypertxt`
+  client clears it), the frame is ignored.

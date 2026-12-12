@@ -19,7 +19,7 @@ cargo-fuzz = true
 [dependencies]
 hypertxt-core = { path = "../crates/hypertxt-core", features = ["alt-svc"] }
 hypertxt-h1 = { path = "../crates/hypertxt-h1" }
-hypertxt-h2 = { path = "../crates/hypertxt-h2", features = ["alt-svc", "extended-connect", "priority"] }
+hypertxt-h2 = { path = "../crates/hypertxt-h2", features = ["alt-svc", "extended-connect", "origin-frame", "priority"] }
 libfuzzer-sys = "0.4"
 
 [lints.rust]

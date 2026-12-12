@@ -281,7 +281,7 @@ as RFC 9113 alone says.
 | Extended `CONNECT` (RFC 8441) | `extended-connect` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
 | Extensible priorities (RFC 9218) | `priority` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
 | Alternative services (RFC 7838) | `alt-svc` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` and HTTP/1.1, without using alternatives |
-| `ORIGIN` frame (RFC 8336) | `origin-frame` | `hypertxt-h2` | waits for `h2` | Planned |
+| `ORIGIN` frame (RFC 8336) | `origin-frame` | `hypertxt-h2` | waits for `h2` | Sans-I/O done; unused over `h2c` |
 
 #### Extended CONNECT (RFC 8441)
 
@@ -432,6 +432,35 @@ A client may use an alternative only with reasonable assurance that it
 speaks for the origin, such as a TLS certificate (§2.1), so nothing in
 hypertxt connects to alternatives before TLS exists. The `Alt-Used`
 request field (§5) has the syntax of `Authority`.
+
+#### The `ORIGIN` frame (RFC 8336)
+
+The `ORIGIN` frame (0xc) lets a server list the origins a client may use
+an `h2` connection for: its Origin Set (§2.3). It applies only to `h2`;
+over `h2c` a client MUST ignore it (§2.2), and so must a client talking to
+a proxy. With the `origin-frame` feature of `hypertxt-h2`:
+
+- `frame::OriginFrame` reads the frame on stream 0 and `frame::encode_origin`
+  writes one; a frame on another stream is ignored, and an entry longer
+  than the rest of the payload is a `FRAME_SIZE_ERROR` unless a reserved
+  flag (0x1 to 0x8) makes the client ignore the frame;
+- `origin::OriginSet` is the set: uninitialized until the first frame
+  without a reserved flag (0x1 to 0x8), which adds the initial origin
+  (`https`, the TLS server name and the port) and the frame's origins;
+  entries that are not `http` or `https` origins are skipped, a 421
+  response removes the origin of its request (`misdirected`), and the set
+  holds at most 128 origins of at most 269 octets;
+- a client given `Config::initial_origin` processes the frames into
+  `Connection::origin_set`, and `Connection::origin_misdirected` applies a
+  421; without it, which is the only correct setting over `h2c`, the
+  frames are ignored like any unknown frame;
+- a server sends one with `Connection::send_origin` and ignores the ones
+  it receives.
+
+`origin::parse` and `origin::serialize` give the ASCII serialization of
+origins (RFC 6454 §6.2) that `ALTSVC` uses too. Using the Origin Set to
+choose connections (§2.4) needs certificates, so the `hypertxt` client and
+server leave the feature off until `h2` over TLS exists.
 
 ### Upgrade from HTTP/1.1
 

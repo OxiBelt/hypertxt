@@ -92,7 +92,10 @@ fn server_program(seed: &mut Vec<u8>) {
 pub(crate) fn server_seeds() -> Vec<Vec<u8>> {
     let mut seeds = Vec::new();
     // Prior knowledge, with the default and with small limits.
-    for config in [&[0u8][..], &[1, 0, 16, 3, 1, 1, 1, 2, 3, 0, 64, 4, 4, 2, 4]] {
+    for config in [
+        &[0u8][..],
+        &[1, 0, 16, 3, 1, 1, 1, 2, 3, 0, 64, 4, 4, 2, 4, 1],
+    ] {
         let mut seed = config.to_vec();
         seed.push(0);
         seed.push(op::RECV);
@@ -128,8 +131,8 @@ pub(crate) fn server_seeds() -> Vec<Vec<u8>> {
     seeds
 }
 
-/// Server frames answering stream 1: alternative services, an interim
-/// response, the final response with data and trailers.
+/// Server frames answering stream 1: alternative services, origins, an
+/// interim response, the final response with data and trailers.
 fn server_frames() -> Vec<u8> {
     let mut encoder = Encoder::default();
     let mut out = Vec::new();
@@ -142,6 +145,7 @@ fn server_frames() -> Vec<u8> {
     )
     .unwrap();
     frame::encode_altsvc(&mut out, sid(1), b"", b"h2=\"alt.example:8443\"; ma=60").unwrap();
+    frame::encode_origin(&mut out, &[b"https://a.example", b"https://b.example:8443"]).unwrap();
     headers(&mut out, &mut encoder, 1, &[(":status", "103")], false);
     let fields = [(":status", "200"), ("content-type", "text/plain")];
     headers(&mut out, &mut encoder, 1, &fields, false);
@@ -155,7 +159,8 @@ fn server_frames() -> Vec<u8> {
 
 pub(crate) fn client_seeds() -> Vec<Vec<u8>> {
     let mut seeds = Vec::new();
-    for config in [&[0u8][..], &[1, 0, 16, 3, 1, 1, 1, 2, 3, 0, 64, 4, 4, 2, 4]] {
+    let small = [1, 0, 16, 3, 1, 1, 1, 2, 3, 0, 64, 4, 4, 2, 4, 1];
+    for config in [&[0u8][..], &[2], &small] {
         for pieces in [None, Some(5)] {
             let mut seed = config.to_vec();
             seed.push(0);
