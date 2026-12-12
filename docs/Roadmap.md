@@ -78,7 +78,7 @@ use in `hypertxt` where one is needed:
 |---|---|---|
 | Optimistic protocol transitions | RFC 9931: refused `CONNECT` closes, no optimistic switch in the client, `hypertxt-h1` and `hypertxt` | Done |
 | QUERY method | RFC 10008: `Method::QUERY`, `query` module (sans-I/O) | Done |
-| QUERY in the high-level API | RFC 10008: client and server helpers, end-to-end scenarios | Planned |
+| QUERY in the high-level API | RFC 10008: `Client::query`, `server::query`, end-to-end scenarios | Done |
 | Incremental forwarding | RFC 10036: `Incremental` field, sans-I/O and high-level | Planned |
 
 ## HTTP/3

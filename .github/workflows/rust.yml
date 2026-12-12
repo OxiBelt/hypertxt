@@ -44,12 +44,14 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
       # The workspace run above enables every feature. The `hypertxt` crate
-      # must also build with each protocol alone and with none.
+      # must also build with each protocol alone and with none, and with
+      # HTTP/1.1 and an optional field module but no HTTP/2.
       - name: Clippy (hypertxt feature sets)
         run: |
           cargo clippy -p hypertxt --all-targets --no-default-features --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features h1 --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features h2 --locked -- -D warnings
+          cargo clippy -p hypertxt --all-targets --no-default-features --features h1,query --locked -- -D warnings
 
       - name: Documentation
         env:
@@ -152,6 +154,7 @@ jobs:
           cargo test -p hypertxt --no-default-features --locked
           cargo test -p hypertxt --no-default-features --features h1 --locked
           cargo test -p hypertxt --no-default-features --features h2 --locked
+          cargo test -p hypertxt --no-default-features --features h1,query --locked
 
   # The released crates must package and build from their package contents
   # alone, as crates.io will build them. The development tree publishes

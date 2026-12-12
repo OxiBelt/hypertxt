@@ -200,6 +200,27 @@ impl Client {
         self.request(Request::new(head, Body::empty())).await
     }
 
+    /// Sends a `QUERY` request (RFC 10008) for `uri` whose content, of
+    /// media type `content_type`, describes the query.
+    ///
+    /// QUERY is safe and idempotent: when `content` is held in memory, the
+    /// request is sent again on a new connection if a pooled one turns out
+    /// to be closed, as [`request`](Self::request) does for any idempotent
+    /// request; a streamed `content` is not retried. `Content-Type` is
+    /// required: a server must refuse a QUERY request without one
+    /// (RFC 10008 §2).
+    pub async fn query(
+        &self,
+        uri: &str,
+        content_type: HeaderValue,
+        content: impl Into<Body>,
+    ) -> Result<Response<Body>, Error> {
+        let uri = Uri::from_bytes(uri.as_bytes()).map_err(|_| ErrorKind::InvalidUri)?;
+        let mut head = RequestHead::from_uri(Method::QUERY, uri);
+        head.headers.insert(HeaderName::CONTENT_TYPE, content_type);
+        self.request(Request::new(head, content.into())).await
+    }
+
     /// Sends `request` and returns the response once its head arrives; its
     /// body streams in as it is read.
     ///
