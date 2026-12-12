@@ -360,20 +360,24 @@ fn verify(credentials: &DigestCredentials, response: &[u8]) {
     }
 }
 
-/// A nonce that a `NonceKey` does not call invalid is the one it issues
-/// for the time and salt it holds, and is checked against its time.
+/// A nonce that a `NonceKey` gives an issue time for is the one it issues
+/// for the time and salt it holds, and is checked against its time; a
+/// nonce without one is invalid.
 fn nonce(data: &[u8], now: u64, max_age: u64, skew: u64) {
     let provider = rustcrypto::provider();
     let key = NonceKey::new(provider, &NONCE_SECRET)
         .unwrap()
         .with_clock_skew(skew);
-    let check = key.check(data, now, max_age, b"api@example.org");
-    if check == NonceCheck::Invalid {
+    let (check, issued_at) = key.check_issued(data, now, max_age, b"api@example.org");
+    assert_eq!(check, key.check(data, now, max_age, b"api@example.org"));
+    let Some(issued_at) = issued_at else {
+        assert_eq!(check, NonceCheck::Invalid);
         return;
-    }
+    };
     let decoded = BASE64.decode(data).unwrap();
     assert_eq!(decoded.len(), 56);
     let issued = u64::from_be_bytes(decoded[..8].try_into().unwrap());
+    assert_eq!(issued_at, issued);
     let salt: [u8; 16] = decoded[8..24].try_into().unwrap();
     let again = key.issue_with_salt(issued, &salt, b"api@example.org");
     assert_eq!(again.as_bytes(), data);

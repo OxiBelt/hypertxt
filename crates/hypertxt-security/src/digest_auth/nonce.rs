@@ -160,15 +160,30 @@ impl NonceKey {
     }
 
     /// [`check`](Self::check), with the time the nonce was issued at (its
-    /// timestamp, in the unit of `now`) when it is [`NonceCheck::Valid`]
-    /// or [`NonceCheck::Stale`], and `None` when it is
-    /// [`NonceCheck::Invalid`].
+    /// timestamp, in the unit of `now`) whenever the nonce is one of this
+    /// key's for `context`.
+    ///
+    /// The first value is what [`check`](Self::check) returns. The second
+    /// is `None` exactly when the nonce is not one of this key's for
+    /// `context` (malformed, or its MAC does not verify), and the issue
+    /// time otherwise, whatever the first says:
+    ///
+    /// - `(Valid, Some(t))`: `t` is at most `max_age` before `now` and at
+    ///   most the clock skew after it;
+    /// - `(Stale, Some(t))`: `t` is more than `max_age` before `now`;
+    /// - `(Invalid, Some(t))`: the nonce is this key's but from further in
+    ///   the future than the clock skew, `t > now + clock_skew`;
+    /// - `(Invalid, None)`: the nonce is not this key's for `context`.
     ///
     /// A server that keeps the nonce counts it has seen in a bounded store
     /// needs the issue time to forget nonces safely: once it drops the
     /// counts of a nonce issued at `t` to make room, it must take every
     /// nonce issued at `t` or before that it does not hold for stale, or
-    /// a request it saw on such a nonce could be replayed.
+    /// a request it saw on such a nonce could be replayed. It also needs
+    /// the issue time of a nonce from too far in the future, which its
+    /// clock may reach later (after the clock stepped back, or from a
+    /// server sharing the key whose clock is ahead), to remember the
+    /// request it refused on it.
     ///
     /// ```
     /// # #[cfg(feature = "rustcrypto")]
@@ -176,11 +191,14 @@ impl NonceKey {
     /// use hypertxt_security::crypto::rustcrypto::provider;
     /// use hypertxt_security::digest_auth::{NonceCheck, NonceKey};
     ///
-    /// let key = NonceKey::new(provider(), &[7; 32])?;
+    /// let key = NonceKey::new(provider(), &[7; 32])?.with_clock_skew(5);
     /// let nonce = key.issue(1000, b"realm")?;
     /// let n = nonce.as_bytes();
     /// assert_eq!(key.check_issued(n, 1030, 60, b"realm"), (NonceCheck::Valid, Some(1000)));
     /// assert_eq!(key.check_issued(n, 1061, 60, b"realm"), (NonceCheck::Stale, Some(1000)));
+    /// // Further in the future than the skew: refused, but this key's.
+    /// assert_eq!(key.check_issued(n, 990, 60, b"realm"), (NonceCheck::Invalid, Some(1000)));
+    /// assert_eq!(key.check(n, 990, 60, b"realm"), NonceCheck::Invalid);
     /// assert_eq!(key.check_issued(n, 1030, 60, b"other"), (NonceCheck::Invalid, None));
     /// # }
     /// # Ok::<(), hypertxt_security::digest_auth::Error>(())
@@ -218,7 +236,8 @@ impl NonceKey {
             Some(_) => (NonceCheck::Valid, Some(issued)),
             // From the future: within the skew, of age zero.
             None if issued - now <= self.clock_skew => (NonceCheck::Valid, Some(issued)),
-            None => INVALID,
+            // From further in the future: refused, but authentic.
+            None => (NonceCheck::Invalid, Some(issued)),
         }
     }
 

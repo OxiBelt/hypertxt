@@ -47,7 +47,8 @@
 //!   that parse hold the values of their parameters, and a server that
 //!   knows one user accepts them exactly when their `response` is the
 //!   digest of §3.4.1 computed independently; a nonce that a `NonceKey`
-//!   does not call invalid is one it issued, checked at the fuzzed time.
+//!   gives an issue time for (`check_issued`) is one it issued, checked
+//!   at the fuzzed time, and one without is invalid.
 //!   With a flag, a parameter value is first grown past `MAX_PARAM_LEN`,
 //!   and challenges and credentials over the limits are `TooLarge`.
 //! - An exchange (`exchange::exchange`): a server configuration, user

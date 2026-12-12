@@ -16,19 +16,32 @@ published crate of the workspace (docs/Maintenance.md#releases).
   challenge with a weaker algorithm or without `userhash` than the realm's
   session or, for a realm without one, than the strongest the
   authenticator has used (`reset` forgets both), checks the user name and
-  password against the PRECIS profiles when it is built, and sends
+  password against the PRECIS profiles when it is built (so
+  `DigestAuthenticator::new` refuses an empty password and a user name
+  whose space-separated parts fail UsernameCasePreserved, even for
+  servers that do not send `charset=UTF-8`), and sends
   nothing to an `http` origin without `allow_insecure_http`; it does not
   check `rspauth` yet, for want of a response hook in the client.
   `server::RequireDigest` issues challenges on stateless `NonceKey`
   nonces, verifies credentials against a password or `H(A1)` from the
   caller's lookup, refuses replayed nonce counts with a bounded in-memory
   store, answers expired nonces with `stale=true`, and adds
-  `Authentication-Info` with `rspauth` to verified responses. When the
-  store is full, the nonce issued first makes way for a newer one, and
-  every nonce issued no later than one it forgot is answered as stale, so
-  a full store forces new challenges but never reopens a replay.
-  `hypertxt-security` adds `DigestServer::realm`, `NonceKey::clock_skew`
-  and `NonceKey::check_issued`, which gives the issue time of a nonce.
+  `Authentication-Info` with `rspauth` to verified responses. The store
+  also records requests refused for the nonce's age or for a nonce
+  further in the future than the clock skew; when it is full, the nonce
+  issued first makes way for one of the same second or later, and every
+  nonce issued no later than one it forgot (or refused as stale) is
+  answered as stale, so a recorded request is never accepted again,
+  whatever the clock does. Only a request on a nonce further ahead of
+  the clock than both the skew and the lifetime is refused without being
+  recorded. As the client answers one `401` per request, a stale answer
+  fails its request: a client that sustains more than `max_nonces`
+  verified requests per issue second can make other clients' requests
+  fail, so `max_nonces` is sized to the peak of verified requests per
+  second. `hypertxt-security` adds `DigestServer::realm`,
+  `NonceKey::clock_skew` and `NonceKey::check_issued`, which gives the
+  issue time of every nonce of the key, those from further in the future
+  than the clock skew included.
 - `hypertxt`: `Basic` (RFC 7617) and `Bearer` (RFC 6750) authentication in
   the Tokio client and server, with `h1` and the `basic` and `bearer`
   features (which now turn `auth` on). The client gets
