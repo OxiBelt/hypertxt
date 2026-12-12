@@ -59,6 +59,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "core_semantics"
+path = "fuzz_targets/core_semantics.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "core_types"
 path = "fuzz_targets/core_types.rs"
 test = false
