@@ -43,7 +43,26 @@ pub fn parse_request(buf: &[u8], limits: &Limits) -> Parsed<RequestHead> {
         max_head_size: limits.max_head_size - skipped,
         ..*limits
     };
-    let lines = match split_head(&buf[skipped..], &rest_limits) {
+    let rest = &buf[skipped..];
+    // Bytes that cannot begin a request line fail at once instead of
+    // waiting for a head that never ends, such as a TLS record a client
+    // sent before its `Upgrade` was refused (RFC 9931 §6.1).
+    let scan = &rest[..rest.len().min(rest_limits.max_head_size)];
+    let method_len = scan
+        .iter()
+        .position(|&b| matches!(b, b' ' | b'\r' | b'\n'))
+        .unwrap_or(scan.len());
+    if let Some(&bad) = scan[..method_len].iter().find(|&&b| !is_tchar(b)) {
+        // Whitespace other than SP makes a malformed request line; any
+        // other byte a malformed method. Both are 400 (Bad Request).
+        return Err(if bad.is_ascii_whitespace() {
+            ErrorKind::StartLine
+        } else {
+            ErrorKind::Method
+        }
+        .into());
+    }
+    let lines = match split_head(rest, &rest_limits) {
         Ok(Some(lines)) => lines,
         Ok(None) => return Ok(None),
         // A request line that alone exceeds the limit: 414 rather than
@@ -61,6 +80,28 @@ pub fn parse_request(buf: &[u8], limits: &Limits) -> Parsed<RequestHead> {
     };
     let head = request_head(&lines, limits)?;
     Ok(Some((head, skipped + lines.len)))
+}
+
+/// Whether `byte` is a `tchar` (RFC 9110 §5.6.2), a byte of a method.
+const fn is_tchar(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
 }
 
 /// Parses a response head from the start of `buf`.
