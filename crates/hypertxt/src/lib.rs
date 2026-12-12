@@ -10,7 +10,8 @@
 //! - [`client::Client`]: sends requests, with a pool of persistent
 //!   connections;
 //! - [`server::Server`]: answers requests with a [`server::Service`];
-//! - [`Body`]: request and response bodies, in memory or streamed.
+//! - [`Body`]: request and response bodies, in memory or streamed;
+//! - [`clock`]: the system clock for the [`date::HttpDate`] of fields.
 //!
 //! The high-level API speaks HTTP/1.1 over TCP, and HTTP/2 over cleartext
 //! (`h2c`) with the `h2` feature: the server with prior knowledge or after
@@ -23,6 +24,23 @@
 //! |---|---|---|---|
 //! | `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
 //! | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
+//!
+//! The optional field syntaxes of `hypertxt-core` are features of the same
+//! name, re-exported at the root with the other shared types:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
+//! | `ext-value` (default) | `hypertxt::ext_value` | Extended parameter values (RFC 8187) |
+//! | `content-disposition` (default) | `hypertxt::content_disposition` | `Content-Disposition` (RFC 6266) |
+//! | `link` (default) | `hypertxt::link` | The `Link` field (RFC 8288) |
+//! | `uri-template` (default) | `hypertxt::uri_template` | URI Templates (RFC 6570) |
+//! | `link-template` (default) | `hypertxt::link_template` | The `Link-Template` field (RFC 9652) |
+//! | `client-hints` (default) | `hypertxt::client_hints` | The `Accept-CH` field (RFC 8942) |
+//! | `deprecation` (default) | `hypertxt::deprecation` | The `Deprecation` field (RFC 9745) |
+//! | `json` (default) | `hypertxt::json` | JSON (RFC 8259) |
+//! | `problem-details` (default) | `hypertxt::problem_details` | Problem Details for HTTP APIs (RFC 9457) |
+//! | `linkset` (default) | `hypertxt::linkset` | Link sets (RFC 9264) |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
@@ -43,8 +61,7 @@
 mod body;
 #[cfg(feature = "h1")]
 pub mod client;
-#[cfg(feature = "h1")]
-mod date;
+pub mod clock;
 mod error;
 #[cfg(all(feature = "h1", feature = "h2"))]
 mod http2;
