@@ -138,6 +138,24 @@ fn converts_attributes_both_ways() {
         .collect();
     assert_eq!(values, [("type", "b"), ("media", "m")]);
     assert_eq!(parse_text(to_text(&links).as_bytes()), links);
+
+    // Attribute names are case-insensitive, so `TITLE`, `Type` and
+    // `Media*` are the once-only attributes too (found by fuzzing).
+    let json = br#"{"linkset":[{"next":[{"href":"/a","title":"a","TITLE":"b","Type":"t","Media*":[{"value":"m"},{"value":"n"}],"X":["x"]}]}]}"#;
+    let links = parse_json(json).unwrap();
+    let values: Vec<_> = links[0]
+        .attributes()
+        .iter()
+        .map(|a| (a.name(), a.value()))
+        .collect();
+    assert_eq!(
+        values,
+        [("title", "a"), ("type", "t"), ("media", "m"), ("x", "x")]
+    );
+    assert_eq!(parse_text(to_text(&links).as_bytes()), links);
+    // As in lowercase, a once-only attribute must be a string.
+    let json = br#"{"linkset":[{"next":[{"href":"/a","Title":["a"]}]}]}"#;
+    assert_eq!(parse_json(json), Ok(Vec::new()));
 }
 
 #[test]
