@@ -29,7 +29,17 @@ pub struct Body {
     inner: Inner,
     length: Option<u64>,
     trailers: Option<HeaderMap>,
+    /// Where an HTTP/1.1 server connection goes once this body's response
+    /// switched protocols.
+    upgrade: Option<Claim>,
 }
+
+/// Takes over a server connection after the 101 response that a
+/// `websocket::Accept` made.
+#[cfg(all(feature = "ws", feature = "h1"))]
+pub(crate) type Claim = crate::websocket::Claim;
+#[cfg(not(all(feature = "ws", feature = "h1")))]
+pub(crate) type Claim = std::convert::Infallible;
 
 enum Inner {
     /// Shared, so that keeping a copy for sending the request again (after
@@ -57,7 +67,23 @@ impl Body {
             length: Some(data.len() as u64),
             inner: Inner::Full((!data.is_empty()).then(|| Arc::new(data))),
             trailers: None,
+            upgrade: None,
         }
+    }
+
+    /// An empty body whose response hands the connection to `claim` once
+    /// it switched protocols.
+    #[cfg(all(feature = "ws", feature = "h1"))]
+    pub(crate) fn upgrade(claim: Claim) -> Self {
+        let mut body = Self::empty();
+        body.upgrade = Some(claim);
+        body
+    }
+
+    /// Where the connection goes after a protocol switch, if anywhere.
+    #[cfg_attr(not(feature = "h1"), allow(dead_code))]
+    pub(crate) fn take_upgrade(&mut self) -> Option<Claim> {
+        self.upgrade.take()
     }
 
     /// A streamed body of unknown length and the sender that feeds it. The
@@ -84,6 +110,7 @@ impl Body {
             },
             length,
             trailers: None,
+            upgrade: None,
         };
         (sender, body)
     }
@@ -97,6 +124,7 @@ impl Body {
                 inner: Inner::Full(data.clone()),
                 length: self.length,
                 trailers: None,
+                upgrade: None,
             }),
             Inner::Channel { .. } => None,
         }

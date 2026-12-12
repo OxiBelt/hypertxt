@@ -20,6 +20,7 @@ pub const TARGETS: &[Target] = &[
         core_conditional,
     ),
     ("core_encoding", crate::core_encoding, core_encoding),
+    ("core_alt_svc", crate::core_alt_svc, core_alt_svc),
     ("core_field", crate::core_field, core_field),
     ("core_range", crate::core_range, core_range),
     ("core_redirect", crate::core_redirect, core_redirect),
@@ -55,7 +56,99 @@ pub const TARGETS: &[Target] = &[
         crate::h2_client_conn,
         crate::h2_conn::client_seeds,
     ),
+    ("ws_frame", crate::ws_frame, ws_frame),
+    ("ws_handshake", crate::ws_handshake, ws_handshake),
+    ("ws_conn", crate::ws_conn, ws_conn),
 ];
+
+/// Programs for `ws_conn`: a server and a client receiving fragments,
+/// control frames and a close frame, and sending.
+fn ws_conn() -> Vec<Vec<u8>> {
+    use crate::input::put_field;
+    use hypertxt_ws::frame::{FrameHeader, OpCode, apply_mask};
+
+    let frame = |masked: bool, fin: bool, opcode: u8, payload: &[u8]| {
+        let mask = masked.then_some([1, 2, 3, 4]);
+        let mut out = Vec::new();
+        FrameHeader {
+            fin,
+            rsv: 0,
+            opcode: OpCode::new(opcode).unwrap(),
+            mask,
+            payload_len: payload.len() as u64,
+        }
+        .encode(&mut out)
+        .unwrap();
+        let start = out.len();
+        out.extend_from_slice(payload);
+        if let Some(key) = mask {
+            apply_mask(&mut out[start..], key, 0);
+        }
+        out
+    };
+    let mut seeds = Vec::new();
+    for (client, limit) in [(false, 0), (true, 0), (false, 3)] {
+        let masked = !client;
+        let mut peer = frame(masked, false, 0x1, "hé".as_bytes());
+        peer.extend(frame(masked, true, 0x9, b"ping"));
+        peer.extend(frame(masked, true, 0x0, b"llo"));
+        peer.extend(frame(masked, true, 0x2, &[0; 130]));
+        peer.extend(frame(masked, true, 0x8, b"\x03\xe8bye"));
+        let mut seed = vec![u8::from(client), limit];
+        seed.push(1);
+        put_short_field(&mut seed, b"hello");
+        seed.push(0);
+        put_field(&mut seed, &peer);
+        seed.extend_from_slice(&[6, 0xff, 0xff]);
+        seed.push(5);
+        seed.extend_from_slice(&[0x03, 0xe8, 0, 1]);
+        seeds.push(seed);
+    }
+    seeds
+}
+
+fn ws_frame() -> Vec<Vec<u8>> {
+    [
+        // §5.7: "Hello" unmasked and masked, fragmented, a ping.
+        &b"\x81\x05Hello"[..],
+        b"\x81\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58\x01\x03Hel\x80\x02lo",
+        b"\x89\x05Hello\x8a\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58",
+        // 16- and 64-bit lengths, one not minimal.
+        b"\x82\x7e\x01\x00",
+        b"\x82\x7f\x00\x00\x00\x00\x00\x00\x00\x03abc",
+        // Close frames: a code and reason, empty, one octet, masked.
+        b"\x88\x05\x03\xe8bye\x88\x00\x88\x01\x03",
+        b"\x88\x82\x01\x02\x03\x04\x02\xea",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn ws_handshake() -> Vec<Vec<u8>> {
+    [
+        // §1.2 and §1.3.
+        &b"\x00GET /chat HTTP/1.1\r\nHost: server.example.com\r\n\
+           Upgrade: websocket\r\nConnection: Upgrade\r\n\
+           Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+           Origin: http://example.com\r\n\
+           Sec-WebSocket-Protocol: chat, superchat\r\n\
+           Sec-WebSocket-Version: 13\r\n\r\n"[..],
+        b"\x00GET / HTTP/1.1\r\nHost: a\r\nUpgrade: WebSocket\r\n\
+          Connection: keep-alive, Upgrade\r\n\
+          Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\
+          Sec-WebSocket-Version: 8\r\n\r\n",
+        b"\x01HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+          Connection: Upgrade\r\n\
+          Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\
+          Sec-WebSocket-Protocol: chat\r\n\r\n",
+        b"\x01HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+          Connection: Upgrade\r\nSec-WebSocket-Accept: x\r\n\r\n",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
 
 fn core_auth() -> Vec<Vec<u8>> {
     [
@@ -106,6 +199,19 @@ fn core_encoding() -> Vec<Vec<u8>> {
         b"CPNMUOJ1E8======",
         b"666f6F",
         b"Zh==",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_alt_svc() -> Vec<Vec<u8>> {
+    [
+        &b"\x00h2=\":8000\""[..],
+        b"\x13h3=\":443\"; ma=3600, h2=\"alt.example:443\"; persist=1",
+        b"\x21w%3Dx%3Ay#z=\"[::1]:1\"; ma=60\nh2=\":443\"",
+        b"\x05clear",
+        b"\xffh2=\":443\", clear",
     ]
     .iter()
     .map(|s| s.to_vec())
@@ -312,6 +418,12 @@ fn h2_frame() -> Vec<Vec<u8>> {
     out.extend_from_slice(b"\x00\x00\x04\x00\x08\x00\x00\x00\x01\x02ab");
     out.extend_from_slice(b"\x00\x00\x05\x02\x00\x00\x00\x00\x03\x00\x00\x00\x01\x10");
     out.extend_from_slice(b"\x00\x00\x01\xfa\x00\x00\x00\x00\x00x");
+    // Extension frames: ALTSVC on stream 0 and on a stream, ORIGIN and
+    // PRIORITY_UPDATE.
+    frame::encode_altsvc(&mut out, StreamId::ZERO, b"http://a", b"h2=\":443\"").unwrap();
+    frame::encode_altsvc(&mut out, one, b"", b"clear").unwrap();
+    frame::encode_origin(&mut out, &[b"https://a", b"bad", b"http://b:8080"]).unwrap();
+    frame::encode_priority_update(&mut out, one, b"u=1, i").unwrap();
     let mut large = out.clone();
     large[0] = 1;
     vec![out, large]

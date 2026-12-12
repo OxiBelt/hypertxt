@@ -19,7 +19,15 @@
 //! (floods of resets, pings, settings or empty frames) ends the connection
 //! with `ENHANCE_YOUR_CALM`.
 
+#[cfg(feature = "alt-svc")]
+mod altsvc;
+#[cfg(any(feature = "priority", feature = "alt-svc", feature = "origin-frame"))]
+mod extension;
 mod fields;
+#[cfg(feature = "origin-frame")]
+mod origin;
+#[cfg(feature = "priority")]
+mod priority;
 mod recv;
 mod send;
 mod stream;
@@ -98,6 +106,25 @@ pub struct Config {
     /// `CONTINUATION` frames without data or `END_HEADERS`, may arrive in a
     /// row. Default 100.
     pub max_empty_frames: u32,
+    /// Whether a server accepts extended `CONNECT` requests (RFC 8441):
+    /// it sends `SETTINGS_ENABLE_CONNECT_PROTOCOL` 1, and requests with a
+    /// `:protocol` pseudo-header field reach the application with
+    /// [`RequestHead::protocol`](hypertxt_core::RequestHead::protocol)
+    /// set. A client ignores it: whether it may send such requests is the
+    /// server's setting, see [`Connection::peer_enables_connect_protocol`].
+    /// Default off.
+    #[cfg(feature = "extended-connect")]
+    pub enable_connect_protocol: bool,
+    /// The initial origin of a client's Origin Set (RFC 8336 §2.3), on an
+    /// `h2` connection that does not go through a proxy; see
+    /// [`OriginSet::new`](crate::origin::OriginSet::new). With one, the
+    /// client processes `ORIGIN` frames into
+    /// [`Connection::origin_set`]. `None` (the default), or an origin
+    /// that `OriginSet::new` refuses (then `Connection::origin_set` is
+    /// `None`), ignores them, as a client MUST over `h2c` and from a proxy
+    /// (§2.2). A server ignores it.
+    #[cfg(feature = "origin-frame")]
+    pub initial_origin: Option<String>,
 }
 
 impl Default for Config {
@@ -115,6 +142,10 @@ impl Default for Config {
             max_error_resets: 1024,
             max_control_backlog: 64 << 10,
             max_empty_frames: 100,
+            #[cfg(feature = "extended-connect")]
+            enable_connect_protocol: false,
+            #[cfg(feature = "origin-frame")]
+            initial_origin: None,
         }
     }
 }
@@ -154,7 +185,26 @@ impl Config {
         if role == Role::Client {
             settings.push(Setting::new(SettingId::ENABLE_PUSH, 0));
         }
+        // This endpoint ignores the priority signals of RFC 7540, which
+        // RFC 9113 §5.3.2 deprecates, and uses those of RFC 9218.
+        #[cfg(feature = "priority")]
+        settings.push(Setting::new(SettingId::NO_RFC7540_PRIORITIES, 1));
+        #[cfg(feature = "extended-connect")]
+        if role == Role::Server && self.enable_connect_protocol {
+            settings.push(Setting::new(SettingId::ENABLE_CONNECT_PROTOCOL, 1));
+        }
         settings
+    }
+
+    /// Whether this endpoint accepts `:protocol` in requests it receives.
+    fn accepts_extended_connect(&self, role: Role) -> bool {
+        #[cfg(feature = "extended-connect")]
+        return role == Role::Server && self.enable_connect_protocol;
+        #[cfg(not(feature = "extended-connect"))]
+        {
+            let _ = role;
+            false
+        }
     }
 }
 
@@ -236,6 +286,38 @@ pub enum Event {
     /// The peer's settings arrived or changed; see
     /// [`Connection::peer_max_concurrent_streams`].
     SettingsChanged,
+    /// A server received a `PRIORITY_UPDATE` for a request (RFC 9218
+    /// §7.1), possibly before the request itself, then reported after it:
+    /// the client now asks for `priority`, which replaces the request's
+    /// `Priority` field. Updates are coalesced: a stream has at most one
+    /// such event queued, which carries its latest priority when polled;
+    /// it is dropped if the stream is over by then. See
+    /// [`Connection::stream_priority`].
+    #[cfg(feature = "priority")]
+    PriorityUpdate {
+        /// The stream of the request.
+        stream_id: StreamId,
+        /// The priority now asked for.
+        priority: hypertxt_core::priority::Priority,
+    },
+    /// A client received an `ALTSVC` frame (RFC 7838 §4): the server
+    /// advertises `alt_svc`, which replaces what the origin advertised
+    /// before (§3.1). On stream 0 it is for `origin`, which the client
+    /// must ignore unless it considers the connection authoritative for
+    /// it; on another stream it is for the origin of that stream's
+    /// request, and `origin` is `None`. At most
+    /// [`Cache::MAX_ALTERNATIVES`](hypertxt_core::alt_svc::Cache::MAX_ALTERNATIVES)
+    /// alternatives are kept, the first ones.
+    #[cfg(feature = "alt-svc")]
+    AltSvc {
+        /// The stream of the frame: 0, or a request's.
+        stream_id: StreamId,
+        /// The origin, in its ASCII serialization
+        /// ([`hypertxt_core::alt_svc::origin`]), for stream 0.
+        origin: Option<String>,
+        /// The alternative services.
+        alt_svc: hypertxt_core::alt_svc::AltSvc,
+    },
 }
 
 /// An error that ends the connection.
@@ -284,6 +366,21 @@ pub enum SendError {
     WrongRole,
     /// The head or trailers cannot be sent in HTTP/2.
     InvalidHead(&'static str),
+    /// An extended `CONNECT` request (a head with a `protocol`) needs the
+    /// server's `SETTINGS_ENABLE_CONNECT_PROTOCOL` (RFC 8441 §3), which
+    /// has not arrived: either the server's settings did not come yet
+    /// ([`Connection::peer_settings_received`]) or it does not support
+    /// extended `CONNECT`.
+    #[cfg(feature = "extended-connect")]
+    ExtendedConnectDisabled,
+    /// An `ALTSVC` frame cannot carry this origin or value; see
+    /// [`Connection::send_altsvc`].
+    #[cfg(feature = "alt-svc")]
+    InvalidAltSvc,
+    /// An `ORIGIN` frame cannot carry these origins; see
+    /// [`Connection::send_origin`].
+    #[cfg(feature = "origin-frame")]
+    InvalidOrigin,
 }
 
 impl fmt::Display for SendError {
@@ -295,6 +392,14 @@ impl fmt::Display for SendError {
             Self::InvalidStream => f.write_str("HTTP/2 stream cannot send this now"),
             Self::WrongRole => f.write_str("wrong HTTP/2 role for this message"),
             Self::InvalidHead(why) => write!(f, "invalid HTTP/2 message head: {why}"),
+            #[cfg(feature = "extended-connect")]
+            Self::ExtendedConnectDisabled => {
+                f.write_str("the HTTP/2 server did not enable extended CONNECT")
+            }
+            #[cfg(feature = "alt-svc")]
+            Self::InvalidAltSvc => f.write_str("invalid HTTP/2 ALTSVC frame"),
+            #[cfg(feature = "origin-frame")]
+            Self::InvalidOrigin => f.write_str("invalid HTTP/2 ORIGIN frame"),
         }
     }
 }
@@ -307,6 +412,9 @@ struct PeerSettings {
     max_concurrent_streams: u32,
     initial_window_size: u32,
     max_frame_size: u32,
+    /// `SETTINGS_ENABLE_CONNECT_PROTOCOL` (RFC 8441 §3).
+    #[cfg(feature = "extended-connect")]
+    enable_connect_protocol: bool,
 }
 
 /// A field block being received across `CONTINUATION` frames.
@@ -358,6 +466,8 @@ pub struct Connection {
     peer: PeerSettings,
     /// Whether the peer acknowledged our settings.
     settings_acked: bool,
+    /// Whether the peer's first `SETTINGS` frame arrived.
+    peer_settings_seen: bool,
     /// The initial stream window the peer applies to what it sends: until
     /// it acknowledges our settings, the larger of 65,535 and ours.
     recv_initial_window: u32,
@@ -397,6 +507,10 @@ pub struct Connection {
     goaway_sent: Option<StreamId>,
     /// The last of our streams the peer processes, once it sent `GOAWAY`.
     goaway_received: Option<StreamId>,
+    #[cfg(feature = "priority")]
+    priorities: priority::Priorities,
+    #[cfg(feature = "origin-frame")]
+    origin_set: Option<crate::origin::OriginSet>,
     cancelled_streams: u32,
     completed_streams: u32,
     error_resets: u32,
@@ -442,8 +556,11 @@ impl Connection {
                 max_concurrent_streams: u32::MAX,
                 initial_window_size: DEFAULT_INITIAL_WINDOW_SIZE,
                 max_frame_size: DEFAULT_MAX_FRAME_SIZE,
+                #[cfg(feature = "extended-connect")]
+                enable_connect_protocol: false,
             },
             settings_acked: false,
+            peer_settings_seen: false,
             recv_initial_window,
             encoder,
             decoder,
@@ -469,6 +586,16 @@ impl Connection {
             dropped: BTreeSet::new(),
             goaway_sent: None,
             goaway_received: None,
+            #[cfg(feature = "priority")]
+            priorities: priority::Priorities::default(),
+            #[cfg(feature = "origin-frame")]
+            origin_set: match role {
+                Role::Client => config
+                    .initial_origin
+                    .as_deref()
+                    .and_then(crate::origin::OriginSet::new),
+                Role::Server => None,
+            },
             cancelled_streams: 0,
             completed_streams: 0,
             error_resets: 0,
@@ -544,6 +671,14 @@ impl Connection {
             if let (Event::Request { .. }, Some(s)) = (&event, self.streams.get_mut(&id)) {
                 s.request_taken = true;
             }
+            #[cfg(feature = "priority")]
+            let mut event = event;
+            #[cfg(feature = "priority")]
+            if let Event::PriorityUpdate { priority, .. } = &mut event
+                && !self.polled_priority(id, priority)
+            {
+                continue;
+            }
             return Some(event);
         }
     }
@@ -575,6 +710,22 @@ impl Connection {
         self.state == State::Closed
             || ((self.goaway_sent.is_some() || self.goaway_received.is_some())
                 && self.streams.values().all(Stream::is_closed))
+    }
+
+    /// Whether the peer's first `SETTINGS` frame arrived. Until then the
+    /// peer's settings have their initial values.
+    pub fn peer_settings_received(&self) -> bool {
+        self.peer_settings_seen
+    }
+
+    /// Whether the peer, a server, allows extended `CONNECT` requests
+    /// (`SETTINGS_ENABLE_CONNECT_PROTOCOL` 1, RFC 8441 §3). A client must
+    /// not send them before; it can tell with
+    /// [`peer_settings_received`](Self::peer_settings_received) whether
+    /// the answer may still change.
+    #[cfg(feature = "extended-connect")]
+    pub fn peer_enables_connect_protocol(&self) -> bool {
+        self.peer.enable_connect_protocol
     }
 
     /// The peer's `SETTINGS_MAX_CONCURRENT_STREAMS` (`u32::MAX` until it
@@ -785,6 +936,10 @@ fn event_stream(e: &Event) -> Option<StreamId> {
         | Event::Response { stream_id, .. }
         | Event::Data { stream_id, .. }
         | Event::Trailers { stream_id, .. } => Some(*stream_id),
+        #[cfg(feature = "priority")]
+        Event::PriorityUpdate { stream_id, .. } => Some(*stream_id),
+        #[cfg(feature = "alt-svc")]
+        Event::AltSvc { stream_id, .. } if !stream_id.is_zero() => Some(*stream_id),
         _ => None,
     }
 }
