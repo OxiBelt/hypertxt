@@ -16,6 +16,8 @@ use hypertxt_core::{
     StatusCode,
 };
 use hypertxt_h2::frame::{ErrorCode, StreamId};
+#[cfg(feature = "priority")]
+use hypertxt_h2::priority::{Priority, PriorityParams, Scheduler};
 use hypertxt_h2::{Connection, Event};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::oneshot;
@@ -49,6 +51,10 @@ where
         config,
         streams: BTreeMap::new(),
         idle: None,
+        #[cfg(feature = "priority")]
+        scheduler: Scheduler::new(),
+        #[cfg(feature = "priority")]
+        ready: Vec::new(),
     };
     if !input.is_empty() {
         let _ = driver.conn.recv(input);
@@ -63,6 +69,12 @@ struct Driver<'a, T> {
     streams: BTreeMap<StreamId, Exchange<'a>>,
     /// Ends the connection when no request comes for a while.
     idle: Option<Pin<Box<Sleep>>>,
+    /// Orders the responses to send (RFC 9218 §10).
+    #[cfg(feature = "priority")]
+    scheduler: Scheduler,
+    /// The responses with data to send, kept to reuse its memory.
+    #[cfg(feature = "priority")]
+    ready: Vec<(StreamId, Priority)>,
 }
 
 /// One request and its response.
@@ -73,6 +85,9 @@ struct Exchange<'a> {
     handler: Option<Handler<'a>>,
     response: Answer,
     body: Outbox,
+    /// The parameters of the response's `Priority` field (RFC 9218 §8).
+    #[cfg(feature = "priority")]
+    priority: Option<PriorityParams>,
 }
 
 enum Answer {
@@ -86,6 +101,28 @@ enum Answer {
     Done,
     /// The service gave up without an answer.
     Failed,
+}
+
+impl Exchange<'_> {
+    /// Moves what the response body has in hand into the connection.
+    fn push_body(&mut self, conn: &mut Connection, id: StreamId) {
+        if let Answer::Sending = self.response {
+            loop {
+                match self.body.push(conn, id) {
+                    Ok(Pushed::Some) => continue,
+                    Ok(Pushed::Nothing) => break,
+                    Ok(Pushed::Done) => {
+                        self.response = Answer::Done;
+                        break;
+                    }
+                    Err(_) => {
+                        self.response = Answer::Failed;
+                        break;
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
@@ -198,6 +235,8 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 handler: Some(handler),
                 response: Answer::Waiting(head_rx),
                 body: outbox,
+                #[cfg(feature = "priority")]
+                priority: None,
             },
         );
     }
@@ -205,32 +244,23 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
     /// Moves what is ready on every stream through the connection, and
     /// forgets the exchanges that are over.
     fn advance(&mut self) {
-        let mut over = Vec::new();
         for (&id, exchange) in &mut self.streams {
             exchange.request.deliver(&mut self.conn, id);
             if let Answer::Ready(_) = exchange.response
                 && let Answer::Ready(head) =
                     std::mem::replace(&mut exchange.response, Answer::Sending)
             {
+                #[cfg(feature = "priority")]
+                {
+                    exchange.priority = PriorityParams::from_headers(&head.0.headers);
+                }
                 let answer = send_head(&mut self.conn, self.config, id, &exchange.method, head);
                 exchange.response = answer;
             }
-            if let Answer::Sending = exchange.response {
-                loop {
-                    match exchange.body.push(&mut self.conn, id) {
-                        Ok(Pushed::Some) => continue,
-                        Ok(Pushed::Nothing) => break,
-                        Ok(Pushed::Done) => {
-                            exchange.response = Answer::Done;
-                            break;
-                        }
-                        Err(_) => {
-                            exchange.response = Answer::Failed;
-                            break;
-                        }
-                    }
-                }
-            }
+        }
+        self.send_bodies();
+        let mut over = Vec::new();
+        for (&id, exchange) in &mut self.streams {
             match exchange.response {
                 Answer::Failed => {
                     // The peer sees the response cut short.
@@ -254,6 +284,44 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         for id in over {
             self.streams.remove(&id);
         }
+    }
+
+    /// Moves the response bodies that have data in hand into the
+    /// connection, in the order of the streams.
+    #[cfg(not(feature = "priority"))]
+    fn send_bodies(&mut self) {
+        for (&id, exchange) in &mut self.streams {
+            exchange.push_body(&mut self.conn, id);
+        }
+    }
+
+    /// Moves the response bodies that have data in hand into the
+    /// connection, more important responses first (RFC 9218 §10): each
+    /// stream's priority is the one the client asked for, refined by the
+    /// `Priority` field of the response (§8). Once the output buffer is
+    /// full, the streams that come later wait for the next turn.
+    #[cfg(feature = "priority")]
+    fn send_bodies(&mut self) {
+        let mut ready = std::mem::take(&mut self.ready);
+        ready.clear();
+        for (&id, exchange) in &self.streams {
+            if let Answer::Sending = exchange.response
+                && exchange.body.has_data()
+            {
+                let asked = self.conn.stream_priority(id).unwrap_or_default();
+                let priority = exchange.priority.map_or(asked, |p| p.over(asked));
+                ready.push((id, priority));
+            }
+        }
+        if ready.len() > 1 {
+            self.scheduler.order(&mut ready);
+        }
+        for &(id, _) in &ready {
+            if let Some(exchange) = self.streams.get_mut(&id) {
+                exchange.push_body(&mut self.conn, id);
+            }
+        }
+        self.ready = ready;
     }
 
     /// Arms the idle timer while no request is in progress.

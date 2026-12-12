@@ -13,7 +13,10 @@
 //! without content that asks for `Upgrade: h2c`, continues in HTTP/2,
 //! where requests are served concurrently on one connection. Bytes that
 //! are not the preface are served as HTTP/1.1, so a malformed preface
-//! gets an HTTP/1.1 answer rather than `GOAWAY`.
+//! gets an HTTP/1.1 answer rather than `GOAWAY`. With the `priority`
+//! feature, HTTP/2 responses are sent in the order of their priorities
+//! (RFC 9218): the client's `Priority` field and `PRIORITY_UPDATE` frames,
+//! refined by a `Priority` field the service sets in the response.
 //!
 //! A request that expects `100-continue` gets the 100 response only when
 //! the service starts reading its body; a service that answers without

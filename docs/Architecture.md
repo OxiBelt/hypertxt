@@ -279,7 +279,7 @@ as RFC 9113 alone says.
 | Extension | Feature | Sans-I/O | Tokio | Status |
 |---|---|---|---|---|
 | Extended `CONNECT` (RFC 8441) | `extended-connect` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
-| Extensible priorities (RFC 9218) | `priority` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Sans-I/O done |
+| Extensible priorities (RFC 9218) | `priority` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
 | Alternative services (RFC 7838) | `alt-svc` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Planned |
 | `ORIGIN` frame (RFC 8336) | `origin-frame` | `hypertxt-h2` | waits for `h2` | Planned |
 
@@ -353,6 +353,19 @@ feature of `hypertxt-h2`:
   non-incremental responses in request order, then incremental ones in
   turn. Incremental responses thus wait for non-incremental ones of the
   same urgency, a case §10 says can be suboptimal.
+
+In the `hypertxt` crate, the `h2c` server moves the response bodies that
+have data in hand into the connection in the scheduler's order, each turn
+of its task: a response's priority is the client's
+(`Connection::stream_priority`), with the parameters of the response's own
+`Priority` field, if the service set one, replacing the client's (§8).
+Each body moves at most one chunk of its channel per turn, which may
+become several `DATA` frames as flow control allows, so the order decides
+who goes first when flow control or the output buffer limit leaves room
+for only some; a response without data in hand does not hold
+back the ones after it. The client sends the `Priority` field like any
+other, and the HTTP/1.1 server, which sends one response at a time, does
+not schedule.
 
 ### Upgrade from HTTP/1.1
 
