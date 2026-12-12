@@ -35,6 +35,12 @@ on:
         type: number
         default: 600
 
+# A newer push to the same pull request replaces the run of the older
+# one; scheduled and manual runs are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'

@@ -127,6 +127,12 @@ impl MediaType {
         &self.params
     }
 
+    /// Keeps the first `len` parameters.
+    #[cfg(feature = "negotiation")]
+    pub(crate) fn truncate_params(&mut self, len: usize) {
+        self.params.truncate(len);
+    }
+
     /// The value of the first parameter named `name`.
     pub fn param(&self, name: &str) -> Option<&ParamValue<'static>> {
         self.params.get(name)
