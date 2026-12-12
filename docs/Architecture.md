@@ -20,7 +20,7 @@ which layers are implemented.
 | `hypertxt-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads, field value syntax, dates, media types, entity tags (RFC 9110), data encodings (RFC 4648); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
 | `hypertxt-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
 | `hypertxt-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
-| `hypertxt-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing; `no_std` with `alloc` | yes |
+| `hypertxt-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing, the connection state machine; `no_std` with `alloc` | yes |
 | `hypertxt-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
 | `hypertxt` | high | Client and server API; re-exports the low-level crates by feature | yes |
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
@@ -530,9 +530,39 @@ in the fewest octets when writing and accepted in any number when reading,
 and a 64-bit length with its top bit set refused; masks and unmasks
 payloads in pieces; and reads and writes close payloads: empty, or a code
 an endpoint may send (1000 to 1003, 1007 to 1014, 3000 to 4999) and a UTF-8
-reason. The rules that need the connection's state (who masks, control
-frames, fragments, the closing handshake) belong to the connection state
-machine, which comes next.
+reason.
+
+The connection (`conn`, §5 to §7) runs after the handshake, for a client
+(`Connection::client`, given a source of masking keys the server cannot
+predict, §5.3) or a server. The caller passes the octets it reads to
+`recv` in any pieces, polls `Event`s (whole messages, pings, pongs and the
+peer's close frame), sends with `send_text`, `send_binary`, `send_ping`,
+`send_pong` and `close`, and writes `pending_transmit`. It enforces:
+
+- masking: every frame from a client masked, none from a server;
+- no reserved bits or opcodes, since no extension is negotiated;
+- control frames final and at most 125 octets, possibly between the
+  fragments of a message;
+- fragments in order: a continuation only inside a message, a new message
+  only after the last one ended;
+- text in UTF-8, checked as it arrives so that invalid text fails at once,
+  with a character allowed to span fragments (§8.1);
+- `Config::max_message_size` (16 MiB by default) for a message, all
+  fragments together, checked at each frame header (1009).
+
+A broken rule fails the connection (§7.1.7): a close frame with 1002, 1007
+or 1009 is queued, and `recv` keeps returning the `Error`. A ping is
+answered with a pong until the peer's close frame, even after this
+endpoint's (§5.5.2). While an automatic pong is in the output, the pong
+for a later ping waits until it is written, and a still later ping
+replaces the waiting one (§5.5.3 allows answering only the latest ping),
+so a peer that never reads cannot grow the output, and octets of the
+output never change once returned. Events are queued per `recv` call, so
+the caller polls them after each one. A close frame is answered with the
+same code, after which nothing is received and no pong is sent;
+`is_closed` says when the transport may be closed, by the server first
+(§7.1.1). Messages are sent
+in one frame each.
 
 ## Header fields
 

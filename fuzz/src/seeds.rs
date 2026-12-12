@@ -48,7 +48,54 @@ pub const TARGETS: &[Target] = &[
     ),
     ("ws_frame", crate::ws_frame, ws_frame),
     ("ws_handshake", crate::ws_handshake, ws_handshake),
+    ("ws_conn", crate::ws_conn, ws_conn),
 ];
+
+/// Programs for `ws_conn`: a server and a client receiving fragments,
+/// control frames and a close frame, and sending.
+fn ws_conn() -> Vec<Vec<u8>> {
+    use crate::input::put_field;
+    use hypertxt_ws::frame::{FrameHeader, OpCode, apply_mask};
+
+    let frame = |masked: bool, fin: bool, opcode: u8, payload: &[u8]| {
+        let mask = masked.then_some([1, 2, 3, 4]);
+        let mut out = Vec::new();
+        FrameHeader {
+            fin,
+            rsv: 0,
+            opcode: OpCode::new(opcode).unwrap(),
+            mask,
+            payload_len: payload.len() as u64,
+        }
+        .encode(&mut out)
+        .unwrap();
+        let start = out.len();
+        out.extend_from_slice(payload);
+        if let Some(key) = mask {
+            apply_mask(&mut out[start..], key, 0);
+        }
+        out
+    };
+    let mut seeds = Vec::new();
+    for (client, limit) in [(false, 0), (true, 0), (false, 3)] {
+        let masked = !client;
+        let mut peer = frame(masked, false, 0x1, "hé".as_bytes());
+        peer.extend(frame(masked, true, 0x9, b"ping"));
+        peer.extend(frame(masked, true, 0x0, b"llo"));
+        peer.extend(frame(masked, true, 0x2, &[0; 130]));
+        peer.extend(frame(masked, true, 0x8, b"\x03\xe8bye"));
+        let mut seed = vec![u8::from(client), limit];
+        seed.push(1);
+        put_short_field(&mut seed, b"hello");
+        seed.push(0);
+        put_field(&mut seed, &peer);
+        seed.extend_from_slice(&[6, 0xff, 0xff]);
+        seed.push(5);
+        seed.extend_from_slice(&[0x03, 0xe8, 0, 1]);
+        seeds.push(seed);
+    }
+    seeds
+}
 
 fn ws_frame() -> Vec<Vec<u8>> {
     [

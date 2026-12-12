@@ -28,6 +28,7 @@ mod h1_head;
 mod h2_conn;
 mod h2_frame;
 mod hpack;
+mod ws_conn;
 mod ws_frame;
 mod ws_handshake;
 
@@ -42,6 +43,7 @@ pub use h1_head::{h1_request_head, h1_response_head};
 pub use h2_conn::{h2_client_conn, h2_server_conn};
 pub use h2_frame::h2_frame;
 pub use hpack::hpack;
+pub use ws_conn::ws_conn;
 pub use ws_frame::ws_frame;
 pub use ws_handshake::ws_handshake;
 

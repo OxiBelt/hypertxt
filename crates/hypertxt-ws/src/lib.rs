@@ -9,7 +9,10 @@
 //!   over an HTTP/2 extended `CONNECT` (RFC 8441 §5), on the request and
 //!   response heads of `hypertxt-core`;
 //! - [`frame`]: the base framing protocol (§5.2): frame headers, masking
-//!   and close frame payloads.
+//!   and close frame payloads;
+//! - [`conn`]: a connection after the handshake (§5 to §7): messages,
+//!   fragments, control frames, UTF-8 checks and the closing handshake,
+//!   for clients and servers.
 //!
 //! The `wss` scheme needs TLS, which hypertxt does not have yet; nothing
 //! here depends on the transport. No extension (§9), such as compression,
@@ -21,6 +24,7 @@
 
 extern crate alloc;
 
+pub mod conn;
 pub mod frame;
 pub mod handshake;
 mod sha1;
