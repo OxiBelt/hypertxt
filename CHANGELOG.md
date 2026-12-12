@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the `Link-Template` field (RFC 9652) in the
+  `link_template` module, behind the `link-template` feature (on by
+  default in `hypertxt`): parsing, building and expansion into `Link`s,
+  and `HeaderName::LINK_TEMPLATE`.
 - `hypertxt-core`: URI Templates (RFC 6570, levels 1 to 4) in the
   `uri_template` module, behind the `uri-template` feature (on by default
   in `hypertxt`), tested against the uritemplate-test suite.

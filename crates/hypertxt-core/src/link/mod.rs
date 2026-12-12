@@ -185,6 +185,11 @@ impl Link {
             .map(TargetAttribute::value)
     }
 
+    /// Whether `rel` is a relation type that [`Link::with_rel`] accepts.
+    pub fn is_valid_rel(rel: &str) -> bool {
+        is_relation_type(rel)
+    }
+
     /// Adds a relation type: a registered type (a lowercase letter, then
     /// lowercase letters, digits, `.` and `-`; uppercase is folded) or an
     /// extension type, an absolute URI (§3.3).
@@ -239,6 +244,25 @@ impl Link {
     /// and must be a language tag. A value outside printable ASCII is sent
     /// as `name*` in UTF-8.
     pub fn with_attribute(mut self, name: &str, value: &str) -> Result<Self, InvalidLink> {
+        let attribute = Self::checked_attribute(name, value)?;
+        if attribute.name == "hreflang" {
+            self.attributes.push(attribute);
+        } else {
+            self.set_attribute(attribute);
+        }
+        Ok(self)
+    }
+
+    /// Appends target attribute `name` after the checks of
+    /// [`Link::with_attribute`], without replacing an attribute of that
+    /// name: for callers whose names are already unique, in O(1).
+    pub(crate) fn push_attribute(&mut self, name: &str, value: &str) -> Result<(), InvalidLink> {
+        let attribute = Self::checked_attribute(name, value)?;
+        self.attributes.push(attribute);
+        Ok(())
+    }
+
+    fn checked_attribute(name: &str, value: &str) -> Result<TargetAttribute, InvalidLink> {
         let name = name.to_ascii_lowercase();
         if !is_token(name.as_bytes())
             || name.contains(['*', '\'', '%'])
@@ -249,17 +273,11 @@ impl Link {
         if name == "hreflang" && ExtValue::new("").with_language(value).is_err() {
             return Err(InvalidLink("hreflang is not a language tag"));
         }
-        let attribute = TargetAttribute {
+        Ok(TargetAttribute {
             name,
             value: value.into(),
             language: None,
-        };
-        if attribute.name == "hreflang" {
-            self.attributes.push(attribute);
-        } else {
-            self.set_attribute(attribute);
-        }
-        Ok(self)
+        })
     }
 
     fn set_attribute(&mut self, attribute: TargetAttribute) {

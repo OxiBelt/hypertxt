@@ -32,6 +32,8 @@ content-disposition = ["ext-value"]
 link = ["ext-value"]
 # URI Templates (RFC 6570): `hypertxt_core::uri_template`.
 uri-template = []
+# The `Link-Template` field (RFC 9652): `hypertxt_core::link_template`.
+link-template = ["sf", "uri-template", "link"]
 
 [[test]]
 name = "sf_suite"

@@ -139,6 +139,8 @@ header_names! {
     CONTENT_DISPOSITION = "content-disposition";
     /// `link` (RFC 8288 §3).
     LINK = "link";
+    /// `link-template` (RFC 9652 §2).
+    LINK_TEMPLATE = "link-template";
 }
 
 impl HeaderName {

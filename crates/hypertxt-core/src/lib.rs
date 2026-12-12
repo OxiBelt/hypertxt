@@ -28,6 +28,7 @@
 //! | `content-disposition` | [`content_disposition`] | `Content-Disposition` (RFC 6266); enables `ext-value` |
 //! | `link` | [`link`] | The `Link` field (RFC 8288); enables `ext-value` |
 //! | `uri-template` | [`uri_template`] | URI Templates (RFC 6570) |
+//! | `link-template` | [`link_template`] | The `Link-Template` field (RFC 9652); enables `sf`, `uri-template` and `link` |
 
 #![no_std]
 
@@ -80,6 +81,8 @@ pub mod field;
 pub mod header;
 #[cfg(feature = "link")]
 pub mod link;
+#[cfg(feature = "link-template")]
+pub mod link_template;
 pub mod media_type;
 mod message;
 mod method;
