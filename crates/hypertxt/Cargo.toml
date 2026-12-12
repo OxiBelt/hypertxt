@@ -50,8 +50,12 @@ ws = ["dep:hypertxt-ws"]
 # `client::Authenticator` for answering `401` challenges.
 auth = ["hypertxt-core/auth"]
 # Conditional requests (RFC 9110 §13): `hypertxt::conditional`, and
-# `server::check_preconditions`.
+# `server::check_preconditions` (with `h1`).
 conditional = ["hypertxt-core/conditional"]
+# Range requests (RFC 9110 §14): `hypertxt::range`, and
+# `server::respond_with_ranges` (with `h1`; it needs `If-Range`, so
+# `conditional`).
+range = ["hypertxt-core/range", "conditional"]
 # Following redirects (RFC 9110 §15.4): `hypertxt::redirect`, and
 # `client::Builder::follow_redirects`.
 redirect = ["hypertxt-core/redirect"]
