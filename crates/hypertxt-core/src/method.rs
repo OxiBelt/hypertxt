@@ -9,8 +9,9 @@ use crate::token::is_token;
 /// A request method (RFC 9110 §9).
 ///
 /// The methods of RFC 9110, `PATCH` (RFC 5789), the WebDAV methods
-/// (RFC 4918) and the WebDAV binding methods (RFC 5842) have constants;
-/// any other method is an extension method, a case-sensitive token.
+/// (RFC 4918), the WebDAV binding methods (RFC 5842) and `QUERY`
+/// (RFC 10008) have constants; any other method is an extension method,
+/// a case-sensitive token.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Method(Repr);
 
@@ -35,6 +36,7 @@ enum Repr {
     Bind,
     Unbind,
     Rebind,
+    Query,
     Extension(Box<str>),
 }
 
@@ -77,6 +79,9 @@ impl Method {
     pub const UNBIND: Self = Self(Repr::Unbind);
     /// `REBIND` (RFC 5842 §6).
     pub const REBIND: Self = Self(Repr::Rebind);
+    /// `QUERY` (RFC 10008): safe and idempotent, with content that
+    /// describes the query.
+    pub const QUERY: Self = Self(Repr::Query);
 
     /// Parses a method from its bytes, which must be a token (RFC 9110
     /// §5.6.2). Method names are case-sensitive: `get` is an extension
@@ -102,6 +107,7 @@ impl Method {
             b"BIND" => Repr::Bind,
             b"UNBIND" => Repr::Unbind,
             b"REBIND" => Repr::Rebind,
+            b"QUERY" => Repr::Query,
             _ if is_token(bytes) => {
                 // A token is ASCII, so it is valid UTF-8.
                 let name = core::str::from_utf8(bytes).map_err(|_| InvalidMethod)?;
@@ -134,6 +140,7 @@ impl Method {
             Repr::Bind => "BIND",
             Repr::Unbind => "UNBIND",
             Repr::Rebind => "REBIND",
+            Repr::Query => "QUERY",
             Repr::Extension(name) => name,
         }
     }
@@ -144,7 +151,7 @@ impl Method {
     pub fn is_safe(&self) -> bool {
         matches!(
             self.0,
-            Repr::Get | Repr::Head | Repr::Options | Repr::Trace | Repr::Propfind
+            Repr::Get | Repr::Head | Repr::Options | Repr::Trace | Repr::Propfind | Repr::Query
         )
     }
 
@@ -251,6 +258,7 @@ mod tests {
             Method::BIND,
             Method::UNBIND,
             Method::REBIND,
+            Method::QUERY,
         ] {
             assert_eq!(Method::from_bytes(method.as_str().as_bytes()), Ok(method));
         }
@@ -293,5 +301,8 @@ mod tests {
         ] {
             assert!(!method.is_safe() && method.is_idempotent(), "{method}");
         }
+        // RFC 10008 §5.1.
+        assert!(Method::QUERY.is_safe() && Method::QUERY.is_idempotent());
+        assert!(!Method::from_bytes(b"query").unwrap().is_safe());
     }
 }

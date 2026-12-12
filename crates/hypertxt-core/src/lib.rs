@@ -50,6 +50,8 @@
 //! | `json` | [`json`] | JSON (RFC 8259), strict, with the I-JSON rules |
 //! | `problem-details` | [`problem_details`] | Problem Details for HTTP APIs (RFC 9457); enables `json` |
 //! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
+//! | `query` | [`query`] | The QUERY method's fields and checks (RFC 10008) |
+//! | `incremental` | [`incremental`] | Incremental forwarding of messages (RFC 10036) |
 //! | `api-catalog` | [`api_catalog`] | API catalogs (RFC 9727); enables `linkset` |
 //! | `priority` | [`priority`] | The `Priority` field (RFC 9218); enables `sf` |
 //! | `alt-svc` | [`alt_svc`] | The `Alt-Svc` field and a cache of alternative services (RFC 7838) |
@@ -132,6 +134,8 @@ pub mod etag;
 pub mod ext_value;
 pub mod field;
 pub mod header;
+#[cfg(feature = "incremental")]
+pub mod incremental;
 #[cfg(feature = "iri")]
 pub mod iri;
 #[cfg(feature = "json")]
@@ -157,6 +161,8 @@ pub mod priority;
 #[cfg(feature = "problem-details")]
 pub mod problem_details;
 mod protocol;
+#[cfg(feature = "query")]
+pub mod query;
 #[cfg(feature = "range")]
 pub mod range;
 #[cfg(feature = "redirect")]
