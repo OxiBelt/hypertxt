@@ -5,6 +5,15 @@
 //! that streams the request body out and the response body in, so a
 //! response is returned as soon as its head arrives.
 //!
+//! Content is never buffered whole: each piece of a streamed request body
+//! is written when the caller sends it, and each piece of the response is
+//! handed out as it is read, while the request is still being sent if the
+//! server answers early. Over HTTP/1.1 the response keeps being read while
+//! request output waits to be written, so a server that echoes the request
+//! cannot stall the exchange. A request and its response can therefore
+//! carry a bidirectional exchange, which `Incremental: ?1` (RFC 10036, the
+//! `hypertxt::incremental` module) asks intermediaries to preserve.
+//!
 //! Only connecting has a time limit: wrap a request or a body read in
 //! `tokio::time::timeout` to bound the rest. Dropping the request future
 //! or the response body closes the connection. Idle pooled connections

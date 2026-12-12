@@ -189,10 +189,18 @@ CLIENT_DOCKERFILE = "curl.Dockerfile"
 CLIENT_IMAGE = "hypertxt-e2e-peer:curl"
 
 
-# The request methods of the scenarios: `GET` of the suite's body, and the
+# The request methods of the scenarios: `GET` of the suite's body; the
 # QUERY method of RFC 10008, whose `text/plain` content is `BODY` and which
-# the hypertxt server answers with the content it received.
-METHODS = ("GET", "QUERY")
+# the hypertxt server answers with the content it received; and a `POST`
+# marked `Incremental: ?1` (RFC 10036), whose content the hypertxt server
+# echoes piece by piece while the request is still open. The hypertxt
+# client sends `BODY` in two pieces and waits for the first echo before it
+# sends the second.
+METHODS = ("GET", "QUERY", "POST")
+
+# The scenario label and `hypertxt-e2e` client command of each method.
+METHOD_LABELS = {"GET": "", "QUERY": ", QUERY", "POST": ", incremental POST"}
+METHOD_COMMANDS = {"GET": "client", "QUERY": "query", "POST": "incremental"}
 
 
 @dataclass(frozen=True)
@@ -206,8 +214,8 @@ class Scenario:
     # A header-field scenario: `GET FIELDS_PATH`, checked against `FIELDS`
     # (curl) or `FIELDS_SUMMARY` (hypertxt).
     fields: bool = False
-    # One of METHODS; QUERY scenarios run between hypertxt and curl or
-    # hypertxt only, since the suites' servers serve static files.
+    # One of METHODS; QUERY and POST scenarios run between hypertxt and
+    # curl or hypertxt only, since the suites' servers serve static files.
     method: str = "GET"
 
     @property
@@ -266,16 +274,17 @@ def scenarios(suite: str) -> list[Scenario]:
         result.append(Scenario(
             f"curl -> hypertxt ({name}, fields)", name, "curl", "hypertxt", True
         ))
-    # The QUERY scenarios of the protocols that are not WebSockets, against
-    # the hypertxt server.
+    # The QUERY and incremental POST scenarios of the protocols that are not
+    # WebSockets, against the hypertxt server.
     for name in fields:
         if PROTOCOLS[name].capability is None:
             continue
-        for client in ("curl", "hypertxt"):
-            result.append(Scenario(
-                f"{client} -> hypertxt ({name}, QUERY)", name, client, "hypertxt",
-                method="QUERY",
-            ))
+        for method in METHODS[1:]:
+            for client in ("curl", "hypertxt"):
+                result.append(Scenario(
+                    f"{client} -> hypertxt ({name}{METHOD_LABELS[method]})",
+                    name, client, "hypertxt", method=method,
+                ))
     return result
 
 
@@ -413,6 +422,8 @@ class Run:
                 "--request", "QUERY", "--header", "Content-Type: text/plain",
                 "--data-binary", BODY,
             )
+        elif method == "POST":
+            request = ("--header", "Incremental: ?1", "--data-binary", BODY)
         result = docker(
             "run", "--rm", "--network", self.network,
             "--volume", f"{self.volume}:/pki:ro",
@@ -462,12 +473,13 @@ class Run:
 
         Its output has the shape of `curl()`'s: the body (the echo, for a
         WebSocket), a newline and the HTTP version. `QUERY` sends `BODY` as
-        `text/plain` content.
+        `text/plain` content, and `POST` sends it incrementally (see
+        METHODS).
         """
         spec = PROTOCOLS[protocol]
         assert spec.capability is not None
         url = f"{spec.scheme}://{host}:{port}{path}"
-        command = "query" if method == "QUERY" else "client"
+        command = METHOD_COMMANDS[method]
         result = docker(
             "run", "--rm", "--network", self.network,
             "--volume", f"{self.volume}:/pki:ro",

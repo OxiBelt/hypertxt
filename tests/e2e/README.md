@@ -91,6 +91,12 @@ by digest in `tests/e2e/peer/` and updated by Dependabot.
   (`curl -> hypertxt (http1, QUERY)`, `hypertxt -> hypertxt (http1,
   QUERY)`). The check is the same as for `GET`. The suites' servers serve
   static files and are not sent `QUERY`.
+- **Incremental POST** (RFC 10036): curl and the `hypertxt-e2e` client
+  send a `POST` marked `Incremental: ?1` with `BODY` as content to the
+  `hypertxt-e2e` server, which echoes each piece as it arrives. The
+  hypertxt client sends `BODY` in two pieces and the second only after the
+  first came back, so it fails unless both directions move content while
+  the request is open (`hypertxt -> hypertxt (http1, incremental POST)`).
 
 The capability names are `http/1.1` (`http1`), `h2c` (`h2c`),
 `http/1.1-tls` (`http1-tls`), `h2` (`h2`), `ws` (`ws`) and `ws-h2c`
@@ -102,10 +108,12 @@ the TLS integration.
 
 The peer's commands are `client <capability> <url>`, which prints the body,
 a newline and the HTTP version as the harness runs curl,
-`query <capability> <url>`, which does the same for a `QUERY` request, and
+`query <capability> <url>` and `incremental <capability> <url>`, which do
+the same for a `QUERY` request and an incremental `POST`, and
 `server <capability> <port>`, which answers `GET` and `HEAD` for any path
 with the same body as the suites' servers (and, for `ws` and `ws-h2c`,
-WebSocket handshakes as above), `QUERY` with its content, and adds the
+WebSocket handshakes as above), `QUERY` with its content, an incremental
+`POST` with an echo, and adds the
 header fields for `/fields`. `fields <capability> <url>` fetches like
 `client` and prints the parsed fields before what `client` prints. The
 harness starts one `hypertxt-e2e` server per protocol, reachable as
@@ -115,7 +123,7 @@ harness starts one `hypertxt-e2e` server per protocol, reachable as
 `CAPABILITIES` and to these commands in the same change, and to
 `semantics.CLEARTEXT` if it should run the semantics scenarios; the
 harness unit tests check that every capability runs both ways in some
-suite, and QUERY from curl and from hypertxt.
+suite, and QUERY and the incremental POST from curl and from hypertxt.
 
 Every run builds and starts the `hypertxt-e2e` image (a static musl binary in
 a `scratch` image) and checks its version, so the image pipeline is tested on
