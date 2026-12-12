@@ -59,6 +59,17 @@ pub enum ServerEvent {
 /// `100-continue` and got no 100 response closes the connection instead,
 /// since its client may never send the body.
 ///
+/// A response that refuses a `CONNECT` request closes the connection, and
+/// no request that follows it on the connection is read (RFC 9931 §8): a
+/// client may have sent tunnel data before the response, which must not be
+/// taken for requests of that client. There is no switch to turn this off,
+/// although RFC 9931 allows it for clients known to wait for the 2xx
+/// response. A refused `Upgrade` keeps the connection in HTTP/1.1, as
+/// RFC 9931 §5 advises. Bytes a client sent early for the new protocol are
+/// then read as HTTP/1.1; for `TLS/1.x` and `h2c`, for example, they fail
+/// to parse as a request and close the connection (RFC 9931 §6.1, RFC 9113
+/// §3.4).
+///
 /// After an error from `poll_event`, the connection reads nothing more.
 /// If no response was started, the caller may still send one, such as the
 /// one [`Error::status`] suggests, after which the connection closes.
@@ -353,8 +364,10 @@ impl ServerConnection {
 
         // A client waiting for 100 (Continue) that gets a final response
         // instead may never send the body (RFC 9110 §10.1.1); a refused
-        // CONNECT may be followed by tunnel bytes sent early. Both close.
-        // The decision is committed only once the head is written.
+        // CONNECT may be followed by tunnel bytes sent early, which must not
+        // be read as requests (RFC 9931 §8). Both close, whatever the
+        // request's `Connection` options. The decision is committed only
+        // once the head is written.
         let refused_body = (exchange.expects_continue
             && !exchange.continue_sent
             && matches!(self.read, ReadState::Body(_)))
