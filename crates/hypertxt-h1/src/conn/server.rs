@@ -59,6 +59,17 @@ pub enum ServerEvent {
 /// `100-continue` and got no 100 response closes the connection instead,
 /// since its client may never send the body.
 ///
+/// A response that refuses a `CONNECT` request closes the connection, and
+/// no request that follows it on the connection is read (RFC 9931 §8): a
+/// client may have sent tunnel data before the response, which must not be
+/// taken for requests of that client. There is no switch to turn this off,
+/// although RFC 9931 allows it for clients known to wait for the 2xx
+/// response. A refused `Upgrade` keeps the connection in HTTP/1.1, as
+/// RFC 9931 §5 advises. Bytes a client sent early for the new protocol are
+/// then read as HTTP/1.1; for `TLS/1.x` and `h2c`, for example, they fail
+/// to parse as a request and close the connection (RFC 9931 §6.1, RFC 9113
+/// §3.4).
+///
 /// After an error from `poll_event`, the connection reads nothing more.
 /// If no response was started, the caller may still send one, such as the
 /// one [`Error::status`] suggests, after which the connection closes.
@@ -169,11 +180,13 @@ impl ServerConnection {
             if matches!(self.write, WriteState::Finished | WriteState::Switching) {
                 self.complete();
             } else if self.write == WriteState::Idle {
-                // Let the caller send an error response.
+                // Let the caller send an error response. The request's
+                // version is unknown: a response without `Content-Length`
+                // is delimited by the close, which every client reads.
                 self.write = WriteState::AwaitingResponse;
                 self.exchange = Some(Exchange {
                     method: Method::GET,
-                    version: Version::Http11,
+                    version: Version::Http10,
                     keep_alive: false,
                     expects_continue: false,
                     continue_sent: false,
@@ -325,6 +338,15 @@ impl ServerConnection {
             exchange.continue_sent |= status == StatusCode::CONTINUE;
             return Ok(());
         }
+        // A 101 names the protocols it switches to (RFC 9110 §15.2.2).
+        if status == StatusCode::SWITCHING_PROTOCOLS
+            && !head
+                .headers
+                .get_all(HeaderName::UPGRADE)
+                .any(|value| !value.as_bytes().trim_ascii().is_empty())
+        {
+            return Err(Error::user(UserError::InvalidHead));
+        }
         let switching = (status == StatusCode::SWITCHING_PROTOCOLS && exchange.upgrade)
             || (exchange.method == Method::CONNECT && status.is_success());
         // No switch for a request that was refused (its framing failed).
@@ -335,7 +357,9 @@ impl ServerConnection {
         }
 
         let writer = if !response_has_body(&exchange.method, status) {
-            BodyWriter::from_fields(&head.headers, Version::Http11)?;
+            // Checked against the request's version: no
+            // `Transfer-Encoding` to an HTTP/1.0 client (RFC 9112 §6.1).
+            BodyWriter::from_fields(&head.headers, exchange.version)?;
             BodyWriter::Empty
         } else {
             match BodyWriter::from_fields(&head.headers, exchange.version)? {
@@ -353,8 +377,10 @@ impl ServerConnection {
 
         // A client waiting for 100 (Continue) that gets a final response
         // instead may never send the body (RFC 9110 §10.1.1); a refused
-        // CONNECT may be followed by tunnel bytes sent early. Both close.
-        // The decision is committed only once the head is written.
+        // CONNECT may be followed by tunnel bytes sent early, which must not
+        // be read as requests (RFC 9931 §8). Both close, whatever the
+        // request's `Connection` options. The decision is committed only
+        // once the head is written.
         let refused_body = (exchange.expects_continue
             && !exchange.continue_sent
             && matches!(self.read, ReadState::Body(_)))

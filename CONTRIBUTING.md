@@ -99,6 +99,7 @@ Rust checks (the toolchain is pinned to the MSRV by `rust-toolchain.toml`):
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo clippy -p hypertxt-h2 --all-targets --no-default-features --locked -- -D warnings
 cargo clippy -p hypertxt --all-targets --no-default-features --locked -- -D warnings
 cargo clippy -p hypertxt --all-targets --no-default-features --features h1 --locked -- -D warnings
 cargo clippy -p hypertxt --all-targets --no-default-features --features h2 --locked -- -D warnings
@@ -106,6 +107,8 @@ cargo clippy -p hypertxt --all-targets --no-default-features --features security
 cargo clippy -p hypertxt-security --all-targets --no-default-features --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features basic --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features bearer --locked -- -D warnings
+cargo clippy -p hypertxt --all-targets --no-default-features --features h1,query --locked -- -D warnings
+cargo clippy -p hypertxt --all-targets --no-default-features --features h1,incremental --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features digest-auth --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features digest-fields --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features ece --locked -- -D warnings
@@ -115,6 +118,7 @@ cargo clippy -p hypertxt-security --all-targets --no-default-features --features
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features hoba --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features mutual --locked -- -D warnings
 cargo test --workspace --all-features --locked
+cargo test -p hypertxt-h2 --no-default-features --locked
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --locked
 ```
 

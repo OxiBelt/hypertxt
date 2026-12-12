@@ -3,8 +3,8 @@
 ## Current baseline
 
 hypertxt has a Cargo workspace (`hypertxt-core`, `hypertxt-h1`,
-`hypertxt-h2`, `hypertxt-security`, the unpublished placeholder
-`hypertxt-h3`, the crate
+`hypertxt-h2`, `hypertxt-security`, `hypertxt-ws`, the unpublished
+placeholder `hypertxt-h3`, the crate
 applications depend on, `hypertxt`, and the unpublished end-to-end peer
 `hypertxt-e2e`) described in
 [Architecture](Architecture.md), with no published releases. The
@@ -67,6 +67,17 @@ images of the
 [end-to-end peers](../tests/e2e/README.md). Review the generated changes
 before merging; there is no automatic merge.
 
+The repository checks, Rust and Docker E2E workflows run on pushes to
+`main` and tags, on pull requests, weekly and by hand. Other branches are
+checked through their pull requests (GitHub runs none while a pull request
+has a merge conflict), so a push to a pull request's branch starts one run
+of each, not two. A newer push to a pull request cancels the runs of the
+older one (a `concurrency` group per workflow and pull request); runs on
+`main`, tags and schedules are never cancelled, and the release preflight
+needs the `push` runs of the tagged `main` commit.
+The fuzz workflow runs on pull requests, weekly and by hand, and cancels
+the runs of an older push to a pull request the same way.
+
 ## Unicode tables
 
 The PRECIS profiles of `hypertxt-security` (feature `precis`) read tables in
@@ -90,11 +101,11 @@ unassigned (RFC 8264 §13.4).
 dependency for its features, sources, build scripts, licences, maintenance
 and `unsafe` code, and record the reason for it here.
 
-`hypertxt-core`, `hypertxt-h1` and `hypertxt-h2` have no external
-dependencies. `hypertxt-security` keeps its cryptography behind a provider
-interface, like browntls; its RustCrypto provider (feature `rustcrypto`)
-holds the cryptographic dependencies until the project's own browntls
-primitives are released and can back a second provider.
+`hypertxt-core`, `hypertxt-h1`, `hypertxt-h2` and `hypertxt-ws` have no
+external dependencies. `hypertxt-security` keeps its cryptography behind a
+provider interface, like browntls; its RustCrypto provider (feature
+`rustcrypto`) holds the cryptographic dependencies until the project's own
+browntls primitives are released and can back a second provider.
 
 | Manifest | Lockfile | Checked by |
 |---|---|---|
@@ -153,12 +164,11 @@ between the workspace crates are `=0.0.0-dev`, and nothing is published
 (`publish = false` in `[workspace.package]`). The released crates are listed
 in publication order in `RELEASE_CRATES` of
 `scripts/release/release_contract.py`: `hypertxt-core`, `hypertxt-h1`,
-`hypertxt-h2`, `hypertxt-security`, then `hypertxt`. `hypertxt-h3` and
-`hypertxt-e2e` are not released. The repository checks run
-`release_contract.py check-dev` on every change, and the Rust workflow's
-package job runs
-`release_contract.py package-check`, which stages HEAD as version `0.0.0`
-and packages and builds the released crates.
+`hypertxt-h2`, `hypertxt-security`, `hypertxt-ws`, then `hypertxt`.
+`hypertxt-h3` and `hypertxt-e2e` are not released. The repository checks
+run `release_contract.py check-dev` on every change, and the Rust
+workflow's package job runs `release_contract.py package-check`, which
+stages HEAD as version `0.0.0` and packages and builds the released crates.
 
 `release_contract.py stage` checks the tag (`X.Y.Z` or `X.Y.Z-beta.N`, no
 `v`), that its commit is on `main` and is a development tree, and that
@@ -232,7 +242,7 @@ same staged archives:
 
    ```sh
    cd "$release_tmp/stage"
-   for crate in hypertxt-core hypertxt-h1 hypertxt-h2 hypertxt-security hypertxt; do
+   for crate in hypertxt-core hypertxt-h1 hypertxt-h2 hypertxt-security hypertxt-ws hypertxt; do
      cargo publish --package "$crate" --allow-dirty --locked \
        --registry crates-io --no-verify --target-dir "$release_tmp/target"
    done
