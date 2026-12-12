@@ -21,6 +21,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
     `Transfer-Encoding`;
   - the response to an unparseable request is close-delimited, and
     cannot use `Transfer-Encoding`.
+- Docker E2E: HTTP semantics and caching scenarios (`tests/e2e/semantics.py`)
+  for HTTP/1.1 and h2c: the hypertxt client's conditional requests, ranges,
+  redirects and cache against nginx, httpd and hypertxt, and curl against
+  the hypertxt server for preconditions, ranges, redirects, negotiation and
+  HTTP/1.0.
 - `hypertxt-h2`: HTTP/2 conformance fixes (RFC 9113):
   - split `cookie` fields are joined into one with `; ` (§8.2.3);
   - fields that `connection` names are not sent (§8.2.2);
