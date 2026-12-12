@@ -1,12 +1,10 @@
 //! The sans-I/O HTTP security mechanisms of hypertxt.
 //!
-//! This crate is meant to hold HTTP authentication schemes, HTTP Message
-//! Signatures, Digest Fields and the `aes128gcm` encrypted content coding
-//! without any I/O: it builds and checks field values and transforms
-//! bytes, and the caller moves them between the network and its types.
-//! The mechanisms land one at a time (see the
-//! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md));
-//! the cryptography interface they share is here.
+//! This crate holds HTTP security mechanisms without any I/O: it builds and
+//! checks field values and transforms bytes, and the caller moves them
+//! between the network and its types. The mechanisms land one at a time
+//! (see the
+//! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md)).
 //!
 //! The cryptography sits behind a provider interface, as in browntls:
 //!
@@ -18,7 +16,12 @@
 //!
 //! Each mechanism is a feature that adds its module, as the
 //! [architecture](https://github.com/OxiBelt/hypertxt/blob/main/docs/Architecture.md)
-//! records. The crate needs only `alloc`.
+//! records:
+//!
+//! - `precis` (feature `precis`): the PRECIS username and password
+//!   profiles (RFC 8265, RFC 8264).
+//!
+//! The crate needs only `alloc`.
 
 #![no_std]
 
@@ -29,3 +32,5 @@ extern crate alloc;
 use hypertxt_core as _;
 
 pub mod crypto;
+#[cfg(feature = "precis")]
+pub mod precis;

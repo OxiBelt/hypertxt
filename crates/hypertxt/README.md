@@ -32,7 +32,8 @@ over `h2c` (RFC 8441).
 
 The `security` feature adds the HTTP security mechanisms of
 `hypertxt-security` as `hypertxt::security`, with the cryptography provider
-of the `rustcrypto` feature (on by default).
+of the `rustcrypto` feature (on by default). Each mechanism is a feature
+of the same name that turns `security` on: `precis`.
 
 See the [project README](https://github.com/OxiBelt/hypertxt#readme).
 
