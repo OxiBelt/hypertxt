@@ -36,7 +36,9 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-pub use media::{InvalidMediaType, MediaRange, MediaType};
+pub use media::{InvalidMediaType, MediaRange};
+
+use crate::media_type::MediaType;
 
 use crate::sf::{BareItem, Item, Key, List, ListEntry, SerializeError, Token};
 use crate::{HeaderName, HeaderValue, Method, RequestHead, StatusCode};
@@ -165,11 +167,12 @@ impl core::error::Error for InvalidAcceptQuery {}
 /// Checks a QUERY request before it is processed, and returns the media
 /// type of its content.
 ///
-/// The request must have exactly one valid `Content-Type`: the server
-/// must not guess the type of the query from its content (RFC 10008 §2,
-/// §2.1). With `accepted`, the media type must also be in one of its
-/// ranges; a 415 response then lists them in `Accept-Query`. The method
-/// is not checked: the caller routes QUERY requests here.
+/// The request must have exactly one valid `Content-Type` that names a
+/// media type, not a range such as `text/*`: the server must not guess
+/// the type of the query from its content (RFC 10008 §2, §2.1). With
+/// `accepted`, the media type must also be in one of its ranges; a 415
+/// response then lists them in `Accept-Query`. The method is not checked:
+/// the caller routes QUERY requests here.
 pub fn check_request(
     head: &RequestHead,
     accepted: Option<&AcceptQuery>,
@@ -181,6 +184,11 @@ pub fn check_request(
     }
     let media_type =
         MediaType::parse(value.as_bytes()).map_err(|_| QueryError::InvalidContentType)?;
+    // `*` is a token, but a media range such as `*/*` or `text/*` does not
+    // name the type of the content.
+    if media_type.type_() == "*" || media_type.subtype() == "*" {
+        return Err(QueryError::InvalidContentType);
+    }
     if accepted.is_some_and(|accepted| !accepted.accepts(&media_type)) {
         return Err(QueryError::UnsupportedMediaType);
     }

@@ -97,6 +97,8 @@ fn content_type_is_required() {
         (&["sql"][..], QueryError::InvalidContentType),
         (&[""][..], QueryError::InvalidContentType),
         (&["*/*"][..], QueryError::InvalidContentType),
+        (&["text/*"][..], QueryError::InvalidContentType),
+        (&["*/plain"][..], QueryError::InvalidContentType),
     ] {
         let got = check_request(&query(fields), None).unwrap_err();
         assert_eq!(got, error, "{fields:?}");

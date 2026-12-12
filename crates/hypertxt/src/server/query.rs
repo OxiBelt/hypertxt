@@ -28,7 +28,8 @@
 //! # }
 //! ```
 
-use hypertxt_core::query::{AcceptQuery, MediaType, QueryError, check_request};
+use hypertxt_core::media_type::MediaType;
+use hypertxt_core::query::{AcceptQuery, QueryError, check_request};
 use hypertxt_core::{HeaderName, Request, Response, ResponseHead};
 
 use crate::body::Body;
