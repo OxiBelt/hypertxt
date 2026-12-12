@@ -8,7 +8,9 @@ from __future__ import annotations
 import re
 import sys
 import unittest
+from email.utils import formatdate
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -20,7 +22,7 @@ PEER_SOURCE = e2e.ROOT / "crates" / "hypertxt-e2e" / "src" / "semantics.rs"
 
 class CurlOutputTest(unittest.TestCase):
     def test_parses_status_fields_and_body(self) -> None:
-        output = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/13\r\n\r\nhype\n206"
+        output = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/13\r\n\r\nhype\n206 0"
         response = semantics.parse_curl(output)
         assert response is not None
         self.assertEqual(response.status, 206)
@@ -30,22 +32,30 @@ class CurlOutputTest(unittest.TestCase):
     def test_skips_the_heads_of_redirects(self) -> None:
         output = (
             "HTTP/1.1 301 Moved Permanently\r\nLocation: /e2e.txt\r\n\r\n"
-            "HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\nhypertxt-e2e\n\n200"
+            "HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\nhypertxt-e2e\n\n200 1"
         )
         response = semantics.parse_curl(output)
         assert response is not None
         self.assertEqual(response.status, 200)
+        self.assertEqual(response.redirects, 1)
         self.assertEqual(response.body, semantics.BODY)
         self.assertNotIn("location", response.fields)
 
     def test_a_304_has_no_body(self) -> None:
-        response = semantics.parse_curl("HTTP/2 304\r\netag: \"e2e-1\"\r\n\r\n\n304")
+        response = semantics.parse_curl("HTTP/2 304\r\netag: \"e2e-1\"\r\n\r\n\n304 0")
         assert response is not None
         self.assertEqual((response.status, response.body), (304, ""))
 
     def test_other_output_is_refused(self) -> None:
         self.assertIsNone(semantics.parse_curl(""))
         self.assertIsNone(semantics.parse_curl("HTTP/1.1 200 OK\r\n\r\nbody"))
+        self.assertIsNone(semantics.parse_curl("HTTP/1.1 200 OK\r\n\r\nbody\n200"))
+
+    def test_a_multipart_body_is_kept_whole(self) -> None:
+        body = "--b\r\ncontent-range: bytes 0-1/13\r\n\r\nhy\r\n--b--"
+        response = semantics.parse_curl(f"HTTP/2 206\r\nx: y\r\n\r\n{body}\n206 0")
+        assert response is not None
+        self.assertEqual(response.body, body)
 
     def test_checks(self) -> None:
         check = semantics.CurlCheck(
@@ -61,8 +71,38 @@ class CurlOutputTest(unittest.TestCase):
             check, semantics.Response(200, {}, "ok")) or "")
         self.assertIsNotNone(semantics.check_curl(check, None))
 
+    def test_token_absent_contains_and_redirect_checks(self) -> None:
+        check = semantics.CurlCheck(
+            "x", "/", (), 200, None, tokens=(("vary", "accept"),),
+            absent=("transfer-encoding",), contains=("ok",), redirects=1,
+        )
+        good = semantics.Response(200, {"vary": ["Accept-Language, Accept"]}, "ok", 1)
+        self.assertIsNone(semantics.check_curl(check, good))
+        # A prefix of another token is not the token.
+        self.assertIn("token", semantics.check_curl(check, semantics.Response(
+            200, {"vary": ["Accept-Language"]}, "ok", 1)) or "")
+        self.assertIn("unexpected", semantics.check_curl(check, semantics.Response(
+            200, {**good.fields, "transfer-encoding": ["chunked"]}, "ok", 1)) or "")
+        self.assertIn("lacks", semantics.check_curl(check, semantics.Response(
+            200, good.fields, "no", 1)) or "")
+        self.assertIn("redirect", semantics.check_curl(check, semantics.Response(
+            200, good.fields, "ok", 0)) or "")
+
 
 class ScenarioTest(unittest.TestCase):
+    def test_missing_capabilities_are_pending(self) -> None:
+        lines: list[str] = []
+        with mock.patch.object(semantics, "docker") as docker:
+            failures = semantics.run(
+                object(), "nginx", e2e.SUITES["nginx"].ports, set(), e2e.PROTOCOLS,
+                "image", "curl", lines.append,
+            )
+        docker.assert_not_called()
+        self.assertEqual(failures, 0)
+        names = semantics.scenario_names("nginx", list(e2e.SUITES["nginx"].ports))
+        self.assertEqual(len(lines), len(names))
+        self.assertTrue(all(line.startswith("PENDING ") for line in lines))
+
     def test_checks_have_unique_names_and_cleartext_protocols(self) -> None:
         names = [check.name for check in semantics.CURL_CHECKS]
         self.assertEqual(len(names), len(set(names)))
@@ -80,15 +120,17 @@ class ScenarioTest(unittest.TestCase):
                 names = semantics.scenario_names(suite, list(spec.ports))
                 self.assertIn(f"hypertxt -> {suite} (http1, semantics)", names)
                 self.assertIn("curl -> hypertxt (h2c, semantics redirect)", names)
+                self.assertEqual(len(names), len(set(names)))
                 self.assertFalse(any("tls" in name for name in names))
 
     def test_constants_match_the_peer(self) -> None:
         source = PEER_SOURCE.read_text()
         self.assertEqual(semantics.BODY, e2e.BODY)
         self.assertIn(f'const ETAG: &str = "{semantics.ETAG.strip(chr(34))}";', source)
-        # 2026-01-01T00:00:00Z, the date of `LAST_MODIFIED`.
-        self.assertRegex(source, r"const LAST_MODIFIED: i64 = 1_767_225_600;")
-        self.assertEqual(semantics.LAST_MODIFIED, "Thu, 01 Jan 2026 00:00:00 GMT")
+        match = re.search(r"const LAST_MODIFIED: i64 = ([0-9_]+);", source)
+        assert match is not None
+        seconds = int(match.group(1).replace("_", ""))
+        self.assertEqual(semantics.LAST_MODIFIED, formatdate(seconds, usegmt=True))
         for path in ("/e2e.txt", "/redirect", "/negotiate"):
             self.assertIn(f'"{path}"', source)
 

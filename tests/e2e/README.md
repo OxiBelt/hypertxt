@@ -40,17 +40,17 @@ every suite. The peer images are the official images, pinned by digest in
   the baseline does. They run for the protocols that
   `hypertxt-e2e capabilities` reports and are pending for the others; the
   run fails if the binary reports a name no protocol of the harness has.
-
 - **Semantics** (`semantics.py`): HTTP semantics and caching for the
   cleartext protocols hypertxt has. `hypertxt-e2e semantics-client` checks
-  conditional requests (`If-None-Match`, `If-Modified-Since`), a range,
-  a followed redirect and a revalidated or fresh hit of the client cache
-  against the suite's server and against the hypertxt semantics server
-  (`semantics-server`, reachable as `semantics-<protocol>` on port 8090).
-  curl then checks the semantics server: 304, 412, 206 with one or more
-  ranges, `If-Range`, 416, a redirect, content negotiation with 406, and
-  an HTTP/1.0 request. The suites' servers serve `/e2e.txt` as a static
-  file and redirect `/redirect` to it.
+  conditional requests (`If-None-Match` and `If-Modified-Since`, matching
+  and not), a range, a redirect (unfollowed, then followed) and a hit of
+  the client cache against the suite's server and against the hypertxt
+  semantics server (`semantics-server`, reachable as
+  `semantics-<protocol>` on port 8090), with a line per check. curl then
+  checks the semantics server: 304, 412, 206 with one or more ranges,
+  `If-Range` with a tag and a date, 416, a redirect, content negotiation
+  with 406, and an HTTP/1.0 request. The suites' servers serve `/e2e.txt`
+  as a static file and redirect `/redirect` to it.
 
 The capability names are `http/1.1` (`http1`), `h2c` (`h2c`),
 `http/1.1-tls` (`http1-tls`) and `h2` (`h2`); `h2c-upgrade` is a peer
@@ -64,9 +64,12 @@ a newline and the HTTP version as the harness runs curl, and
 `server <capability> <port>`, which answers `GET` and `HEAD` for any path
 with the same body as the suites' servers. The harness starts one
 `hypertxt-e2e` server per protocol, reachable as `hypertxt-<protocol>` on
-port 8080, when the first scenario needs it. When a protocol lands, add it
-to `CAPABILITIES` and to both commands in the same change; the harness unit
-tests check that every capability runs both ways in some suite.
+port 8080, when the first scenario needs it. `semantics-client <capability>
+<base>` and `semantics-server <capability> <port>` run the semantics
+scenarios. When a protocol lands, add it to `CAPABILITIES` and to these
+commands in the same change, and to `semantics.CLEARTEXT` if it should run
+the semantics scenarios; the harness unit tests check that every
+capability runs both ways in some suite.
 
 Every run builds and starts the `hypertxt-e2e` image (a static musl binary in
 a `scratch` image) and checks its version, so the image pipeline is tested on

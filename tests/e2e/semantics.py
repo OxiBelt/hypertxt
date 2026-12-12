@@ -30,6 +30,8 @@ ETAG = '"e2e-1"'
 LAST_MODIFIED = "Thu, 01 Jan 2026 00:00:00 GMT"
 # Protocols over TLS wait for the TLS integration.
 CLEARTEXT = ("http1", "h2c")
+# How long the semantics server may take to answer, in seconds.
+READY_TIMEOUT = 60
 
 
 @dataclass(frozen=True)
@@ -44,12 +46,23 @@ class CurlCheck:
     body: str | None = None
     # Fields (lowercase name, value prefix) the response must have.
     fields: tuple[tuple[str, str], ...] = ()
+    # List fields (lowercase name, token) that must hold the token.
+    tokens: tuple[tuple[str, str], ...] = ()
+    # Fields (lowercase names) the response must not have.
+    absent: tuple[str, ...] = ()
+    # Text the body must contain.
+    contains: tuple[str, ...] = ()
+    # The redirects curl followed.
+    redirects: int = 0
     # The protocols it runs for; all cleartext ones when empty.
     protocols: tuple[str, ...] = field(default=())
 
 
 CURL_CHECKS: tuple[CurlCheck, ...] = (
     CurlCheck("if-none-match", "/e2e.txt", ("--header", f"If-None-Match: {ETAG}"), 304, ""),
+    CurlCheck(
+        "if-none-match-other", "/e2e.txt", ("--header", 'If-None-Match: "other"'), 200, BODY,
+    ),
     CurlCheck(
         "if-modified-since", "/e2e.txt",
         ("--header", f"If-Modified-Since: {LAST_MODIFIED}"), 304, "",
@@ -62,19 +75,34 @@ CURL_CHECKS: tuple[CurlCheck, ...] = (
     CurlCheck(
         "ranges", "/e2e.txt", ("--range", "0-1,4-5"), 206, None,
         (("content-type", "multipart/byteranges; boundary="),),
+        contains=(
+            f"content-range: bytes 0-1/{len(BODY)}\r\n\r\n{BODY[0:2]}",
+            f"content-range: bytes 4-5/{len(BODY)}\r\n\r\n{BODY[4:6]}",
+        ),
     ),
     CurlCheck(
-        "if-range", "/e2e.txt", ("--range", "0-3", "--header", 'If-Range: "old"'), 200,
-        BODY,
+        "if-range", "/e2e.txt", ("--range", "0-3", "--header", f"If-Range: {ETAG}"), 206,
+        BODY[:4],
+    ),
+    CurlCheck(
+        "if-range-date", "/e2e.txt",
+        ("--range", "0-3", "--header", f"If-Range: {LAST_MODIFIED}"), 206, BODY[:4],
+    ),
+    CurlCheck(
+        "if-range-stale", "/e2e.txt",
+        ("--range", "0-3", "--header", 'If-Range: "old"'), 200, BODY,
     ),
     CurlCheck(
         "unsatisfiable", "/e2e.txt", ("--range", "100-200"), 416, None,
         (("content-range", f"bytes */{len(BODY)}"),),
     ),
-    CurlCheck("redirect", "/redirect", ("--location",), 200, BODY),
     CurlCheck(
-        "accept-json", "/negotiate", ("--header", "Accept: application/json"), 200, None,
-        (("content-type", "application/json"), ("vary", "accept")),
+        "redirect", "/redirect", (), 301, None, (("location", "/e2e.txt"),),
+    ),
+    CurlCheck("redirect-followed", "/redirect", ("--location",), 200, BODY, redirects=1),
+    CurlCheck(
+        "accept-json", "/negotiate", ("--header", "Accept: application/json"), 200,
+        '{"e2e":true}', (("content-type", "application/json"),), (("vary", "accept"),),
     ),
     CurlCheck(
         "accept-text", "/negotiate",
@@ -82,11 +110,13 @@ CURL_CHECKS: tuple[CurlCheck, ...] = (
         (("content-type", "text/plain"),),
     ),
     CurlCheck("not-acceptable", "/negotiate", ("--header", "Accept: image/png"), 406),
-    # RFC 1945: a 1.0 request without keep-alive gets its answer and the
-    # connection closes.
+    # RFC 1945 and RFC 9112 §9.3: a 1.0 request without keep-alive gets
+    # a response delimited without the chunked coding of HTTP/1.1
+    # (§6.1), and the server says it closes the connection.
     CurlCheck(
         "http/1.0", "/e2e.txt", ("--http1.0",), 200, BODY,
-        (("connection", "close"),), ("http1",),
+        (("content-length", str(len(BODY))),), (("connection", "close"),),
+        absent=("transfer-encoding",), protocols=("http1",),
     ),
 )
 
@@ -96,10 +126,16 @@ class Response:
     status: int
     fields: dict[str, list[str]]
     body: str
+    redirects: int = 0
+
+
+# What curl writes after the response: its status and the redirects it
+# followed.
+WRITE_OUT = "\n%{http_code} %{num_redirects}"
 
 
 def parse_curl(output: str) -> Response | None:
-    """The response of `curl --include --write-out '\\n%{http_code}'`, or
+    """The last response of `curl --include --write-out WRITE_OUT`, or
     None when the output has another shape."""
     head, separator, rest = output.partition("\r\n\r\n")
     # With `--location`, the heads of the redirects come first.
@@ -107,15 +143,16 @@ def parse_curl(output: str) -> Response | None:
         head, separator, rest = rest.partition("\r\n\r\n")
     if not separator:
         return None
-    body, _, code = rest.rpartition("\n")
-    if not code.isdigit():
+    body, _, written = rest.rpartition("\n")
+    code, _, redirects = written.partition(" ")
+    if not code.isdigit() or not redirects.isdigit():
         return None
     fields: dict[str, list[str]] = {}
     for line in head.split("\r\n")[1:]:
         name, colon, value = line.partition(":")
         if colon:
             fields.setdefault(name.strip().lower(), []).append(value.strip())
-    return Response(int(code), fields, body)
+    return Response(int(code), fields, body, int(redirects))
 
 
 def check_curl(check: CurlCheck, response: Response | None) -> str | None:
@@ -130,11 +167,33 @@ def check_curl(check: CurlCheck, response: Response | None) -> str | None:
         values = response.fields.get(name, [])
         if not any(value.lower().startswith(prefix.lower()) for value in values):
             return f"{name}: {values}, expected {prefix!r}"
+    for name, token in check.tokens:
+        values = response.fields.get(name, [])
+        tokens = {t.strip().lower() for value in values for t in value.split(",")}
+        if token.lower() not in tokens:
+            return f"{name}: {values}, expected the token {token!r}"
+    for name in check.absent:
+        if name in response.fields:
+            return f"unexpected {name}: {response.fields[name]}"
+    for text in check.contains:
+        if text not in response.body:
+            return f"the body lacks {text!r}"
+    if response.redirects != check.redirects:
+        return f"{response.redirects} redirect(s) followed, expected {check.redirects}"
     return None
 
 
 def protocols_of(check: CurlCheck) -> tuple[str, ...]:
     return check.protocols or CLEARTEXT
+
+
+def curl_checks(protocol: str) -> list[tuple[str, CurlCheck]]:
+    """The curl checks of a protocol, with their scenario names."""
+    return [
+        (f"curl -> hypertxt ({protocol}, semantics {check.name})", check)
+        for check in CURL_CHECKS
+        if protocol in protocols_of(check)
+    ]
 
 
 def scenario_names(suite: str, protocols: list[str]) -> list[str]:
@@ -145,9 +204,7 @@ def scenario_names(suite: str, protocols: list[str]) -> list[str]:
             continue
         names.append(f"hypertxt -> {suite} ({protocol}, semantics)")
         names.append(f"hypertxt -> hypertxt ({protocol}, semantics)")
-        for check in CURL_CHECKS:
-            if protocol in protocols_of(check):
-                names.append(f"curl -> hypertxt ({protocol}, semantics {check.name})")
+        names.extend(name for name, _ in curl_checks(protocol))
     return names
 
 
@@ -189,7 +246,7 @@ def run(
         return docker(
             "run", "--rm", "--network", current.network, client_image,
             "--silent", "--show-error", "--max-time", "10", *spec.curl_flags,
-            "--include", "--write-out", "\n%{http_code}", *args,
+            "--include", "--write-out", WRITE_OUT, *args,
             f"{spec.scheme}://{host}:{PORT}{path}",
         )
 
@@ -220,19 +277,23 @@ def run(
             for name in names[1:]:
                 result(name, f"the semantics server did not start: {error}")
             continue
-        deadline = time.monotonic() + 60
-        while curl(spec, host, "/e2e.txt").returncode != 0:
-            if time.monotonic() > deadline:
-                break
+        deadline = time.monotonic() + READY_TIMEOUT
+        ready = curl(spec, host, "/e2e.txt")
+        while ready.returncode != 0 and time.monotonic() < deadline:
             time.sleep(1)
+            ready = curl(spec, host, "/e2e.txt")
+        if ready.returncode != 0:
+            for name in names[1:]:
+                result(name, "the semantics server did not answer within "
+                             f"{READY_TIMEOUT} s: {ready.stderr.strip()}")
+            continue
         client = docker(
             "run", "--rm", "--network", current.network, image,
             "semantics-client", spec.capability, f"{spec.scheme}://{host}:{PORT}",
         )
         result(names[1], None if client.returncode == 0 else
                f"{client.stdout.strip()} {client.stderr.strip()}".strip())
-        checks = [check for check in CURL_CHECKS if protocol in protocols_of(check)]
-        for name, check in zip(names[2:], checks):
+        for name, check in curl_checks(protocol):
             done = curl(spec, host, check.path, *check.args)
             if done.returncode != 0:
                 result(name, f"curl exited with {done.returncode}: {done.stderr.strip()}")

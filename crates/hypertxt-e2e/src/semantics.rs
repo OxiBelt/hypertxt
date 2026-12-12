@@ -6,7 +6,8 @@
 //!   which offers JSON and plain text;
 //! - `semantics-client <protocol> <base>` runs the client checks against
 //!   a server that has [`FILE`] and [`REDIRECT`] (the suites' servers and
-//!   the semantics server), and prints one line per check that passed.
+//!   the semantics server), and prints a `PASS` or `FAIL` line per check;
+//!   it fails when any check failed.
 
 use std::time::Duration;
 
@@ -46,15 +47,27 @@ type Failure = String;
 pub(crate) async fn client(protocol: &str, base: &str) -> Result<(), Failure> {
     let checks = async {
         let h2 = protocol == H2C;
-        conditional(h2, base).await?;
-        println!("PASS conditional");
-        range(h2, base).await?;
-        println!("PASS range");
-        redirect(h2, base).await?;
-        println!("PASS redirect");
-        cache(h2, base).await?;
-        println!("PASS cache");
-        Ok(())
+        let results = [
+            ("conditional", conditional(h2, base).await),
+            ("range", range(h2, base).await),
+            ("redirect", redirect(h2, base).await),
+            ("cache", cache(h2, base).await),
+        ];
+        let mut failed = Vec::new();
+        for (name, result) in results {
+            match result {
+                Ok(()) => println!("PASS {name}"),
+                Err(failure) => {
+                    println!("FAIL {name}: {failure}");
+                    failed.push(name);
+                }
+            }
+        }
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("checks failed: {}", failed.join(", ")))
+        }
     };
     tokio::time::timeout(TIMEOUT, checks)
         .await
@@ -119,6 +132,10 @@ async fn conditional(h2: bool, base: &str) -> Result<(), Failure> {
     if !body.is_empty() {
         return Err("If-None-Match: a 304 with content".to_owned());
     }
+    // Another tag does not match.
+    let other: &[u8] = b"\"other\"";
+    let (response, _) = get(&client, base, FILE, &[(HeaderName::IF_NONE_MATCH, other)]).await?;
+    expect_status("If-None-Match (other tag)", &response, StatusCode::OK)?;
     let (response, _) = get(&client, base, FILE, &[]).await?;
     let modified = field(&response, &HeaderName::LAST_MODIFIED)
         .ok_or("GET: no Last-Modified")?
@@ -130,7 +147,17 @@ async fn conditional(h2: bool, base: &str) -> Result<(), Failure> {
         &[(HeaderName::IF_MODIFIED_SINCE, &modified)],
     )
     .await?;
-    expect_status("If-Modified-Since", &response, StatusCode::NOT_MODIFIED)
+    expect_status("If-Modified-Since", &response, StatusCode::NOT_MODIFIED)?;
+    // A date before the modification is not.
+    let before: &[u8] = b"Thu, 01 Jan 1970 00:00:01 GMT";
+    let (response, _) = get(
+        &client,
+        base,
+        FILE,
+        &[(HeaderName::IF_MODIFIED_SINCE, before)],
+    )
+    .await?;
+    expect_status("If-Modified-Since (earlier)", &response, StatusCode::OK)
 }
 
 /// One range is a 206 with `Content-Range` (RFC 9110 §14).
@@ -151,11 +178,25 @@ async fn range(h2: bool, base: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The client follows a 301 to [`FILE`] (RFC 9110 §15.4).
+/// [`REDIRECT`] is a 301 to [`FILE`], which the client follows when
+/// asked to (RFC 9110 §15.4).
 async fn redirect(h2: bool, base: &str) -> Result<(), Failure> {
+    let (response, _) = get(&builder(h2).build(), base, REDIRECT, &[]).await?;
+    expect_status(
+        "redirect not followed",
+        &response,
+        StatusCode::MOVED_PERMANENTLY,
+    )?;
+    let location = field(&response, &HeaderName::LOCATION).unwrap_or_default();
+    if !location.ends_with(FILE.as_bytes()) {
+        return Err(format!(
+            "redirect: Location {:?}",
+            String::from_utf8_lossy(location)
+        ));
+    }
     let client = builder(h2).follow_redirects(5).build();
     let (response, body) = get(&client, base, REDIRECT, &[]).await?;
-    expect_status("redirect", &response, StatusCode::OK)?;
+    expect_status("redirect followed", &response, StatusCode::OK)?;
     if body != BODY.as_bytes() {
         return Err(format!("redirect: body {body:?}"));
     }
@@ -169,6 +210,10 @@ async fn cache(h2: bool, base: &str) -> Result<(), Failure> {
     let client = builder(h2).cache(cache.clone()).build();
     let (response, _) = get(&client, base, FILE, &[]).await?;
     expect_status("first GET", &response, StatusCode::OK)?;
+    // `Age` must come from the cache, not from the origin.
+    if field(&response, &HeaderName::AGE).is_some() {
+        return Err("first GET: the origin sends Age".to_owned());
+    }
     if cache.is_empty() {
         return Err("first GET: not stored".to_owned());
     }
@@ -239,7 +284,12 @@ fn file(request: &RequestHead) -> Response<Body> {
         HeaderValue::from_static("text/plain"),
     );
     let preconditions = Preconditions::from_headers(&request.headers);
-    let current = Validators::new().etag(&etag).last_modified(modified);
+    // With the response date, a date `If-Range` can apply (RFC 9110
+    // §13.1.5).
+    let current = Validators::new()
+        .etag(&etag)
+        .last_modified(modified)
+        .date(hypertxt::clock::now());
     if let Some(response) = check_preconditions(request, &preconditions, &current, &ok) {
         return response;
     }
@@ -254,18 +304,23 @@ fn file(request: &RequestHead) -> Response<Body> {
 
 /// JSON or plain text, as `Accept` prefers, or 406.
 fn negotiate(request: &RequestHead) -> Response<Body> {
-    let available: Vec<MediaType> = [MediaType::APPLICATION_JSON, MediaType::TEXT_PLAIN]
-        .iter()
-        .filter_map(|media_type| MediaType::parse(media_type.as_bytes()).ok())
-        .collect();
+    let (Ok(json), Ok(text)) = (
+        MediaType::parse(MediaType::APPLICATION_JSON.as_bytes()),
+        MediaType::parse(MediaType::TEXT_PLAIN.as_bytes()),
+    ) else {
+        return Response::new(
+            ResponseHead::new(StatusCode::INTERNAL_SERVER_ERROR),
+            Body::empty(),
+        );
+    };
+    let available = [json, text];
     let index = match choose_media_type(request, &available) {
         Ok(index) => index,
         Err(response) => return response,
     };
-    let (content_type, body) = if index == 0 {
-        ("application/json", "{\"e2e\":true}")
-    } else {
-        ("text/plain", "e2e")
+    let (content_type, body) = match available.get(index).map(MediaType::essence) {
+        Some(MediaType::APPLICATION_JSON) => ("application/json", "{\"e2e\":true}"),
+        _ => ("text/plain", "e2e"),
     };
     let mut head = ResponseHead::new(StatusCode::OK);
     head.headers.append(
