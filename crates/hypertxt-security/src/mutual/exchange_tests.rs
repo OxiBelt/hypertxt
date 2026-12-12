@@ -23,7 +23,7 @@ fn wire_challenge(challenge: &Challenge) -> MutualChallenge {
 }
 
 fn wire_credentials(credentials: &Credentials) -> MutualCredentials {
-    let value = credentials.to_sensitive_header_value();
+    let value = credentials.to_header_value();
     let credentials = Credentials::parse(value.as_bytes()).unwrap();
     MutualCredentials::parse(&credentials, &Limits::default()).unwrap()
 }
