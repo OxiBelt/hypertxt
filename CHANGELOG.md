@@ -45,6 +45,19 @@ published crate of the workspace (docs/Maintenance.md#releases).
   Dictionaries, also from several field lines, and canonical
   serialization, tested against the HTTP working group's
   structured-field-tests.
+- `hypertxt-core`: HTTP dates (`date::HttpDate`) in the three formats of
+  RFC 9110 §5.6.7 with two-digit years read relative to a given time,
+  `Retry-After` values, media types (`media_type::MediaType`) and entity
+  tags with their strong and weak comparisons (`etag::EntityTag`).
+- `hypertxt`: `clock` converts between `HttpDate` and `SystemTime`; the
+  server's `Date` field uses it.
+- `hypertxt-core`: the common field value syntax of RFC 9110 §5.6
+  (`field`): comma-separated lists, tokens, quoted strings, comments,
+  parameters and weights; and the field names of RFC 9110 and RFC 9111 as
+  `HeaderName` constants.
+- `hypertxt-core`: the RFC 4648 data encodings (`encoding`): base64,
+  base64url, base32, base32hex and base16, with and without padding, and
+  strict canonical decoding.
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
   `.cargo/config.toml`.
@@ -92,6 +105,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
   connection per host; requests a closing connection did not send go to
   a new one, and small in-memory requests the server refused unprocessed
   are sent once more.
+- Fuzzing: a cargo-fuzz project (`fuzz/`, outside the workspace) with
+  property-checking targets for the `hypertxt-core` parsers, the HTTP/1.1
+  heads, chunked coding and connection state machines, and the HTTP/2
+  frames, HPACK and connection state machine; a Fuzz workflow that fuzzes
+  changed targets on pull requests and every target weekly, sealing
+  findings to the maintainers' certificate; and a stable-toolchain check
+  of the harnesses in the Rust workflow.
 - Docker end-to-end tests: `hypertxt-e2e` also runs `h2c` with prior
   knowledge as a client against nginx and Apache httpd and as a server
   for curl.
