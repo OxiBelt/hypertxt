@@ -14,6 +14,7 @@ pub type Target = (&'static str, fn(&[u8]), fn() -> Vec<Vec<u8>>);
 pub const TARGETS: &[Target] = &[
     ("core_types", crate::core_types, core_types),
     ("core_auth", crate::core_auth, core_auth),
+    ("core_cache", crate::core_cache, core_cache),
     (
         "core_conditional",
         crate::core_conditional,
@@ -290,6 +291,23 @@ fn core_uri() -> Vec<Vec<u8>> {
     ]
     .iter()
     .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_cache() -> Vec<Vec<u8>> {
+    [
+        (0, &b"cache-control: max-age=60, must-revalidate\netag: \"v1\"\n\naccept: */*"[..]),
+        (1, b"Cache-Control: s-maxage=10, private=\"set-cookie\"\nAge: 5\nDate: Tue, 14 Nov 2023 22:13:20 GMT"),
+        (4, b"expires: 0\nvary: accept-language\n\naccept-language: en\ncache-control: max-stale=30"),
+        (2, b"last-modified: SUN, 06 NOV 1994 08:49:37 gmt\ncontent-location: /a/c\nlocation: http://other/"),
+        (0, b"Thu, 01 Dec 1994 16:00:00 GMT"),
+    ]
+    .iter()
+    .map(|(selector, rest)| {
+        let mut input = vec![*selector, 3, 9];
+        input.extend_from_slice(rest);
+        input
+    })
     .collect()
 }
 

@@ -23,6 +23,8 @@ all-features = true
 [features]
 # The authentication framework (RFC 9110 §11): `hypertxt_core::auth`.
 auth = []
+# HTTP caching (RFC 9111): `hypertxt_core::cache`.
+cache = []
 # Conditional requests (RFC 9110 §13): `hypertxt_core::conditional`.
 conditional = []
 # Content negotiation (RFC 9110 §12): `hypertxt_core::negotiation`.

@@ -33,6 +33,7 @@
 //! | Feature | Module | Client and server |
 //! |---|---|---|
 //! | `auth` | `hypertxt::auth` (RFC 9110 §11) | `client::Authenticator` answers `401` challenges |
+//! | `cache` | `hypertxt::cache` (RFC 9111) | the cache policy, for caches built on the client or server |
 //! | `conditional` | `hypertxt::conditional` (RFC 9110 §13) | `server::check_preconditions` answers `304` and `412` |
 //! | `negotiation` | `hypertxt::negotiation` (RFC 9110 §12) | `server::choose_media_type` answers `406` |
 //! | `range` | `hypertxt::range` (RFC 9110 §14) | `server::respond_with_ranges` answers `206` and `416` |

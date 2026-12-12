@@ -49,6 +49,8 @@ ws = ["dep:hypertxt-ws"]
 # The authentication framework (RFC 9110 §11): `hypertxt::auth`, and
 # `client::Authenticator` for answering `401` challenges.
 auth = ["hypertxt-core/auth"]
+# HTTP caching (RFC 9111): `hypertxt::cache`, the cache policy.
+cache = ["hypertxt-core/cache"]
 # Conditional requests (RFC 9110 §13): `hypertxt::conditional`, and
 # `server::check_preconditions` (with `h1`).
 conditional = ["hypertxt-core/conditional"]
