@@ -7,7 +7,10 @@
 //! values that parse write text that parses equal, also split into two
 //! lines; dates parse the same in any case; ages never decrease with time
 //! and stay below 2^31 seconds; a storable response serves its own
-//! request; `Fresh` and `Stale` agree with `is_fresh`; the head served
+//! request and a response that is not storable serves none (nor stale on
+//! errors); a shared cache never stores `private` or, without permission,
+//! authorized responses; another value of a field that `Vary` names never
+//! matches; `Fresh` and `Stale` agree with `is_fresh`; the head served
 //! has one `Age`, the current one; a `304` with the stored strong entity
 //! tag updates it; invalidation stays within the target's origin.
 
@@ -51,6 +54,11 @@ pub fn core_cache(data: &[u8]) {
     } else {
         CacheOptions::shared()
     };
+    // Any heuristic, including ones the options clamp.
+    let options = match selector >> 5 {
+        0 => options,
+        n => options.heuristic(n * 36, u64::MAX >> n),
+    };
     let split = rest.windows(2).position(|w| w == b"\n\n");
     let (response_fields, request_fields) = match split {
         Some(i) => (&rest[..i], &rest[i + 2..]),
@@ -85,6 +93,34 @@ pub fn core_cache(data: &[u8]) {
     let decision = policy.before_request(&later_request, now);
     if storable {
         assert_ne!(decision, BeforeRequest::Mismatch);
+    } else {
+        assert_eq!(decision, BeforeRequest::Mismatch);
+        assert!(!policy.serves_stale_on_error(&later_request, now));
+    }
+    if storable && options.is_shared() {
+        let control = CacheControl::from_headers(&response.headers).unwrap();
+        assert!(control.private().is_none());
+        if request.headers.contains(HeaderName::AUTHORIZATION) {
+            assert!(
+                ["public", "must-revalidate", "s-maxage"]
+                    .iter()
+                    .any(|d| control.contains(d))
+            );
+        }
+    }
+    // Another value of a field that `Vary` names never matches.
+    let varied: Vec<HeaderName> = response
+        .headers
+        .get_all(HeaderName::VARY)
+        .flat_map(|v| hypertxt_core::field::list(v.as_bytes()).collect::<Vec<_>>())
+        .filter_map(|n| HeaderName::from_bytes(n).ok())
+        .collect();
+    if let Some(name) = varied.first() {
+        let mut other = later_request.clone();
+        other
+            .headers
+            .append(name.clone(), HeaderValue::from_static("other"));
+        assert_eq!(policy.before_request(&other, now), BeforeRequest::Mismatch);
     }
     match decision {
         BeforeRequest::Fresh => assert!(policy.is_fresh(now)),

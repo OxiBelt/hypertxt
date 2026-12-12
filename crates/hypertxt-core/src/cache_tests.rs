@@ -93,7 +93,7 @@ fn cache_control_parsing() {
     assert_eq!(control.s_maxage(), Some(Ok(30)));
     assert_eq!(
         control.no_cache(),
-        Some(FieldNames::Some(vec![
+        Some(FieldNames::Listed(vec![
             HeaderName::from_static("set-cookie"),
             HeaderName::from_static("x-foo")
         ]))
@@ -404,13 +404,21 @@ fn before_request_directives() {
         BeforeRequest::Stale
     );
     let stored = policy(&private, &req, &response(200, &[(CC, "max-age=1")]));
-    assert!(stored.serves_stale_on_error());
+    assert!(stored.serves_stale_on_error(&req, at(100)));
+    let no_cache = request(&[(CC, "no-cache")]);
+    assert!(!stored.serves_stale_on_error(&no_cache, at(100)));
+    let young = request(&[(CC, "max-age=50")]);
+    assert!(stored.serves_stale_on_error(&young, at(50)));
+    assert!(!stored.serves_stale_on_error(&young, at(51)));
+    let mut post = req.clone();
+    post.method = Method::POST;
+    assert!(!stored.serves_stale_on_error(&post, at(1)));
     let stored = policy(
         &private,
         &req,
         &response(200, &[(CC, "max-age=1, must-revalidate")]),
     );
-    assert!(!stored.serves_stale_on_error());
+    assert!(!stored.serves_stale_on_error(&req, at(100)));
 }
 
 #[test]
@@ -636,6 +644,86 @@ fn invalidation() {
     let mut query = post.clone();
     query.method = Method::from_bytes(b"QUERY").unwrap();
     assert_eq!(invalidated(&options, &query, &res).len(), 2);
-    let options = options.method(query.method.clone());
+    assert_eq!(
+        invalidated(&options.clone().method(query.method.clone()), &query, &res).len(),
+        2
+    );
+    let options = options.safe_method(query.method.clone());
     assert!(invalidated(&options, &query, &res).is_empty());
+}
+
+#[test]
+fn not_modified_can_restrict() {
+    // A `304` that makes the response private in a shared cache, or adds
+    // `no-store`: it answers the request that revalidated, nobody else.
+    let shared = CacheOptions::shared();
+    let req = request(&[]);
+    let res = response(200, &[(CC, "max-age=0"), (HeaderName::ETAG, "\"1\"")]);
+    let stored = policy(&shared, &req, &res);
+    for cc in ["max-age=100, private", "max-age=100, no-store"] {
+        let mut not_modified = response(304, &[(HeaderName::ETAG, "\"1\"")]);
+        not_modified
+            .headers
+            .append(CC, HeaderValue::from_bytes(cc.as_bytes()).unwrap());
+        let Revalidation::NotModified(updated) =
+            stored.after_revalidation(&req, &not_modified, at(1), at(1))
+        else {
+            panic!("not modified")
+        };
+        assert!(!updated.is_storable(), "{cc}");
+        assert_eq!(updated.before_request(&req, at(2)), BeforeRequest::Mismatch);
+        assert!(!updated.serves_stale_on_error(&req, at(2)));
+    }
+}
+
+#[test]
+fn not_modified_can_change_vary() {
+    let options = CacheOptions::private();
+    let alice = request(&[(HeaderName::COOKIE, "user=alice")]);
+    let bob = request(&[(HeaderName::COOKIE, "user=bob")]);
+    let res = response(200, &[(CC, "max-age=0"), (HeaderName::ETAG, "\"1\"")]);
+    let stored = policy(&options, &alice, &res);
+    let not_modified = response(
+        304,
+        &[
+            (CC, "max-age=100"),
+            (HeaderName::ETAG, "\"1\""),
+            (HeaderName::VARY, "Cookie"),
+        ],
+    );
+    let Revalidation::NotModified(updated) =
+        stored.after_revalidation(&alice, &not_modified, at(1), at(1))
+    else {
+        panic!("not modified")
+    };
+    assert_eq!(updated.before_request(&alice, at(2)), BeforeRequest::Fresh);
+    assert_eq!(updated.before_request(&bob, at(2)), BeforeRequest::Mismatch);
+}
+
+#[test]
+fn heuristic_is_bounded() {
+    let options = CacheOptions::private().heuristic(255, u64::MAX);
+    let mut res = response(200, &[]);
+    res.headers
+        .append(HeaderName::DATE, at(0).to_header_value());
+    res.headers.append(
+        HeaderName::LAST_MODIFIED,
+        HeaderValue::from_static("Mon, 01 Jan 0001 00:00:00 GMT"),
+    );
+    let stored = policy(&options, &request(&[]), &res);
+    assert_eq!(stored.freshness_lifetime(), MAX_DELTA_SECONDS);
+}
+
+#[test]
+fn unsafe_cacheable_methods_invalidate() {
+    let mut post = get("http://example.com/a");
+    post.method = Method::POST;
+    let options = CacheOptions::private().method(Method::POST);
+    assert_eq!(invalidated(&options, &post, &response(200, &[])).len(), 1);
+    let query = Method::from_bytes(b"QUERY").unwrap();
+    let mut q = post.clone();
+    q.method = query.clone();
+    let options = CacheOptions::private().safe_method(query.clone());
+    assert!(options.methods().contains(&query));
+    assert!(invalidated(&options, &q, &response(200, &[])).is_empty());
 }

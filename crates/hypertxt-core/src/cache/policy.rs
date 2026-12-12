@@ -1,5 +1,6 @@
 //! Storing, reusing and revalidating responses (RFC 9111 §3, §4).
 
+use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -44,6 +45,7 @@ const NOT_UPDATED: [HeaderName; 3] = [
 pub struct CacheOptions {
     shared: bool,
     methods: Vec<Method>,
+    safe_methods: Vec<Method>,
     heuristic_percent: u8,
     max_heuristic: u64,
 }
@@ -56,6 +58,7 @@ impl CacheOptions {
         Self {
             shared: false,
             methods: vec![Method::GET],
+            safe_methods: Vec::new(),
             heuristic_percent: 10,
             max_heuristic: 86_400,
         }
@@ -72,8 +75,9 @@ impl CacheOptions {
 
     /// These options with `method` also cacheable. The cache must know
     /// what caching a response to it means: a method with request content
-    /// (such as `QUERY`) needs a [`CacheKey`] with a digest of that
-    /// content. A cacheable method counts as safe for invalidation.
+    /// needs a [`CacheKey`] with a digest of that content. Unless the
+    /// method is known to be safe ([`Method::is_safe`]), its responses
+    /// still invalidate ([`invalidated`]).
     pub fn method(mut self, method: Method) -> Self {
         if !self.methods.contains(&method) {
             self.methods.push(method);
@@ -81,12 +85,22 @@ impl CacheOptions {
         self
     }
 
-    /// These options with a heuristic freshness of `percent` of the time
-    /// since `Last-Modified`, at most `max_secs` seconds; 0 turns the
-    /// heuristic off.
+    /// These options with `method` cacheable and known to be safe, for an
+    /// extension method such as `QUERY` (RFC 10008), whose responses then
+    /// invalidate nothing.
+    pub fn safe_method(mut self, method: Method) -> Self {
+        if !self.safe_methods.contains(&method) {
+            self.safe_methods.push(method.clone());
+        }
+        self.method(method)
+    }
+
+    /// These options with a heuristic freshness of `percent` (at most
+    /// 100) of the time since `Last-Modified`, at most `max_secs` seconds
+    /// (and 2^31); 0 turns the heuristic off.
     pub fn heuristic(mut self, percent: u8, max_secs: u64) -> Self {
-        self.heuristic_percent = percent;
-        self.max_heuristic = max_secs;
+        self.heuristic_percent = percent.min(100);
+        self.max_heuristic = max_secs.min(MAX_DELTA_SECONDS);
         self
     }
 
@@ -102,8 +116,16 @@ impl CacheOptions {
 }
 
 /// What a cache looks a response up by (§2): the target URI, normalized
-/// (RFC 3986 §6.2.2, an empty path being `/`, no fragment), and for a
-/// method with request content, a digest of that content.
+/// (RFC 3986 §6.2.2: case, percent-encoding, dot segments and the default
+/// port; an http(s) empty path being `/`; no fragment), and for a method
+/// with request content, a digest of that content.
+///
+/// Normalization makes `/a/%2e%2e/b` and `/b` one key. A shared cache
+/// therefore forwards the request with the key's target
+/// ([`uri`](Self::uri)), so that the response it stores is the one the
+/// origin gives for that key; forwarding the raw target to an origin that
+/// resolves it differently would let a client store a response under
+/// another URI (cache poisoning).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CacheKey {
     uri: Reference,
@@ -130,15 +152,6 @@ impl CacheKey {
         }
         let mut uri = uri.normalized();
         uri.set_fragment(None).ok()?;
-        if uri.has_authority() && uri.path().is_empty() {
-            // `http://h?q` is `http://h/?q` (RFC 9110 §4.2.3).
-            let text = alloc::string::ToString::to_string(&uri);
-            let at = uri.query().map_or(text.len(), |q| text.len() - q.len() - 1);
-            let mut fixed = alloc::string::String::from(&text[..at]);
-            fixed.push('/');
-            fixed.push_str(&text[at..]);
-            uri = Reference::parse(fixed.as_bytes()).ok()?;
-        }
         Some(Self {
             uri,
             content_digest: None,
@@ -185,7 +198,9 @@ pub enum BeforeRequest {
 pub enum Revalidation {
     /// A `304` for the stored response: its updated policy, whose
     /// [`response_head`](CachePolicy::response_head) goes with the stored
-    /// content.
+    /// content to answer this request. The cache keeps it only if it
+    /// [`is_storable`](CachePolicy::is_storable) (the `304` may have added
+    /// `no-store` or `private`) and removes the stored response otherwise.
     NotModified(CachePolicy),
     /// A new response: its policy, for the new content.
     Modified(CachePolicy),
@@ -274,7 +289,7 @@ fn understood(status: StatusCode) -> bool {
 /// answered after revalidation and its response is not stored. A
 /// `no-cache` or `private` that lists field names is treated as the
 /// unqualified directive, as §5.2.2.4 and §5.2.2.7 allow.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CachePolicy {
     options: CacheOptions,
     method: Method,
@@ -318,6 +333,12 @@ impl CachePolicy {
     /// The stored response head (without the fields of §3.1).
     pub fn head(&self) -> &ResponseHead {
         &self.head
+    }
+
+    /// When the request was sent, and when the response was received or
+    /// last validated.
+    pub fn times(&self) -> (HttpDate, HttpDate) {
+        (self.request_time, self.response_time)
     }
 
     /// The method of the request the response answered.
@@ -399,6 +420,7 @@ impl CachePolicy {
                 let since = secs_between(modified, self.date_value());
                 (since * u64::from(self.options.heuristic_percent) / 100)
                     .min(self.options.max_heuristic)
+                    .min(MAX_DELTA_SECONDS)
             }
             _ => 0,
         }
@@ -447,12 +469,25 @@ impl CachePolicy {
                 && (control.contains("proxy-revalidate") || control.contains("s-maxage")))
     }
 
-    /// Whether a cache may serve the stale response when revalidation
-    /// fails (a `5xx` or no answer, §4.3.3), as a disconnected cache
-    /// (§4.2.4). A cache that may not answers `504 Gateway Timeout`
+    /// Whether a cache may serve the stale response to `request` at `now`
+    /// when revalidation fails (a `5xx` or no answer, §4.3.3), as a
+    /// disconnected cache (§4.2.4): not if the response must be
+    /// revalidated, nor if the request asks for revalidation (`no-cache`,
+    /// a `Cache-Control` that does not parse) or for a younger response
+    /// (`max-age`). A cache that may not answers `504 Gateway Timeout`
     /// (§5.2.2.2).
-    pub fn serves_stale_on_error(&self) -> bool {
-        !self.must_revalidate()
+    pub fn serves_stale_on_error(&self, request: &RequestHead, now: HttpDate) -> bool {
+        let Ok(asked) = CacheControl::from_headers(&request.headers) else {
+            return false;
+        };
+        let age = self.age(now);
+        self.can_satisfy(request)
+            && self.is_storable()
+            && !self.must_revalidate()
+            && asked.no_cache().is_none()
+            && asked
+                .max_age()
+                .is_none_or(|max| max.is_ok_and(|max| age <= max))
     }
 
     /// Whether the response can answer `request` at all (§4): the same
@@ -471,7 +506,9 @@ impl CachePolicy {
     /// and `no-cache` are honoured; `only-if-cached` is the caller's
     /// (answering `504` instead of forwarding).
     pub fn before_request(&self, request: &RequestHead, now: HttpDate) -> BeforeRequest {
-        if !self.can_satisfy(request) {
+        // A response that may not be stored, such as one a `304` made
+        // `private` in a shared cache, serves nobody else.
+        if !self.can_satisfy(request) || !self.is_storable() {
             return BeforeRequest::Mismatch;
         }
         let Ok(asked) = CacheControl::from_headers(&request.headers) else {
@@ -485,7 +522,8 @@ impl CachePolicy {
         }
         let age = self.age(now);
         let lifetime = self.freshness_lifetime();
-        // A request `max-age` that is not `delta-seconds` counts as 0.
+        // A request `max-age` that is not `delta-seconds` asks for
+        // revalidation.
         let too_old = asked
             .max_age()
             .is_some_and(|max| max.map_or(true, |max| age > max));
@@ -566,6 +604,9 @@ impl CachePolicy {
         }
         let mut updated = self.clone();
         update_head(&mut updated.head.headers, &response.headers, response_time);
+        // The `304` may change `Vary`: match later requests against the
+        // fields of this one.
+        updated.vary = Vary::of(&updated.head.headers, &request.headers);
         updated.control = CacheControl::from_headers(&updated.head.headers).ok();
         updated.request_time = request_time;
         updated.response_time = response_time;
@@ -611,7 +652,7 @@ fn add_date(headers: &mut HeaderMap, received: HttpDate) {
 /// Removes the fields that are not stored (§3.1), with those `Connection`
 /// names.
 fn remove_not_stored(headers: &mut HeaderMap) {
-    let listed: Vec<HeaderName> = headers
+    let listed: BTreeSet<HeaderName> = headers
         .get_all(HeaderName::CONNECTION)
         .flat_map(|value| field::list(value.as_bytes()).collect::<Vec<_>>())
         .filter_map(|name| HeaderName::from_bytes(name).ok())
@@ -634,12 +675,11 @@ fn update_head(stored: &mut HeaderMap, new: &HeaderMap, received: HttpDate) {
         fresh.remove(name);
     }
     stored.remove(HeaderName::AGE);
-    let mut replaced: Vec<HeaderName> = Vec::new();
+    let names: BTreeSet<&HeaderName> = fresh.iter().map(|(name, _)| name).collect();
+    for name in names {
+        stored.remove(name);
+    }
     for (name, value) in fresh.iter() {
-        if !replaced.contains(name) {
-            stored.remove(name);
-            replaced.push(name.clone());
-        }
         stored.append(name.clone(), value.clone());
     }
 }
@@ -661,10 +701,11 @@ fn same_origin(a: &Reference, b: &Reference) -> bool {
 }
 
 /// The stored responses that `response` to `request` makes stale (§4.4):
-/// after a `2xx` or `3xx` to a method that is not safe (and not one of the
-/// cache's cacheable methods), the target URI and the `Location` and
-/// `Content-Location` of the same origin. The cache removes, or marks for
-/// revalidation, every response whose [`CacheKey::uri`] is one of them.
+/// after a `2xx` or `3xx` to a method that is not known to be safe
+/// ([`Method::is_safe`] or [`CacheOptions::safe_method`]), the target URI
+/// and the `Location` and `Content-Location` of the same origin. The cache
+/// removes, or marks for revalidation, every response whose
+/// [`CacheKey::uri`] is one of them.
 pub fn invalidated(
     options: &CacheOptions,
     request: &RequestHead,
@@ -672,7 +713,7 @@ pub fn invalidated(
 ) -> Vec<CacheKey> {
     let status = response.status;
     if request.method.is_safe()
-        || options.methods.contains(&request.method)
+        || options.safe_methods.contains(&request.method)
         || !(status.is_success() || status.is_redirection())
     {
         return Vec::new();

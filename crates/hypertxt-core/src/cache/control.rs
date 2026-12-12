@@ -83,7 +83,7 @@ pub enum FieldNames {
     /// The whole response.
     All,
     /// Only these header fields.
-    Some(Vec<HeaderName>),
+    Listed(Vec<HeaderName>),
 }
 
 /// The directives of a `Cache-Control` (RFC 9111 §5.2), in order.
@@ -228,7 +228,7 @@ impl CacheControl {
         };
         let names: Result<Vec<_>, _> = field::list(argument).map(HeaderName::from_bytes).collect();
         Some(match names {
-            Ok(names) if !names.is_empty() => FieldNames::Some(names),
+            Ok(names) if !names.is_empty() => FieldNames::Listed(names),
             // An argument that names no field restricts everything.
             _ => FieldNames::All,
         })
