@@ -125,17 +125,18 @@ incremental = ["sf", "hypertxt-core/incremental"]
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `hypertxt::security`
 # (`hypertxt-security`).
-security = ["dep:hypertxt-security", "dep:zeroize"]
+security = ["dep:hypertxt-security"]
 # The RustCrypto provider of `hypertxt::security`
 # (`hypertxt::security::crypto::rustcrypto`); nothing without `security`.
 rustcrypto = ["hypertxt-security?/rustcrypto"]
 # The mechanisms of `hypertxt::security`, each with its module; see the
-# manifest of `hypertxt-security`. With `h1`, `basic`, `bearer` and
-# `digest-auth` also add an authenticator to the client (so they turn
-# `auth` on) and a wrapper that requires the scheme to the server.
-basic = ["security", "auth", "hypertxt-security/basic"]
+# manifest of `hypertxt-security`. With `h1`, `basic` and `bearer` also
+# add an authenticator to the client (so they turn `auth` on) and a
+# wrapper that requires the scheme to the server; `basic` takes `zeroize`
+# for the passwords they hold.
+basic = ["security", "auth", "dep:zeroize", "hypertxt-security/basic"]
 bearer = ["security", "auth", "hypertxt-security/bearer"]
-digest-auth = ["security", "auth", "hypertxt-security/digest-auth"]
+digest-auth = ["security", "hypertxt-security/digest-auth"]
 digest-fields = ["security", "hypertxt-security/digest-fields"]
 ece = ["security", "hypertxt-security/ece"]
 hoba = ["security", "hypertxt-security/hoba"]
@@ -150,8 +151,8 @@ hypertxt-h1 = { workspace = true, optional = true }
 hypertxt-h2 = { workspace = true, optional = true }
 hypertxt-security = { workspace = true, optional = true }
 hypertxt-ws = { workspace = true, optional = true }
-# Clears the passwords and tokens that the authenticators of the client
-# hold when they are dropped (`security`).
+# Clears the passwords that the `Basic` authenticator of the client and
+# the logins of the server hold when they are dropped (`basic`).
 zeroize = { version = "1.8", default-features = false, features = ["alloc"], optional = true }
 # The asynchronous runtime of the high-level API: TCP sockets, I/O traits,
 # tasks, channels and timers. The application starts the runtime.

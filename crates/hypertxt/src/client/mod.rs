@@ -81,7 +81,7 @@ mod h2;
 mod pool;
 #[cfg(feature = "redirect")]
 mod redirect;
-#[cfg(any(feature = "basic", feature = "bearer", feature = "digest-auth"))]
+#[cfg(any(feature = "basic", feature = "bearer"))]
 mod space;
 #[cfg(feature = "ws")]
 mod websocket;
@@ -111,7 +111,7 @@ pub use bearer::BearerAuthenticator;
 pub use cache::MemoryCache;
 #[cfg(feature = "redirect")]
 pub use redirect::{RedirectAttempt, RedirectPolicy};
-#[cfg(any(feature = "basic", feature = "bearer", feature = "digest-auth"))]
+#[cfg(any(feature = "basic", feature = "bearer"))]
 pub use space::ProtectionSpace;
 
 /// What the caller of [`Client::request_with_informational`] does with

@@ -64,7 +64,7 @@
 //! # }
 //! ```
 
-#[cfg(any(feature = "basic", feature = "bearer", feature = "digest-auth"))]
+#[cfg(any(feature = "basic", feature = "bearer"))]
 mod auth;
 #[cfg(feature = "basic")]
 mod basic;
@@ -97,7 +97,7 @@ use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 
 use crate::body::Body;
 
-#[cfg(any(feature = "basic", feature = "bearer", feature = "digest-auth"))]
+#[cfg(any(feature = "basic", feature = "bearer"))]
 pub use auth::AuthenticatedService;
 #[cfg(feature = "basic")]
 pub use basic::{BasicLogin, RequireBasic};

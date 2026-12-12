@@ -63,7 +63,18 @@ impl BasicAuthenticator {
     ) -> Result<Self, basic::Error> {
         let user_id = Zeroizing::new(user_id.into());
         let password = Zeroizing::new(password.into());
-        basic::credentials(&user_id, &password, basic::Charset::Unspecified)?;
+        // The checks of `basic::credentials`, without encoding the
+        // password into a value that would outlive this call.
+        if user_id
+            .chars()
+            .chain(password.chars())
+            .any(char::is_control)
+        {
+            return Err(basic::Error::ControlCharacter);
+        }
+        if user_id.contains(':') {
+            return Err(basic::Error::ColonInUserId);
+        }
         Ok(Self {
             space,
             user_id,
