@@ -6,7 +6,8 @@
 //! [`MultiStatus`], [`LockInfo`], [`LockDiscovery`], [`Condition`],
 //! [`Bind`]), the values that also appear in header fields ([`Depth`],
 //! [`Timeout`], `Overwrite`) and the header fields of WebDAV
-//! ([`IfHeader`], `DAV`, `Destination`, `Lock-Token`). Body parsers
+//! ([`IfHeader`], `DAV`, `Destination`, `Lock-Token`), and a server's
+//! write locks ([`LockTable`]). Body parsers
 //! ignore the elements WebDAV does not define (RFC 4918 §17), refuse
 //! repetitions of the elements it defines once, and read values such as
 //! `DAV:href` without the whitespace around them.
@@ -25,6 +26,7 @@ pub mod condition;
 mod header;
 mod if_header;
 mod lock;
+mod lock_table;
 mod multistatus;
 mod propfind;
 mod value;
@@ -42,6 +44,7 @@ pub use header::{
 };
 pub use if_header::{IfCondition, IfGroup, IfHeader, IfResolver, IfState};
 pub use lock::{ActiveLock, LockDiscovery, LockInfo, LockScope, SupportedLock};
+pub use lock_table::{Lock, LockError, LockTable, NewLock, Write, urn_uuid};
 pub use multistatus::{MultiStatus, Outcome, PropStat, Response};
 pub use propfind::{PropFind, PropPatch, property};
 pub use value::{Depth, InvalidValue, Timeout, overwrite_value, parse_overwrite};
