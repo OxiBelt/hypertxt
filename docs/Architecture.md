@@ -17,7 +17,7 @@ which layers are implemented.
 
 | Crate | Level | Contents | Published |
 |---|---|---|---|
-| `hypertxt-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads, field value syntax (RFC 9110), data encodings (RFC 4648); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
+| `hypertxt-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads, field value syntax, dates, media types, entity tags (RFC 9110), data encodings (RFC 4648); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
 | `hypertxt-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
 | `hypertxt-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
 | `hypertxt-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing, the connection state machine; `no_std` with `alloc` | yes |
@@ -622,13 +622,24 @@ on them.
 | Feature | Module | Contents | Status |
 |---|---|---|---|
 | `sf` | `sf` | Structured Field Values (RFC 9651): Items, Lists, Dictionaries, every bare item type, canonical serialization | Done |
+| `ext-value` | `ext_value` | Extended parameter values (RFC 8187): `charset'language'value-chars`, decoding UTF-8 and ISO-8859-1, encoding UTF-8 | Done |
+| `content-disposition` | `content_disposition` | `Content-Disposition` (RFC 6266): disposition type, `filename` and `filename*`, sanitized file names; enables `ext-value` | Done |
+| `link` | `link` | Web Linking, the `Link` field (RFC 8288, which obsoletes RFC 5988): permissive parsing as in its Appendix B, building, common relation types; enables `ext-value` | Done |
+| `uri-template` | `uri_template` | URI Templates (RFC 6570), levels 1 to 4: parsing and expansion | Done |
+| `link-template` | `link_template` | The `Link-Template` field (RFC 9652): templated links in a Structured Field, expanded to `Link`s; enables `sf`, `uri-template` and `link` | Done |
+| `client-hints` | `client_hints` | HTTP Client Hints (RFC 8942): the `Accept-CH` field; enables `sf` | Done; the per-origin opt-in store of the client needs secure transports and waits for TLS |
+| `deprecation` | `deprecation` | The `Deprecation` field (RFC 9745): a Structured Field Date, compared with a `Sunset` date; enables `sf` | Done; `Sunset` (RFC 8594) waits for the shared HTTP-date type |
+| `json` | `json` | JSON (RFC 8259) for problem details and link sets: strict parsing with the I-JSON rules (RFC 7493) and a nesting limit, numbers kept as text, compact serialization | Done |
+| `problem-details` | `problem_details` | Problem Details for HTTP APIs (RFC 9457, which obsoletes RFC 7807): `application/problem+json`, members of the wrong type ignored, extensions kept; enables `json` | Done; the XML format is not supported |
+| `linkset` | `linkset` | Link sets (RFC 9264): `application/linkset` and `application/linkset+json`, converted to and from `Link`s; enables `link` and `json` | Done |
 
 `sf` parses exactly as RFC 9651 §4.2 says, without recursion and with
 allocations proportional to the input, so the field size limits of the
 protocol layers bound its cost; a field sent as several lines is parsed
 as their combination. Byte Sequences accept missing padding and non-zero
 pad bits, which §4.2.7 asks parsers not to refuse. The HTTP working
-group's structured-field-tests run in its tests. It is on by default in
+group's structured-field-tests run in its tests, as the uritemplate-test
+suite does for `uri-template`. It is on by default in
 `hypertxt`.
 
 ## Open design questions
