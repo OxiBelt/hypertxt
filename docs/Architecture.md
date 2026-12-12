@@ -24,6 +24,10 @@ which layers are implemented.
 | `hypertxt` | high | Client and server API; re-exports the low-level crates by feature | yes |
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
+The cargo-fuzz project in `fuzz/` is not a workspace member: it depends on
+`hypertxt-core`, `hypertxt-h1` and `hypertxt-h2` by path and fuzzes their
+untrusted-input surfaces ([Fuzz targets](../fuzz/README.md)).
+
 The dependency graph points one way: `hypertxt` depends on the protocol
 crates and re-exports `hypertxt-core` at its root, and each protocol crate
 depends on `hypertxt-core` once it has items. No protocol crate depends on
