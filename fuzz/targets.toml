@@ -1,0 +1,99 @@
+# Fuzz targets for the GitHub Actions matrix (.github/workflows/fuzz.yml).
+#
+# Every `[[bin]]` in Cargo.toml has one entry here, and `scripts/fuzz/plan.py
+# check` keeps the two (and `src/seeds.rs`) in step. Every target runs on the
+# workflow's single x86-64 runner (ubuntu-26.04).
+#
+#   topic    groups targets for `granularity: topic` runs, one job per topic.
+#   sources  glob patterns (repository-relative; `**` spans directories). On
+#            pull requests a target runs when a changed file matches one of
+#            its sources; changes to the fuzz infrastructure run every target.
+#   args     extra libFuzzer arguments.
+#   harness  the harness sources under fuzz/ (default: src/<target>.rs and
+#            src/<target>/); fuzz_targets/<target>.rs is always included.
+
+[targets.core_encoding]
+topic = "core"
+sources = ["crates/hypertxt-core/src/encoding.rs", "crates/hypertxt-core/src/encoding_tests.rs"]
+
+[targets.core_field]
+topic = "core"
+sources = ["crates/hypertxt-core/src/field.rs", "crates/hypertxt-core/src/field_tests.rs", "crates/hypertxt-core/src/token.rs"]
+
+[targets.core_semantics]
+topic = "core"
+sources = [
+  "crates/hypertxt-core/src/date.rs",
+  "crates/hypertxt-core/src/date_tests.rs",
+  "crates/hypertxt-core/src/media_type.rs",
+  "crates/hypertxt-core/src/etag.rs",
+  "crates/hypertxt-core/src/field.rs",
+  "crates/hypertxt-core/src/token.rs",
+]
+
+[targets.core_types]
+topic = "core"
+sources = ["crates/hypertxt-core/src/**"]
+
+[targets.h1_request_head]
+harness = ["fuzz/src/h1_head.rs"]
+topic = "h1"
+sources = [
+  "crates/hypertxt-h1/src/parse.rs",
+  "crates/hypertxt-h1/src/write.rs",
+  "crates/hypertxt-h1/src/framing.rs",
+  "crates/hypertxt-h1/src/limits.rs",
+  "crates/hypertxt-h1/src/error.rs",
+  "crates/hypertxt-core/src/**",
+]
+
+[targets.h1_response_head]
+harness = ["fuzz/src/h1_head.rs"]
+topic = "h1"
+sources = [
+  "crates/hypertxt-h1/src/parse.rs",
+  "crates/hypertxt-h1/src/write.rs",
+  "crates/hypertxt-h1/src/framing.rs",
+  "crates/hypertxt-h1/src/limits.rs",
+  "crates/hypertxt-h1/src/error.rs",
+  "crates/hypertxt-core/src/**",
+]
+
+[targets.h1_chunked]
+topic = "h1"
+sources = [
+  "crates/hypertxt-h1/src/chunked.rs",
+  "crates/hypertxt-h1/src/parse.rs",
+  "crates/hypertxt-h1/src/write.rs",
+  "crates/hypertxt-h1/src/limits.rs",
+  "crates/hypertxt-h1/src/error.rs",
+  "crates/hypertxt-core/src/header/**",
+]
+
+[targets.h1_server_conn]
+harness = ["fuzz/src/h1_conn.rs"]
+topic = "h1"
+sources = ["crates/hypertxt-h1/src/**", "crates/hypertxt-core/src/**"]
+
+[targets.h1_client_conn]
+harness = ["fuzz/src/h1_conn.rs"]
+topic = "h1"
+sources = ["crates/hypertxt-h1/src/**", "crates/hypertxt-core/src/**"]
+
+[targets.h2_frame]
+topic = "h2"
+sources = ["crates/hypertxt-h2/src/frame/**"]
+
+[targets.hpack]
+topic = "h2"
+sources = ["crates/hypertxt-h2/src/hpack/**"]
+
+[targets.h2_server_conn]
+harness = ["fuzz/src/h2_conn.rs", "fuzz/src/h2_conn/**"]
+topic = "h2"
+sources = ["crates/hypertxt-h2/src/**", "crates/hypertxt-core/src/**"]
+
+[targets.h2_client_conn]
+harness = ["fuzz/src/h2_conn.rs", "fuzz/src/h2_conn/**"]
+topic = "h2"
+sources = ["crates/hypertxt-h2/src/**", "crates/hypertxt-core/src/**"]
