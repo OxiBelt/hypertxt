@@ -51,6 +51,7 @@
 //! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
 //! | `priority` | [`priority`] | The `Priority` field (RFC 9218); enables `sf` |
 //! | `alt-svc` | [`alt_svc`] | The `Alt-Svc` field and a cache of alternative services (RFC 7838) |
+//! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
 
 #![no_std]
 
@@ -147,6 +148,8 @@ pub mod uri;
 #[cfg(feature = "uri-template")]
 pub mod uri_template;
 mod version;
+#[cfg(feature = "webdav")]
+pub mod webdav;
 
 #[doc(inline)]
 pub use header::{HeaderMap, HeaderName, HeaderValue};

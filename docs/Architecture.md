@@ -648,6 +648,19 @@ pad bits, which §4.2.7 asks parsers not to refuse. The HTTP working
 group's structured-field-tests run in its tests, as the uritemplate-test
 suite does for `uri-template`. It is on by default in
 `hypertxt`.
+## WebDAV (`webdav` feature)
+
+WebDAV (RFC 4918) and its binding extensions (RFC 5842) follow the same
+split as the protocols: `hypertxt-core` holds what a client and a server
+share, without I/O, in `hypertxt_core::webdav` behind its `webdav`
+feature, and the `hypertxt` crate's `webdav` feature enables it and adds
+the Tokio side. RFC 2518 is obsoleted by RFC 4918 and not implemented
+separately; the 102 (Processing) status it defined was removed by RFC
+4918 and has no constant.
+
+| Module | Contents | Status |
+|---|---|---|
+| `webdav::xml` | XML 1.0 with namespaces for request and response bodies: a reader without recursion that refuses document type declarations (so no entity expansion or external entities, RFC 4918 §20.6), accepts UTF-8 only and bounds depth, element, attribute and namespace counts and namespace name length; namespace names shared and compared by identity; a writer that declares every namespace once, on the root, and refuses names that would not read back | Done |
 
 ## Open design questions
 

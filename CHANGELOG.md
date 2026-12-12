@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the `webdav` feature (passed on by `hypertxt`) and
+  `webdav::xml`, the XML reader and writer of WebDAV bodies: namespaces
+  resolved to expanded names, no document type declarations or entities
+  beyond the predefined ones, UTF-8 only, bounded depth and counts, and
+  no recursion.
 - `hypertxt`: interim responses in the high-level API, in HTTP/1.1 and
   `h2c`: a service sends 103 (Early Hints, RFC 8297) and other 1xx
   responses before its final response through `server::Informational`,

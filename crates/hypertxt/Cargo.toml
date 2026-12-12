@@ -101,6 +101,10 @@ linkset = ["link", "json", "hypertxt-core/linkset"]
 # (`server::Builder::alt_svc`); nothing connects to alternatives.
 alt-svc = ["hypertxt-core/alt-svc", "hypertxt-h2?/alt-svc"]
 
+# Extensions, passed on to `hypertxt-core`; see its manifest.
+# WebDAV (RFC 4918) and bindings (RFC 5842): `hypertxt::webdav`.
+webdav = ["hypertxt-core/webdav"]
+
 [dependencies]
 hypertxt-core = { workspace = true }
 hypertxt-h1 = { workspace = true, optional = true }
