@@ -90,9 +90,9 @@ pub fn to_text(links: &[Link]) -> String {
 /// extension attribute given as a string instead of an array, as in the
 /// example of §7.2, is read as one value; so is a relation type whose
 /// value is one link target object or one absolute target URI instead of
-/// an array, as in the example of RFC 9727 §5.1. Attribute names are
-/// case-insensitive, and a decoded `title*` takes precedence over
-/// `title`, as in a `Link` field.
+/// an array, as in the example of RFC 9727 §5.1. Attribute names other
+/// than the target's `href` are case-insensitive, and a decoded `title*`
+/// takes precedence over `title`, as in a `Link` field.
 ///
 /// Each link copies its context's anchor and relation type. A document
 /// whose links would copy more than about eight times its size in this
@@ -184,12 +184,15 @@ fn link(anchor: Option<&str>, rel: &str, target: &Object) -> Option<Link> {
     // The once-only attributes already set from their `*` form.
     let mut starred: Vec<String> = Vec::new();
     for (name, value) in target.iter() {
+        // The target's own member, which JSON names with case (§4.2.3).
+        if name == "href" {
+            continue;
+        }
         // Attribute names are case-insensitive (RFC 8288 §3), and a `Link`
         // keeps them in lowercase: `TITLE` is `title` and only once.
         let name = name.to_ascii_lowercase();
         let name = name.as_str();
         match (name, value) {
-            ("href", _) => {}
             // Not repeatable, so a string (§4.2.4.1); `media*`, `title*`
             // and `type*` take precedence over the plain form, as in a
             // `Link` field (RFC 8288 §3.4.1), and only their first value
