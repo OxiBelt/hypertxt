@@ -9,8 +9,8 @@
 //! The cryptography sits behind a provider interface, as in browntls:
 //!
 //! - [`crypto`]: the [`crypto::CryptoProvider`] interface (hashes, AEADs,
-//!   random numbers), and HMAC (RFC 2104), HKDF (RFC 5869), PBKDF2 (RFC
-//!   8018) and constant-time comparison built on it;
+//!   signature algorithms, random numbers), and HMAC (RFC 2104), HKDF (RFC
+//!   5869), PBKDF2 (RFC 8018) and constant-time comparison built on it;
 //! - `crypto::rustcrypto` (feature `rustcrypto`, on by default): a
 //!   provider built on the RustCrypto crates.
 //!
@@ -23,7 +23,9 @@
 //! - `ece` (feature `ece`): the `aes128gcm` encrypted content coding (RFC
 //!   8188);
 //! - `precis` (feature `precis`): the PRECIS username and password
-//!   profiles (RFC 8265, RFC 8264).
+//!   profiles (RFC 8265, RFC 8264);
+//! - `signatures` (feature `signatures`): HTTP Message Signatures (RFC
+//!   9421), with `Signature-Input`, `Signature` and `Accept-Signature`.
 //!
 //! The crate needs only `alloc`.
 
@@ -42,3 +44,7 @@ pub mod digest_fields;
 pub mod ece;
 #[cfg(feature = "precis")]
 pub mod precis;
+#[cfg(feature = "signatures")]
+pub mod signatures;
+#[cfg(test)]
+mod test_keys;

@@ -1,6 +1,6 @@
 //! A [`CryptoProvider`] built on the RustCrypto crates (`md-5`, `sha1`,
-//! `sha2`, `aes-gcm`) and the operating system's random numbers
-//! (`getrandom`).
+//! `sha2`, `aes-gcm`, `rsa`, `p256`, `p384`, `ed25519-dalek`) and the
+//! operating system's random numbers (`getrandom`).
 
 use alloc::boxed::Box;
 
@@ -12,8 +12,11 @@ use super::{
     HashAlgorithm, HashContext, HashFunction, Output, SecureRandom,
 };
 
-/// The RustCrypto provider: every [`HashAlgorithm`] and
-/// [`AeadAlgorithm`], and `getrandom` for random bytes.
+mod signature;
+
+/// The RustCrypto provider: every [`HashAlgorithm`], [`AeadAlgorithm`]
+/// and [`SignatureAlgorithm`](super::SignatureAlgorithm), and `getrandom`
+/// for random bytes.
 pub fn provider() -> &'static CryptoProvider {
     static PROVIDER: CryptoProvider = CryptoProvider {
         hashes: &[
@@ -25,6 +28,14 @@ pub fn provider() -> &'static CryptoProvider {
             &RcHash(HashAlgorithm::Sha512_256),
         ],
         aeads: &[&Aes128Gcm],
+        signatures: &[
+            &signature::RSA_PSS_SHA512,
+            &signature::RSA_PKCS1_SHA256,
+            &signature::RSA_PKCS1_SHA1,
+            &signature::EcdsaP256,
+            &signature::EcdsaP384,
+            &signature::Ed25519,
+        ],
         random: &OsRandom,
     };
     &PROVIDER

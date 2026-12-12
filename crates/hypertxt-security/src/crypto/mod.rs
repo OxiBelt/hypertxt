@@ -9,6 +9,8 @@
 //! The constructions every provider shares are built here over its
 //! hashes: [`HmacKey`] (RFC 2104), [`hkdf_extract`] and [`hkdf_expand`]
 //! (RFC 5869), [`pbkdf2_hmac`] (RFC 8018 §5.2) and [`constant_time_eq`].
+//! Digital signatures are the provider's own: a [`SignatureScheme`] loads
+//! [`SigningKey`]s and [`VerifyingKey`]s.
 
 use alloc::boxed::Box;
 use core::fmt;
@@ -19,11 +21,18 @@ mod hmac;
 mod kdf;
 #[cfg(feature = "rustcrypto")]
 pub mod rustcrypto;
+mod signature;
+#[cfg(test)]
+mod signature_tests;
 #[cfg(test)]
 mod tests;
 
 pub use hmac::{HmacContext, HmacKey};
 pub use kdf::{hkdf_expand, hkdf_extract, pbkdf2_hmac};
+pub use signature::{
+    PrivateKeyFormat, PublicKeyFormat, SignatureAlgorithm, SignatureScheme, SigningKey,
+    VerifyingKey,
+};
 
 /// The largest output of a [`HashAlgorithm`], in bytes (SHA-512).
 pub const MAX_HASH_LEN: usize = 64;
@@ -226,13 +235,15 @@ pub trait SecureRandom: Send + Sync + fmt::Debug {
 /// algorithm the provider lacks fails with
 /// [`CryptoError::Unsupported`]. The fields are public so that a provider
 /// can be a `static`, as in rustls; until the first release, new tables
-/// (signature algorithms) are added as the mechanisms need them.
+/// are added as the mechanisms need them.
 #[derive(Debug, Clone, Copy)]
 pub struct CryptoProvider {
     /// The hash functions.
     pub hashes: &'static [&'static dyn HashFunction],
     /// The AEAD algorithms.
     pub aeads: &'static [&'static dyn Aead],
+    /// The digital signature algorithms.
+    pub signatures: &'static [&'static dyn SignatureScheme],
     /// The source of random bytes.
     pub random: &'static dyn SecureRandom,
 }
@@ -255,6 +266,18 @@ impl CryptoProvider {
             .find(|a| a.algorithm() == algorithm)
             .ok_or(CryptoError::Unsupported)
     }
+
+    /// The provider's implementation of `algorithm`.
+    pub fn signature(
+        &self,
+        algorithm: SignatureAlgorithm,
+    ) -> Result<&'static dyn SignatureScheme, CryptoError> {
+        self.signatures
+            .iter()
+            .copied()
+            .find(|s| s.algorithm() == algorithm)
+            .ok_or(CryptoError::Unsupported)
+    }
 }
 
 /// An error of a cryptographic operation.
@@ -272,6 +295,9 @@ pub enum CryptoError {
     Decrypt,
     /// The source of random bytes failed.
     Random,
+    /// A signature does not verify: the signature, the message or the key
+    /// is wrong.
+    BadSignature,
 }
 
 impl fmt::Display for CryptoError {
@@ -282,6 +308,7 @@ impl fmt::Display for CryptoError {
             Self::InvalidLength => "output length out of range",
             Self::Decrypt => "decryption failed",
             Self::Random => "random number generation failed",
+            Self::BadSignature => "signature verification failed",
         })
     }
 }
