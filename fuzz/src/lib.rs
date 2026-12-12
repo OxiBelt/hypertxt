@@ -19,7 +19,6 @@ pub mod seeds;
 
 mod core_alt_svc;
 mod core_auth;
-mod core_auth;
 mod core_cache;
 mod core_conditional;
 mod core_encoding;
@@ -42,7 +41,6 @@ mod ws_frame;
 mod ws_handshake;
 
 pub use core_alt_svc::core_alt_svc;
-pub use core_auth::core_auth;
 pub use core_auth::core_auth;
 pub use core_cache::core_cache;
 pub use core_conditional::core_conditional;
