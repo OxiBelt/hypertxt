@@ -7,10 +7,15 @@ published crate of the workspace (docs/Maintenance.md#releases).
 ## Unreleased
 
 - Fuzzing: the `security` topic with the `sec_precis` target (the PRECIS
-  profiles of RFC 8265) and the `sec_ece` target (the `aes128gcm` content
+  profiles of RFC 8265), the `sec_ece` target (the `aes128gcm` content
   coding of RFC 8188, decoding untrusted bodies and round trips with
-  truncated and corrupted records); the fuzz project depends on
-  `hypertxt-security` with every mechanism feature.
+  truncated and corrupted records), the `sec_digest_fields` target (the
+  Digest Fields of RFC 9530: field round trips, digests whole and in
+  pieces, verification against changed data and digests) and the
+  `sec_signatures` target (HTTP Message Signatures of RFC 9421: the
+  signature fields and bases, and HMAC-SHA256 and Ed25519 round trips
+  against a fuzzed policy, clock and tampered messages); the fuzz project
+  depends on `hypertxt-security` with every mechanism feature.
 - `hypertxt-security`: Mutual authentication (RFC 8120) in the `mutual`
   module (feature `mutual`), with the KAM3 algorithms of RFC 8121
   (`iso-kam3-dl-2048-sha256`, `iso-kam3-dl-4096-sha512`,

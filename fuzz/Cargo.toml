@@ -317,3 +317,17 @@ path = "fuzz_targets/sec_ece.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sec_digest_fields"
+path = "fuzz_targets/sec_digest_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sec_signatures"
+path = "fuzz_targets/sec_signatures.rs"
+test = false
+doc = false
+bench = false

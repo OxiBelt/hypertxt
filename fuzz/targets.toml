@@ -260,3 +260,11 @@ sources = ["crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/s
 [targets.sec_ece]
 topic = "security"
 sources = ["crates/hypertxt-security/src/ece/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/kdf.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs"]
+
+[targets.sec_digest_fields]
+topic = "security"
+sources = ["crates/hypertxt-security/src/digest_fields/**", "crates/hypertxt-core/src/sf/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs"]
+
+[targets.sec_signatures]
+topic = "security"
+sources = ["crates/hypertxt-security/src/signatures/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/signature.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto/signature.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/hypertxt-core/src/sf/**"]
