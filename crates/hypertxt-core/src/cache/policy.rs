@@ -86,8 +86,9 @@ impl CacheOptions {
     }
 
     /// These options with `method` cacheable and known to be safe, for an
-    /// extension method such as `QUERY` (RFC 10008), whose responses then
-    /// invalidate nothing.
+    /// extension method that [`Method::is_safe`] does not know, such as
+    /// `SEARCH` (RFC 5323), whose responses then invalidate nothing.
+    /// `QUERY` (RFC 10008) is known to be safe already.
     pub fn safe_method(mut self, method: Method) -> Self {
         if !self.safe_methods.contains(&method) {
             self.safe_methods.push(method.clone());

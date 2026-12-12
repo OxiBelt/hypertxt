@@ -26,11 +26,13 @@ hypertxt-core = { path = "../crates/hypertxt-core", features = [
   "conditional",
   "content-disposition",
   "deprecation",
+  "incremental",
   "iri",
   "link-template",
   "negotiation",
   "origin",
   "problem-details",
+  "query",
   "range",
   "redirect",
   "sunset",
@@ -247,6 +249,20 @@ bench = false
 [[bin]]
 name = "ws_conn"
 path = "fuzz_targets/ws_conn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_query"
+path = "fuzz_targets/core_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_incremental"
+path = "fuzz_targets/core_incremental.rs"
 test = false
 doc = false
 bench = false

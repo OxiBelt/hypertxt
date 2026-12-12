@@ -33,6 +33,10 @@ hypertxt = { path = "../hypertxt", default-features = false, features = [
     "link",
     "link-template",
     "sunset",
+    # The QUERY scenarios (RFC 10008).
+    "query",
+    # The incremental POST scenarios (RFC 10036).
+    "incremental",
 ] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 
