@@ -42,6 +42,13 @@ pub const TARGETS: &[Target] = &[
         crate::h2_client_conn,
         crate::h2_conn::client_seeds,
     ),
+    ("webdav_xml", crate::webdav_xml, webdav_xml),
+    ("webdav_fields", crate::webdav_fields, webdav_fields),
+    (
+        "negotiation_fields",
+        crate::negotiation_fields,
+        negotiation_fields,
+    ),
 ];
 
 fn core_types() -> Vec<Vec<u8>> {
@@ -142,4 +149,78 @@ fn h2_frame() -> Vec<Vec<u8>> {
     let mut large = out.clone();
     large[0] = 1;
     vec![out, large]
+}
+
+fn webdav_xml() -> Vec<Vec<u8>> {
+    let documents: [&[u8]; 9] = [
+        b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:propfind xmlns:D=\"DAV:\"><D:prop>\
+          <D:getetag/><R:x xmlns:R=\"urn:r\"/></D:prop></D:propfind>",
+        b"<propfind xmlns=\"DAV:\"><allprop/><include><supported-lock/></include></propfind>",
+        b"<D:propertyupdate xmlns:D=\"DAV:\" xmlns:Z=\"urn:z\"><D:set><D:prop>\
+          <Z:a Z:b=\"c\">t&amp;&#x41;<![CDATA[<x>]]></Z:a></D:prop></D:set>\
+          <D:remove><D:prop><Z:d/></D:prop></D:remove></D:propertyupdate>",
+        b"<D:lockinfo xmlns:D=\"DAV:\"><D:lockscope><D:exclusive/></D:lockscope>\
+          <D:locktype><D:write/></D:locktype><D:owner><D:href>u</D:href></D:owner></D:lockinfo>",
+        b"<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery><D:activelock><D:locktype><D:write/>\
+          </D:locktype><D:lockscope><D:shared/></D:lockscope><D:depth>infinity</D:depth>\
+          <D:timeout>Second-60</D:timeout><D:locktoken><D:href>urn:uuid:1</D:href>\
+          </D:locktoken><D:lockroot><D:href>/a</D:href></D:lockroot></D:activelock>\
+          </D:lockdiscovery></D:prop>",
+        b"<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/a</D:href><D:propstat>\
+          <D:prop><D:displayname>A</D:displayname></D:prop>\
+          <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>\
+          <D:response><D:href>/b</D:href><D:status>HTTP/1.1 404 Not Found</D:status>\
+          </D:response></D:multistatus>",
+        b"<D:error xmlns:D=\"DAV:\"><D:lock-token-submitted><D:href>/a</D:href>\
+          </D:lock-token-submitted></D:error>",
+        b"<D:bind xmlns:D=\"DAV:\"><D:segment>s</D:segment><D:href>/x</D:href></D:bind>",
+        b"<D:unbind xmlns:D=\"DAV:\"><D:segment>s</D:segment></D:unbind>",
+    ];
+    let mut seeds = Vec::new();
+    for document in documents {
+        for selector in [0u8, 0xff] {
+            let mut seed = vec![selector];
+            seed.extend_from_slice(document);
+            seeds.push(seed);
+        }
+    }
+    seeds
+}
+
+fn webdav_fields() -> Vec<Vec<u8>> {
+    [
+        &b"infinity"[..],
+        b"Second-3600, Infinite",
+        b"T",
+        b"/a/b%20c",
+        b"http://example.com/a",
+        b"<urn:uuid:181d4fae-7d8c-11d0-a765-00a0c91e6bf2>",
+        b"1, 2, 3, <http://example.com/ext>, extended-mkcol",
+        b"<http://example.com/a> (<urn:uuid:1> [\"etag\"]) (Not <DAV:no-lock>)",
+        b"(<urn:uuid:1>) ([W/\"x\"])",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn negotiation_fields() -> Vec<Vec<u8>> {
+    [
+        &b"application/json-patch+json, text/x-diff;charset=\"utf-8\""[..],
+        b"vcdiff, diffe;q=0.5, gzip;x=\"a, b\", identity;q=0",
+        b"vcdiff, gzip",
+        b"trans, vlist, guess-small, 1.0, 2.5, *, x-a=b",
+        b"choice, re-choose, x=\"y\"",
+        b"accept-language, cookie",
+        b"\"etag;vlv\"",
+        b"colordepth=[4-6]",
+        b"!textonly [blebber !wolx] colordepth=3;+0.7 x;-0.5",
+        b"blex, !blebber, colordepth={5}, paper = A4, paper!=\"A2\", x=1;y=\"z\", *",
+        b"{\"paper.1\" 0.9 {type text/html} {language en, fr}}, \
+          {\"paper.2\" 0.7 {features tables;+2} {description \"Caf%C3%A9\" fr} {x-y z}}, \
+          {\"fallback\"}, proxy-rvsa=\"1.0, 2.5\", x-ext",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
 }

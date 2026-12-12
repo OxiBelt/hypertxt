@@ -78,3 +78,22 @@ sources = ["crates/hypertxt-h2/src/**", "crates/hypertxt-core/src/**"]
 harness = ["fuzz/src/h2_conn.rs", "fuzz/src/h2_conn/**"]
 topic = "h2"
 sources = ["crates/hypertxt-h2/src/**", "crates/hypertxt-core/src/**"]
+
+[targets.webdav_xml]
+topic = "extensions"
+sources = ["crates/hypertxt-core/src/webdav/**"]
+
+[targets.webdav_fields]
+topic = "extensions"
+sources = ["crates/hypertxt-core/src/webdav/**", "crates/hypertxt-core/src/uri.rs"]
+
+[targets.negotiation_fields]
+topic = "extensions"
+sources = [
+  "crates/hypertxt-core/src/patch.rs",
+  "crates/hypertxt-core/src/delta.rs",
+  "crates/hypertxt-core/src/delta/**",
+  "crates/hypertxt-core/src/tcn.rs",
+  "crates/hypertxt-core/src/tcn/**",
+  "crates/hypertxt-core/src/syntax.rs",
+]

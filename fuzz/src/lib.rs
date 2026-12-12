@@ -24,6 +24,9 @@ mod h1_head;
 mod h2_conn;
 mod h2_frame;
 mod hpack;
+mod negotiation_fields;
+mod webdav_fields;
+mod webdav_xml;
 
 pub use core_types::core_types;
 pub use h1_chunked::h1_chunked;
@@ -32,6 +35,9 @@ pub use h1_head::{h1_request_head, h1_response_head};
 pub use h2_conn::{h2_client_conn, h2_server_conn};
 pub use h2_frame::h2_frame;
 pub use hpack::hpack;
+pub use negotiation_fields::negotiation_fields;
+pub use webdav_fields::webdav_fields;
+pub use webdav_xml::webdav_xml;
 
 use hypertxt_h1::Limits;
 

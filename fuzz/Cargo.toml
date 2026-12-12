@@ -17,7 +17,12 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-hypertxt-core = { path = "../crates/hypertxt-core" }
+hypertxt-core = { path = "../crates/hypertxt-core", features = [
+  "webdav",
+  "patch",
+  "delta",
+  "tcn",
+] }
 hypertxt-h1 = { path = "../crates/hypertxt-h1" }
 hypertxt-h2 = { path = "../crates/hypertxt-h2" }
 libfuzzer-sys = "0.4"
@@ -103,6 +108,27 @@ bench = false
 [[bin]]
 name = "h2_client_conn"
 path = "fuzz_targets/h2_client_conn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webdav_xml"
+path = "fuzz_targets/webdav_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webdav_fields"
+path = "fuzz_targets/webdav_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "negotiation_fields"
+path = "fuzz_targets/negotiation_fields.rs"
 test = false
 doc = false
 bench = false
