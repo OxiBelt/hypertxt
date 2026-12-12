@@ -1,7 +1,7 @@
 //! The task that drives one WebSocket connection over its transport.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 use hypertxt_ws::conn::{Connection, Event, Message, Role};
 use hypertxt_ws::frame::CloseCode;
@@ -9,7 +9,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, Wr
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep_until};
 
-use super::{CLOSE_TIMEOUT, Command};
+use super::{CLOSE_TIMEOUT, Command, Shared};
 use crate::body::{Body, BodySender, Frame};
 use crate::error::{Error, ErrorKind};
 
@@ -139,8 +139,8 @@ struct Driver {
     failure: Option<Error>,
     /// Whether the transport's input ended.
     eof: bool,
-    /// Shared with the senders: no more commands are taken.
-    closing: Arc<AtomicBool>,
+    /// Shared with the senders.
+    shared: Arc<Shared>,
     /// Ends when every [`Sender`](super::Sender) is gone.
     senders: oneshot::Receiver<()>,
     senders_gone: bool,
@@ -154,6 +154,7 @@ enum Woke {
     Written(Result<usize, Error>),
     Flushed(Result<(), Error>),
     SendersGone,
+    CloseRequested,
     Read(Result<bool, Error>),
     Room(bool),
     Command(Option<Command>),
@@ -167,7 +168,7 @@ pub(crate) async fn run(
     transport: Transport,
     commands: mpsc::Receiver<Command>,
     events: mpsc::Sender<Result<Event, Error>>,
-    closing: Arc<AtomicBool>,
+    shared: Arc<Shared>,
     senders: oneshot::Receiver<()>,
 ) {
     let (reader, writer, input) = match transport {
@@ -187,7 +188,7 @@ pub(crate) async fn run(
         pending: None,
         failure: None,
         eof: false,
-        closing,
+        shared,
         senders,
         senders_gone: false,
         unflushed: false,
@@ -197,7 +198,7 @@ pub(crate) async fn run(
         driver.receive(&input);
     }
     let linger = driver.drive().await;
-    driver.closing.store(true, Ordering::Release);
+    driver.shared.closing.store(true, Ordering::Release);
     let Driver {
         conn,
         reader,
@@ -227,8 +228,9 @@ impl Driver {
     async fn drive(&mut self) -> bool {
         loop {
             self.deliver();
+            self.take_close();
             if self.conn.close_sent() || self.failure.is_some() || self.eof {
-                self.closing.store(true, Ordering::Release);
+                self.shared.closing.store(true, Ordering::Release);
                 if self.deadline.is_none() {
                     self.deadline = Some(Instant::now() + CLOSE_TIMEOUT);
                 }
@@ -296,11 +298,10 @@ impl Driver {
             && self.failure.is_none()
             && self.pending.is_none();
         let has_pending = self.pending.is_some();
+        let open = !self.conn.close_sent() && self.failure.is_none() && !self.eof;
         let output = self.conn.pending_transmit();
         let writing = !output.is_empty();
-        let taking = self.commands.is_some()
-            && !self.closing.load(Ordering::Acquire)
-            && output.len() < MAX_OUTPUT;
+        let taking = self.commands.is_some() && open && output.len() < MAX_OUTPUT;
         let watching = !self.events.is_closed();
         let flushing = self.unflushed && !writing;
         let senders_alive = !self.senders_gone;
@@ -313,6 +314,7 @@ impl Driver {
                 commands,
                 events,
                 senders,
+                shared,
                 ..
             } = self;
             tokio::select! {
@@ -333,6 +335,7 @@ impl Driver {
                 }, if taking => Woke::Command(command),
                 () = events.closed(), if watching && !has_pending => Woke::Abandoned,
                 _ = senders, if senders_alive => Woke::SendersGone,
+                () = shared.close_requested.notified() => Woke::CloseRequested,
                 () = async {
                     match deadline {
                         Some(deadline) => sleep_until(deadline).await,
@@ -351,6 +354,8 @@ impl Driver {
             }
             Woke::Flushed(Ok(())) => self.unflushed = false,
             Woke::SendersGone => self.senders_gone = true,
+            // Taken at the top of the loop.
+            Woke::CloseRequested => {}
             Woke::Read(Ok(true)) => {
                 let input = std::mem::take(&mut self.read_buf);
                 self.receive(&input);
@@ -377,6 +382,30 @@ impl Driver {
         Ok(())
     }
 
+    /// Starts the close the application asked for, after the commands
+    /// queued before it, which are taken whatever the output holds.
+    fn take_close(&mut self) {
+        let close = self
+            .shared
+            .close
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let Some(status) = close else {
+            return;
+        };
+        while let Some(command) = self.commands.as_mut().and_then(|c| c.try_recv().ok()) {
+            self.command(command);
+        }
+        let status = status
+            .as_ref()
+            .map(|(code, reason)| (*code, reason.as_str()));
+        // Fails only once a close frame went out or the connection
+        // failed, which ends it anyway.
+        let _ = self.conn.close(status);
+        self.deadline.get_or_insert(Instant::now() + CLOSE_TIMEOUT);
+    }
+
     fn command(&mut self, command: Command) {
         // Sending fails only once a close frame went out, which the
         // senders were told; what they queued before is dropped.
@@ -384,11 +413,6 @@ impl Driver {
             Command::Message(Message::Text(text)) => self.conn.send_text(&text),
             Command::Message(Message::Binary(data)) => self.conn.send_binary(&data),
             Command::Ping(data) => self.conn.send_ping(&data),
-            Command::Close(status) => self.conn.close(
-                status
-                    .as_ref()
-                    .map(|(code, reason)| (*code, reason.as_str())),
-            ),
         };
     }
 

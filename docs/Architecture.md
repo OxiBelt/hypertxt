@@ -570,8 +570,11 @@ With the `ws` and `h1` features, `hypertxt::websocket` runs a
 `hypertxt-ws` connection in a Tokio task of its own. A `WebSocket` is a
 handle to that task: a bounded channel of commands (messages, pings,
 close) and one of events, so sending and receiving can go on in separate
-tasks after `split`. The task reads only while the application has room
-for events, takes commands only while less than 64 KiB of output waits,
+tasks after `split`. A close skips that queue: the task takes it with
+the commands queued before it, whatever the output holds, so its
+deadline starts at once. The task reads only while the application has
+room for events, takes commands only while less than 64 KiB of output
+waits,
 answers pings and the closing handshake, and fails the connection as
 `hypertxt-ws` says. After a close frame it waits at most `CLOSE_TIMEOUT`
 (10 s) for the peer; after both close frames the server closes the

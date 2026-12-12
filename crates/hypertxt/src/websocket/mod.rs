@@ -76,7 +76,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hypertxt_ws::frame::ClosePayload;
-use tokio::sync::{mpsc, oneshot};
+use std::sync::Mutex;
+use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::error::Error;
 
@@ -129,7 +130,9 @@ impl Options {
 /// Its task runs until the connection closes, also after the
 /// `WebSocket` is dropped. Dropping it, or both halves of
 /// [`split`](Self::split) and every clone of the [`Sender`], starts the
-/// closing handshake with status 1000 (Normal Closure).
+/// closing handshake with status 1000 (Normal Closure) once what was
+/// sent is written; if that does not finish within [`CLOSE_TIMEOUT`],
+/// because the peer stopped reading, the transport is dropped.
 #[derive(Debug)]
 pub struct WebSocket {
     sender: Sender,
@@ -146,20 +149,20 @@ impl WebSocket {
     ) -> Self {
         let (commands_tx, commands_rx) = mpsc::channel(COMMANDS);
         let (events_tx, events_rx) = mpsc::channel(EVENTS);
-        let closing = Arc::new(AtomicBool::new(false));
+        let shared = Arc::new(Shared::default());
         let (alive, senders) = oneshot::channel();
         tokio::spawn(driver::run(
             conn,
             transport,
             commands_rx,
             events_tx,
-            Arc::clone(&closing),
+            Arc::clone(&shared),
             senders,
         ));
         Self {
             sender: Sender {
                 commands: commands_tx,
-                closing,
+                shared,
                 _alive: Arc::new(alive),
             },
             receiver: Receiver { events: events_rx },
@@ -214,7 +217,7 @@ impl WebSocket {
 #[derive(Clone, Debug)]
 pub struct Sender {
     commands: mpsc::Sender<Command>,
-    closing: Arc<AtomicBool>,
+    shared: Arc<Shared>,
     /// Tells the task, by being dropped with the last clone, that nobody
     /// sends any more.
     _alive: Arc<oneshot::Sender<()>>,
@@ -225,7 +228,22 @@ pub struct Sender {
 pub(crate) enum Command {
     Message(Message),
     Ping(Vec<u8>),
-    Close(Option<(CloseCode, String)>),
+}
+
+/// The status of a close frame.
+pub(crate) type CloseStatus = Option<(CloseCode, String)>;
+
+/// State shared by the senders and the task.
+#[derive(Debug, Default)]
+pub(crate) struct Shared {
+    /// Nothing more is taken: a close was asked for or sent, or the
+    /// connection ended.
+    pub(crate) closing: AtomicBool,
+    /// The close the application asked for, until the task takes it. It
+    /// bypasses the commands, which may wait behind unread output.
+    pub(crate) close: Mutex<Option<CloseStatus>>,
+    /// Wakes the task for `close`.
+    pub(crate) close_requested: Notify,
 }
 
 impl Sender {
@@ -261,7 +279,13 @@ impl Sender {
     /// Starts the closing handshake with `code` and `reason` (at most 123
     /// octets), or with no status for `None` (§7.1.2). Nothing can be sent
     /// afterwards; events keep arriving until the peer's close frame, the
-    /// [`Event::Close`] that ends them.
+    /// [`Event::Close`] that ends them. It does not wait: the close
+    /// frame follows the messages sent before, and the handshake has
+    /// [`CLOSE_TIMEOUT`] from this call to finish, also while the peer
+    /// does not read. Fails with [`SendError::Closed`] after a first
+    /// close or once the connection is gone.
+    ///
+    /// [`SendError::Closed`]: hypertxt_ws::conn::SendError::Closed
     pub async fn close(&self, status: Option<(CloseCode, &str)>) -> Result<(), Error> {
         if let Some((code, reason)) = status {
             ClosePayload::Status(code, reason)
@@ -269,12 +293,20 @@ impl Sender {
                 .map_err(|_| hypertxt_ws::conn::SendError::InvalidClose)?;
         }
         let status = status.map(|(code, reason)| (code, reason.to_owned()));
-        self.command(Command::Close(status)).await
+        {
+            let mut close = self.shared.close.lock().unwrap_or_else(|e| e.into_inner());
+            if self.shared.closing.swap(true, Ordering::AcqRel) {
+                return Err(hypertxt_ws::conn::SendError::Closed.into());
+            }
+            *close = Some(status);
+        }
+        self.shared.close_requested.notify_one();
+        Ok(())
     }
 
     async fn command(&self, command: Command) -> Result<(), Error> {
         let closed = || Error::from(hypertxt_ws::conn::SendError::Closed);
-        if self.closing.load(Ordering::Acquire) {
+        if self.shared.closing.load(Ordering::Acquire) {
             return Err(closed());
         }
         self.commands.send(command).await.map_err(|_| closed())

@@ -296,22 +296,7 @@ async fn vanishing_peers_are_errors() {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
-        let head = read_until(&mut stream, b"\r\n\r\n").await;
-        let head = String::from_utf8(head).unwrap();
-        let key = head
-            .lines()
-            .find_map(|line| {
-                let (name, value) = line.split_once(':')?;
-                name.eq_ignore_ascii_case("sec-websocket-key")
-                    .then_some(value.trim())
-            })
-            .unwrap();
-        let accept = hypertxt::ws::handshake::accept_key(key.as_bytes());
-        let response = format!(
-            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
-             Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
-        );
-        let mut output = response.into_bytes();
+        let mut output = accept_raw(&mut stream).await;
         output.extend_from_slice(&[0x81, 2, b'h', b'i']);
         stream.write_all(&output).await.unwrap();
         // Gone without a close frame, closing gracefully so that no reset
@@ -551,6 +536,8 @@ async fn abandoned_connections_end_even_if_the_peer_does_not_read() {
     let mut stream = TcpStream::connect(&addr).await.unwrap();
     stream.write_all(&raw_handshake(&addr, "13")).await.unwrap();
     tokio::time::sleep(hypertxt::websocket::CLOSE_TIMEOUT * 3).await;
+    // Real time again, so that waiting for loopback I/O moves no clock.
+    tokio::time::resume();
     // The task gave up: the data ends without the close frame, which
     // queued behind it.
     let mut got = Vec::new();
@@ -559,4 +546,69 @@ async fn abandoned_connections_end_even_if_the_peer_does_not_read() {
         .expect("the task ended");
     let close = [0x88, 2, 0x03, 0xe8];
     assert!(!got.ends_with(&close), "the task waited for the peer");
+}
+
+/// Reads a client's handshake from `stream` and returns the 101 response
+/// that accepts it.
+async fn accept_raw(stream: &mut TcpStream) -> Vec<u8> {
+    let head = read_until(stream, b"\r\n\r\n").await;
+    let head = String::from_utf8(head).unwrap();
+    let key = head
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("sec-websocket-key")
+                .then_some(value.trim())
+        })
+        .unwrap();
+    let accept = hypertxt::ws::handshake::accept_key(key.as_bytes());
+    format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+         Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// A close behind output that the peer does not read still ends within
+/// `CLOSE_TIMEOUT`.
+#[tokio::test]
+async fn closing_behind_unread_output_times_out() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (done_tx, mut done_rx) = mpsc::channel::<()>(1);
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let response = accept_raw(&mut stream).await;
+        stream.write_all(&response).await.unwrap();
+        // Never reads again, until the test ends.
+        done_rx.recv().await;
+    });
+    let mut socket = Client::new()
+        .websocket(&format!("ws://{addr}/"))
+        .await
+        .unwrap();
+    // From here on only the WebSocket has timers, which paused time
+    // jumps to.
+    tokio::time::pause();
+    let message = vec![0; 1 << 20];
+    while tokio::time::timeout(Duration::from_secs(1), socket.send_binary(message.clone()))
+        .await
+        .is_ok()
+    {}
+    // Queued behind the messages, which the peer does not read.
+    socket.close(None).await.unwrap();
+    let started = tokio::time::Instant::now();
+    let error = socket.recv().await.unwrap().unwrap_err();
+    assert!(matches!(error.kind(), ErrorKind::Timeout), "{error:?}");
+    assert!(socket.recv().await.is_none());
+    // The deadline ended it, to the timer's millisecond.
+    let limit = hypertxt::websocket::CLOSE_TIMEOUT + Duration::from_millis(10);
+    assert!(started.elapsed() <= limit, "{:?}", started.elapsed());
+    // Nothing more is sent.
+    let error = socket.send_text("late").await.unwrap_err();
+    assert!(
+        matches!(error.kind(), ErrorKind::WebSocketSend(_)),
+        "{error:?}"
+    );
+    drop(done_tx);
 }
