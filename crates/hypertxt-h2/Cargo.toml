@@ -14,6 +14,24 @@ keywords = ["http", "http2", "h2", "h2c"]
 categories = ["network-programming", "web-programming::http-client", "web-programming::http-server"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# Extended CONNECT (RFC 8441): `Config::enable_connect_protocol`, the
+# `SETTINGS_ENABLE_CONNECT_PROTOCOL` setting and the `:protocol`
+# pseudo-header field, which bootstraps WebSockets over HTTP/2.
+extended-connect = []
+# Extensible priorities (RFC 9218): `SETTINGS_NO_RFC7540_PRIORITIES`, the
+# `PRIORITY_UPDATE` frame, the priority of each stream and a scheduler.
+priority = ["hypertxt-core/priority"]
+# Alternative services (RFC 7838): the `ALTSVC` frame, which clients
+# receive as `Event::AltSvc` and servers send.
+alt-svc = ["hypertxt-core/alt-svc"]
+# The `ORIGIN` frame (RFC 8336) and the Origin Set of a connection, which
+# apply only to `h2` connections: clients ignore the frame over `h2c`.
+origin-frame = []
+
 [dependencies]
 hypertxt-core.workspace = true
 
