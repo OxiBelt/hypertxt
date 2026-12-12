@@ -24,6 +24,7 @@
 //! |---|---|---|
 //! | `extended-connect` | RFC 8441 | `Config::enable_connect_protocol`, `:protocol` in requests |
 //! | `priority` | RFC 9218 | `PRIORITY_UPDATE`, stream priorities, the `priority` scheduler |
+//! | `alt-svc` | RFC 7838 | The `ALTSVC` frame: `Event::AltSvc`, `Connection::send_altsvc` |
 //!
 //! See the
 //! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md).

@@ -11,6 +11,8 @@
 //! `encode_*` functions append frames to a `Vec<u8>`; they write no padding
 //! and no priority information.
 
+#[cfg(feature = "alt-svc")]
+mod altsvc;
 mod decode;
 mod encode;
 #[cfg(feature = "priority")]
@@ -22,6 +24,8 @@ mod tests;
 
 use core::fmt;
 
+#[cfg(feature = "alt-svc")]
+pub use altsvc::{AltSvcFrame, encode_altsvc};
 pub use decode::{
     Continuation, Data, Frame, GoAway, Headers, Ping, Priority, PriorityFrame, PushPromise,
     RstStream, Unknown, WindowUpdate, decode_frame,
@@ -142,6 +146,9 @@ impl FrameType {
     pub const WINDOW_UPDATE: Self = Self(0x8);
     /// `CONTINUATION` (0x09).
     pub const CONTINUATION: Self = Self(0x9);
+    /// `ALTSVC` (0x0a, RFC 7838 §4), an extension frame that the decoder
+    /// returns as unknown.
+    pub const ALTSVC: Self = Self(0xa);
     /// `PRIORITY_UPDATE` (0x10, RFC 9218 §7.1), an extension frame that
     /// the decoder returns as unknown.
     pub const PRIORITY_UPDATE: Self = Self(0x10);
@@ -158,6 +165,7 @@ impl FrameType {
             0x7 => "GOAWAY",
             0x8 => "WINDOW_UPDATE",
             0x9 => "CONTINUATION",
+            0xa => "ALTSVC",
             0x10 => "PRIORITY_UPDATE",
             _ => return None,
         })
