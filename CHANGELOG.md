@@ -19,11 +19,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
   - a `101` needs `Upgrade`;
   - a bodiless response to an HTTP/1.0 request cannot carry
     `Transfer-Encoding`;
-  - the response to an unparseable request is close-delimited.
+  - the response to an unparseable request is close-delimited, and
+    cannot use `Transfer-Encoding`.
 - `hypertxt`: the server dates its error responses, and after a peer
-  error it reads what the client still sends (for up to 2 s) before
-  closing, so that the error response is not lost to a reset.
-
+  error it reads what the client still sends (for up to 2 s, when a head
+  timeout is set) before closing, so that the error response is not lost
+  to a reset. The client cache does not store transfer-coded bodies.
 - `hypertxt-core`: HTTP caching of RFC 9111 (`cache`, feature `cache`):
   `Cache-Control` directives, `delta-seconds`, `Age`, case-insensitive
   dates, and `CachePolicy`, which decides whether a response is

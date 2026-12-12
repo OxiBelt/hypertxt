@@ -29,7 +29,9 @@ pub enum Framing {
     Length(u64),
     /// The body uses the chunked transfer coding.
     Chunked,
-    /// The body ends when the connection closes (responses only).
+    /// The body ends when the connection closes (responses only). It is
+    /// still in the codings that `Transfer-Encoding` names, if any (a
+    /// response whose last coding is not `chunked`).
     Close,
 }
 

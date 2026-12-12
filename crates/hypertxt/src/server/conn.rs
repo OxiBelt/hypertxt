@@ -215,8 +215,13 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
     }
 
     /// Reads and drops what the peer still sends, until it closes, for at
-    /// most `LINGER` and `LINGER_BYTES`.
+    /// most `LINGER` (or the head timeout, if shorter) and `LINGER_BYTES`.
+    /// Without a head timeout the server uses no timer, which the runtime
+    /// may lack, and closes at once.
     async fn drain(&mut self) {
+        let Some(head_timeout) = self.config.header_read_timeout else {
+            return;
+        };
         let drain = async {
             let mut total = 0;
             while total < LINGER_BYTES {
@@ -226,7 +231,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 }
             }
         };
-        let _ = tokio::time::timeout(LINGER, drain).await;
+        let _ = tokio::time::timeout(LINGER.min(head_timeout), drain).await;
     }
 
     /// Takes the connection's events until it needs more input, or until a
@@ -365,8 +370,8 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             let mut head = ResponseHead::new(status);
             head.headers
                 .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(0));
-            // An origin server with a clock dates its 4xx and 5xx
-            // responses too (RFC 9110 §6.6.1).
+            // An origin server with a clock dates its error responses too
+            // (RFC 9110 §6.6.1).
             if self.config.date_header {
                 head.headers
                     .append(HeaderName::DATE, crate::clock::now().to_header_value());

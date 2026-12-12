@@ -586,6 +586,14 @@ fn switch_needs_upgrade() {
             .kind(),
         ErrorKind::User(UserError::InvalidHead)
     );
+    let mut empty = ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS);
+    empty
+        .headers
+        .append(HeaderName::UPGRADE, HeaderValue::from_static(""));
+    assert_eq!(
+        conn.send_response(empty).unwrap_err().kind(),
+        ErrorKind::User(UserError::InvalidHead)
+    );
     conn.send_response(switching()).unwrap();
 }
 
