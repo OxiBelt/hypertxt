@@ -36,7 +36,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-pub use media::{InvalidMediaType, MediaRange};
+pub use media::{InvalidMediaRange, MediaRange};
 
 use crate::media_type::MediaType;
 

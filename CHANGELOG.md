@@ -294,7 +294,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
   with the `Accept-Query` field (`AcceptQuery`, `MediaRange`, matched
   against the shared `media_type::MediaType`), the request checks of RFC
   10008 §2.1 (`check_request`: 400 without a valid `Content-Type` or with
-  a media range such as `text/*`, 415 outside `Accept-Query`) and
+  a media range such as `text/*`, 415 outside `Accept-Query`; quoted
+  parameter values may hold obs-text, as RFC 9110 §5.6.4 allows) and
   `redirect_method` (§2.5); `HeaderName::ACCEPT_QUERY`.
 - `hypertxt-h1`: optimistic protocol transitions (RFC 9931). A server
   response that refuses `CONNECT` closes the connection without reading

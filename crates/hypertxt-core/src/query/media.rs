@@ -22,11 +22,11 @@ impl MediaRange {
     /// The range `type/subtype` without parameters, where `type` and
     /// `subtype` are tokens or `*`; `*/subtype` is not a range (RFC 10008
     /// §3). Both are stored in lowercase.
-    pub fn new(type_: &str, subtype: &str) -> Result<Self, InvalidMediaType> {
+    pub fn new(type_: &str, subtype: &str) -> Result<Self, InvalidMediaRange> {
         let type_ok = type_ == "*" || is_token(type_.as_bytes());
         let subtype_ok = subtype == "*" || is_token(subtype.as_bytes());
         if !type_ok || !subtype_ok || (type_ == "*" && subtype != "*") {
-            return Err(InvalidMediaType);
+            return Err(InvalidMediaRange);
         }
         Ok(Self {
             type_: type_.to_ascii_lowercase(),
@@ -37,8 +37,8 @@ impl MediaRange {
 
     /// Parses `type/subtype` (no parameters), as an `Accept-Query` member
     /// holds it.
-    pub fn parse(essence: &str) -> Result<Self, InvalidMediaType> {
-        let (type_, subtype) = essence.split_once('/').ok_or(InvalidMediaType)?;
+    pub fn parse(essence: &str) -> Result<Self, InvalidMediaRange> {
+        let (type_, subtype) = essence.split_once('/').ok_or(InvalidMediaRange)?;
         Self::new(type_, subtype)
     }
 
@@ -50,10 +50,10 @@ impl MediaRange {
         mut self,
         name: &str,
         value: impl Into<String>,
-    ) -> Result<Self, InvalidMediaType> {
+    ) -> Result<Self, InvalidMediaRange> {
         let name = name.to_ascii_lowercase();
         if Key::new(name.as_str()).is_err() || self.params.iter().any(|(n, _)| *n == name) {
-            return Err(InvalidMediaType);
+            return Err(InvalidMediaRange);
         }
         self.params.push((name, value.into()));
         Ok(self)
@@ -102,15 +102,15 @@ impl fmt::Display for MediaRange {
 
 /// A media range is malformed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InvalidMediaType;
+pub struct InvalidMediaRange;
 
-impl fmt::Display for InvalidMediaType {
+impl fmt::Display for InvalidMediaRange {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid media type")
+        f.write_str("invalid media range")
     }
 }
 
-impl core::error::Error for InvalidMediaType {}
+impl core::error::Error for InvalidMediaRange {}
 
 #[cfg(test)]
 mod tests {
@@ -122,7 +122,7 @@ mod tests {
         assert!(MediaRange::parse("*/*").is_ok());
         assert!(MediaRange::parse("text/*").is_ok());
         for bad in ["*/plain", "text", "text/", "te xt/plain", "a/b/c", ""] {
-            assert_eq!(MediaRange::parse(bad), Err(InvalidMediaType), "{bad:?}");
+            assert_eq!(MediaRange::parse(bad), Err(InvalidMediaRange), "{bad:?}");
         }
         let range = MediaRange::parse("a/b").unwrap();
         for bad in ["x y", "x+y", "1x", "_x", ""] {
