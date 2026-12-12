@@ -22,11 +22,14 @@
 //!   `b64token` check agrees with the grammar, tokens round trip through
 //!   `Authorization`, the form body and the URI query, the form body is
 //!   refused with `GET`, `HEAD`, `DELETE`, `TRACE` and `CONNECT` and when
-//!   not ASCII, and a request with two methods is refused.
+//!   not ASCII, and a request with two methods is refused. With a flag,
+//!   the token grown to `MAX_TOKEN_LEN` octets is accepted from every
+//!   source and one octet longer is `TokenTooLong` from every source.
 //! - Token sources (`bearer::sources`): a method, a content type, an
-//!   `Authorization` value, a body and a query. The form body agrees with
-//!   the query parser and §2.2, the query is read only with the opt-in,
-//!   and the sources together give a token only when exactly one does.
+//!   `Authorization` value, a body and a query. The form body and the
+//!   query agree with an independent form decoder, the form body with
+//!   §2.2, the query is read only with the opt-in, and the sources
+//!   together give a token only when exactly one does.
 //! - A `Bearer` challenge built from fuzzed parameters
 //!   (`bearer::challenge`): each builder takes exactly the characters
 //!   of §3 and the challenge parses back equal, with the status of its
@@ -45,15 +48,17 @@
 //!   knows one user accepts them exactly when their `response` is the
 //!   digest of §3.4.1 computed independently; a nonce that a `NonceKey`
 //!   does not call invalid is one it issued, checked at the fuzzed time.
+//!   With a flag, a parameter value is first grown past `MAX_PARAM_LEN`,
+//!   and challenges and credentials over the limits are `TooLarge`.
 //! - An exchange (`exchange::exchange`): a server configuration, user
 //!   name, password, request and clocks. The server's challenges parse to
 //!   its configuration, the client answers the strongest, and the server
 //!   verifies with a `NonceKey` nonce checked at a fuzzed time. The
 //!   client's `response` and the server's `rspauth` are the digests
 //!   computed independently; the right password succeeds exactly when
-//!   the nonce is fresh, any changed
-//!   parameter or a wrong password fails before the nonce hook is called,
-//!   a replayed nonce count is refused, `Authentication-Info` verifies on
+//!   the nonce is fresh, any changed parameter or a wrong password fails
+//!   before the nonce hook is called, a replayed nonce count is refused
+//!   by the harness's nonce hook, `Authentication-Info` verifies on
 //!   the client and fails when changed, a new challenge that downgrades
 //!   the algorithm, `userhash` or `auth-int` is refused, and fuzzed
 //!   `Authentication-Info` values verify only with the right `rspauth`.

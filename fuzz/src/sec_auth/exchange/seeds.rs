@@ -98,7 +98,7 @@ pub(in crate::sec_auth) fn seeds() -> Vec<Vec<u8>> {
             method: "POST",
             uri: "/doe.json",
             cnonce: "NTg6RKcb9boFIAS3KrFK9BGeh+iDa/sm6jUMp2wds69v",
-            info: b"rspauth=@R, qop=AUTH, cnonce=@C, nc=@N, nextnonce=x",
+            info: b"rspauth=@R, qop=AUTH, cnonce=\"@C\", nc=@N, nextnonce=x",
             ..base
         },
         Seed {
@@ -120,6 +120,17 @@ pub(in crate::sec_auth) fn seeds() -> Vec<Vec<u8>> {
         Seed {
             algorithms: 0b0000_0001,
             flags: 0b0000_0001,
+            ..base
+        },
+        // A new challenge without `userhash`, and one without `auth-int`
+        // after an `auth-int` request, each the only downgrade.
+        Seed {
+            flags: 0b0000_1001,
+            ..base
+        },
+        Seed {
+            flags: 0b0000_0011,
+            more: 0b0000_0010,
             ..base
         },
         Seed { delta: 400, ..base },
