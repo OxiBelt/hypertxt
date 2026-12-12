@@ -3,8 +3,8 @@
 ## Current baseline
 
 hypertxt has a Cargo workspace (`hypertxt-core`, `hypertxt-h1`,
-`hypertxt-h2`, `hypertxt-security`, the unpublished placeholder
-`hypertxt-h3`, the crate
+`hypertxt-h2`, `hypertxt-security`, `hypertxt-ws`, the unpublished
+placeholder `hypertxt-h3`, the crate
 applications depend on, `hypertxt`, and the unpublished end-to-end peer
 `hypertxt-e2e`) described in
 [Architecture](Architecture.md), with no published releases. The
@@ -62,9 +62,21 @@ official upstream release. Jobs get `contents: read` unless they need more,
 and checkouts do not persist credentials.
 
 Dependabot proposes weekly updates of the GitHub Actions and Cargo
-dependencies and of the digest-pinned images of the
+dependencies (the workspace and the fuzz project) and of the digest-pinned
+images of the
 [end-to-end peers](../tests/e2e/README.md). Review the generated changes
 before merging; there is no automatic merge.
+
+The repository checks, Rust and Docker E2E workflows run on pushes to
+`main` and tags, on pull requests, weekly and by hand. Other branches are
+checked through their pull requests (GitHub runs none while a pull request
+has a merge conflict), so a push to a pull request's branch starts one run
+of each, not two. A newer push to a pull request cancels the runs of the
+older one (a `concurrency` group per workflow and pull request); runs on
+`main`, tags and schedules are never cancelled, and the release preflight
+needs the `push` runs of the tagged `main` commit.
+The fuzz workflow runs on pull requests, weekly and by hand, and cancels
+the runs of an older push to a pull request the same way.
 
 ## Dependencies
 
@@ -73,11 +85,16 @@ before merging; there is no automatic merge.
 dependency for its features, sources, build scripts, licences, maintenance
 and `unsafe` code, and record the reason for it here.
 
-`hypertxt-core`, `hypertxt-h1` and `hypertxt-h2` have no external
-dependencies. `hypertxt-security` keeps its cryptography behind a provider
-interface, like browntls; its RustCrypto provider (feature `rustcrypto`)
-holds the cryptographic dependencies until the project's own browntls
-primitives are released and can back a second provider.
+`hypertxt-core`, `hypertxt-h1`, `hypertxt-h2` and `hypertxt-ws` have no
+external dependencies. `hypertxt-security` keeps its cryptography behind a
+provider interface, like browntls; its RustCrypto provider (feature
+`rustcrypto`) holds the cryptographic dependencies until the project's own
+browntls primitives are released and can back a second provider.
+
+| Manifest | Lockfile | Checked by |
+|---|---|---|
+| `Cargo.toml` (workspace) | `Cargo.lock` | Every Rust CI job with `--locked`; `cargo deny` |
+| `fuzz/Cargo.toml` (cargo-fuzz project, outside the workspace) | `fuzz/Cargo.lock` | The fuzz harness job of the Rust workflow and the Fuzz workflow with `--locked`; `cargo deny` with the same `deny.toml` |
 
 | Dependency | Used by | Why | Review notes |
 |---|---|---|---|
@@ -87,6 +104,28 @@ primitives are released and can back a second provider.
 | `aes-gcm` (`0.11`, features `aes`, `zeroize`) | `hypertxt-security` (`rustcrypto`) | AES-128-GCM of the RustCrypto provider, for the `aes128gcm` content coding (RFC 8188) | Apache-2.0 OR MIT; RustCrypto, constant-time AES and GHASH with hardware backends (AES-NI, PCLMULQDQ, ARMv8) behind runtime detection, which use `unsafe` intrinsics. It pulls `aead`, `aes`, `cipher`, `ctr`, `ghash`, `polyval`, `universal-hash` and `inout`, all MIT OR Apache-2.0 from crates.io. Default features (`alloc`, `getrandom`) are off. |
 | `getrandom` (`0.4`, default features off) | `hypertxt-security` (`rustcrypto`) | Random bytes from the operating system for nonces, salts and keys | MIT OR Apache-2.0; rust-random. System calls through `libc` (or `windows-sys`, `r-efi`, `wasip2` on those targets) in `unsafe` code; its build script and `libc`'s only read the target. |
 | `hmac` (`0.13`, dev-dependency) | `hypertxt-security` tests | Differential oracle for the provider-generic HMAC with every hash | MIT OR Apache-2.0; RustCrypto. Tests only, never built into the library. |
+| `libfuzzer-sys` (`0.4`) | `fuzz/` only | The libFuzzer runtime and `fuzz_target!` of the cargo-fuzz targets | Development tooling, never part of a hypertxt build. "(MIT OR Apache-2.0) AND NCSA": it bundles LLVM's libFuzzer (C++, NCSA licence), which `deny.toml` admits for the exact locked version only; the exception is due for review by 2027-06-11 and has to be revisited whenever the version changes. It builds the C++ sources with `cc` (with `jobserver`, `shlex`, `find-msvc-tools`) and depends on `arbitrary`; all MIT or Apache-2.0, from crates.io. |
+
+### Fuzzing
+
+[`fuzz/`](../fuzz/README.md) holds cargo-fuzz targets for the parsers of
+`hypertxt-core`, the HTTP/1.1 heads, framing, chunked coding and connection
+state machines, and the HTTP/2 frames, HPACK and connection state machine.
+CI builds the harnesses with the pinned stable toolchain and runs them over
+generated seeds; the [Fuzz workflow](../.github/workflows/fuzz.yml) fuzzes
+the targets as a matrix with a pinned nightly toolchain: for two minutes on
+pull requests for the targets whose sources changed, and weekly for twenty
+minutes per target on one x86-64 runner, keeping corpora in the Actions
+cache. The nightly toolchain and `cargo-fuzz` versions are pinned in the
+workflow and upgraded explicitly; fuzz builds pass `-C target-cpu=x86-64-v3`
+themselves ([CPU baseline](#cpu-baseline)). A crash is handled as a
+potential vulnerability under [SECURITY.md](../SECURITY.md): a failing CI
+job prints only the target, the kind of finding and the input's hash,
+uploads its findings only encrypted to the maintainers' recipient
+certificate (`FUZZ_FINDINGS_RECIPIENT`, see
+[fuzz/README.md](../fuzz/README.md#continuous-fuzzing)), and saves no corpus
+to the Actions cache, which pull requests can read (the failing input may be
+a corpus entry).
 
 ## Releases
 
@@ -104,12 +143,11 @@ between the workspace crates are `=0.0.0-dev`, and nothing is published
 (`publish = false` in `[workspace.package]`). The released crates are listed
 in publication order in `RELEASE_CRATES` of
 `scripts/release/release_contract.py`: `hypertxt-core`, `hypertxt-h1`,
-`hypertxt-h2`, `hypertxt-security`, then `hypertxt`. `hypertxt-h3` and
-`hypertxt-e2e` are not released. The repository checks run
-`release_contract.py check-dev` on every change, and the Rust workflow's
-package job runs
-`release_contract.py package-check`, which stages HEAD as version `0.0.0`
-and packages and builds the released crates.
+`hypertxt-h2`, `hypertxt-security`, `hypertxt-ws`, then `hypertxt`.
+`hypertxt-h3` and `hypertxt-e2e` are not released. The repository checks
+run `release_contract.py check-dev` on every change, and the Rust
+workflow's package job runs `release_contract.py package-check`, which
+stages HEAD as version `0.0.0` and packages and builds the released crates.
 
 `release_contract.py stage` checks the tag (`X.Y.Z` or `X.Y.Z-beta.N`, no
 `v`), that its commit is on `main` and is a development tree, and that
@@ -183,7 +221,7 @@ same staged archives:
 
    ```sh
    cd "$release_tmp/stage"
-   for crate in hypertxt-core hypertxt-h1 hypertxt-h2 hypertxt-security hypertxt; do
+   for crate in hypertxt-core hypertxt-h1 hypertxt-h2 hypertxt-security hypertxt-ws hypertxt; do
      cargo publish --package "$crate" --allow-dirty --locked \
        --registry crates-io --no-verify --target-dir "$release_tmp/target"
    done

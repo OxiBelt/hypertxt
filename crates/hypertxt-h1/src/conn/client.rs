@@ -47,6 +47,17 @@ pub enum ClientEvent {
 ///
 /// The request body is framed by the head's `Content-Length` or
 /// `Transfer-Encoding: chunked`; a request with neither has no body.
+///
+/// A protocol switch is never optimistic (RFC 9931): the bytes of the new
+/// protocol can be sent only through the transport that
+/// [`take_upgraded`](Self::take_upgraded) hands over after a 101
+/// (Switching Protocols) response to an `Upgrade` request or a 2xx response
+/// to `CONNECT`. Until then nothing but the framed request is written, and
+/// a `CONNECT` request has no content at all (RFC 9110 §9.3.6), so a
+/// server that refuses the switch never reads the caller's data as another
+/// request. A refused `Upgrade` leaves an HTTP/1.1 connection that can
+/// persist (RFC 9931 §5); a refused `CONNECT` closes it, as the server does
+/// (RFC 9931 §8).
 #[derive(Debug)]
 pub struct ClientConnection {
     limits: Limits,
@@ -143,6 +154,15 @@ impl ClientConnection {
         }
         if head.version != Version::Http10 {
             head.version = Version::Http11;
+        }
+        // A CONNECT request has no content (RFC 9110 §9.3.6): any byte sent
+        // after its head before a 2xx response could be read by the server
+        // as another request once it refuses the tunnel (RFC 9931 §8).
+        if head.method == Method::CONNECT
+            && (head.headers.contains(HeaderName::CONTENT_LENGTH)
+                || head.headers.contains(HeaderName::TRANSFER_ENCODING))
+        {
+            return Err(Error::user(UserError::InvalidHead));
         }
         let writer =
             BodyWriter::from_fields(&head.headers, head.version)?.unwrap_or(BodyWriter::Empty);
@@ -277,6 +297,11 @@ impl ClientConnection {
             self.read = ReadState::Done;
             self.try_complete();
             return Ok(ClientEvent::Response(head));
+        }
+        // A server closes the connection after refusing a CONNECT request
+        // (RFC 9931 §8), so the connection is not kept for another request.
+        if exchange.method == Method::CONNECT {
+            exchange.keep_alive = false;
         }
         let framing = response_framing(&exchange.method, &head)?;
         exchange.keep_alive &=

@@ -186,6 +186,7 @@ dependencies = [
  "hypertxt-h1",
  "hypertxt-h2",
  "hypertxt-security",
+ "hypertxt-ws",
  "tokio",
 ]
 
@@ -231,6 +232,13 @@ dependencies = [
  "sha1",
  "sha2",
  "zeroize",
+]
+
+[[package]]
+name = "hypertxt-ws"
+version = "0.0.0-dev"
+dependencies = [
+ "hypertxt-core",
 ]
 
 [[package]]

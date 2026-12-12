@@ -10,7 +10,8 @@
 //! - [`client::Client`]: sends requests, with a pool of persistent
 //!   connections;
 //! - [`server::Server`]: answers requests with a [`server::Service`];
-//! - [`Body`]: request and response bodies, in memory or streamed.
+//! - [`Body`]: request and response bodies, in memory or streamed;
+//! - [`clock`]: the system clock for the [`date::HttpDate`] of fields.
 //!
 //! The high-level API speaks HTTP/1.1 over TCP, and HTTP/2 over cleartext
 //! (`h2c`) with the `h2` feature: the server with prior knowledge or after
@@ -23,6 +24,68 @@
 //! |---|---|---|---|
 //! | `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
 //! | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
+//! | `ws` | `hypertxt::ws` | `hypertxt-ws` | WebSocket (RFC 6455) |
+//!
+//! Optional HTTP semantics are features too, each the sans-I/O module of
+//! `hypertxt-core` with the same name plus what the client and server do
+//! with it:
+//!
+//! | Feature | Module | Client and server |
+//! |---|---|---|
+//! | `auth` | `hypertxt::auth` (RFC 9110 §11) | `client::Authenticator` answers `401` challenges |
+//! | `cache` | `hypertxt::cache` (RFC 9111) | `client::Builder::cache` with a `client::MemoryCache` |
+//! | `conditional` | `hypertxt::conditional` (RFC 9110 §13) | `server::check_preconditions` answers `304` and `412` |
+//! | `negotiation` | `hypertxt::negotiation` (RFC 9110 §12) | `server::choose_media_type` answers `406` |
+//! | `range` | `hypertxt::range` (RFC 9110 §14) | `server::respond_with_ranges` answers `206` and `416` |
+//! | `redirect` | `hypertxt::redirect` (RFC 9110 §15.4) | `client::Builder::follow_redirects` |
+//! | `iri` | `hypertxt::iri` (RFC 3987) | |
+//! | `origin` | `hypertxt::origin` (RFC 6454) | |
+//!
+//! The optional field syntaxes of `hypertxt-core` are features of the same
+//! name, re-exported at the root with the other shared types:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
+//! | `ext-value` (default) | `hypertxt::ext_value` | Extended parameter values (RFC 8187) |
+//! | `content-disposition` (default) | `hypertxt::content_disposition` | `Content-Disposition` (RFC 6266) |
+//! | `link` (default) | `hypertxt::link` | The `Link` field (RFC 8288) |
+//! | `uri-template` (default) | `hypertxt::uri_template` | URI Templates (RFC 6570) |
+//! | `link-template` (default) | `hypertxt::link_template` | The `Link-Template` field (RFC 9652) |
+//! | `client-hints` (default) | `hypertxt::client_hints` | The `Accept-CH` field (RFC 8942) |
+//! | `deprecation` (default) | `hypertxt::deprecation` | The `Deprecation` field (RFC 9745) |
+//! | `sunset` (default) | `hypertxt::sunset` | The `Sunset` field (RFC 8594) |
+//! | `json` (default) | `hypertxt::json` | JSON (RFC 8259) |
+//! | `problem-details` (default) | `hypertxt::problem_details` | Problem Details for HTTP APIs (RFC 9457) |
+//! | `linkset` (default) | `hypertxt::linkset` | Link sets (RFC 9264) |
+//! | `query` (default) | `hypertxt::query` | The QUERY method's fields and checks (RFC 10008) |
+//! | `incremental` (default) | `hypertxt::incremental` | Incremental forwarding of messages (RFC 10036) |
+//! | `api-catalog` (default) | `hypertxt::api_catalog` | API catalogs (RFC 9727) |
+//!
+//! HTTP extensions are features too, off by default; each enables the
+//! sans-I/O part in the low-level crates and the high-level API on top:
+//!
+//! | Feature | RFC | High-level API |
+//! |---|---|---|
+//! | `extended-connect` | RFC 8441 | `server::Builder::extended_connect`, [`RequestHead::protocol`] in the `h2c` client |
+//! | `priority` | RFC 9218 | `hypertxt::priority`; the `h2c` server sends responses in the order of their priorities |
+//! | `alt-svc` | RFC 7838 | `hypertxt::alt_svc`, `server::Builder::alt_svc`, `client::Client::alternatives` |
+//! | `origin-frame` | RFC 8336 | None yet: `hypertxt::h2` only, since the frame applies to `h2` over TLS |
+//! | `ws` | RFC 6455 | With `h1`, `hypertxt::websocket`: `ws://` in the client and the server, over `h2c` with `extended-connect` |
+//!
+//! The optional field syntaxes of `hypertxt-core` are features of the same
+//! name, re-exported at the root with the other shared types:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
+//!
+//! Extensions are features as well: `webdav` adds `hypertxt::webdav`,
+//! WebDAV (RFC 4918, RFC 5842), with a client on `client::Client` and a
+//! file system server; `patch` adds `hypertxt::patch` (RFC 5789);
+//! `early-data` adds `hypertxt::early_data` (RFC 8470) and a server
+//! wrapper that answers 425 (Too Early); `delta` adds `hypertxt::delta`,
+//! the negotiation of delta encoding (RFC 3229).
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `hypertxt-security` as `hypertxt::security`, with the cryptography
@@ -47,13 +110,16 @@
 mod body;
 #[cfg(feature = "h1")]
 pub mod client;
-#[cfg(feature = "h1")]
-mod date;
+pub mod clock;
 mod error;
 #[cfg(all(feature = "h1", feature = "h2"))]
 mod http2;
 #[cfg(feature = "h1")]
 pub mod server;
+#[cfg(feature = "webdav")]
+pub mod webdav;
+#[cfg(all(feature = "ws", feature = "h1"))]
+pub mod websocket;
 
 pub use body::{Body, BodySender, Frame};
 pub use error::{Error, ErrorKind};
@@ -71,3 +137,6 @@ pub use hypertxt_h2 as h2;
 #[cfg(feature = "security")]
 #[doc(inline)]
 pub use hypertxt_security as security;
+#[cfg(feature = "ws")]
+#[doc(inline)]
+pub use hypertxt_ws as ws;
