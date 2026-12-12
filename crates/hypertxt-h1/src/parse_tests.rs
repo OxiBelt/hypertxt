@@ -97,12 +97,14 @@ fn leading_empty_lines_count_toward_the_limit() {
         max_head_size: 32,
         ..Limits::DEFAULT
     };
-    let mut bytes = b"\r\n".repeat(10);
+    let mut bytes = b"\r\n".repeat(5);
     bytes.extend_from_slice(b"GET / HTTP/1.1\r\nHost: h\r\n");
     assert_eq!(
         parse_request(&bytes, &limits).unwrap_err().kind(),
         ErrorKind::HeadTooLarge
     );
+    // Without them the request fits.
+    assert!(parse_request(&bytes[10..], &limits).is_ok());
 }
 
 #[test]
@@ -131,9 +133,16 @@ fn start_line_errors() {
         request_err(b"GET / HTTP/2.0\r\nHost: h\r\n\r\n"),
         ErrorKind::Version
     );
+    // A higher minor version is read as HTTP/1.1 (RFC 9110 §6.2).
     assert_eq!(
-        request_err(b"GET / HTTP/1.2\r\nHost: h\r\n\r\n"),
-        ErrorKind::Version
+        request(b"GET / HTTP/1.2\r\nHost: h\r\n\r\n")
+            .unwrap()
+            .version,
+        Version::Http11
+    );
+    assert_eq!(
+        response(b"HTTP/1.9 200 OK\r\n\r\n").unwrap().version,
+        Version::Http11
     );
     assert_eq!(
         request_err(b"GET /a\x01 HTTP/1.1\r\nHost: h\r\n\r\n"),
@@ -192,9 +201,14 @@ fn limits() {
         max_fields: 2,
         ..Limits::DEFAULT
     };
+    // A request line that alone exceeds the limit is a 414.
     let long = b"GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\r\n";
+    let error = parse_request(long, &limits).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::RequestLineTooLong);
+    assert_eq!(error.status(), Some(StatusCode::URI_TOO_LONG));
+    let fields = b"GET / HTTP/1.1\r\nHost: aaaaaaaaaaaaaaaaaaaaaaaa\r\n";
     assert_eq!(
-        parse_request(long, &limits).unwrap_err().kind(),
+        parse_request(fields, &limits).unwrap_err().kind(),
         ErrorKind::HeadTooLarge
     );
     let many = b"GET / HTTP/1.1\r\nA: 1\r\nB: 2\r\nC: 3\r\n\r\n";
@@ -249,6 +263,19 @@ fn trailers() {
     assert_eq!(parse_trailers(b"A: 1\r\n", &limits), Ok(None));
     assert_eq!(
         parse_trailers(b"A 1\r\n\r\n", &limits).unwrap_err().kind(),
+        ErrorKind::Field
+    );
+}
+
+#[test]
+fn response_line_folding() {
+    let head = response(b"HTTP/1.1 200 OK\r\nX: a \r\n  b\r\n\tc\r\nY: d\r\n \r\n\r\n").unwrap();
+    assert_eq!(head.headers.get("x").unwrap().as_bytes(), b"a b c");
+    assert_eq!(head.headers.get("y").unwrap().as_bytes(), b"d");
+    // A fold before any field, and folds in requests, stay errors.
+    assert!(response(b"HTTP/1.1 200 OK\r\n a\r\n\r\n").is_err());
+    assert_eq!(
+        request_err(b"GET / HTTP/1.1\r\nHost: h\r\nX: a\r\n b\r\n\r\n"),
         ErrorKind::Field
     );
 }

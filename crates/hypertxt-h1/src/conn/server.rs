@@ -169,11 +169,13 @@ impl ServerConnection {
             if matches!(self.write, WriteState::Finished | WriteState::Switching) {
                 self.complete();
             } else if self.write == WriteState::Idle {
-                // Let the caller send an error response.
+                // Let the caller send an error response. The request's
+                // version is unknown: a response without `Content-Length`
+                // is delimited by the close, which every client reads.
                 self.write = WriteState::AwaitingResponse;
                 self.exchange = Some(Exchange {
                     method: Method::GET,
-                    version: Version::Http11,
+                    version: Version::Http10,
                     keep_alive: false,
                     expects_continue: false,
                     continue_sent: false,
@@ -325,6 +327,11 @@ impl ServerConnection {
             exchange.continue_sent |= status == StatusCode::CONTINUE;
             return Ok(());
         }
+        // A 101 names the protocols it switches to (RFC 9110 §15.2.2).
+        if status == StatusCode::SWITCHING_PROTOCOLS && !head.headers.contains(HeaderName::UPGRADE)
+        {
+            return Err(Error::user(UserError::InvalidHead));
+        }
         let switching = (status == StatusCode::SWITCHING_PROTOCOLS && exchange.upgrade)
             || (exchange.method == Method::CONNECT && status.is_success());
         // No switch for a request that was refused (its framing failed).
@@ -335,7 +342,9 @@ impl ServerConnection {
         }
 
         let writer = if !response_has_body(&exchange.method, status) {
-            BodyWriter::from_fields(&head.headers, Version::Http11)?;
+            // Checked against the request's version: no
+            // `Transfer-Encoding` to an HTTP/1.0 client (RFC 9112 §6.1).
+            BodyWriter::from_fields(&head.headers, exchange.version)?;
             BodyWriter::Empty
         } else {
             match BodyWriter::from_fields(&head.headers, exchange.version)? {

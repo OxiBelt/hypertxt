@@ -37,6 +37,9 @@ pub enum ErrorKind {
     LineEnding,
     /// The start line and fields are larger than the configured limit.
     HeadTooLarge,
+    /// A request line alone is larger than the head size limit (a long
+    /// request target).
+    RequestLineTooLong,
     /// There are more fields than the configured limit.
     TooManyFields,
     /// `Content-Length` is not a valid length or its values disagree.
@@ -113,6 +116,7 @@ impl Error {
             ErrorKind::HeadTooLarge | ErrorKind::TooManyFields => {
                 StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE
             }
+            ErrorKind::RequestLineTooLong => StatusCode::URI_TOO_LONG,
             ErrorKind::Version => StatusCode::HTTP_VERSION_NOT_SUPPORTED,
             ErrorKind::UnsupportedTransferCoding => StatusCode::NOT_IMPLEMENTED,
             ErrorKind::UnexpectedEof | ErrorKind::User(_) => return None,
@@ -139,6 +143,7 @@ impl fmt::Display for Error {
             ErrorKind::Host => "missing, repeated or invalid Host field",
             ErrorKind::LineEnding => "HTTP/1.1 line does not end with CRLF",
             ErrorKind::HeadTooLarge => "HTTP message head too large",
+            ErrorKind::RequestLineTooLong => "HTTP request line too long",
             ErrorKind::TooManyFields => "too many HTTP fields",
             ErrorKind::ContentLength => "invalid Content-Length",
             ErrorKind::TransferEncoding => "invalid Transfer-Encoding",

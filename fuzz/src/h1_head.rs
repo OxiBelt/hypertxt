@@ -131,6 +131,9 @@ fn check_framing(headers: &HeaderMap, framing: Result<&Framing, &Error>) {
     match framing {
         Framing::Chunked => assert!(has_coding),
         Framing::Length(n) => assert!(has_length && *n > 0),
-        Framing::Empty | Framing::Close => assert!(!has_coding),
+        Framing::Empty => assert!(!has_coding),
+        // A response whose last transfer coding is not `chunked`, or one
+        // without either field.
+        Framing::Close => assert!(!has_length),
     }
 }

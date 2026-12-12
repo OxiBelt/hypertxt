@@ -295,7 +295,9 @@ impl Client {
     ///
     /// The request needs an `http` scheme and an authority. `Host`,
     /// `User-Agent` and the body framing (`Content-Length` for a body of
-    /// known length, chunked otherwise) are added when absent. A request
+    /// known length, chunked otherwise) are added when absent. The chunked
+    /// coding assumes an HTTP/1.1 server (RFC 9112 §6.1); for a server
+    /// that may only speak HTTP/1.0, send a body of known length. A request
     /// whose body is held in memory is sent again, once, on a new
     /// connection when a pooled connection turns out to be closed before
     /// any response arrives, if its method is idempotent (RFC 9110 §9.2.2):
