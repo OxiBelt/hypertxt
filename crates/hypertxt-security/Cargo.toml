@@ -36,6 +36,11 @@ rustcrypto = [
 ]
 # The PRECIS username and password profiles (RFC 8265): `precis`.
 precis = []
+# The `Basic` authentication scheme (RFC 7617): `basic`, with the PRECIS
+# profiles for `charset="UTF-8"`.
+basic = ["hypertxt-core/auth", "precis"]
+# `Bearer` tokens (RFC 6750 as updated by RFC 9700): `bearer`.
+bearer = ["hypertxt-core/auth"]
 # The `aes128gcm` encrypted content coding (RFC 8188): `ece`.
 ece = []
 # Digest Fields (RFC 9530): `digest_fields`, over Structured Fields.

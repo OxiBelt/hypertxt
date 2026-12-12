@@ -6,6 +6,22 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-security`: the `Basic` authentication scheme (RFC 7617) in
+  the `basic` module (feature `basic`): challenges with `realm` and
+  `charset="UTF-8"`, client credentials with the PRECIS
+  UsernameCasePreserved and OpaqueString profiles (RFC 8265) under
+  `charset="UTF-8"`, and strict decoding of received credentials, bounded
+  to 4096 octets by default, with a constant-time password comparison.
+- `hypertxt-security`: `Bearer` tokens (RFC 6750 as updated by RFC 9700)
+  in the `bearer` module (feature `bearer`): `b64token` checks,
+  `Authorization: Bearer` credentials, the `access_token` of form bodies
+  (refused with a body that is not ASCII or with `GET`, `HEAD`, `DELETE`,
+  `TRACE` or `CONNECT`, whose content has no defined semantics, RFC 6750
+  §2.2),
+  the URI query only by an explicit server opt-in (clients must not send
+  it, RFC 9700 §4.3.2), one method per request, and `WWW-Authenticate`
+  challenges with `realm`, `scope`, `error`, `error_description` and
+  `error_uri` and the status code of each error.
 - `hypertxt-core`: the `Sunset` field (RFC 8594) in the `sunset` module,
   behind the `sunset` feature (on by default in `hypertxt`): an HTTP-date
   read in any of its formats and written as an IMF-fixdate, compared with

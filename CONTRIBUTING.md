@@ -105,6 +105,8 @@ cargo clippy -p hypertxt --all-targets --no-default-features --features h1 --loc
 cargo clippy -p hypertxt --all-targets --no-default-features --features h2 --locked -- -D warnings
 cargo clippy -p hypertxt --all-targets --no-default-features --features security --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --locked -- -D warnings
+cargo clippy -p hypertxt-security --all-targets --no-default-features --features basic --locked -- -D warnings
+cargo clippy -p hypertxt-security --all-targets --no-default-features --features bearer --locked -- -D warnings
 cargo clippy -p hypertxt --all-targets --no-default-features --features h1,query --locked -- -D warnings
 cargo clippy -p hypertxt --all-targets --no-default-features --features h1,incremental --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features digest-fields --locked -- -D warnings
