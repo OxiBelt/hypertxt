@@ -52,8 +52,8 @@ fn determines_what_the_rfc_example_tells() {
         "!screenwidth",
         "paper=A4",
         "colordepth=[4-6]",
-        // True by the definition of `!=` (see `Predicate::NotEquals`).
-        "screenwidth!=640",
+        // A listed value from 100 up makes the highest one so too.
+        "x-version=[100-]",
     ] {
         assert_eq!(truth(text), Some(true), "{text}");
     }
@@ -65,7 +65,10 @@ fn determines_what_the_rfc_example_tells() {
         "!colordepth",
         "screenwidth",
         "screenwidth=640",
+        "screenwidth!=640",
         "paper=A2",
+        // A listed value above 99 makes the highest one so too.
+        "x-version=[-99]",
     ] {
         assert_eq!(truth(text), Some(false), "{text}");
     }
@@ -115,6 +118,12 @@ fn rates_feature_lists() {
     )))])
     .unwrap();
     assert_eq!(accept.quality(&none), Some(0.0));
+    let mut text = "blex;+999.999 ".repeat(150);
+    let large = FeatureList::parse(text.as_bytes()).unwrap();
+    assert_eq!(accept.quality(&large), Some(f64::MAX));
+    text.push_str("blebber;+1-0");
+    let zero = FeatureList::parse(text.as_bytes()).unwrap();
+    assert_eq!(accept.quality(&zero), Some(0.0));
 }
 
 #[test]
@@ -164,6 +173,20 @@ fn reads_lines_and_extensions() {
         ]
     );
     assert_eq!(star.to_header_value().as_bytes(), b"*x, x={a%20b}");
+    let tag_star = AcceptFeatures::parse(b"* = x, *;a, * ").unwrap();
+    assert_eq!(
+        tag_star.exprs().cloned().collect::<Vec<_>>(),
+        [
+            FeatureExpr::Equals(tag("*"), value("x")),
+            FeatureExpr::Any,
+            FeatureExpr::Any,
+        ]
+    );
+    assert!(!tag_star.is_complete());
+    assert_eq!(
+        AcceptFeatures::parse(tag_star.to_header_value().as_bytes()).unwrap(),
+        tag_star
+    );
     assert_eq!(
         AcceptFeatures::new(alloc::vec![FeatureExpr::Present(tag("*"))])
             .to_header_value()

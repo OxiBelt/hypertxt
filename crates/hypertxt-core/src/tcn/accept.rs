@@ -4,7 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::feature::{Cursor, FeatureList, FeatureTag, Predicate, TagValue, in_range};
+use super::feature::{Cursor, FeatureList, FeatureTag, Predicate, TagValue, in_range, product};
 use super::{Extension, InvalidTcn, header_value};
 use crate::syntax::{split_list, trim_ows};
 use crate::token::is_token;
@@ -66,12 +66,15 @@ pub struct AcceptFeatures {
     /// Each expression with its extensions (`feature-extension`, which
     /// RFC 2295 defines none of).
     entries: Vec<(FeatureExpr, Vec<Extension>)>,
+    /// Whether no expression is `*`.
+    complete: bool,
 }
 
 impl AcceptFeatures {
     /// A field of `exprs`, without extensions.
     pub fn new(exprs: Vec<FeatureExpr>) -> Self {
         Self {
+            complete: !exprs.contains(&FeatureExpr::Any),
             entries: exprs.into_iter().map(|expr| (expr, Vec::new())).collect(),
         }
     }
@@ -99,7 +102,9 @@ impl AcceptFeatures {
         for item in split_list(value).ok_or(InvalidTcn)? {
             let item = trim_ows(item);
             if !item.is_empty() {
-                self.entries.push(entry(item).ok_or(InvalidTcn)?);
+                let entry = entry(item).ok_or(InvalidTcn)?;
+                self.complete &= entry.0 != FeatureExpr::Any;
+                self.entries.push(entry);
             }
         }
         Ok(())
@@ -119,7 +124,7 @@ impl AcceptFeatures {
 
     /// Whether the field describes the whole feature set (no `*`).
     pub fn is_complete(&self) -> bool {
-        !self.exprs().any(|expr| *expr == FeatureExpr::Any)
+        self.complete
     }
 
     fn about<'a>(&'a self, tag: &'a FeatureTag) -> impl Iterator<Item = &'a FeatureExpr> {
@@ -169,6 +174,25 @@ impl AcceptFeatures {
         self.is_complete().then_some(values)
     }
 
+    /// A range on a tag with values the field does not all list: the
+    /// highest value is at least the highest one listed, so a listed one
+    /// above `high` makes it false, and one from `low` up makes it true
+    /// when there is no `high`.
+    fn partial_range(&self, tag: &FeatureTag, low: Option<u64>, high: Option<u64>) -> Option<bool> {
+        let known = self
+            .about(tag)
+            .filter_map(|expr| match expr {
+                FeatureExpr::Equals(_, value) => value.number(),
+                _ => None,
+            })
+            .max()?;
+        match high {
+            Some(high) if known > high => Some(false),
+            None if known >= low.unwrap_or(0) => Some(true),
+            _ => None,
+        }
+    }
+
     /// The truth value of `predicate` for the user agent's feature set,
     /// as far as this field tells it (§8.2): `None` when it cannot be
     /// determined. With `blex, colordepth={5}, *`, `colordepth=[4-]` is
@@ -178,10 +202,17 @@ impl AcceptFeatures {
             Predicate::Present(tag) => self.present(tag),
             Predicate::Absent(tag) => self.present(tag).map(|present| !present),
             Predicate::Equals(tag, value) => self.has_value(tag, value),
-            Predicate::NotEquals(tag, value) => self.has_value(tag, value).map(|has| !has),
-            Predicate::Range(tag, low, high) => self
-                .all_values(tag)
-                .map(|values| in_range(&values, *low, *high)),
+            Predicate::NotEquals(tag, value) => {
+                match (self.present(tag), self.has_value(tag, value)) {
+                    (Some(false), _) | (_, Some(true)) => Some(false),
+                    (Some(true), Some(false)) => Some(true),
+                    _ => None,
+                }
+            }
+            Predicate::Range(tag, low, high) => match self.all_values(tag) {
+                Some(values) => Some(in_range(&values, *low, *high)),
+                None => self.partial_range(tag, *low, *high),
+            },
         }
     }
 
@@ -190,7 +221,7 @@ impl AcceptFeatures {
     /// `None` otherwise. A bag is true when any predicate is, false when
     /// all are.
     pub fn quality(&self, features: &FeatureList) -> Option<f64> {
-        let mut quality = 1.0;
+        let mut factors = Vec::with_capacity(features.elements().len());
         for element in features.elements() {
             let mut truth = Some(false);
             for predicate in element.predicates() {
@@ -203,9 +234,9 @@ impl AcceptFeatures {
                     None => truth = None,
                 }
             }
-            quality *= f64::from(element.factor(truth?)) / 1000.0;
+            factors.push(element.factor(truth?));
         }
-        Some(quality)
+        Some(product(factors))
     }
 
     /// The field value.
@@ -246,7 +277,13 @@ fn entry(item: &[u8]) -> Option<(FeatureExpr, Vec<Extension>)> {
 fn expr(cursor: &mut Cursor<'_>) -> Option<FeatureExpr> {
     let start = cursor.position();
     if cursor.token() == b"*" {
-        return Some(FeatureExpr::Any);
+        // `*` alone; `*=x` is about the tag `*`.
+        let after = cursor.position();
+        cursor.skip_ows();
+        if matches!(cursor.peek(), None | Some(b';')) {
+            cursor.set_position(after);
+            return Some(FeatureExpr::Any);
+        }
     }
     cursor.set_position(start);
     // `ftag = { V }`, which the predicate reader does not know.

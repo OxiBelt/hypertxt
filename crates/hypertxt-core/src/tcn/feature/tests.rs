@@ -41,9 +41,6 @@ fn evaluates_the_rfc_example() {
         "colordepth=[ 4 - 6 ]",
         "x-version=[100-300]",
         "x-version=[200-300]",
-        // The definition makes this true; the RFC examples list it as
-        // false (see `Predicate::NotEquals`).
-        "screenwidth!=640",
     ] {
         let predicate = Predicate::parse(text.as_bytes()).unwrap();
         assert!(predicate.evaluate(&set), "{text}");
@@ -56,6 +53,7 @@ fn evaluates_the_rfc_example() {
         "!colordepth",
         "screenwidth",
         "screenwidth=640",
+        "screenwidth!=640",
         "x-version=99",
         "UA-media=screen",
         "paper=A0",
@@ -162,6 +160,13 @@ fn computes_feature_quality() {
     assert!(list.quality(&set).abs() < 1e-9);
     let list = FeatureList::parse(b"colordepth=5;+999.999 blex;-0").unwrap();
     assert!((list.quality(&set) - 999.999).abs() < 1e-9);
+    // Large products stay finite, and a 0 factor still makes 0.
+    let mut text = "blex;+999.999 ".repeat(150);
+    let large = FeatureList::parse(text.as_bytes()).unwrap();
+    assert_eq!(large.quality(&set), f64::MAX);
+    text.push_str("wuxta;+1-0");
+    let zero = FeatureList::parse(text.as_bytes()).unwrap();
+    assert_eq!(zero.quality(&set), 0.0);
 }
 
 #[test]

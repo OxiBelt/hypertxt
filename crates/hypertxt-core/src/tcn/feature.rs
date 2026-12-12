@@ -186,10 +186,11 @@ pub enum Predicate {
     Absent(FeatureTag),
     /// `ftag=V`: the feature is present with the value `V`.
     Equals(FeatureTag, TagValue),
-    /// `ftag!=V`: the feature is not present with the value `V`, which
-    /// §6.3 defines to hold for an absent feature too. (The examples of
-    /// §6.3 and §8.2 count `screenwidth!=640` as false for an absent
-    /// `screenwidth`; this follows the definition.)
+    /// `ftag!=V`: the feature is present, but not with the value `V`.
+    /// §6.3 words it "not present with the value V"; its examples and
+    /// those of §8.2 count `screenwidth!=640` as false for an absent
+    /// `screenwidth`, and §8.2 gives the same syntax this meaning, so an
+    /// absent feature makes it false.
     NotEquals(FeatureTag, TagValue),
     /// `ftag=[N-M]`: the feature has a numeric value, and its highest
     /// numeric value is from `N` (0 if missing) to `M` (unbounded if
@@ -227,7 +228,7 @@ impl Predicate {
             Self::Present(tag) => set.contains(tag),
             Self::Absent(tag) => !set.contains(tag),
             Self::Equals(tag, value) => set.values(tag).contains(value),
-            Self::NotEquals(tag, value) => !set.values(tag).contains(value),
+            Self::NotEquals(tag, value) => set.contains(tag) && !set.values(tag).contains(value),
             Self::Range(tag, low, high) => in_range(set.values(tag), *low, *high),
         }
     }
@@ -393,6 +394,19 @@ impl FeatureElement {
     }
 }
 
+/// The product of factors in thousandths: 0 as soon as one is 0, and at
+/// most `f64::MAX`, so that it never becomes infinite or NaN.
+pub(crate) fn product(factors: impl IntoIterator<Item = u32>) -> f64 {
+    let mut product = 1.0f64;
+    for factor in factors {
+        if factor == 0 {
+            return 0.0;
+        }
+        product = (product * f64::from(factor) / 1000.0).min(f64::MAX);
+    }
+    product
+}
+
 /// Writes thousandths as a `short-float`.
 fn write_factor(thousandths: u32, out: &mut String) {
     out.push_str(&alloc::format!("{}", thousandths / 1000));
@@ -445,15 +459,13 @@ impl FeatureList {
     }
 
     /// The quality degradation factor for the feature set `set`: the
-    /// product of the factors of all elements (§6.4); it can exceed 1.
+    /// product of the factors of all elements (§6.4); it can exceed 1,
+    /// and stays finite.
     pub fn quality(&self, set: &FeatureSet) -> f64 {
-        self.elements
-            .iter()
-            .map(|element| {
-                let truth = element.predicates.iter().any(|p| p.evaluate(set));
-                f64::from(element.factor(truth)) / 1000.0
-            })
-            .product()
+        product(self.elements.iter().map(|element| {
+            let truth = element.predicates.iter().any(|p| p.evaluate(set));
+            element.factor(truth)
+        }))
     }
 
     pub(crate) fn write(&self, out: &mut String) {
