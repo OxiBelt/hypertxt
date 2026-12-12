@@ -19,6 +19,8 @@ and HTTPS and `h2` wait for the TLS integration.
   ([README](crates/hypertxt-h1/README.md)).
 - `crates/hypertxt-h2`: the HTTP/2 low-level connection layer, for `h2` and
   `h2c` ([README](crates/hypertxt-h2/README.md)).
+- `crates/hypertxt-ws`: the WebSocket Protocol (RFC 6455) without I/O
+  ([README](crates/hypertxt-ws/README.md)).
 - `crates/hypertxt-e2e`: the unpublished HTTP peer of the
   [Docker end-to-end tests](tests/e2e/README.md).
 - `crates/hypertxt-h3`: a placeholder for HTTP/3, unpublished. HTTP/3 runs

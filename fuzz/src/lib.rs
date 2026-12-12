@@ -17,27 +17,57 @@
 pub mod input;
 pub mod seeds;
 
+mod core_alt_svc;
+mod core_auth;
+mod core_cache;
+mod core_conditional;
+mod core_encoding;
+mod core_field;
+mod core_negotiation;
+mod core_range;
+mod core_redirect;
+mod core_semantics;
 mod core_types;
+mod core_uri;
 mod h1_chunked;
 mod h1_conn;
 mod h1_head;
 mod h2_conn;
 mod h2_frame;
 mod hpack;
+mod iri_origin;
 mod negotiation_fields;
 mod webdav_fields;
 mod webdav_xml;
+mod ws_conn;
+mod ws_frame;
+mod ws_handshake;
 
+pub use core_alt_svc::core_alt_svc;
+pub use core_auth::core_auth;
+pub use core_cache::core_cache;
+pub use core_conditional::core_conditional;
+pub use core_encoding::core_encoding;
+pub use core_field::core_field;
+pub use core_negotiation::core_negotiation;
+pub use core_range::core_range;
+pub use core_redirect::core_redirect;
+pub use core_semantics::core_semantics;
 pub use core_types::core_types;
+pub use core_uri::core_uri;
 pub use h1_chunked::h1_chunked;
 pub use h1_conn::{h1_client_conn, h1_server_conn};
 pub use h1_head::{h1_request_head, h1_response_head};
 pub use h2_conn::{h2_client_conn, h2_server_conn};
 pub use h2_frame::h2_frame;
 pub use hpack::hpack;
+pub use iri_origin::iri_origin;
 pub use negotiation_fields::negotiation_fields;
 pub use webdav_fields::webdav_fields;
 pub use webdav_xml::webdav_xml;
+pub use ws_conn::ws_conn;
+pub use ws_frame::ws_frame;
+pub use ws_handshake::ws_handshake;
 
 use hypertxt_h1::Limits;
 

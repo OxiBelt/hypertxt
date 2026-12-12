@@ -343,6 +343,9 @@ fn header(value: String) -> HeaderValue {
 fn insert_validators(headers: &mut crate::HeaderMap, metadata: &Metadata) {
     headers.insert(ETAG_FIELD, header(etag(metadata)));
     if let Ok(modified) = metadata.modified() {
-        headers.insert(LAST_MODIFIED, header(crate::date::imf_fixdate(modified)));
+        headers.insert(
+            LAST_MODIFIED,
+            crate::clock::from_system_time(modified).to_header_value(),
+        );
     }
 }
