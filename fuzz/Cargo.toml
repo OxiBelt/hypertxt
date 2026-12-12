@@ -17,7 +17,7 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-hypertxt-core = { path = "../crates/hypertxt-core", features = ["auth", "conditional", "negotiation", "range", "redirect"] }
+hypertxt-core = { path = "../crates/hypertxt-core", features = ["auth", "conditional", "iri", "negotiation", "origin", "range", "redirect"] }
 hypertxt-h1 = { path = "../crates/hypertxt-h1" }
 hypertxt-h2 = { path = "../crates/hypertxt-h2" }
 libfuzzer-sys = "0.4"
@@ -103,6 +103,13 @@ bench = false
 [[bin]]
 name = "core_uri"
 path = "fuzz_targets/core_uri.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "iri_origin"
+path = "fuzz_targets/iri_origin.rs"
 test = false
 doc = false
 bench = false

@@ -21,6 +21,8 @@
 //! | `negotiation` | `negotiation` | Content negotiation (RFC 9110 §12) |
 //! | `range` | `range` | Range requests (RFC 9110 §14) |
 //! | `redirect` | `redirect` | Following redirects (RFC 9110 §15.4) |
+//! | `iri` | `iri` | Internationalized Resource Identifiers (RFC 3987) |
+//! | `origin` | `origin` | The Web origin concept and the `Origin` field (RFC 6454) |
 //!
 //! The protocol crates (`hypertxt-h1`, `hypertxt-h2` and later
 //! `hypertxt-h3`) map their wire formats onto these types, so code written
@@ -79,11 +81,15 @@ pub mod encoding;
 pub mod etag;
 pub mod field;
 pub mod header;
+#[cfg(feature = "iri")]
+pub mod iri;
 pub mod media_type;
 mod message;
 mod method;
 #[cfg(feature = "negotiation")]
 pub mod negotiation;
+#[cfg(feature = "origin")]
+pub mod origin;
 #[cfg(feature = "range")]
 pub mod range;
 #[cfg(feature = "redirect")]

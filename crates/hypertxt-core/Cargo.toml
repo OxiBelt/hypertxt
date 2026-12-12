@@ -31,6 +31,11 @@ negotiation = []
 range = []
 # Following redirects (RFC 9110 §15.4): `hypertxt_core::redirect`.
 redirect = []
+# Internationalized Resource Identifiers (RFC 3987): `hypertxt_core::iri`.
+iri = []
+# The Web origin concept and the `Origin` field (RFC 6454):
+# `hypertxt_core::origin`.
+origin = []
 
 [lints]
 workspace = true
