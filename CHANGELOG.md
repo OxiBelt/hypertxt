@@ -28,9 +28,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `qop` `auth` and `auth-int` (with an incremental entity digest),
   `userhash`, `username*` (RFC 8187), the PRECIS profiles under
   `charset=UTF-8`, `stale`, `opaque` and `domain`. The client picks the
-  strongest challenge, refuses a new challenge with a weaker algorithm,
-  keeps the nonce count, checks the `rspauth` of `Authentication-Info` in
-  constant time, and takes its `nextnonce` only after a successful check;
+  strongest challenge, refuses a new challenge in the session with a
+  weaker algorithm, without the `userhash` it had or without the
+  `auth-int` it used, keeps the nonce count, checks the `rspauth` of
+  `Authentication-Info` in constant time, and takes its `nextnonce` only
+  after a successful check;
   the server builds challenges, verifies credentials against a password
   or a stored `H(A1)` with the same work for unknown users and a caller
   hook for nonce freshness and replays, builds `Authentication-Info`, and
@@ -45,7 +47,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt-security`: `Bearer` tokens (RFC 6750 as updated by RFC 9700)
   in the `bearer` module (feature `bearer`): `b64token` checks,
   `Authorization: Bearer` credentials, the `access_token` of form bodies
-  (refused with `GET` or a body that is not ASCII, RFC 6750 §2.2),
+  (refused with a body that is not ASCII or with `GET`, `HEAD`, `DELETE`,
+  `TRACE` or `CONNECT`, whose content has no defined semantics, RFC 6750
+  §2.2),
   the URI query only by an explicit server opt-in (clients must not send
   it, RFC 9700 §4.3.2), one method per request, and `WWW-Authenticate`
   challenges with `realm`, `scope`, `error`, `error_description` and
@@ -55,18 +59,22 @@ published crate of the workspace (docs/Maintenance.md#releases).
   parameters of the challenge, the to-be-signed blob of RFC 7486 §2, the
   `kid.challenge.nonce.sig` client result in the `result` parameter,
   signing with a client key and verification against the registered key,
-  the server's origin (normalized as RFC 6454 serializes origins) and the
-  challenge's age (RSA-SHA256 and RSA-SHA1 through the provider), with a
-  consuming verification of the issued challenge that spends a
-  `max-age=0` challenge and bounds its life by a server-chosen lifetime,
-  the `Hobareg` field and the fresh challenge
-  body, with bounds on every field. Registration, logout and HOBA-js are
+  the server's origin (normalized as RFC 6454 serializes origins, with
+  IPv6 literals in the form of RFC 5952) and the challenge's age
+  (RSA-SHA256 and RSA-SHA1 through the provider), challenges that a
+  server issues into a state that is not `Clone`, with a consuming
+  verification of the issued challenge that spends a `max-age=0`
+  challenge and bounds its life by a server-chosen lifetime, the
+  `Hobareg` field and the fresh challenge body, with bounds on every
+  field. Registration, logout and HOBA-js are
   left to applications.
 - `hypertxt-security`: SCRAM authentication (RFC 7804) in the `scram`
   module (feature `scram`): SCRAM-SHA-256 and the legacy SCRAM-SHA-1,
   client and server state machines over the messages of RFC 5802
   without channel binding (a GS2 header other than `n` is refused, as
-  RFC 7804 §5 requires), stored credentials derived from a password,
+  RFC 7804 §5 requires), a check of the mechanism and `sid` of
+  credentials that does not spend the server's session, stored
+  credentials derived from a password,
   the `realm`, `sid`, `data`, `sr`, `ttl` and `stale` parameters of
   `WWW-Authenticate`, `Authorization` and `Authentication-Info`, PRECIS
   profiles for usernames and passwords (RFC 8265), constant-time

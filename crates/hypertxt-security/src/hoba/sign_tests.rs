@@ -21,6 +21,16 @@ use crate::test_keys::{
 /// The lifetime the tests give a challenge with `max-age=0`.
 const SINGLE_USE_LIFETIME: u64 = 60;
 
+/// A challenge equal to `challenge`, as a server that keeps challenges
+/// in a store rebuilds it: `HobaChallenge` is not `Clone`.
+fn copy(challenge: &HobaChallenge) -> HobaChallenge {
+    let out = HobaChallenge::with_challenge(challenge.challenge(), challenge.max_age()).unwrap();
+    match challenge.realm() {
+        Some(realm) => out.with_realm(realm).unwrap(),
+        None => out,
+    }
+}
+
 /// Verifies `result` with `challenge`, issued at `issued_at`, at `now`.
 fn verify(
     result: &ClientResult,
@@ -30,7 +40,7 @@ fn verify(
     issued_at: u64,
     now: u64,
 ) -> Result<(), Error> {
-    IssuedChallenge::new(challenge.clone(), issued_at)
+    IssuedChallenge::restore(copy(challenge), issued_at)
         .verify(result, key, origin, now, SINGLE_USE_LIFETIME)
         .map(|_| ())
 }
@@ -125,7 +135,7 @@ fn appendix_b_verifies() {
         ),
         Err(Error::InvalidSignature)
     );
-    let with_realm = issued.clone().with_realm(b"realm").unwrap();
+    let with_realm = copy(&issued).with_realm(b"realm").unwrap();
     assert_eq!(
         verify(&result, &*key, APPENDIX_B_ORIGIN, &with_realm, 1000, 1000),
         Err(Error::InvalidSignature)
@@ -378,20 +388,24 @@ fn single_use_is_structural() {
     // max-age=0: the challenge is spent by the first signature.
     let once = HobaChallenge::with_challenge("abc", 0).unwrap();
     let result = ClientResult::sign_with_nonce(&*key, "kid", origin, &once, "n").unwrap();
-    let issued = IssuedChallenge::new(once.clone(), 100);
+    let issued = copy(&once).issue(100);
     assert_eq!(issued.challenge(), &once);
     assert_eq!(issued.issued_at(), 100);
+    assert_eq!(
+        issued.to_challenge().unwrap().to_header_value(),
+        "HOBA challenge=abc, max-age=0"
+    );
     let spent = issued.verify(&result, &*public, origin, 130, 30).unwrap();
     assert!(spent.is_none());
     // A zero lifetime allows the issue second only.
-    let issued = IssuedChallenge::new(once.clone(), 100);
+    let issued = IssuedChallenge::restore(copy(&once), 100);
     assert_eq!(
         issued.verify(&result, &*public, origin, 101, 0),
         Err(Error::Expired)
     );
     // max-age=10: given back while it may sign again.
     let challenge = HobaChallenge::with_challenge("abc", 10).unwrap();
-    let issued = IssuedChallenge::new(challenge, 100);
+    let issued = challenge.issue(100);
     let again = issued
         .verify(&result, &*public, origin, 105, 0)
         .unwrap()

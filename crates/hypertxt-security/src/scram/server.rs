@@ -312,18 +312,34 @@ impl ServerFirst {
         .to_challenge()
     }
 
-    /// Verifies the client's second `Authorization`, read with
-    /// [`ScramCredentials::parse`]: its mechanism and `sid` must be this
-    /// session's, or this fails with [`Error::SessionMismatch`]; then its
-    /// `data` is the client-final-message, as for
-    /// [`verify_client_final`](Self::verify_client_final). Consumes the
-    /// state: a session gets one attempt.
-    pub fn verify_credentials(self, credentials: &ScramCredentials) -> Result<ServerFinal, Error> {
+    /// Checks that the client's second `Authorization`, read with
+    /// [`ScramCredentials::parse`], belongs to this session: its mechanism
+    /// and `sid` must be this session's, or this fails with
+    /// [`Error::SessionMismatch`]. It borrows the state, so a mismatch
+    /// does not spend the session: a server checks this before
+    /// [`verify_credentials`](Self::verify_credentials), which consumes
+    /// the state whatever the outcome, and keeps the session for its
+    /// client when it fails.
+    pub fn check_session(&self, credentials: &ScramCredentials) -> Result<(), Error> {
         if credentials.mechanism != self.mechanism
             || credentials.sid.as_deref() != Some(self.sid.as_str())
         {
             return Err(Error::SessionMismatch);
         }
+        Ok(())
+    }
+
+    /// Verifies the client's second `Authorization`, read with
+    /// [`ScramCredentials::parse`]: its mechanism and `sid` must be this
+    /// session's ([`check_session`](Self::check_session)), or this fails
+    /// with [`Error::SessionMismatch`]; then its `data` is the
+    /// client-final-message, as for
+    /// [`verify_client_final`](Self::verify_client_final). Consumes the
+    /// state, a session mismatch included: a session gets one attempt.
+    /// Call [`check_session`](Self::check_session) first to keep the
+    /// session when the credentials are not its own.
+    pub fn verify_credentials(self, credentials: &ScramCredentials) -> Result<ServerFinal, Error> {
+        self.check_session(credentials)?;
         self.verify_client_final(&credentials.data)
     }
 

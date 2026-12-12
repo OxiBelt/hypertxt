@@ -3,8 +3,9 @@
 //! In HOBA the client holds a key pair per web origin (and realm) instead
 //! of a password, and authenticates by signing a server challenge:
 //!
-//! 1. the server answers `401` with `WWW-Authenticate: HOBA
-//!    challenge=…, max-age=…` and optionally a `realm` ([`HobaChallenge`]);
+//! 1. the server issues a challenge ([`HobaChallenge::issue`]) and
+//!    answers `401` with `WWW-Authenticate: HOBA challenge=…, max-age=…`
+//!    and optionally a `realm` ([`IssuedChallenge::to_challenge`]);
 //! 2. the client builds the to-be-signed blob of RFC 7486 §2
 //!    ([`to_be_signed`]): its nonce, the algorithm number, the origin, the
 //!    realm, its key identifier (`kid`) and the challenge, each preceded
@@ -17,7 +18,8 @@
 //!
 //! The challenge is not kept by this module: the caller stores the
 //! challenges it issues with the time it issued them
-//! ([`IssuedChallenge`]), looks the one of a result up, and verifies the
+//! ([`IssuedChallenge`], from [`HobaChallenge::issue`]), looks the one
+//! of a result up by [`ClientResult::challenge`], and verifies the
 //! result with it ([`IssuedChallenge::verify`], which consumes it and
 //! documents single use and replay). A signature is valid for `max-age`
 //! seconds after the challenge was sent and can be replayed within that
@@ -52,7 +54,9 @@
 //! // The challenge the server issued at time 1000, valid for 10 seconds.
 //! let challenge =
 //!     HobaChallenge::with_challenge("pUE77w0LylHypHKhBqAiQHuGC751GiOVv4/7pSlo9jc=", 10)?;
-//! let issued = IssuedChallenge::new(challenge, 1000);
+//! let issued: IssuedChallenge = challenge.issue(1000);
+//! // Sent as `WWW-Authenticate: HOBA challenge=…, max-age=10`.
+//! let _ = issued.to_challenge()?;
 //! let authorization = concat!(
 //!     r#"HOBA result="vesscamS2Kze4FFOg3e2UyCJPhuQ6_3_gzN-k_L6t3w."#,
 //!     "pUE77w0LylHypHKhBqAiQHuGC751GiOVv4/7pSlo9jc=.Pm3yUW-sW5Q.",
@@ -120,14 +124,18 @@
 //! the challenges this module issues are base64url. The origin is
 //! `scheme "://" host ":" port`, with the port always present (§2),
 //! normalized as RFC 6454 §6.2 serializes origins (lowercase scheme and
-//! host, a port without leading zeros, an IPv6 host in brackets). A
+//! host, a port without leading zeros, an IPv6 host in brackets), with
+//! IPv6 literals rewritten in the form of RFC 5952 and other hosts kept
+//! as given ([`to_be_signed`] has the details). A
 //! client result is at most [`MAX_RESULT_LEN`] octets, a challenge, `kid`
 //! or nonce at most [`MAX_FIELD_LEN`], an origin or realm at most
 //! [`MAX_FIELD_LEN`] and a signature at most [`MAX_SIGNATURE_LEN`] octets
 //! decoded.
 
+use alloc::format;
 use alloc::string::String;
 use core::fmt;
+use core::net::Ipv6Addr;
 
 use hypertxt_core::header::HeaderName;
 
@@ -350,11 +358,28 @@ fn check_field(s: &str, valid: fn(&str) -> bool) -> Result<(), Error> {
 /// Normalizes an origin, `scheme "://" host ":" port` (RFC 7486 §2), as
 /// the ASCII serialization of RFC 6454 §6.2 does: the scheme (of RFC 3986
 /// §3.1) and the host are lowercased, and the port, always present, is a
-/// decimal number up to 65535 without leading zeros. The host is a name
-/// or IPv4 address of ASCII characters other than `/`, `?`, `#`, `@`,
-/// `[`, `]`, `:`, spaces and controls, or an IPv6 literal in brackets
-/// (hexadecimal digits, `:` and `.`). An internationalized name is passed
-/// in its A-label form, as RFC 6454 §6.2 serializes it.
+/// decimal number up to 65535 without leading zeros.
+///
+/// The host is either an IPv6 literal in brackets or a name or IPv4
+/// address:
+///
+/// - an IPv6 literal (RFC 4291 §2.2, without a zone identifier) is
+///   rewritten in the canonical form of RFC 5952 §4, so that
+///   `[2001:DB8:0::1]` and `[2001:db8::1]` sign the same octets: no
+///   leading zeros, the longest run of two or more zero fields (the first
+///   of equal runs) as `::`, lowercase. An IPv4-mapped address
+///   (`::ffff:0:0/96`, a well-known prefix) is written in the mixed
+///   notation that RFC 5952 §5 recommends, `[::ffff:192.0.2.1]`, as Rust's
+///   `Ipv6Addr` writes it. A literal that is not an IPv6 address, such as
+///   `[:]`, is refused;
+/// - a name or IPv4 address is made of ASCII characters other than `/`,
+///   `?`, `#`, `@`, `[`, `]`, `:`, `%`, spaces and controls, and is only
+///   lowercased: an internationalized name is passed in its A-label form,
+///   as RFC 6454 §6.2 serializes it; a percent-encoded name is refused,
+///   since origins are serialized without percent-encoding; and a name
+///   with a trailing dot (`example.com.`) is passed through as given, so
+///   that it is another origin than the name without it, as RFC 6454
+///   compares hosts octet for octet.
 fn normalize_origin(origin: &str) -> Result<String, Error> {
     if origin.len() > MAX_FIELD_LEN {
         return Err(Error::TooLong);
@@ -368,29 +393,23 @@ fn normalize_origin(origin: &str) -> Result<String, Error> {
     let (host, port) = match rest.strip_prefix('[') {
         Some(literal) => {
             let (address, port) = literal.split_once(']').ok_or(Error::InvalidOrigin)?;
-            let ok = address.contains(':')
-                && address
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'));
             let port = port.strip_prefix(':').ok_or(Error::InvalidOrigin)?;
-            if !ok {
-                return Err(Error::InvalidOrigin);
-            }
-            (
-                rest.get(..address.len() + 2).ok_or(Error::InvalidOrigin)?,
-                port,
-            )
+            // RFC 5952: the canonical text of the address; the parser
+            // takes the forms of RFC 4291 §2.2 only (no zone, no `%`).
+            let address: Ipv6Addr = address.parse().map_err(|_| Error::InvalidOrigin)?;
+            (format!("[{address}]"), port)
         }
         None => {
             let (host, port) = rest.split_once(':').ok_or(Error::InvalidOrigin)?;
             let ok = !host.is_empty()
                 && host.bytes().all(|b| {
-                    b.is_ascii_graphic() && !matches!(b, b'/' | b'?' | b'#' | b'@' | b'[' | b']')
+                    b.is_ascii_graphic()
+                        && !matches!(b, b'/' | b'?' | b'#' | b'@' | b'[' | b']' | b'%')
                 });
             if !ok {
                 return Err(Error::InvalidOrigin);
             }
-            (host, port)
+            (String::from(host), port)
         }
     };
     let port_ok = !port.is_empty()
@@ -404,7 +423,7 @@ fn normalize_origin(origin: &str) -> Result<String, Error> {
     let mut out = String::with_capacity(origin.len());
     out.push_str(scheme);
     out.push_str("://");
-    out.push_str(host);
+    out.push_str(&host);
     out.push(':');
     out.push_str(port);
     out.make_ascii_lowercase();

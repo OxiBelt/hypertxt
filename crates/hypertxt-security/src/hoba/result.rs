@@ -18,7 +18,14 @@ use crate::crypto::{CryptoProvider, SigningKey, VerifyingKey, constant_time_eq};
 /// A HOBA challenge (`WWW-Authenticate`, RFC 7486 §3): the `challenge`
 /// to sign, the `max-age` of signatures in seconds, and an optional
 /// `realm`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// A server sends a challenge only once it has issued it with
+/// [`issue`](Self::issue), which takes the challenge and gives the
+/// [`IssuedChallenge`] to keep and to send. It is not `Clone`, so that
+/// the challenge a server keeps is the one it issued, and the
+/// single-use guard of [`IssuedChallenge::verify`] cannot be worked
+/// around by issuing a copy.
+#[derive(Debug, PartialEq, Eq)]
 pub struct HobaChallenge {
     challenge: String,
     max_age: u32,
@@ -28,7 +35,8 @@ pub struct HobaChallenge {
 impl HobaChallenge {
     /// A fresh challenge: 256 random bits from the provider, in
     /// base64url without padding. RFC 7486 §3 requires a new challenge for
-    /// every `401` response.
+    /// every `401` response. A server then issues it with
+    /// [`issue`](Self::issue).
     pub fn new(provider: &CryptoProvider, max_age: u32) -> Result<Self, Error> {
         let mut bytes = [0u8; CHALLENGE_LEN];
         provider.random.fill(&mut bytes)?;
@@ -83,8 +91,21 @@ impl HobaChallenge {
         }
     }
 
+    /// Issues the challenge at `now` (seconds since an epoch the caller
+    /// chooses, the same as the `now` of [`IssuedChallenge::verify`]):
+    /// the state a server keeps, under [`challenge`](Self::challenge),
+    /// until a client result for it arrives, and sends with
+    /// [`IssuedChallenge::to_challenge`].
+    pub fn issue(self, now: u64) -> IssuedChallenge {
+        IssuedChallenge {
+            challenge: self,
+            issued_at: now,
+        }
+    }
+
     /// The challenge as a [`Challenge`]: `challenge`, `max-age`, then
-    /// `realm` if any.
+    /// `realm` if any. A server sends that of its [`IssuedChallenge`]
+    /// ([`IssuedChallenge::to_challenge`]).
     pub fn to_challenge(&self) -> Result<Challenge, Error> {
         let mut params = alloc::vec![
             AuthParam::new("challenge", self.challenge.clone()).map_err(|_| Error::Malformed)?,
@@ -133,7 +154,13 @@ fn max_age_value(value: &[u8]) -> Result<u32, Error> {
 /// The origin is normalized first, as the ASCII serialization of RFC 6454
 /// §6.2 does, so that both sides sign the same octets: the scheme and
 /// host are lowercased, and the port is kept (HOBA always writes it, §2)
-/// without leading zeros.
+/// without leading zeros. An IPv6 literal is rewritten in the canonical
+/// form of RFC 5952 §4 (`[2001:DB8:0::1]` becomes `[2001:db8::1]`), with
+/// an IPv4-mapped address in the mixed notation of §5
+/// (`[::ffff:192.0.2.1]`). Other hosts are only lowercased: a trailing
+/// dot is kept as given, and makes another origin. A host with `%`
+/// (percent-encoding or an IPv6 zone) and a bracketed literal that is
+/// not an IPv6 address, such as `[:]`, are refused.
 ///
 /// Fails with [`Error::Malformed`] when the nonce or `kid` is not
 /// base64url, or the challenge not a challenge; with
@@ -334,14 +361,17 @@ impl ClientResult {
 }
 
 /// A challenge the server issued, with the time it issued it: the state
-/// to keep until a client result for the challenge arrives.
+/// to keep, under the challenge string, until a client result for the
+/// challenge arrives. [`HobaChallenge::issue`] builds it, and
+/// [`to_challenge`](Self::to_challenge) gives the challenge to send.
 ///
-/// It is not `Clone`: [`verify`](Self::verify) consumes it and gives it
-/// back only when the challenge may sign again, so that a challenge with
-/// `max-age=0` cannot verify a second result by mistake. A server that
-/// keeps its challenges elsewhere (a shared store) builds one with
-/// [`new`](Self::new) when a result arrives, and must then remove the
-/// challenge from its store itself.
+/// Neither it nor [`HobaChallenge`] is `Clone`: [`verify`](Self::verify)
+/// consumes it and gives it back only when the challenge may sign again,
+/// so that a challenge with `max-age=0` cannot verify a second result by
+/// mistake. A server that keeps its challenges outside the process (a
+/// shared store) rebuilds one with [`restore`](Self::restore) when a
+/// result arrives, and must then remove the challenge from its store
+/// itself.
 #[derive(Debug, PartialEq, Eq)]
 pub struct IssuedChallenge {
     challenge: HobaChallenge,
@@ -349,13 +379,24 @@ pub struct IssuedChallenge {
 }
 
 impl IssuedChallenge {
-    /// `challenge`, sent at `issued_at` (seconds since an epoch the caller
-    /// chooses, the same as the `now` of [`verify`](Self::verify)).
-    pub fn new(challenge: HobaChallenge, issued_at: u64) -> Self {
-        Self {
-            challenge,
-            issued_at,
-        }
+    /// Restores a challenge issued at `issued_at` from a store outside
+    /// this type, such as a database shared by several servers: the
+    /// escape hatch from [`HobaChallenge::issue`], which a server uses
+    /// otherwise.
+    ///
+    /// Nothing stops a caller from restoring the same challenge twice,
+    /// so the single-use guard of [`verify`](Self::verify) is the
+    /// store's to keep: take the challenge out of the store (atomically,
+    /// when several servers share it) before restoring it, and put it
+    /// back only if `verify` gives it back.
+    pub fn restore(challenge: HobaChallenge, issued_at: u64) -> Self {
+        challenge.issue(issued_at)
+    }
+
+    /// The `WWW-Authenticate` challenge to send, as
+    /// [`HobaChallenge::to_challenge`] builds it.
+    pub fn to_challenge(&self) -> Result<Challenge, Error> {
+        self.challenge.to_challenge()
     }
 
     /// The challenge.
@@ -370,6 +411,14 @@ impl IssuedChallenge {
 
     /// Verifies `result` on the server (RFC 7486 §3), consuming the
     /// challenge.
+    ///
+    /// The caller looks the issued challenge up by the result's
+    /// [`ClientResult::challenge`], and verifies with the one it finds
+    /// (none found: the result is refused without calling this). Every
+    /// failure spends the challenge, including a failure of the server's
+    /// own configuration such as an invalid `origin` or a key of another
+    /// algorithm; looked up this way, the challenge spent is the one the
+    /// result names, never an unrelated one of another client.
     ///
     /// The result's challenge must be this one (compared in constant
     /// time) and not expired at `now`: a challenge with a `max-age` lasts
