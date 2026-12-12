@@ -8,12 +8,14 @@
 //!   same error; a decoder whose lookup finds no key never returns data; a
 //!   header that is read matches the body's first octets; and no data is
 //!   returned when the header's record size exceeds the limit.
-//! - Round trip: a salt, a record size, a key ID, a padding, piece sizes,
-//!   data and a byte to corrupt. The encoder writes the same body whole and
-//!   in pieces, with the announced header; the body decodes whole and in
-//!   pieces to the data; every strict prefix of the body fails, and so does
-//!   the body with one octet of its records changed, each giving only a
-//!   prefix of the data.
+//! - Round trip: a salt, a record size (taken modulo 512, at least 18), a
+//!   key ID, a padding, piece sizes, a corruption selector, a key and data.
+//!   The encoder writes the same body whole and in pieces, with the
+//!   announced header; the body decodes whole and in pieces to the data;
+//!   it fails with another key without giving data; and a fuzz-chosen
+//!   strict prefix of the body fails, and so does the body with a
+//!   fuzz-chosen octet of its records changed, each giving only a prefix
+//!   of the data.
 
 use crate::input::{Input, put_field, put_short_field};
 use crate::split;
@@ -78,6 +80,7 @@ fn decode(input: &mut Input<'_>) {
         let rs = u32::from_be_bytes(rs.try_into().unwrap());
         if rs > max {
             assert_eq!(whole.1, Err(Error::RecordSizeTooLarge));
+            assert!(whole.0.is_empty());
         }
     }
     let unknown = run_decoder(None, max, &[body]);
@@ -135,6 +138,13 @@ fn round_trip(input: &mut Input<'_>) {
         Ok(data)
     );
 
+    // Another key fails on the first record.
+    let mut other = ikm.to_vec();
+    other.push(0);
+    let (out, result, _) = run_decoder(Some(&other), max, &[&body]);
+    assert_eq!(result, Err(Error::Decrypt));
+    assert!(out.is_empty());
+
     let cut = usize::from(corrupt) % body.len();
     let (out, result, _) = run_decoder(Some(ikm), max, &[&body[..cut]]);
     assert!(result.is_err());
@@ -172,7 +182,7 @@ pub(crate) fn seeds() -> Vec<Vec<u8>> {
     for (record_size, padding, key_id, data) in [
         (18u16, 0u8, &b""[..], &b"I am the walrus"[..]),
         (25, 3, b"a1", b"When I grow up, I want to be a watermelon"),
-        (4096, 0, b"key", b""),
+        (300, 0, b"key", b""),
         (40, 21, b"", b"padded"),
     ] {
         let mut seed = vec![1];
