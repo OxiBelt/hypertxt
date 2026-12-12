@@ -31,9 +31,12 @@
 //! serializes to an empty string; RFC 9651 says the field is then omitted,
 //! and [`List::to_header_value`] refuses it.
 //!
-//! The parsers allocate in proportion to their input and do not recurse, so
+//! The parsers do not recurse, allocate in proportion to their input and
+//! take O(n log n) time in the number of Dictionary or parameter keys, so
 //! the field size limits of the protocol layers bound their cost (RFC 9651
-//! §6). They support at least the sizes RFC 9651 §3 requires.
+//! §6). They support at least the sizes RFC 9651 §3 requires. The map
+//! methods of [`Parameters`] and [`Dictionary`] search linearly, which
+//! suits the few members that fields have.
 
 use alloc::string::String;
 use alloc::vec::Vec;
