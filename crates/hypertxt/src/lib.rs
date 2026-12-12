@@ -42,6 +42,7 @@
 //! | `problem-details` (default) | `hypertxt::problem_details` | Problem Details for HTTP APIs (RFC 9457) |
 //! | `linkset` (default) | `hypertxt::linkset` | Link sets (RFC 9264) |
 //! | `query` (default) | `hypertxt::query` | The QUERY method's fields and checks (RFC 10008) |
+//! | `incremental` (default) | `hypertxt::incremental` | Incremental forwarding of messages (RFC 10036) |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]

@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: incremental forwarding (RFC 10036) in the
+  `incremental` module and feature (needs `sf`; on by default in
+  `hypertxt`, re-exported as `hypertxt::incremental`): reading and writing
+  the `Incremental` field (only a Boolean counts, parameters are ignored),
+  and the 501 and 429 refusals of RFC 10036 §4 with their `Proxy-Status`
+  field; `HeaderName::INCREMENTAL` and `HeaderName::PROXY_STATUS`.
 - `hypertxt`: QUERY (RFC 10008) in the high-level API. `Client::query`
   sends a QUERY request with its required `Content-Type`, and, when the
   content is held in memory, retries it on a stale pooled connection like

@@ -315,6 +315,7 @@ on them.
 | `problem-details` | `problem_details` | Problem Details for HTTP APIs (RFC 9457, which obsoletes RFC 7807): `application/problem+json`, members of the wrong type ignored, extensions kept; enables `json` | Done; the XML format is not supported |
 | `linkset` | `linkset` | Link sets (RFC 9264): `application/linkset` and `application/linkset+json`, converted to and from `Link`s; enables `link` and `json` | Done |
 | `query` | `query` | The QUERY method (RFC 10008): `Accept-Query`, media types and ranges, request checks, redirect methods; needs `sf` | Done |
+| `incremental` | `incremental` | Incremental forwarding (RFC 10036): the `Incremental` field, `Proxy-Status` refusals (RFC 9209); needs `sf` | Done |
 
 `sf` parses exactly as RFC 9651 §4.2 says, without recursion and with
 allocations proportional to the input, so the field size limits of the

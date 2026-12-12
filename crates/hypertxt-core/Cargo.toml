@@ -49,6 +49,9 @@ deprecation = ["sf"]
 # The QUERY method (RFC 10008): `hypertxt_core::query`, with the
 # `Accept-Query` Structured Field.
 query = ["sf"]
+# Incremental forwarding (RFC 10036): `hypertxt_core::incremental`, the
+# `Incremental` Structured Field and the `Proxy-Status` refusals.
+incremental = ["sf"]
 
 [[test]]
 name = "sf_suite"

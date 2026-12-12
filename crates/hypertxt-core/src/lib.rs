@@ -35,6 +35,7 @@
 //! | `problem-details` | [`problem_details`] | Problem Details for HTTP APIs (RFC 9457); enables `json` |
 //! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
 //! | `query` | [`query`] | The QUERY method's fields and checks (RFC 10008) |
+//! | `incremental` | [`incremental`] | Incremental forwarding of messages (RFC 10036) |
 
 #![no_std]
 
@@ -89,6 +90,8 @@ pub mod etag;
 pub mod ext_value;
 pub mod field;
 pub mod header;
+#[cfg(feature = "incremental")]
+pub mod incremental;
 #[cfg(feature = "json")]
 pub mod json;
 #[cfg(feature = "link")]
