@@ -46,6 +46,9 @@ problem-details = ["json"]
 linkset = ["link", "json"]
 # The `Deprecation` field (RFC 9745): `hypertxt_core::deprecation`.
 deprecation = ["sf"]
+# Extensible priorities (RFC 9218): `hypertxt_core::priority`, the
+# `Priority` field on Structured Fields.
+priority = ["sf"]
 
 [[test]]
 name = "sf_suite"

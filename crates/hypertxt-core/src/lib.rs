@@ -99,6 +99,8 @@ pub mod linkset;
 pub mod media_type;
 mod message;
 mod method;
+#[cfg(feature = "priority")]
+pub mod priority;
 #[cfg(feature = "problem-details")]
 pub mod problem_details;
 mod protocol;

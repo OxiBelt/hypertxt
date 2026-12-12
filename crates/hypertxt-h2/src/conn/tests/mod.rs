@@ -4,6 +4,8 @@
 mod exchange;
 #[cfg(feature = "extended-connect")]
 mod extended_connect;
+#[cfg(feature = "priority")]
+mod priority;
 mod upgrade;
 mod violations;
 

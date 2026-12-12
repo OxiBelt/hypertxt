@@ -279,7 +279,7 @@ as RFC 9113 alone says.
 | Extension | Feature | Sans-I/O | Tokio | Status |
 |---|---|---|---|---|
 | Extended `CONNECT` (RFC 8441) | `extended-connect` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
-| Extensible priorities (RFC 9218) | `priority` | `hypertxt-h2` | `hypertxt` | Planned, on structured fields (RFC 9651) |
+| Extensible priorities (RFC 9218) | `priority` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Sans-I/O done |
 | Alternative services (RFC 7838) | `alt-svc` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Planned |
 | `ORIGIN` frame (RFC 8336) | `origin-frame` | `hypertxt-h2` | waits for `h2` | Planned |
 
@@ -319,6 +319,40 @@ response cannot be sent with `content-length` or `transfer-encoding`, and a
 client ignores them in a received one; trailers are malformed in a request
 and after a 2xx response, and cannot be sent there. A plain `CONNECT`
 needs an authority with a port.
+
+#### Extensible priorities (RFC 9218)
+
+`hypertxt_core::priority` (feature `priority`, on the structured fields of
+`sf`) holds `Priority`, an urgency from 0 to 7 and an incremental flag, and
+`PriorityParams`, the parameters as received: the `Priority` field is a
+Dictionary whose unknown members and values out of range or of another
+type are ignored (§4), and a field that does not parse is ignored as a
+whole (RFC 9651 §4.2). Missing parameters take their defaults in requests
+and keep the client's value in responses (§8). With the `priority`
+feature of `hypertxt-h2`:
+
+- each endpoint sends `SETTINGS_NO_RFC7540_PRIORITIES` 1, since it ignores
+  the priority signals of RFC 7540, and a peer that changes the value of
+  its first `SETTINGS` ends the connection with `PROTOCOL_ERROR` (§2.1);
+- a server keeps the priority of each request, from its `Priority` field
+  and then from each `PRIORITY_UPDATE` (`Connection::stream_priority`,
+  `Event::PriorityUpdate`, at most one queued per stream, which reports
+  the latest priority, so a flood of updates costs no memory). An update
+  for a stream the client has not opened yet is kept, the latest one per
+  stream, and applied when the stream opens. Priorities are kept for at
+  most 128 such streams, but every one counts: the streams prioritized
+  while idle and the open streams together may not exceed
+  `max_concurrent_streams` (§7.1). Updates for closed streams, or streams
+  whose response was sent, are ignored, as are values that do not parse.
+  A change of `SETTINGS_NO_RFC7540_PRIORITIES` between the `HTTP2-Settings`
+  of an h2c upgrade and the first `SETTINGS` frame is accepted;
+- `PRIORITY_UPDATE` on a stream other than 0, for stream 0, for a push
+  stream, or received by a client is a connection error (§7.1);
+- a client sends one with `Connection::send_priority_update`;
+- `priority::Scheduler` orders responses after §10: urgency first, then
+  non-incremental responses in request order, then incremental ones in
+  turn. Incremental responses thus wait for non-incremental ones of the
+  same urgency, a case §10 says can be suboptimal.
 
 ### Upgrade from HTTP/1.1
 

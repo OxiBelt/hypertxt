@@ -13,6 +13,8 @@
 
 mod decode;
 mod encode;
+#[cfg(feature = "priority")]
+mod priority_update;
 mod settings;
 
 #[cfg(test)]
@@ -29,6 +31,8 @@ pub use encode::{
     encode_push_promise, encode_rst_stream, encode_settings, encode_settings_ack,
     encode_window_update,
 };
+#[cfg(feature = "priority")]
+pub use priority_update::{PriorityUpdate, encode_priority_update};
 pub use settings::{Setting, SettingId, SettingsFrame, SettingsIter};
 
 /// The client connection preface (RFC 9113 §3.4), which a client sends
@@ -138,6 +142,9 @@ impl FrameType {
     pub const WINDOW_UPDATE: Self = Self(0x8);
     /// `CONTINUATION` (0x09).
     pub const CONTINUATION: Self = Self(0x9);
+    /// `PRIORITY_UPDATE` (0x10, RFC 9218 §7.1), an extension frame that
+    /// the decoder returns as unknown.
+    pub const PRIORITY_UPDATE: Self = Self(0x10);
 
     const fn name(self) -> Option<&'static str> {
         Some(match self.0 {
@@ -151,6 +158,7 @@ impl FrameType {
             0x7 => "GOAWAY",
             0x8 => "WINDOW_UPDATE",
             0x9 => "CONTINUATION",
+            0x10 => "PRIORITY_UPDATE",
             _ => return None,
         })
     }

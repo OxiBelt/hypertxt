@@ -49,6 +49,13 @@
 //! |---|---|---|
 //! | `extended-connect` | RFC 8441 | `server::Builder::extended_connect`, [`RequestHead::protocol`] in the `h2c` client |
 //!
+//! The optional field syntaxes of `hypertxt-core` are features of the same
+//! name, re-exported at the root with the other shared types:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
+//!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {

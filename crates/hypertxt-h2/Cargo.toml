@@ -22,6 +22,9 @@ all-features = true
 # `SETTINGS_ENABLE_CONNECT_PROTOCOL` setting and the `:protocol`
 # pseudo-header field, which bootstraps WebSockets over HTTP/2.
 extended-connect = []
+# Extensible priorities (RFC 9218): `SETTINGS_NO_RFC7540_PRIORITIES`, the
+# `PRIORITY_UPDATE` frame, the priority of each stream and a scheduler.
+priority = ["hypertxt-core/priority"]
 
 [dependencies]
 hypertxt-core.workspace = true
