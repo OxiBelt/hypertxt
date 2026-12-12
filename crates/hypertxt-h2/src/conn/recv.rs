@@ -329,12 +329,16 @@ impl Connection {
                 return Err(self.fail(ErrorCode::PROTOCOL_ERROR, "HEADERS on an idle stream"));
             }
             Lookup::Closed { recent: true } => return Ok(()),
-            // A peer stream id below one it used, and never used itself:
-            // an unexpected stream identifier (RFC 9113 §5.1.1).
+            // A peer stream id below one it used that is not among the
+            // recently closed streams, most likely never used: an
+            // unexpected stream identifier (RFC 9113 §5.1.1).
             Lookup::Closed { recent: false }
                 if !self.is_local(id) && !self.recently_closed_set.contains_key(&id) =>
             {
-                return Err(self.fail(ErrorCode::PROTOCOL_ERROR, "stream identifier went back"));
+                return Err(self.fail(
+                    ErrorCode::PROTOCOL_ERROR,
+                    "HEADERS on a stream that is not recently closed",
+                ));
             }
             Lookup::Closed { recent: false } => {
                 return Err(self.fail(ErrorCode::STREAM_CLOSED, "HEADERS on a closed stream"));
@@ -408,6 +412,7 @@ impl Connection {
         }
         stream.expected_len = expected;
         stream.head_request = head.method == hypertxt_core::Method::HEAD;
+        stream.connect_request = head.method == hypertxt_core::Method::CONNECT;
         self.streams.insert(id, stream);
         self.push_event(Event::Request {
             stream_id: id,

@@ -134,8 +134,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Transport<T> {
     }
 
     /// Writes what is left for the peer, for at most a few seconds, then
-    /// shuts the transport down.
-    pub(crate) async fn close(&mut self, conn: &mut Connection) -> Result<(), Error> {
+    /// shuts the transport down. With `drain` (a server), it then reads
+    /// what the peer still sends, briefly.
+    pub(crate) async fn close(&mut self, conn: &mut Connection, drain: bool) -> Result<(), Error> {
         use tokio::io::AsyncWriteExt;
         let io = &mut self.io;
         let failed = self.write_failed;
@@ -155,7 +156,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Transport<T> {
         // `GOAWAY`) until it closes too, briefly: closing with unread input
         // resets the connection, and the peer could lose the `GOAWAY`
         // before it reads it (RFC 9113 §6.8).
-        let drain = async {
+        let read_rest = async {
             use tokio::io::AsyncReadExt;
             let mut buf = [0; 8192];
             let mut total = 0;
@@ -166,7 +167,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Transport<T> {
                 }
             }
         };
-        let _ = tokio::time::timeout(DRAIN, drain).await;
+        if drain && matches!(sent, Ok(Ok(()))) && self.read_open {
+            let _ = tokio::time::timeout(DRAIN, read_rest).await;
+        }
         match sent {
             Ok(result) => Ok(result?),
             Err(_) => Err(Error::new(ErrorKind::Timeout)),

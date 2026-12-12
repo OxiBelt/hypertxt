@@ -246,8 +246,8 @@ bytes.
   (`max_cancelled_streams`, against the "rapid reset" attack; streams the
   peer makes this endpoint reset before it answered count too, against
   "MadeYouReset"), resets this endpoint sends for the peer's errors
-  (`max_error_resets`), answers to
-  pings and settings the peer does not read (`max_control_backlog`), and
+  (`max_error_resets`), answers to pings and settings the peer does not
+  read (`max_control_backlog`), and
   runs of empty `DATA` or `CONTINUATION` frames (`max_empty_frames`). Each
   ends the connection with `ENHANCE_YOUR_CALM`. A request the peer cancels
   before the application took it is dropped with its events and no

@@ -121,3 +121,61 @@ fn sent_content_matches_content_length() {
     assert_eq!(s.send_data(id, b"x", true), Err(SendError::ContentLength));
     assert_eq!(s.send_data(id, b"", true), Ok(0));
 }
+
+#[test]
+fn cookie_joining_skips_empty_crumbs_and_keeps_sensitivity() {
+    let (mut c, mut s) = connected(Config::default(), Config::default());
+    let mut req = get("/");
+    let long = "x".repeat(100);
+    let mut secret = HeaderValue::from_bytes(format!("a={long}").as_bytes()).unwrap();
+    secret.set_sensitive(true);
+    req.headers.append(HeaderName::COOKIE, secret);
+    field(&mut req.headers, "cookie", "");
+    field(&mut req.headers, "cookie", &format!("b={long}"));
+    c.send_request(&req, true).unwrap();
+    pump(&mut c, &mut s);
+    let head = request_event(&mut s);
+    let cookie = head.headers.get("cookie").unwrap();
+    assert_eq!(cookie.as_bytes(), format!("a={long}; b={long}").as_bytes());
+    assert!(cookie.is_sensitive());
+}
+
+#[test]
+fn bodiless_responses_and_tunnels() {
+    let (mut c, mut s) = connected(Config::default(), Config::default());
+    let mut head = ResponseHead::new(StatusCode::NO_CONTENT);
+    field(&mut head.headers, "content-length", "5");
+    // 204 and 304 send no content whatever content-length says.
+    for status in [StatusCode::NO_CONTENT, StatusCode::NOT_MODIFIED] {
+        head.status = status;
+        let id = c.send_request(&get("/"), true).unwrap();
+        pump(&mut c, &mut s);
+        events(&mut s);
+        s.send_response(id, &head, false).unwrap();
+        assert_eq!(s.send_data(id, b"x", true), Err(SendError::ContentLength));
+        assert_eq!(s.send_trailers(id, &HeaderMap::new()), Ok(()));
+    }
+    // Trailers once all of the declared content was sent.
+    head.status = StatusCode::OK;
+    let id = c.send_request(&get("/"), true).unwrap();
+    pump(&mut c, &mut s);
+    events(&mut s);
+    s.send_response(id, &head, false).unwrap();
+    assert_eq!(s.send_data(id, b"hello", false), Ok(5));
+    assert_eq!(s.send_trailers(id, &HeaderMap::new()), Ok(()));
+
+    // A 2xx to CONNECT has no content-length; the tunnel is unbounded.
+    let mut connect = RequestHead::new(Method::CONNECT, PathAndQuery::from_bytes(b"/").unwrap());
+    connect.path = None;
+    connect.authority = Some(Authority::from_bytes(b"example.com:443").unwrap());
+    let id = c.send_request(&connect, false).unwrap();
+    pump(&mut c, &mut s);
+    events(&mut s);
+    assert!(matches!(
+        s.send_response(id, &head, false),
+        Err(SendError::InvalidHead(_))
+    ));
+    s.send_response(id, &ResponseHead::new(StatusCode::OK), false)
+        .unwrap();
+    assert_eq!(s.send_data(id, &[0; 100], false), Ok(100));
+}

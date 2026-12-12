@@ -287,7 +287,7 @@ impl Driver {
         if !self.conn.is_closed() {
             self.conn.abort(ErrorCode::NO_ERROR, "closing");
         }
-        let _ = self.transport.close(&mut self.conn).await;
+        let _ = self.transport.close(&mut self.conn, false).await;
         // The rest of complete responses goes to their readers.
         let conn = &mut self.conn;
         poll_fn(|cx| {

@@ -434,6 +434,34 @@ fn made_you_reset_is_stopped() {
 }
 
 #[test]
+fn errors_on_answered_streams_are_not_cancellations() {
+    let mut p = Peer::server(Config::default());
+    let mut id = 1;
+    for _ in 0..300 {
+        p.request(id, false);
+        p.flush().unwrap();
+        p.conn
+            .send_response(
+                sid(id),
+                &hypertxt_core::ResponseHead::new(hypertxt_core::StatusCode::OK),
+                true,
+            )
+            .unwrap();
+        let header = FrameHeader {
+            length: 4,
+            frame_type: FrameType::WINDOW_UPDATE,
+            flags: 0,
+            stream_id: sid(id),
+        };
+        p.out.extend_from_slice(&header.encode());
+        p.out.extend_from_slice(&[0, 0, 0, 0]);
+        p.flush().unwrap();
+        p.answer();
+        id += 2;
+    }
+}
+
+#[test]
 fn completed_streams_earn_cancellations() {
     let mut p = Peer::server(Config::default());
     let mut id = 1;

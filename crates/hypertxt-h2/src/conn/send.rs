@@ -73,6 +73,14 @@ impl Connection {
     /// interim (1xx) response can come before the final one, never with
     /// `end_stream`. With `end_stream`, the final response has no content.
     /// Connection-specific fields are dropped as for requests.
+    ///
+    /// A final response that declares a `content-length` must send that
+    /// much content (none for `HEAD`, 204 and 304): with `end_stream` and
+    /// a length above 0 it fails with [`SendError::ContentLength`], as do
+    /// later [`send_data`](Self::send_data) and
+    /// [`send_trailers`](Self::send_trailers) calls that would not match
+    /// it (RFC 9113 §8.1.1). Requests are held to their `content-length`
+    /// the same way.
     pub fn send_response(
         &mut self,
         stream_id: StreamId,
@@ -97,7 +105,15 @@ impl Connection {
         let status = head.status.as_digits();
         let list = fields::response_fields(head, &status).map_err(SendError::InvalidHead)?;
         let no_content = s.head_request || matches!(head.status.as_u16(), 204 | 304);
+        let tunnel = s.connect_request && head.status.is_success();
         let declared = if interim {
+            None
+        } else if tunnel {
+            // A 2xx to CONNECT has no content-length (RFC 9110 §9.3.6):
+            // the tunnel carries any number of octets.
+            if head.headers.contains("content-length") {
+                return Err(SendError::InvalidHead("content-length on a 2xx to CONNECT"));
+            }
             None
         } else {
             declared_length(&head.headers, no_content, end_stream)?

@@ -176,11 +176,14 @@ fn join_cookies(headers: &mut HeaderMap) -> Result<(), Malformed> {
     let mut joined = Vec::new();
     let mut sensitive = false;
     for value in headers.get_all("cookie") {
+        sensitive |= value.is_sensitive();
+        if value.as_bytes().is_empty() {
+            continue;
+        }
         if !joined.is_empty() {
             joined.extend_from_slice(b"; ");
         }
         joined.extend_from_slice(value.as_bytes());
-        sensitive |= value.is_sensitive();
     }
     headers.remove("cookie");
     headers.append(HeaderName::COOKIE, header_value(joined, sensitive)?);

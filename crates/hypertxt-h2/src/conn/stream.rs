@@ -49,6 +49,9 @@ pub(super) struct Stream {
     /// On a server stream, whether the request was `HEAD`, so that the
     /// response has no content.
     pub(super) head_request: bool,
+    /// On a server stream, whether the request was `CONNECT`, whose 2xx
+    /// response opens a tunnel.
+    pub(super) connect_request: bool,
     /// On a server stream, whether the application took the request.
     pub(super) request_taken: bool,
     /// Whether this endpoint answered or refused the stream by itself
@@ -74,6 +77,7 @@ impl Stream {
             no_content: false,
             send_remaining: None,
             head_request: false,
+            connect_request: false,
             request_taken: false,
             refused: false,
             final_response: false,

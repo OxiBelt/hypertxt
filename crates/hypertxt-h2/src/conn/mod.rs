@@ -86,7 +86,8 @@ pub struct Config {
     pub max_encoder_table_size: usize,
     /// How many streams the peer may cancel beyond the ones completed,
     /// before the connection ends with `ENHANCE_YOUR_CALM` (the "rapid
-    /// reset" attack). Default 100.
+    /// reset" attack). Streams the peer makes this endpoint reset before
+    /// it answered them count too ("MadeYouReset"). Default 100.
     pub max_cancelled_streams: u32,
     /// How many streams this endpoint may reset because of errors of the
     /// peer, before the connection ends with `ENHANCE_YOUR_CALM`. Default
