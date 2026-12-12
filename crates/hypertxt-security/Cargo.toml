@@ -52,6 +52,8 @@ digest-fields = ["hypertxt-core/sf"]
 signatures = ["hypertxt-core/sf"]
 # SCRAM authentication (RFC 7804): `scram`, with the PRECIS profiles.
 scram = ["hypertxt-core/auth", "precis"]
+# HTTP Origin-Bound Authentication (RFC 7486): `hoba`.
+hoba = ["hypertxt-core/auth"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
