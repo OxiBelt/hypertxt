@@ -35,6 +35,8 @@
 
 #[cfg(feature = "auth")]
 mod auth;
+#[cfg(feature = "cache")]
+mod cache;
 mod exchange;
 #[cfg(feature = "h2")]
 mod h2;
@@ -58,6 +60,8 @@ use pool::{Key, Pool};
 
 #[cfg(feature = "auth")]
 pub use auth::{Authenticator, Unauthorized};
+#[cfg(feature = "cache")]
+pub use cache::MemoryCache;
 #[cfg(feature = "redirect")]
 pub use redirect::{RedirectAttempt, RedirectPolicy};
 
@@ -81,6 +85,9 @@ struct Config {
     /// Decides which redirects are followed.
     #[cfg(feature = "redirect")]
     redirect_policy: Option<redirect::Shared>,
+    /// Answers requests from stored responses.
+    #[cfg(feature = "cache")]
+    cache: Option<MemoryCache>,
 }
 
 impl Default for Config {
@@ -102,6 +109,8 @@ impl Default for Config {
             max_redirects: 0,
             #[cfg(feature = "redirect")]
             redirect_policy: None,
+            #[cfg(feature = "cache")]
+            cache: None,
         }
     }
 }
@@ -220,6 +229,16 @@ impl Builder {
         self
     }
 
+    /// Answers requests from `cache` when it can, revalidating and storing
+    /// responses as RFC 9111 allows ([`MemoryCache`]). Off by default.
+    /// Each hop of a redirect and each attempt after a challenge goes
+    /// through the cache on its own.
+    #[cfg(feature = "cache")]
+    pub fn cache(mut self, cache: MemoryCache) -> Self {
+        self.config.cache = Some(cache);
+        self
+    }
+
     /// The client.
     pub fn build(self) -> Client {
         Client {
@@ -328,7 +347,17 @@ impl Client {
         self.send(request).await
     }
 
+    /// Sends `request` through the cache, if there is one.
     async fn send(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
+        #[cfg(feature = "cache")]
+        if let Some(cache) = &self.inner.config.cache {
+            return cache::send(self, cache, request).await;
+        }
+        self.transmit(request).await
+    }
+
+    /// Sends `request` to the server.
+    async fn transmit(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
         #[cfg(feature = "h2")]
