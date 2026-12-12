@@ -217,7 +217,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   private client cache: `client::Builder::cache` with an in-memory
   `client::MemoryCache` for `GET` and `HEAD` (size limit, least
   recently used eviction, revalidation, stale responses on errors,
-  invalidation by unsafe methods).
+  invalidation by unsafe methods), and for `QUERY` when
+  `CacheOptions::method` allows it, keyed on the request content held in
+  memory and its `Content-*` fields (RFC 10008 §2.7).
 - `hypertxt-core`: content negotiation of RFC 9110 §12 (`negotiation`,
   feature `negotiation`): `Accept` media ranges with specificity,
   `Accept-Charset`, `Accept-Encoding` (with the implicit `identity`) and

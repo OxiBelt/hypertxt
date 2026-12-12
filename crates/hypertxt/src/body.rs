@@ -151,6 +151,15 @@ impl Body {
         }
     }
 
+    /// The data of a body held in memory, or `None` for a streamed one.
+    #[cfg(all(feature = "h1", feature = "cache"))]
+    pub(crate) fn in_memory(&self) -> Option<&[u8]> {
+        match &self.inner {
+            Inner::Full(data) => Some(data.as_deref().map_or(&[], Vec::as_slice)),
+            Inner::Channel { .. } => None,
+        }
+    }
+
     /// A body sharing `data`, which reading copies.
     #[cfg(all(feature = "h1", feature = "cache"))]
     pub(crate) fn shared(data: Arc<Vec<u8>>) -> Self {
