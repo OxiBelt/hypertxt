@@ -77,6 +77,17 @@ sources = [
   "crates/hypertxt-core/src/uri.rs",
   "crates/hypertxt-core/src/uri/**",
 ]
+[targets.core_query]
+topic = "core"
+sources = [
+  "crates/hypertxt-core/src/query/**",
+  "crates/hypertxt-core/src/sf/**",
+  "crates/hypertxt-core/src/token.rs",
+]
+
+[targets.core_incremental]
+topic = "core"
+sources = ["crates/hypertxt-core/src/incremental/**", "crates/hypertxt-core/src/sf/**"]
 
 [targets.core_semantics]
 topic = "core"

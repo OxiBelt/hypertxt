@@ -186,6 +186,35 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt`: the `auth` feature, with `client::Authenticator` (given
   the request, the `401` head and its challenges) for sending a request
   again with credentials.
+- `hypertxt`: incremental delivery (RFC 10036) in the high-level API. The
+  client and server docs state that bodies are never buffered whole, so a
+  request and its response marked `Incremental: ?1` carry content in both
+  directions at once; integration tests check it over HTTP/1.1 and h2c,
+  and the Docker end-to-end matrix runs an incremental `POST` from curl
+  and from hypertxt to the hypertxt server, whose echo of the first piece
+  the hypertxt client waits for before sending the second.
+- `hypertxt-core`: incremental forwarding (RFC 10036) in the
+  `incremental` module and feature (needs `sf`; on by default in
+  `hypertxt`, re-exported as `hypertxt::incremental`): reading and writing
+  the `Incremental` field (only a Boolean counts, parameters are ignored),
+  and the 501 and 429 refusals of RFC 10036 §4 with their `Proxy-Status`
+  field; `HeaderName::INCREMENTAL` and `HeaderName::PROXY_STATUS`.
+- `hypertxt`: QUERY (RFC 10008) in the high-level API. `Client::query`
+  sends a QUERY request with its required `Content-Type`, and, when the
+  content is held in memory, retries it on a stale pooled connection like
+  any idempotent request; with the
+  `query` feature, `server::query::check` and `server::query::refusal`
+  answer a QUERY request that fails the checks of RFC 10008 §2.1 with 400
+  or 415 and `Accept-Query`. The Docker end-to-end matrix sends QUERY from
+  curl and from hypertxt to the hypertxt server over HTTP/1.1 and h2c.
+- `hypertxt-core`: the QUERY method (RFC 10008). `Method::QUERY`, safe
+  and idempotent, in every build; the `query` module and feature (needs
+  `sf`; on by default in `hypertxt`, re-exported as `hypertxt::query`)
+  with the `Accept-Query` field (`AcceptQuery`, `MediaRange`), media type
+  parsing (`MediaType`), the request checks of RFC 10008 §2.1
+  (`check_request`: 400 without a valid `Content-Type`, 415 outside
+  `Accept-Query`) and `redirect_method` (§2.5);
+  `HeaderName::ACCEPT_QUERY`.
 - `hypertxt-h1`: optimistic protocol transitions (RFC 9931). A server
   response that refuses `CONNECT` closes the connection without reading
   the requests after it, whatever the request's `Connection` options;
