@@ -139,6 +139,8 @@ header_names! {
     ACCEPT_CH = "accept-ch";
     /// `content-disposition` (RFC 6266 §4).
     CONTENT_DISPOSITION = "content-disposition";
+    /// `deprecation` (RFC 9745 §2).
+    DEPRECATION = "deprecation";
     /// `link` (RFC 8288 §3).
     LINK = "link";
     /// `link-template` (RFC 9652 §2).
