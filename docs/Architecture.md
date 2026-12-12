@@ -20,13 +20,14 @@ which layers are implemented.
 | `hypertxt-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads, field value syntax, dates, media types, entity tags (RFC 9110), URI references, resolution, normalization and percent-encoding (RFC 3986), data encodings (RFC 4648), and by feature authentication (`auth`), conditional requests (`conditional`) and redirects (`redirect`); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
 | `hypertxt-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
 | `hypertxt-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
+| `hypertxt-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing, the connection state machine; `no_std` with `alloc` | yes |
 | `hypertxt-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
 | `hypertxt` | high | Client and server API; re-exports the low-level crates by feature | yes |
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
 The cargo-fuzz project in `fuzz/` is not a workspace member: it depends on
-`hypertxt-core`, `hypertxt-h1` and `hypertxt-h2` by path and fuzzes their
-untrusted-input surfaces ([Fuzz targets](../fuzz/README.md)).
+`hypertxt-core`, `hypertxt-h1`, `hypertxt-h2` and `hypertxt-ws` by path and
+fuzzes their untrusted-input surfaces ([Fuzz targets](../fuzz/README.md)).
 
 The dependency graph points one way: `hypertxt` depends on the protocol
 crates and re-exports `hypertxt-core` at its root, and each protocol crate
@@ -235,10 +236,12 @@ bytes.
   `HEAD` and 204 and 304 responses, which must have no data at all. A
   malformed message resets its stream with `PROTOCOL_ERROR`. A client keeps
   a complete response that the server follows with `RST_STREAM`, which a
-  server sends to stop a request body it does not need (§8.1). Extended
-  `CONNECT` (RFC 8441) is not supported. Outgoing heads get their
-  pseudo-header fields from the head, and connection-specific fields are
-  dropped.
+  server sends to stop a request body it does not need (§8.1). The data
+  of a `CONNECT` stream is the tunnel's: `content-length` does not
+  describe it (RFC 9110 §9.3.6). `:protocol` is accepted only as described
+  in [Extended CONNECT](#extended-connect-rfc-8441). Outgoing heads get
+  their pseudo-header fields from the head, and connection-specific fields
+  are dropped.
 - Limits (`conn::Config`): the field section size (`max_header_list_size`,
   answered with 431 by a server, with the HPACK state kept), the buffered
   field block (`max_field_block_size`, a connection error since the block
@@ -264,6 +267,201 @@ and other timers (the caller owns time). `HEADERS` on a lower client
 stream identifier that was never used is reported as `STREAM_CLOSED`, not
 `PROTOCOL_ERROR`, since skipped identifiers are not tracked; both end the
 connection.
+
+### Extensions
+
+HTTP extensions are cargo features of the crate that implements them, as
+in browntls: the sans-I/O part lives in `hypertxt-core` or the protocol
+crate behind the feature, and the `hypertxt` crate passes the feature
+through and adds the Tokio part, which lands after the sans-I/O part.
+Without its feature, an extension costs nothing and the protocol behaves
+as RFC 9113 alone says.
+
+| Extension | Feature | Sans-I/O | Tokio | Status |
+|---|---|---|---|---|
+| Extended `CONNECT` (RFC 8441) | `extended-connect` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
+| Extensible priorities (RFC 9218) | `priority` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
+| Alternative services (RFC 7838) | `alt-svc` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` and HTTP/1.1, without using alternatives |
+| `ORIGIN` frame (RFC 8336) | `origin-frame` | `hypertxt-h2` | waits for `h2` | Sans-I/O done; unused over `h2c` |
+
+#### Extended CONNECT (RFC 8441)
+
+`RequestHead::protocol` holds the `:protocol` pseudo-header field of an
+extended `CONNECT` request, such as `websocket`; HTTP/1.1 refuses to write
+a head that has one. With the `extended-connect` feature of `hypertxt-h2`:
+
+- a server with `Config::enable_connect_protocol` sends
+  `SETTINGS_ENABLE_CONNECT_PROTOCOL` 1 and accepts `CONNECT` requests with
+  `:protocol`, which must then have `:scheme` and `:path` like other
+  requests, and an authority from `:authority` or else `host` (RFC 8441
+  §4, RFC 9113 §8.3.1); `:protocol` on another method, or without the
+  setting, makes the request malformed (`PROTOCOL_ERROR`);
+- a client sends a head with a protocol only once the server's settings
+  enabled it (`Connection::peer_enables_connect_protocol`), and
+  `SendError::ExtendedConnectDisabled` otherwise, including before the
+  server's first `SETTINGS` (`Connection::peer_settings_received`);
+- a server that turns the setting back to 0 ends the connection with
+  `PROTOCOL_ERROR` (§3);
+- after a 2xx response, the `DATA` of the stream both ways is the tunnel,
+  and `END_STREAM` closes it; the WebSocket Protocol (RFC 6455) that runs
+  in it is not part of hypertxt.
+
+In the `hypertxt` crate, `server::Builder::extended_connect` turns the
+setting on, and the service gets the tunnel as the request body and answers
+with the response body; a 2xx answer loses `Content-Length` and
+`Transfer-Encoding`. The `h2c` client holds an extended `CONNECT` request
+until the server's first `SETTINGS`, then sends it or fails it with
+`SendError::ExtendedConnectDisabled`; the response body of a 2xx answer has
+no length.
+
+For every `CONNECT` stream, plain or extended (RFC 9110 §9.3.6, RFC 9113
+§8.5): a request with a `content-length` above 0 is malformed, a 2xx
+response cannot be sent with `content-length` or `transfer-encoding`, and a
+client ignores them in a received one; trailers are malformed in a request
+and after a 2xx response, and cannot be sent there. A plain `CONNECT`
+needs an authority with a port.
+
+#### Extensible priorities (RFC 9218)
+
+`hypertxt_core::priority` (feature `priority`, on the structured fields of
+`sf`) holds `Priority`, an urgency from 0 to 7 and an incremental flag, and
+`PriorityParams`, the parameters as received: the `Priority` field is a
+Dictionary whose unknown members and values out of range or of another
+type are ignored (§4), and a field that does not parse is ignored as a
+whole (RFC 9651 §4.2). Missing parameters take their defaults in requests
+and keep the client's value in responses (§8). With the `priority`
+feature of `hypertxt-h2`:
+
+- each endpoint sends `SETTINGS_NO_RFC7540_PRIORITIES` 1, since it ignores
+  the priority signals of RFC 7540, and a peer that changes the value of
+  its first `SETTINGS` ends the connection with `PROTOCOL_ERROR` (§2.1);
+- a server keeps the priority of each request, from its `Priority` field
+  and then from each `PRIORITY_UPDATE` (`Connection::stream_priority`,
+  `Event::PriorityUpdate`, at most one queued per stream, which reports
+  the latest priority, so a flood of updates costs no memory). An update
+  for a stream the client has not opened yet is kept, the latest one per
+  stream, and applied when the stream opens. Priorities are kept for at
+  most 128 such streams, but every one counts: the streams prioritized
+  while idle and the open streams together may not exceed
+  `max_concurrent_streams` (§7.1). Updates for closed streams, or streams
+  whose response was sent, are ignored, as are values that do not parse.
+  A change of `SETTINGS_NO_RFC7540_PRIORITIES` between the `HTTP2-Settings`
+  of an h2c upgrade and the first `SETTINGS` frame is accepted;
+- `PRIORITY_UPDATE` on a stream other than 0, for stream 0, for a push
+  stream, or received by a client is a connection error (§7.1);
+- a client sends one with `Connection::send_priority_update`;
+- `priority::Scheduler` orders responses after §10: urgency first, then
+  non-incremental responses in request order, then incremental ones in
+  turn. Incremental responses thus wait for non-incremental ones of the
+  same urgency, a case §10 says can be suboptimal.
+
+In the `hypertxt` crate, the `h2c` server moves the response bodies that
+have data in hand into the connection in the scheduler's order, each turn
+of its task: a response's priority is the client's
+(`Connection::stream_priority`), with the parameters of the response's own
+`Priority` field, if the service set one, replacing the client's (§8).
+Each body moves at most one chunk of its channel per turn, which may
+become several `DATA` frames as flow control allows, so the order decides
+who goes first when flow control or the output buffer limit leaves room
+for only some; a response without data in hand does not hold
+back the ones after it. The client sends the `Priority` field like any
+other, and the HTTP/1.1 server, which sends one response at a time, does
+not schedule.
+
+#### Alternative services (RFC 7838)
+
+`hypertxt_core::alt_svc` (feature `alt-svc`) parses and writes the
+`Alt-Svc` field (§3) on the field syntax of RFC 9110 (`field`):
+
+- `AltSvc` is `clear` or a list of `Alternative`s, the most preferred
+  first. A value that holds `clear` is `Clear` whatever else it holds,
+  since `clear` invalidates the rest of the reply too; otherwise a
+  malformed element makes the whole value invalid, and
+  `AltSvc::from_headers` ignores it.
+- An `Alternative` is an ALPN protocol name, decoded from its percent
+  encoding (lowercase hex digits accepted, uppercase written), an
+  optional URI host and a port other than 0, `ma` (24 hours by default,
+  at most 2^31 as for any `delta-seconds`, RFC 9111 §1.2.2) and
+  `persist`. Protocol names and hosts have at most 255 bytes (RFC 7301
+  §3.1). Other parameters and `persist` values other than `1` are
+  ignored; an `ma` that is not `delta-seconds` makes the alternative
+  stale, as invalid freshness information should be (RFC 9111 §4.2.1).
+- `AltSvc::from_response` ignores the field of a 421 (Misdirected
+  Request) response (§6).
+- `alt_svc::Cache` keeps what each origin advertised (keyed by
+  `alt_svc::origin`, the ASCII serialization of RFC 6454 §6.2), on a
+  clock in seconds that the caller chooses: an advertisement replaces the
+  origin's entries, its freshness shortened by the response's age
+  (§3.1); `clear` removes them; `Cache::remove` drops an alternative that
+  answered 421; `Cache::network_changed` keeps only the `persist` ones
+  (§2.2). It holds at most 16 distinct alternatives per origin and the
+  number of origins it was created with; a new origin in a full cache
+  first drops the stale alternatives of every origin, then the origin
+  whose last alternative expires first.
+
+With the `alt-svc` feature of `hypertxt-h2`, the `ALTSVC` frame (§4):
+
+- a client reports one as `Event::AltSvc`: on stream 0 with the origin of
+  the frame, normalized like `alt_svc::origin`, which the client ignores
+  unless the connection is authoritative for it; on another stream for
+  the origin of that stream's request, keeping the first 16
+  alternatives, as many as the cache does. Frames on stream 0 without an
+  origin (which must be `http` or `https`), on another stream with one,
+  on a stream that is reset or whose response ended, or whose origin or
+  field value does not parse are ignored;
+- a payload too short for its origin is a `FRAME_SIZE_ERROR` (RFC 9113
+  §4.2), of the connection on stream 0 and of the stream otherwise;
+- a server ignores the frame, and sends one with
+  `Connection::send_altsvc`, for an origin on stream 0 or on the stream
+  of a request it is still answering, within the client's frame size.
+
+In the `hypertxt` crate, `server::Builder::alt_svc` advertises
+alternatives in every response without an `Alt-Svc` field of its own,
+except 421, interim responses and the 2xx response to a plain
+`CONNECT`: as the field in HTTP/1.1, and in HTTP/2 as an `ALTSVC` frame
+on the stream of the first response for each authority of a connection,
+again once half the shortest `ma` passed, or as the field past 16
+authorities. The client keeps what origins advertise in a cache of 256
+origins by default (`client::Builder::alt_svc_origins`): the field of
+every response but
+421, aged by its `Age`, and over HTTP/2 the `ALTSVC` frames for the
+connection's origin, the one origin a cleartext connection is
+authoritative for. `Client::alternatives` returns the fresh ones and
+`Client::network_changed` drops those without `persist`.
+
+A client may use an alternative only with reasonable assurance that it
+speaks for the origin, such as a TLS certificate (§2.1), so nothing in
+hypertxt connects to alternatives before TLS exists. The `Alt-Used`
+request field (§5) has the syntax of `Authority`.
+
+#### The `ORIGIN` frame (RFC 8336)
+
+The `ORIGIN` frame (0xc) lets a server list the origins a client may use
+an `h2` connection for: its Origin Set (§2.3). It applies only to `h2`;
+over `h2c` a client MUST ignore it (§2.2), and so must a client talking to
+a proxy. With the `origin-frame` feature of `hypertxt-h2`:
+
+- `frame::OriginFrame` reads the frame on stream 0 and `frame::encode_origin`
+  writes one; a frame on another stream is ignored, and an entry longer
+  than the rest of the payload is a `FRAME_SIZE_ERROR` unless a reserved
+  flag (0x1 to 0x8) makes the client ignore the frame;
+- `origin::OriginSet` is the set: uninitialized until the first frame
+  without a reserved flag (0x1 to 0x8), which adds the initial origin
+  (`https`, the TLS server name and the port) and the frame's origins;
+  entries that are not `http` or `https` origins are skipped, a 421
+  response removes the origin of its request (`misdirected`), and the set
+  holds at most 128 origins of at most 269 octets;
+- a client given `Config::initial_origin` processes the frames into
+  `Connection::origin_set`, and `Connection::origin_misdirected` applies a
+  421; without it, which is the only correct setting over `h2c`, the
+  frames are ignored like any unknown frame;
+- a server sends one with `Connection::send_origin` and ignores the ones
+  it receives.
+
+`origin::parse` and `origin::serialize` give the ASCII serialization of
+origins (RFC 6454 §6.2) that `ALTSVC` uses too. Using the Origin Set to
+choose connections (§2.4) needs certificates, so the `hypertxt` client and
+server leave the feature off until `h2` over TLS exists.
 
 ### Upgrade from HTTP/1.1
 
@@ -291,6 +489,126 @@ stream 1, sent and half closed:
 A request with content is not upgraded: RFC 7540 would have its content
 read in HTTP/1.1 before the switch while stream 1 is reported without
 content, an inconsistency that a proxy could forward.
+
+## WebSocket (`hypertxt-ws`)
+
+`hypertxt-ws` holds the WebSocket Protocol (RFC 6455) without I/O, on the
+heads of `hypertxt-core`; it does not depend on `hypertxt-h1` or
+`hypertxt-h2`, so the same code serves a connection opened with either.
+Its updates are followed: RFC 8441 carries the opening handshake in an
+HTTP/2 extended `CONNECT`, the close codes 1012 to 1014 registered with
+IANA after RFC 6455 are accepted, and RFC 9110 replaces RFC 2616 for the
+HTTP semantics (a 426 response carries `Upgrade`, and `Upgrade` in an
+HTTP/1.0 request is ignored). `wss` needs TLS and waits for browntls; no
+extension (§9) is negotiated.
+
+The opening handshake (`handshake`, §4):
+
+- `ClientHandshake::http1` makes a `GET` with `Upgrade: websocket`,
+  `Connection: Upgrade`, a `Sec-WebSocket-Key` from 16 octets that the
+  caller draws from a source the server cannot predict, and
+  `Sec-WebSocket-Version: 13`; `ClientHandshake::http2` makes an extended
+  `CONNECT` with the `websocket` protocol, a scheme (`http` unless set)
+  and no key. Both offer distinct subprotocols. `check` fails the
+  connection unless the response is 101 with `Upgrade: websocket`,
+  `Connection: upgrade` and the matching `Sec-WebSocket-Accept`
+  (HTTP/1.1) or a 2xx (HTTP/2), names no extension, and chooses at most
+  one subprotocol among those offered, in one field line.
+- `ServerHandshake::is_websocket` tells which requests to route to it;
+  `ServerHandshake::read` checks a request the same way (§4.2.1): an
+  HTTP/1.1 `GET` with the upgrade fields and a key that decodes to
+  16 octets, or an HTTP/2 extended `CONNECT`; an authority; version 13; and
+  subprotocols that are tokens. `response` accepts it with 101 or 200 and a
+  subprotocol among those offered. A failed request gets
+  `HandshakeError::response`: 426 with `Sec-WebSocket-Version: 13`,
+  `Upgrade` and `Connection` for another version, 400 otherwise.
+- `accept_key` is the base64 of the SHA-1 digest of the key and the GUID;
+  the crate's SHA-1 serves only this, which needs no collision resistance.
+
+The framing (`frame`, §5.2) reads and writes frame headers, with lengths
+in the fewest octets when writing and accepted in any number when reading,
+and a 64-bit length with its top bit set refused; masks and unmasks
+payloads in pieces; and reads and writes close payloads: empty, or a code
+an endpoint may send (1000 to 1003, 1007 to 1014, 3000 to 4999) and a UTF-8
+reason.
+
+The connection (`conn`, §5 to §7) runs after the handshake, for a client
+(`Connection::client`, given a source of masking keys the server cannot
+predict, §5.3) or a server. The caller passes the octets it reads to
+`recv` in any pieces, polls `Event`s (whole messages, pings, pongs and the
+peer's close frame), sends with `send_text`, `send_binary`, `send_ping`,
+`send_pong` and `close`, and writes `pending_transmit`. It enforces:
+
+- masking: every frame from a client masked, none from a server;
+- no reserved bits or opcodes, since no extension is negotiated;
+- control frames final and at most 125 octets, possibly between the
+  fragments of a message;
+- fragments in order: a continuation only inside a message, a new message
+  only after the last one ended;
+- text in UTF-8, checked as it arrives so that invalid text fails at once,
+  with a character allowed to span fragments (§8.1);
+- `Config::max_message_size` (16 MiB by default) for a message, all
+  fragments together, checked at each frame header (1009).
+
+A broken rule fails the connection (§7.1.7): a close frame with 1002, 1007
+or 1009 is queued, and `recv` keeps returning the `Error`. A ping is
+answered with a pong until the peer's close frame, even after this
+endpoint's (§5.5.2). While an automatic pong is in the output, the pong
+for a later ping waits until it is written, and a still later ping
+replaces the waiting one (§5.5.3 allows answering only the latest ping),
+so a peer that never reads cannot grow the output, and octets of the
+output never change once returned. Events are queued per `recv` call, so
+the caller polls them after each one. A close frame is answered with the
+same code, after which nothing is received and no pong is sent;
+`is_closed` says when the transport may be closed, by the server first
+(§7.1.1). Messages are sent
+in one frame each.
+
+### Tokio API (`hypertxt::websocket`)
+
+With the `ws` and `h1` features, `hypertxt::websocket` runs a `hypertxt-
+ws` connection in a Tokio task of its own. A `WebSocket` is a handle to
+that task: a bounded channel of commands (messages and pings) and one of
+events, so sending and receiving can go on in separate tasks after
+`split`. A close skips that queue: the task takes it with the commands
+queued before it, whatever the output holds, and fails the senders still
+waiting, so its deadline starts at once. The task reads only while the
+application has room for events, takes commands only while less than 64
+KiB of output waits, answers pings and the closing handshake, and fails
+the connection as `hypertxt-ws` says. After a close frame it waits at most
+`CLOSE_TIMEOUT` (10 s) for the peer; after both close frames the server
+closes the transport, and the client waits that long for it to (§7.1.1).
+Dropping every handle closes with 1000 once the queued commands are
+written, and gives the connection `CLOSE_TIMEOUT` to do so even if the
+peer stops reading.
+
+The transport is either the TCP connection after an HTTP/1.1 101
+response, split into halves, or the request and response bodies of an
+`h2c` extended `CONNECT` stream (RFC 8441), where finishing the outgoing
+body (`END_STREAM`) takes the place of closing TCP. The output goes into
+that body in pieces of at most 16 KiB, copied only once the body has
+room.
+
+- The client (`Client::websocket`, `Client::websocket_with`) maps `ws` to
+  `http` and refuses `wss` until TLS. Over HTTP/1.1 the handshake opens a
+  connection of its own, never pooled, and checks the 101 response
+  before the frames flow; with HTTP/2 prior knowledge it sends the
+  extended `CONNECT` on the host's shared connection. Keys and masks come
+  from SipHash, keyed with the operating-system randomness of the
+  standard library's `RandomState`, over a counter. RFC 6455 asks for a
+  strong source of entropy (§10.3); the standard library promises
+  neither the algorithm nor keys of cryptographic quality, so a
+  dedicated source (such as the `getrandom` crate) is an open question
+  for the dependency policy.
+- The server's service reads the handshake with `Accept::read`, which
+  answers an invalid one with 400 or 426, and answers with the response of
+  `Accept::accept`. Over HTTP/1.1 that response's body carries a one-shot
+  channel: once the connection wrote the 101 response, `Server` hands the
+  transport and the bytes read past the request to it
+  (`Upgraded::deliver`, which callers of `serve_connection` use) before
+  the `on_upgrade` hook sees other switches. The `Upgrade` the service
+  got resolves to the `WebSocket` then. Over `h2c` the bodies are the
+  transport at once.
 
 ## Header fields
 
@@ -330,5 +648,6 @@ These are decided in the milestones that need them, not in the scaffold:
 
 - the TLS integration for `h2` and HTTPS (ALPN and certificate handling);
 - the interface to the QUIC library that `hypertxt-h3` will build on;
-- whether the high-level client supports protocol switches (`Upgrade`,
-  `CONNECT` tunnels); it refuses them for now.
+- whether the high-level client supports other protocol switches
+  (`Upgrade`, plain `CONNECT` tunnels) than WebSocket; it refuses them for
+  now.
