@@ -6,6 +6,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: JSON (RFC 8259) in the `json` module, behind the `json`
+  feature (on by default in `hypertxt`): a strict parser with the I-JSON
+  rules (RFC 7493) and a nesting limit, and a compact serializer.
 - `hypertxt-core`: the `Deprecation` field (RFC 9745) in the `deprecation`
   module, behind the `deprecation` feature (on by default in `hypertxt`),
   with a check against a `Sunset` date, and `HeaderName::DEPRECATION`.
