@@ -40,6 +40,11 @@
 //! resets the stream with `CANCEL`, which ends both directions. HTTP/1.1
 //! cannot carry a protocol, so the request fails there.
 //!
+//! With the `basic` and `bearer` features, [`BasicAuthenticator`] and
+//! [`BearerAuthenticator`] answer the challenges of those schemes (RFC
+//! 7617, RFC 6750) for one [`ProtectionSpace`] through
+//! [`Builder::authenticator`].
+//!
 //! With the `ws` feature, [`Client::websocket`] opens WebSocket
 //! connections ([`crate::websocket`]); other protocol switches (101
 //! responses, plain `CONNECT` tunnels over HTTP/1.1) end the exchange.
@@ -64,6 +69,10 @@
 mod alt_svc;
 #[cfg(feature = "auth")]
 mod auth;
+#[cfg(feature = "basic")]
+mod basic;
+#[cfg(feature = "bearer")]
+mod bearer;
 #[cfg(feature = "cache")]
 mod cache;
 mod exchange;
@@ -72,6 +81,8 @@ mod h2;
 mod pool;
 #[cfg(feature = "redirect")]
 mod redirect;
+#[cfg(any(feature = "basic", feature = "bearer", feature = "digest-auth"))]
+mod space;
 #[cfg(feature = "ws")]
 mod websocket;
 
@@ -92,10 +103,16 @@ use pool::{Key, Pool};
 
 #[cfg(feature = "auth")]
 pub use auth::{Authenticator, Unauthorized};
+#[cfg(feature = "basic")]
+pub use basic::BasicAuthenticator;
+#[cfg(feature = "bearer")]
+pub use bearer::BearerAuthenticator;
 #[cfg(feature = "cache")]
 pub use cache::MemoryCache;
 #[cfg(feature = "redirect")]
 pub use redirect::{RedirectAttempt, RedirectPolicy};
+#[cfg(any(feature = "basic", feature = "bearer", feature = "digest-auth"))]
+pub use space::ProtectionSpace;
 
 /// What the caller of [`Client::request_with_informational`] does with
 /// interim responses.

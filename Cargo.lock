@@ -358,6 +358,7 @@ dependencies = [
  "hypertxt-security",
  "hypertxt-ws",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

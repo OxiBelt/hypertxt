@@ -125,15 +125,17 @@ incremental = ["sf", "hypertxt-core/incremental"]
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `hypertxt::security`
 # (`hypertxt-security`).
-security = ["dep:hypertxt-security"]
+security = ["dep:hypertxt-security", "dep:zeroize"]
 # The RustCrypto provider of `hypertxt::security`
 # (`hypertxt::security::crypto::rustcrypto`); nothing without `security`.
 rustcrypto = ["hypertxt-security?/rustcrypto"]
 # The mechanisms of `hypertxt::security`, each with its module; see the
-# manifest of `hypertxt-security`.
-basic = ["security", "hypertxt-security/basic"]
-bearer = ["security", "hypertxt-security/bearer"]
-digest-auth = ["security", "hypertxt-security/digest-auth"]
+# manifest of `hypertxt-security`. With `h1`, `basic`, `bearer` and
+# `digest-auth` also add an authenticator to the client (so they turn
+# `auth` on) and a wrapper that requires the scheme to the server.
+basic = ["security", "auth", "hypertxt-security/basic"]
+bearer = ["security", "auth", "hypertxt-security/bearer"]
+digest-auth = ["security", "auth", "hypertxt-security/digest-auth"]
 digest-fields = ["security", "hypertxt-security/digest-fields"]
 ece = ["security", "hypertxt-security/ece"]
 hoba = ["security", "hypertxt-security/hoba"]
@@ -148,6 +150,9 @@ hypertxt-h1 = { workspace = true, optional = true }
 hypertxt-h2 = { workspace = true, optional = true }
 hypertxt-security = { workspace = true, optional = true }
 hypertxt-ws = { workspace = true, optional = true }
+# Clears the passwords and tokens that the authenticators of the client
+# hold when they are dropped (`security`).
+zeroize = { version = "1.8", default-features = false, features = ["alloc"], optional = true }
 # The asynchronous runtime of the high-level API: TCP sockets, I/O traits,
 # tasks, channels and timers. The application starts the runtime.
 tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time", "macros"] }

@@ -35,7 +35,10 @@ The `security` feature adds the HTTP security mechanisms of
 of the `rustcrypto` feature (on by default). Each mechanism is a feature
 of the same name that turns `security` on: `basic`, `bearer`,
 `digest-auth`, `digest-fields`, `ece`, `hoba`, `mutual`, `precis`, `scram`
-and `signatures`.
+and `signatures`. With `h1`, `basic` and `bearer` add authenticators to the
+client (`client::BasicAuthenticator`, `client::BearerAuthenticator`) and
+wrappers that require the scheme to the server (`server::RequireBasic`,
+`server::RequireBearer`).
 
 See the [project README](https://github.com/OxiBelt/hypertxt#readme).
 
