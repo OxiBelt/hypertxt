@@ -59,6 +59,9 @@ json = ["hypertxt-core/json"]
 problem-details = ["json", "hypertxt-core/problem-details"]
 # Link sets (RFC 9264): `hypertxt::linkset`.
 linkset = ["link", "json", "hypertxt-core/linkset"]
+# Alternative services (RFC 7838): `hypertxt::alt_svc`, the `Alt-Svc`
+# field and a cache of advertised alternatives.
+alt-svc = ["hypertxt-core/alt-svc"]
 
 [dependencies]
 hypertxt-core = { workspace = true }

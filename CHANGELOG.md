@@ -143,3 +143,6 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `SETTINGS_NO_RFC7540_PRIORITIES` and a response `Scheduler` in
   `hypertxt-h2`, and the `h2c` server of `hypertxt` sends responses in
   the order of their priorities.
+- Alternative services (RFC 7838), feature `alt-svc`: the `Alt-Svc`
+  field and a bounded cache of advertised alternatives in
+  `hypertxt_core::alt_svc`, re-exported as `hypertxt::alt_svc`.

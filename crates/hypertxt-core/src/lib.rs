@@ -19,7 +19,7 @@
 //! The crate needs only `alloc` and has no dependencies.
 //!
 //! Header field syntaxes that not every application needs are optional
-//! modules, each behind the Cargo feature of the same name:
+//! modules, each behind a Cargo feature:
 //!
 //! | Feature | Module | Specification |
 //! |---|---|---|
@@ -34,6 +34,8 @@
 //! | `json` | [`json`] | JSON (RFC 8259), strict, with the I-JSON rules |
 //! | `problem-details` | [`problem_details`] | Problem Details for HTTP APIs (RFC 9457); enables `json` |
 //! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
+//! | `priority` | [`priority`] | The `Priority` field (RFC 9218); enables `sf` |
+//! | `alt-svc` | [`alt_svc`] | The `Alt-Svc` field and a cache of alternative services (RFC 7838) |
 
 #![no_std]
 
@@ -75,6 +77,8 @@ compile_error!(
      `[target.'cfg(target_arch = \"x86_64\")']` in `.cargo/config.toml`)"
 );
 
+#[cfg(feature = "alt-svc")]
+pub mod alt_svc;
 #[cfg(feature = "client-hints")]
 pub mod client_hints;
 #[cfg(feature = "content-disposition")]
