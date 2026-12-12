@@ -76,6 +76,9 @@
 //! |---|---|---|
 //! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
 //!
+//! Extensions are features as well: `webdav` adds `hypertxt::webdav`,
+//! WebDAV (RFC 4918, RFC 5842), with a client on `client::Client`.
+//!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {
@@ -101,6 +104,8 @@ mod error;
 mod http2;
 #[cfg(feature = "h1")]
 pub mod server;
+#[cfg(feature = "webdav")]
+pub mod webdav;
 #[cfg(all(feature = "ws", feature = "h1"))]
 pub mod websocket;
 

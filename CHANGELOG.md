@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt` (`webdav`): `webdav::DavClient`, the WebDAV methods of RFC
+  4918 and RFC 5842 on `Client` (`OPTIONS` compliance classes,
+  `PROPFIND`, `PROPPATCH`, `MKCOL`, `DELETE`, `COPY`, `MOVE`, `LOCK` and
+  refresh, `UNLOCK`, `BIND`, `UNBIND`, `REBIND`), with `DAV:error`
+  conditions and 207 answers as errors and a response body size limit.
+  `hypertxt-core` adds `webdav::Resource`, the common properties of a
+  resource read from a `PROPFIND` answer.
 - `hypertxt-core` (`webdav`): `LockTable`, the write locks of a WebDAV
   server without I/O or clock: conflicts between exclusive and shared
   locks of depth 0 and infinity, refresh, `UNLOCK`, expiry, the locks

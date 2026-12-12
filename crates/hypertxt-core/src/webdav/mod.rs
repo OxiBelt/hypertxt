@@ -29,6 +29,7 @@ mod lock;
 mod lock_table;
 mod multistatus;
 mod propfind;
+mod resource;
 mod value;
 pub mod xml;
 
@@ -47,4 +48,5 @@ pub use lock::{ActiveLock, LockDiscovery, LockInfo, LockScope, SupportedLock};
 pub use lock_table::{Lock, LockError, LockTable, NewLock, Write, urn_uuid};
 pub use multistatus::{MultiStatus, Outcome, PropStat, Response};
 pub use propfind::{PropFind, PropPatch, property};
+pub use resource::Resource;
 pub use value::{Depth, InvalidValue, Timeout, overwrite_value, parse_overwrite};
