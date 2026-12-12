@@ -17,9 +17,29 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-hypertxt-core = { path = "../crates/hypertxt-core", features = ["query", "incremental"] }
+hypertxt-core = { path = "../crates/hypertxt-core", features = [
+  "alt-svc",
+  "api-catalog",
+  "auth",
+  "cache",
+  "client-hints",
+  "conditional",
+  "content-disposition",
+  "deprecation",
+  "incremental",
+  "iri",
+  "link-template",
+  "negotiation",
+  "origin",
+  "problem-details",
+  "query",
+  "range",
+  "redirect",
+  "sunset",
+] }
 hypertxt-h1 = { path = "../crates/hypertxt-h1" }
-hypertxt-h2 = { path = "../crates/hypertxt-h2" }
+hypertxt-h2 = { path = "../crates/hypertxt-h2", features = ["alt-svc", "extended-connect", "origin-frame", "priority"] }
+hypertxt-ws = { path = "../crates/hypertxt-ws" }
 libfuzzer-sys = "0.4"
 
 [lints.rust]
@@ -38,8 +58,36 @@ path = "src/lib.rs"
 debug = "line-tables-only"
 
 [[bin]]
+name = "core_auth"
+path = "fuzz_targets/core_auth.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_cache"
+path = "fuzz_targets/core_cache.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_conditional"
+path = "fuzz_targets/core_conditional.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "core_encoding"
 path = "fuzz_targets/core_encoding.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_alt_svc"
+path = "fuzz_targets/core_alt_svc.rs"
 test = false
 doc = false
 bench = false
@@ -52,15 +100,22 @@ doc = false
 bench = false
 
 [[bin]]
-name = "core_query"
-path = "fuzz_targets/core_query.rs"
+name = "core_negotiation"
+path = "fuzz_targets/core_negotiation.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "core_incremental"
-path = "fuzz_targets/core_incremental.rs"
+name = "core_range"
+path = "fuzz_targets/core_range.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_redirect"
+path = "fuzz_targets/core_redirect.rs"
 test = false
 doc = false
 bench = false
@@ -75,6 +130,20 @@ bench = false
 [[bin]]
 name = "core_types"
 path = "fuzz_targets/core_types.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_uri"
+path = "fuzz_targets/core_uri.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "iri_origin"
+path = "fuzz_targets/iri_origin.rs"
 test = false
 doc = false
 bench = false
@@ -138,6 +207,62 @@ bench = false
 [[bin]]
 name = "h2_client_conn"
 path = "fuzz_targets/h2_client_conn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "header_fields"
+path = "fuzz_targets/header_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_frame"
+path = "fuzz_targets/ws_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "uri_templates"
+path = "fuzz_targets/uri_templates.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_handshake"
+path = "fuzz_targets/ws_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_formats"
+path = "fuzz_targets/json_formats.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_conn"
+path = "fuzz_targets/ws_conn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_query"
+path = "fuzz_targets/core_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_incremental"
+path = "fuzz_targets/core_incremental.rs"
 test = false
 doc = false
 bench = false

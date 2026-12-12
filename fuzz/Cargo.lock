@@ -54,6 +54,7 @@ dependencies = [
  "hypertxt-core",
  "hypertxt-h1",
  "hypertxt-h2",
+ "hypertxt-ws",
  "libfuzzer-sys",
 ]
 
@@ -66,6 +67,13 @@ dependencies = [
 
 [[package]]
 name = "hypertxt-h2"
+version = "0.0.0-dev"
+dependencies = [
+ "hypertxt-core",
+]
+
+[[package]]
+name = "hypertxt-ws"
 version = "0.0.0-dev"
 dependencies = [
  "hypertxt-core",

@@ -13,7 +13,10 @@
 //! without content that asks for `Upgrade: h2c`, continues in HTTP/2,
 //! where requests are served concurrently on one connection. Bytes that
 //! are not the preface are served as HTTP/1.1, so a malformed preface
-//! gets an HTTP/1.1 answer rather than `GOAWAY`.
+//! gets an HTTP/1.1 answer rather than `GOAWAY`. With the `priority`
+//! feature, HTTP/2 responses are sent in the order of their priorities
+//! (RFC 9218): the client's `Priority` field and `PRIORITY_UPDATE` frames,
+//! refined by a `Priority` field the service sets in the response.
 //!
 //! With the `query` feature, [`query`] checks QUERY requests (RFC 10008)
 //! and builds the responses that refuse them.
@@ -30,7 +33,9 @@
 //!
 //! A request that expects `100-continue` gets the 100 response only when
 //! the service starts reading its body; a service that answers without
-//! reading it refuses the body, and the connection then closes.
+//! reading it refuses the body, and the connection then closes. Other
+//! interim responses, such as 103 (Early Hints), go through the request's
+//! [`Informational`] sender.
 //!
 //! Limits to keep in mind: there is no time limit on writing a response
 //! to a peer that stops reading, nor on receiving a request body, and no
@@ -54,11 +59,20 @@
 //! # }
 //! ```
 
+#[cfg(feature = "conditional")]
+mod conditional;
 mod conn;
+#[cfg(feature = "early-data")]
+mod early_data;
 #[cfg(feature = "h2")]
 mod h2;
+mod informational;
+#[cfg(feature = "negotiation")]
+mod negotiation;
 #[cfg(feature = "query")]
 pub mod query;
+#[cfg(feature = "range")]
+mod range;
 
 use std::future::Future;
 use std::io;
@@ -72,7 +86,16 @@ use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 
 use crate::body::Body;
 
+#[cfg(feature = "conditional")]
+pub use conditional::check_preconditions;
 pub use conn::serve_connection;
+#[cfg(feature = "early-data")]
+pub use early_data::RejectEarlyData;
+pub use informational::Informational;
+#[cfg(feature = "negotiation")]
+pub use negotiation::choose_media_type;
+#[cfg(feature = "range")]
+pub use range::{MAX_RANGES, respond_with_ranges};
 
 /// Answers requests.
 ///
@@ -97,7 +120,7 @@ where
 /// A connection that switched protocols: the service answered an
 /// `Upgrade` request with 101 (Switching Protocols), or a `CONNECT`
 /// request with 2xx.
-#[derive(Debug)]
+#[non_exhaustive]
 pub struct Upgraded<T> {
     /// The request that asked for the switch.
     pub request: RequestHead,
@@ -105,6 +128,46 @@ pub struct Upgraded<T> {
     pub io: T,
     /// Bytes already received from the peer in the new protocol.
     pub read_buf: Vec<u8>,
+    /// Where the response asked the connection to go.
+    #[cfg_attr(not(feature = "ws"), allow(dead_code))]
+    pub(crate) claim: Option<crate::body::Claim>,
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Upgraded<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Upgraded")
+            .field("request", &self.request)
+            .field("io", &self.io)
+            .field("read_buf", &self.read_buf)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "ws")]
+impl<T> Upgraded<T>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+{
+    /// Hands the connection to the [`websocket::Upgrade`] of the response
+    /// that switched protocols, as [`Server`] does before it calls the
+    /// [`on_upgrade`](Builder::on_upgrade) hook. Gives the connection
+    /// back when the response did not come from
+    /// [`Accept`](crate::websocket::Accept); if its `Upgrade` was dropped,
+    /// the connection is closed.
+    ///
+    /// [`websocket::Upgrade`]: crate::websocket::Upgrade
+    pub fn deliver(mut self) -> Option<Self> {
+        match self.claim.take() {
+            Some(claim) => {
+                // A WebSocket whose `Upgrade` is gone is dropped: the
+                // connection switched to it, so no other protocol can
+                // take over.
+                let _ = claim.send((Box::new(self.io), self.read_buf));
+                None
+            }
+            None => Some(self),
+        }
+    }
 }
 
 type UpgradeHook = Arc<dyn Fn(Upgraded<TcpStream>) + Send + Sync>;
@@ -119,6 +182,9 @@ pub struct Config {
     /// The HTTP/2 settings, when `h2c` is accepted.
     #[cfg(feature = "h2")]
     pub(crate) http2: Option<hypertxt_h2::Config>,
+    /// The alternative services advertised, and their field value.
+    #[cfg(feature = "alt-svc")]
+    pub(crate) alt_svc: Option<(hypertxt_core::alt_svc::AltSvc, hypertxt_core::HeaderValue)>,
     on_upgrade: Option<UpgradeHook>,
 }
 
@@ -131,6 +197,8 @@ impl Default for Config {
             date_header: true,
             #[cfg(feature = "h2")]
             http2: Some(hypertxt_h2::Config::default()),
+            #[cfg(feature = "alt-svc")]
+            alt_svc: None,
             on_upgrade: None,
         }
     }
@@ -145,6 +213,8 @@ impl std::fmt::Debug for Config {
             .field("date_header", &self.date_header);
         #[cfg(feature = "h2")]
         f.field("http2", &self.http2);
+        #[cfg(feature = "alt-svc")]
+        f.field("alt_svc", &self.alt_svc.as_ref().map(|(a, _)| a));
         f.field("on_upgrade", &self.on_upgrade.is_some()).finish()
     }
 }
@@ -200,6 +270,56 @@ impl Builder {
     #[cfg(feature = "h2")]
     pub fn http2_config(mut self, config: hypertxt_h2::Config) -> Self {
         self.config.http2 = Some(config);
+        self
+    }
+
+    /// Whether `h2c` connections accept extended `CONNECT` requests (RFC
+    /// 8441, default off), and turns HTTP/2 on: the server sends
+    /// `SETTINGS_ENABLE_CONNECT_PROTOCOL`, and a request with a `:protocol`
+    /// such as `websocket` reaches the service with
+    /// [`RequestHead::protocol`] set. A 2xx answer opens a tunnel: the
+    /// request body carries what the client sends, the response body what
+    /// the server sends, and the end of either body closes that direction.
+    /// `Content-Length` and `Transfer-Encoding` are not sent in a 2xx
+    /// answer to `CONNECT` (RFC 9110 §9.3.6). If the service drops the
+    /// request body, what the client sends next is discarded while the
+    /// response body still flows.
+    ///
+    /// `false` only clears the setting and leaves HTTP/2 as it is. The
+    /// setting lives in the HTTP/2 configuration, so a later
+    /// [`http2_config`](Self::http2_config) replaces it.
+    #[cfg(feature = "extended-connect")]
+    pub fn extended_connect(mut self, enabled: bool) -> Self {
+        if let Some(config) = &mut self.config.http2 {
+            config.enable_connect_protocol = enabled;
+        } else if enabled {
+            let mut config = hypertxt_h2::Config::default();
+            config.enable_connect_protocol = true;
+            self.config.http2 = Some(config);
+        }
+        self
+    }
+
+    /// Advertises alternative services (RFC 7838).
+    ///
+    /// Every response that carries no `Alt-Svc` field of its own gets the
+    /// advertisement, except 421 (Misdirected Request), whose field
+    /// clients ignore (§6), and the 2xx response to a plain `CONNECT`,
+    /// which opens a tunnel. HTTP/1.1 sends it as the field. HTTP/2 sends
+    /// an `ALTSVC` frame on the stream of the first response for each
+    /// authority of a connection, again once half the shortest `ma` has
+    /// passed so that clients keep it fresh, and falls back to the field
+    /// past 16 authorities.
+    ///
+    /// `None` (the default) or an empty list advertises nothing;
+    /// [`AltSvc::Clear`](hypertxt_core::alt_svc::AltSvc::Clear) asks
+    /// clients to forget earlier advertisements.
+    #[cfg(feature = "alt-svc")]
+    pub fn alt_svc(mut self, alt_svc: Option<hypertxt_core::alt_svc::AltSvc>) -> Self {
+        self.config.alt_svc = alt_svc.and_then(|a| {
+            let value = a.to_header_value().ok()?;
+            Some((a, value))
+        });
         self
     }
 
@@ -281,9 +401,14 @@ impl Server {
             let service = Arc::clone(&service);
             let config = Arc::clone(&config);
             tokio::spawn(async move {
-                if let Ok(Some(upgraded)) = serve_connection(stream, &*service, &config).await
-                    && let Some(hook) = &config.on_upgrade
-                {
+                let Ok(Some(upgraded)) = serve_connection(stream, &*service, &config).await else {
+                    return;
+                };
+                #[cfg(feature = "ws")]
+                let Some(upgraded) = upgraded.deliver() else {
+                    return;
+                };
+                if let Some(hook) = &config.on_upgrade {
                     hook(upgraded);
                 }
             });

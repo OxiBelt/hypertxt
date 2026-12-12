@@ -13,9 +13,26 @@ pub type Target = (&'static str, fn(&[u8]), fn() -> Vec<Vec<u8>>);
 /// Every fuzz target.
 pub const TARGETS: &[Target] = &[
     ("core_types", crate::core_types, core_types),
+    ("core_auth", crate::core_auth, core_auth),
+    ("core_cache", crate::core_cache, core_cache),
+    (
+        "core_conditional",
+        crate::core_conditional,
+        core_conditional,
+    ),
     ("core_encoding", crate::core_encoding, core_encoding),
+    ("core_alt_svc", crate::core_alt_svc, core_alt_svc),
     ("core_field", crate::core_field, core_field),
+    (
+        "core_negotiation",
+        crate::core_negotiation,
+        core_negotiation,
+    ),
+    ("core_range", crate::core_range, core_range),
+    ("core_redirect", crate::core_redirect, core_redirect),
     ("core_semantics", crate::core_semantics, core_semantics),
+    ("core_uri", crate::core_uri, core_uri),
+    ("iri_origin", crate::iri_origin, iri_origin),
     ("core_query", crate::core_query, core_query),
     (
         "core_incremental",
@@ -51,7 +68,141 @@ pub const TARGETS: &[Target] = &[
         crate::h2_client_conn,
         crate::h2_conn::client_seeds,
     ),
+    ("ws_frame", crate::ws_frame, ws_frame),
+    ("ws_handshake", crate::ws_handshake, ws_handshake),
+    ("ws_conn", crate::ws_conn, ws_conn),
+    ("header_fields", crate::header_fields, header_fields),
+    ("uri_templates", crate::uri_templates, uri_templates),
+    ("json_formats", crate::json_formats, json_formats),
 ];
+
+/// Programs for `ws_conn`: a server and a client receiving fragments,
+/// control frames and a close frame, and sending.
+fn ws_conn() -> Vec<Vec<u8>> {
+    use crate::input::put_field;
+    use hypertxt_ws::frame::{FrameHeader, OpCode, apply_mask};
+
+    let frame = |masked: bool, fin: bool, opcode: u8, payload: &[u8]| {
+        let mask = masked.then_some([1, 2, 3, 4]);
+        let mut out = Vec::new();
+        FrameHeader {
+            fin,
+            rsv: 0,
+            opcode: OpCode::new(opcode).unwrap(),
+            mask,
+            payload_len: payload.len() as u64,
+        }
+        .encode(&mut out)
+        .unwrap();
+        let start = out.len();
+        out.extend_from_slice(payload);
+        if let Some(key) = mask {
+            apply_mask(&mut out[start..], key, 0);
+        }
+        out
+    };
+    let mut seeds = Vec::new();
+    for (client, limit) in [(false, 0), (true, 0), (false, 3)] {
+        let masked = !client;
+        let mut peer = frame(masked, false, 0x1, "hé".as_bytes());
+        peer.extend(frame(masked, true, 0x9, b"ping"));
+        peer.extend(frame(masked, true, 0x0, b"llo"));
+        peer.extend(frame(masked, true, 0x2, &[0; 130]));
+        peer.extend(frame(masked, true, 0x8, b"\x03\xe8bye"));
+        let mut seed = vec![u8::from(client), limit];
+        seed.push(1);
+        put_short_field(&mut seed, b"hello");
+        seed.push(0);
+        put_field(&mut seed, &peer);
+        seed.extend_from_slice(&[6, 0xff, 0xff]);
+        seed.push(5);
+        seed.extend_from_slice(&[0x03, 0xe8, 0, 1]);
+        seeds.push(seed);
+    }
+    seeds
+}
+
+fn ws_frame() -> Vec<Vec<u8>> {
+    [
+        // §5.7: "Hello" unmasked and masked, fragmented, a ping.
+        &b"\x81\x05Hello"[..],
+        b"\x81\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58\x01\x03Hel\x80\x02lo",
+        b"\x89\x05Hello\x8a\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58",
+        // 16- and 64-bit lengths, one not minimal.
+        b"\x82\x7e\x01\x00",
+        b"\x82\x7f\x00\x00\x00\x00\x00\x00\x00\x03abc",
+        // Close frames: a code and reason, empty, one octet, masked.
+        b"\x88\x05\x03\xe8bye\x88\x00\x88\x01\x03",
+        b"\x88\x82\x01\x02\x03\x04\x02\xea",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn ws_handshake() -> Vec<Vec<u8>> {
+    [
+        // §1.2 and §1.3.
+        &b"\x00GET /chat HTTP/1.1\r\nHost: server.example.com\r\n\
+           Upgrade: websocket\r\nConnection: Upgrade\r\n\
+           Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+           Origin: http://example.com\r\n\
+           Sec-WebSocket-Protocol: chat, superchat\r\n\
+           Sec-WebSocket-Version: 13\r\n\r\n"[..],
+        b"\x00GET / HTTP/1.1\r\nHost: a\r\nUpgrade: WebSocket\r\n\
+          Connection: keep-alive, Upgrade\r\n\
+          Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\
+          Sec-WebSocket-Version: 8\r\n\r\n",
+        b"\x01HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+          Connection: Upgrade\r\n\
+          Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\
+          Sec-WebSocket-Protocol: chat\r\n\r\n",
+        b"\x01HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+          Connection: Upgrade\r\nSec-WebSocket-Accept: x\r\n\r\n",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_auth() -> Vec<Vec<u8>> {
+    [
+        &br#"Newauth realm="apps", type=1, title="Login to \"apps\"", Basic realm="simple""#[..],
+        b"Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==",
+        br#"Digest username="Mufasa", realm="http-auth@example.org", nc=00000001"#,
+        b"Negotiate, Bearer , Other x=\"\"",
+        br#"nextnonce="abc", qop=auth"#,
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_conditional() -> Vec<Vec<u8>> {
+    [
+        (0x24, &b"if-none-match: W/\"v\", \"x\""[..]),
+        (
+            0x06,
+            b"if-match: *\nif-unmodified-since: Sun, 06 Nov 1994 08:49:37 GMT",
+        ),
+        (0x30, b"if-match: \"v\"\nif-none-match: *"),
+        (
+            0x20,
+            b"if-modified-since: Sunday, 06-Nov-94 08:49:37 GMT\netag: \"v\"",
+        ),
+        (
+            0x04,
+            b"if-range: \"v\"\nvary: accept\ncontent-type: text/plain",
+        ),
+    ]
+    .iter()
+    .map(|&(selector, rest)| {
+        let mut input = vec![selector];
+        input.extend_from_slice(rest);
+        input
+    })
+    .collect()
+}
 
 fn core_encoding() -> Vec<Vec<u8>> {
     [
@@ -63,6 +214,19 @@ fn core_encoding() -> Vec<Vec<u8>> {
         b"CPNMUOJ1E8======",
         b"666f6F",
         b"Zh==",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_alt_svc() -> Vec<Vec<u8>> {
+    [
+        &b"\x00h2=\":8000\""[..],
+        b"\x13h3=\":443\"; ma=3600, h2=\"alt.example:443\"; persist=1",
+        b"\x21w%3Dx%3Ay#z=\"[::1]:1\"; ma=60\nh2=\":443\"",
+        b"\x05clear",
+        b"\xffh2=\":443\", clear",
     ]
     .iter()
     .map(|s| s.to_vec())
@@ -141,6 +305,162 @@ fn core_semantics() -> Vec<Vec<u8>> {
         br#"multipart/form-data;boundary="a b""#,
         br#"W/"xyzzy""#,
         br#""a", W/"b,c" ,, "d""#,
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn iri_origin() -> Vec<Vec<u8>> {
+    [
+        "http://r\u{e9}sum\u{e9}.example.org/\u{3c0}?\u{e000}#\u{1f600}",
+        "http://\u{e1}/b/c/d;p?q\n../\u{3c0}/./g?y#s",
+        "http://www.example.org/D%C3%BCrst%FC%e2%80%ae",
+        "x:/a/b\n..//\u{3c0}",
+        "https://Example.COM:8443",
+        "https://a.example http://[::1]:81",
+        "null",
+        "foo://h:1",
+        "http://%31.2.3.4/%D8%9C",
+        "http://[V1.A]:80",
+        "Ws://M:84403",
+    ]
+    .iter()
+    .map(|s| s.as_bytes().to_vec())
+    .collect()
+}
+
+fn core_uri() -> Vec<Vec<u8>> {
+    [
+        &b"https://user:pw@[::1]:8080/a/./b/../c?q=1#f"[..],
+        b"http://a/b/c/d;p?q\n../../g?y#s",
+        b"eXAMPLE://a/./b/../b/%63/%7bfoo%7d",
+        b"x:/a/b\n..//g",
+        b"mailto:a@example.com",
+        b"http://a/b\nftp:x",
+        b"urn:example:a/../b",
+        b"http://h/a b/?x=<1>#f#g",
+        b"//h:/p",
+        b"192.0.2.1",
+        b"[v7.a:b]",
+        b"/a{b}%zz?c|d",
+        b"%41%2f%",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_cache() -> Vec<Vec<u8>> {
+    [
+        (0, &b"cache-control: max-age=60, must-revalidate\netag: \"v1\"\n\naccept: */*"[..]),
+        (1, b"Cache-Control: s-maxage=10, private=\"set-cookie\"\nAge: 5\nDate: Tue, 14 Nov 2023 22:13:20 GMT"),
+        (4, b"expires: 0\nvary: accept-language\n\naccept-language: en\ncache-control: max-stale=30"),
+        (2, b"last-modified: SUN, 06 NOV 1994 08:49:37 gmt\ncontent-location: /a/c\nlocation: http://other/"),
+        (0, b"Thu, 01 Dec 1994 16:00:00 GMT"),
+    ]
+    .iter()
+    .map(|(selector, rest)| {
+        let mut input = vec![*selector, 3, 9];
+        input.extend_from_slice(rest);
+        input
+    })
+    .collect()
+}
+
+fn core_negotiation() -> Vec<Vec<u8>> {
+    [
+        &b"text/*;q=0.3, text/plain;q=0.7, text/plain;format=flowed, */*;q=0.5"[..],
+        b"text/html;level=1;q=0.5;ext=x\napplication/json",
+        b"iso-8859-5, unicode-1-1;q=0.8",
+        b"gzip;q=1.0, identity; q=0.5, *;q=0",
+        b"da, en-gb;q=0.8, en;q=0.7\n*;q=0.1",
+        b"Accept-Language",
+        b"Origin, ACCEPT\naccept",
+        b"*\nUser-Agent",
+        b"x-gzip;q=0.5, gzip, x-compress;q=0",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_range() -> Vec<Vec<u8>> {
+    [
+        &b"bytes=0-499, 500-, -500"[..],
+        b"bytes=500-700,601-999,0-9",
+        b"Bytes=0-0,2-2,4-4,6-6,8-8",
+        b"bytes 42-1233/1234",
+        b"bytes */1234",
+        b"bytes 42-1233/*",
+    ]
+    .iter()
+    .map(|rest| {
+        let mut input = vec![0x10, 0x27, 3];
+        input.extend_from_slice(rest);
+        input
+    })
+    .collect()
+}
+
+fn core_redirect() -> Vec<Vec<u8>> {
+    [
+        (1, 2, &b"../c?d#e"[..]),
+        (3, 3, b"http://a/b#f\n//other:81/x"),
+        (5, 2, b"https://h/p\nhttp://h/p"),
+        (6, 1, b"/ \xc3\xa9"),
+        (2, 0, b"http://u@h/"),
+    ]
+    .iter()
+    .map(|&(status, method, rest)| {
+        let mut input = vec![status, method];
+        input.extend_from_slice(rest);
+        input
+    })
+    .collect()
+}
+
+fn header_fields() -> Vec<Vec<u8>> {
+    [
+        &b"u=2, i"[..],
+        b"a=(1 2.5 \"s\" tok :YWJj: ?0 @1659578233 %\"%c3%a9\");x=1, b",
+        b"UTF-8'de'n%c3%a4chstes%20Kapitel",
+        b"iso-8859-1'en'%A3%20rates",
+        b"attachment; filename=\"EURO rates\"; filename*=utf-8''%e2%82%ac%20rates",
+        b"inline; filename=\"../../etc/passwd\"",
+        b"</TheBook/chapter2>; rel=\"previous\"; title*=UTF-8'de'letztes%20Kapitel, \
+          <http://example.org/>; rel=\"start http://example.net/relation/other\"; anchor=\"#x\"",
+        b"Sec-CH-UA, Sec-CH-UA-Platform;x=1",
+        b"@1688169599",
+        b"Sat, 31 Dec 2018 23:59:59 GMT",
+        b"Monday, 31-Dec-18 23:59:59 GMT",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn uri_templates() -> Vec<Vec<u8>> {
+    [
+        &b"{var}/{+path}{?list*,keys}{#hello}"[..],
+        b"X{.list}{/keys*}{;keys,empty}{&var:3}",
+        b"{long}{long}{long}{long}{long}",
+        b"\"/{username}\"; rel=\"item\", \"/books/{book_id}/author\"; anchor=\"#{book_id}\"; title=%\"%c3%a9\"",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn json_formats() -> Vec<Vec<u8>> {
+    [
+        &br#"{"type":"https://example.com/probs/out-of-credit","status":403,"title":"x","balance":30,"accounts":["/a","/b"]}"#[..],
+        br#"[1, -0.5e3, true, null, "\u00e9\ud83d\ude00", {"a": {}}]"#,
+        br#"{"linkset":[{"anchor":"https://example.net/bar","next":[{"href":"https://example.com/foo","type":"text/html","hreflang":["en","de"],"title*":[{"value":"n\u00e4chstes","language":"de"}],"foo":["a","b"]}]}]}"#,
+        br#"{"linkset":[{"anchor":"https://www.example.com/.well-known/api-catalog","item":[{"href":"https://developer.example.com/apis/foo_api"}],"api-catalog":"https://www.example.net/.well-known/api-catalog"}]}"#,
+        b"<https://example.org/a>\n; rel=\"author\"\n; anchor=\"https://example.org/r\",\n<https://example.org/b>; rel=memento",
+        br#"{"linkset":[{"next":[{"href":"/a","type":"a","type*":[{"value":"b"},{"value":"c"}],"media*":[{"value":"m"},{"value":"n","language":"en"}]}]}]}"#,
+        br#"{"linkset":[{"next":[{"href":"/a","title":"a","TITLE":"b","Media*":[{"value":"m"},{"value":"n"}]}]}]}"#,
     ]
     .iter()
     .map(|s| s.to_vec())
@@ -242,6 +562,12 @@ fn h2_frame() -> Vec<Vec<u8>> {
     out.extend_from_slice(b"\x00\x00\x04\x00\x08\x00\x00\x00\x01\x02ab");
     out.extend_from_slice(b"\x00\x00\x05\x02\x00\x00\x00\x00\x03\x00\x00\x00\x01\x10");
     out.extend_from_slice(b"\x00\x00\x01\xfa\x00\x00\x00\x00\x00x");
+    // Extension frames: ALTSVC on stream 0 and on a stream, ORIGIN and
+    // PRIORITY_UPDATE.
+    frame::encode_altsvc(&mut out, StreamId::ZERO, b"http://a", b"h2=\":443\"").unwrap();
+    frame::encode_altsvc(&mut out, one, b"", b"clear").unwrap();
+    frame::encode_origin(&mut out, &[b"https://a", b"bad", b"http://b:8080"]).unwrap();
+    frame::encode_priority_update(&mut out, one, b"u=1, i").unwrap();
     let mut large = out.clone();
     large[0] = 1;
     vec![out, large]

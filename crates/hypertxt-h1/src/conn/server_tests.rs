@@ -293,7 +293,7 @@ fn unrequested_switch_is_refused() {
     let mut conn = ServerConnection::new();
     conn.receive(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
     events(&mut conn);
-    let head = ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS);
+    let head = switching();
     assert_eq!(
         conn.send_response(head).unwrap_err().kind(),
         ErrorKind::User(UserError::InvalidHead)
@@ -407,8 +407,7 @@ fn error_while_switching_closes() {
           Transfer-Encoding: chunked\r\n\r\n",
     );
     events(&mut conn);
-    conn.send_response(ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS))
-        .unwrap();
+    conn.send_response(switching()).unwrap();
     conn.receive(b"zz\r\n");
     assert_eq!(conn.poll_event().unwrap_err().kind(), ErrorKind::Chunk);
     assert!(conn.is_closed());
@@ -433,9 +432,7 @@ fn http10_upgrade_is_ignored() {
     conn.receive(b"GET / HTTP/1.0\r\nConnection: upgrade\r\nUpgrade: x\r\n\r\n");
     events(&mut conn);
     assert_eq!(
-        conn.send_response(ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS))
-            .unwrap_err()
-            .kind(),
+        conn.send_response(switching()).unwrap_err().kind(),
         ErrorKind::User(UserError::InvalidHead)
     );
 }
@@ -565,11 +562,80 @@ fn no_switch_after_a_framing_error() {
     assert!(conn.poll_event().is_err());
     assert!(!conn.is_awaiting_request());
     assert_eq!(
+        conn.send_response(switching()).unwrap_err().kind(),
+        ErrorKind::User(UserError::InvalidHead)
+    );
+}
+
+/// A 101 response that names the protocol.
+fn switching() -> ResponseHead {
+    let mut head = ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS);
+    head.headers
+        .append(HeaderName::UPGRADE, HeaderValue::from_static("x"));
+    head
+}
+
+#[test]
+fn switch_needs_upgrade() {
+    let mut conn = ServerConnection::new();
+    conn.receive(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: upgrade\r\nUpgrade: x\r\n\r\n");
+    events(&mut conn);
+    assert_eq!(
         conn.send_response(ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS))
             .unwrap_err()
             .kind(),
         ErrorKind::User(UserError::InvalidHead)
     );
+    let mut empty = ResponseHead::new(StatusCode::SWITCHING_PROTOCOLS);
+    empty
+        .headers
+        .append(HeaderName::UPGRADE, HeaderValue::from_static(""));
+    assert_eq!(
+        conn.send_response(empty).unwrap_err().kind(),
+        ErrorKind::User(UserError::InvalidHead)
+    );
+    conn.send_response(switching()).unwrap();
+}
+
+#[test]
+fn no_transfer_encoding_to_http10_without_body() {
+    for request in [
+        &b"HEAD / HTTP/1.0\r\n\r\n"[..],
+        &b"GET / HTTP/1.0\r\n\r\n"[..],
+    ] {
+        let mut conn = ServerConnection::new();
+        conn.receive(request);
+        events(&mut conn);
+        let status = if request.starts_with(b"HEAD") {
+            StatusCode::OK
+        } else {
+            StatusCode::NOT_MODIFIED
+        };
+        let mut head = ResponseHead::new(status);
+        head.headers.append(
+            HeaderName::TRANSFER_ENCODING,
+            HeaderValue::from_static("chunked"),
+        );
+        assert_eq!(
+            conn.send_response(head).unwrap_err().kind(),
+            ErrorKind::User(UserError::InvalidHead)
+        );
+    }
+}
+
+#[test]
+fn error_response_without_length_is_close_delimited() {
+    let mut conn = ServerConnection::new();
+    conn.receive(b"GET / HTTP/1.0\r\nX : y\r\n\r\n");
+    assert!(conn.poll_event().is_err());
+    conn.send_response(ResponseHead::new(StatusCode::BAD_REQUEST))
+        .unwrap();
+    conn.send_data(b"bad").unwrap();
+    conn.finish(&HeaderMap::new()).unwrap();
+    let out = output(&mut conn);
+    assert!(!out.contains("transfer-encoding"), "{out}");
+    assert!(out.ends_with("\r\n\r\nbad"), "{out}");
+    assert!(conn.is_closed());
 }
 
 // RFC 9931 §8, Figure 1: the client forwarded tunnel data before the
