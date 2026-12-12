@@ -30,8 +30,9 @@ pub enum TargetForm {
 /// HTTP/1.1, no target, `CONNECT` without a port, `*` with a method other
 /// than `OPTIONS`, no authority and no `Host` in HTTP/1.1, several `Host`
 /// fields, one that is not an authority or that differs from the head's
-/// authority, or a field value that HTTP/1.1 cannot carry (see
-/// [`check_fields`]).
+/// authority, a field value that HTTP/1.1 cannot carry (see
+/// [`check_fields`]), or a [`protocol`](RequestHead::protocol), which only
+/// extended `CONNECT` in HTTP/2 carries (RFC 8441).
 pub fn write_request_head(
     head: &RequestHead,
     form: TargetForm,
@@ -39,6 +40,9 @@ pub fn write_request_head(
 ) -> Result<(), Error> {
     let invalid = || Error::user(UserError::InvalidHead);
     let version = version_str(head.version).ok_or_else(invalid)?;
+    if head.protocol.is_some() {
+        return Err(invalid());
+    }
     let mut hosts = head.headers.get_all(HeaderName::HOST);
     let has_host = match (hosts.next(), hosts.next()) {
         (None, _) => false,
@@ -231,6 +235,10 @@ mod tests {
         cases.push(head);
         let mut head = ok.clone();
         head.path = None;
+        cases.push(head);
+        let mut head = ok.clone();
+        head.method = Method::CONNECT;
+        head.protocol = Some(hypertxt_core::Protocol::WEBSOCKET);
         cases.push(head);
         for value in [&b"a\x01"[..], b" a", b"a\t", b"a\x7f"] {
             let mut head = ok.clone();

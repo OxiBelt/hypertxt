@@ -18,6 +18,7 @@ pub mod input;
 pub mod seeds;
 
 mod core_auth;
+mod core_alt_svc;
 mod core_encoding;
 mod core_field;
 mod core_redirect;
@@ -31,8 +32,12 @@ mod h2_conn;
 mod h2_frame;
 mod hpack;
 mod iri_origin;
+mod ws_conn;
+mod ws_frame;
+mod ws_handshake;
 
 pub use core_auth::core_auth;
+pub use core_alt_svc::core_alt_svc;
 pub use core_encoding::core_encoding;
 pub use core_field::core_field;
 pub use core_redirect::core_redirect;
@@ -46,6 +51,9 @@ pub use h2_conn::{h2_client_conn, h2_server_conn};
 pub use h2_frame::h2_frame;
 pub use hpack::hpack;
 pub use iri_origin::iri_origin;
+pub use ws_conn::ws_conn;
+pub use ws_frame::ws_frame;
+pub use ws_handshake::ws_handshake;
 
 use hypertxt_h1::Limits;
 

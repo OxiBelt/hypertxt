@@ -17,9 +17,10 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-hypertxt-core = { path = "../crates/hypertxt-core", features = ["auth", "iri", "origin", "redirect"] }
+hypertxt-core = { path = "../crates/hypertxt-core", features = ["alt-svc", "auth", "iri", "origin", "redirect"] }
 hypertxt-h1 = { path = "../crates/hypertxt-h1" }
-hypertxt-h2 = { path = "../crates/hypertxt-h2" }
+hypertxt-h2 = { path = "../crates/hypertxt-h2", features = ["alt-svc", "extended-connect", "origin-frame", "priority"] }
+hypertxt-ws = { path = "../crates/hypertxt-ws" }
 libfuzzer-sys = "0.4"
 
 [lints.rust]
@@ -47,6 +48,13 @@ bench = false
 [[bin]]
 name = "core_encoding"
 path = "fuzz_targets/core_encoding.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_alt_svc"
+path = "fuzz_targets/core_alt_svc.rs"
 test = false
 doc = false
 bench = false
@@ -152,6 +160,27 @@ bench = false
 [[bin]]
 name = "h2_client_conn"
 path = "fuzz_targets/h2_client_conn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_frame"
+path = "fuzz_targets/ws_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_handshake"
+path = "fuzz_targets/ws_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_conn"
+path = "fuzz_targets/ws_conn.rs"
 test = false
 doc = false
 bench = false
