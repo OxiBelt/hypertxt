@@ -132,6 +132,14 @@ header_names! {
     WWW_AUTHENTICATE = "www-authenticate";
 }
 
+// Fields of the header-field modules (structured fields, links, content
+// disposition, origins and related RFCs), kept apart from the RFC 9110
+// list.
+header_names! {
+    /// `origin` (RFC 6454 §7).
+    ORIGIN = "origin";
+}
+
 impl HeaderName {
     /// A name from a static string, for constants.
     ///
