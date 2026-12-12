@@ -40,9 +40,10 @@
 //! resets the stream with `CANCEL`, which ends both directions. HTTP/1.1
 //! cannot carry a protocol, so the request fails there.
 //!
-//! With the `basic` and `bearer` features, [`BasicAuthenticator`] and
-//! [`BearerAuthenticator`] answer the challenges of those schemes (RFC
-//! 7617, RFC 6750) for one [`ProtectionSpace`] through
+//! With the `basic`, `bearer` and `digest-auth` features,
+//! [`BasicAuthenticator`], [`BearerAuthenticator`] and
+//! [`DigestAuthenticator`] answer the challenges of those schemes (RFC
+//! 7617, RFC 6750, RFC 7616) for one [`ProtectionSpace`] through
 //! [`Builder::authenticator`].
 //!
 //! With the `ws` feature, [`Client::websocket`] opens WebSocket
@@ -75,6 +76,8 @@ mod basic;
 mod bearer;
 #[cfg(feature = "cache")]
 mod cache;
+#[cfg(feature = "digest-auth")]
+mod digest;
 mod exchange;
 #[cfg(feature = "h2")]
 mod h2;
@@ -109,6 +112,8 @@ pub use basic::BasicAuthenticator;
 pub use bearer::BearerAuthenticator;
 #[cfg(feature = "cache")]
 pub use cache::MemoryCache;
+#[cfg(feature = "digest-auth")]
+pub use digest::DigestAuthenticator;
 #[cfg(feature = "redirect")]
 pub use redirect::{RedirectAttempt, RedirectPolicy};
 #[cfg(any(feature = "basic", feature = "bearer", feature = "digest-auth"))]

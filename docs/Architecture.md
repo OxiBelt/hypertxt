@@ -774,6 +774,31 @@ With `h1`, the `basic` and `bearer` features of `hypertxt` add:
   URI query only by opt-in, and answers `401`, `400` or `403` with the
   `Bearer` challenge and error code of RFC 6750 §3.1.
 
+With `h1`, `digest-auth` adds `client::DigestAuthenticator` and
+`server::RequireDigest` in the same way:
+
+- The authenticator answers the strongest `Digest` challenge of its
+  protection space (`MD5` only by opt-in) with `qop=auth`, since it does not
+  see the request body. It keeps one `DigestClient` session per realm (at
+  most 8) behind a lock, so that a challenge with a nonce it already used
+  continues the nonce count instead of replaying it, `stale=true` renews the
+  nonce, and a new challenge of the realm with a weaker algorithm or
+  without `userhash` is refused. The client has no hook that shows
+  responses to an authenticator, so `rspauth` and `nextnonce` of
+  `Authentication-Info` are not used yet.
+- The wrapper drives the caller's `DigestServer` with `qop=auth` only
+  (`auth-int` would need whole bodies before the service runs and before
+  the response head). Nonces come from the caller's `NonceKey`, bound to
+  the realm and valid for a set lifetime. The nonce counts of verified
+  requests go into a bounded in-memory store (a window of 64 counts per
+  nonce, at most 16384 nonces by default, each forgotten once it would be
+  stale anyway); when it is full of valid nonces, new nonces are answered
+  as stale rather than accepted without replay protection. Expired nonces
+  get `stale=true`, other failures a new challenge or `400`, and verified
+  requests `Authentication-Info` with `rspauth`. The lookup of passwords
+  or `H(A1)` is synchronous, as `DigestServer::verify` calls it between
+  steps whose timing it equalizes.
+
 TLS-only rules, such as sending `Bearer` tokens over TLS only, wait for the
 TLS integration; until then the opt-in above stands in for them.
 

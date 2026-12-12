@@ -21,10 +21,11 @@
 //! With the `query` feature, [`query`] checks QUERY requests (RFC 10008)
 //! and builds the responses that refuse them.
 //!
-//! With the `basic` and `bearer` features, [`RequireBasic`] and
-//! [`RequireBearer`] wrap an [`AuthenticatedService`] so that only
-//! requests with credentials of that scheme (RFC 7617, RFC 6750) that a
-//! caller's check accepts reach it; others get the scheme's challenge.
+//! With the `basic`, `bearer` and `digest-auth` features,
+//! [`RequireBasic`], [`RequireBearer`] and [`RequireDigest`] wrap an
+//! [`AuthenticatedService`] so that only requests with credentials of
+//! that scheme (RFC 7617, RFC 6750, RFC 7616) that a caller's check
+//! accepts reach it; others get the scheme's challenge.
 //!
 //! Request and response bodies are never buffered whole: a service reads
 //! the request content as it arrives and can send its response, and
@@ -73,6 +74,8 @@ mod bearer;
 #[cfg(feature = "conditional")]
 mod conditional;
 mod conn;
+#[cfg(feature = "digest-auth")]
+mod digest;
 #[cfg(feature = "early-data")]
 mod early_data;
 #[cfg(feature = "h2")]
@@ -106,6 +109,8 @@ pub use bearer::RequireBearer;
 #[cfg(feature = "conditional")]
 pub use conditional::check_preconditions;
 pub use conn::serve_connection;
+#[cfg(feature = "digest-auth")]
+pub use digest::{DEFAULT_MAX_NONCES, NONCE_COUNT_WINDOW, RequireDigest};
 #[cfg(feature = "early-data")]
 pub use early_data::RejectEarlyData;
 pub use informational::Informational;

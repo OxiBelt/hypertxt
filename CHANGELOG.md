@@ -6,6 +6,21 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt`: Digest access authentication (RFC 7616) in the Tokio client
+  and server, with `h1` and the `digest-auth` feature (which now turns
+  `auth` on). `client::DigestAuthenticator` answers the strongest `Digest`
+  challenge of its `client::ProtectionSpace` (`MD5` only by opt-in) with
+  `qop=auth`, keeps a session per realm so that a reused nonce continues
+  its nonce count, renews it on `stale=true`, refuses a new challenge with
+  a weaker algorithm or without `userhash`, and sends nothing to an `http`
+  origin without `allow_insecure_http`; it does not check `rspauth` yet,
+  for want of a response hook in the client. `server::RequireDigest`
+  issues challenges on stateless `NonceKey` nonces, verifies credentials
+  against a password or `H(A1)` from the caller's lookup, refuses replayed
+  nonce counts with a bounded in-memory store, answers expired nonces with
+  `stale=true`, and adds `Authentication-Info` with `rspauth` to verified
+  responses. `hypertxt-security` adds `DigestServer::realm` and
+  `NonceKey::clock_skew`.
 - `hypertxt`: `Basic` (RFC 7617) and `Bearer` (RFC 6750) authentication in
   the Tokio client and server, with `h1` and the `basic` and `bearer`
   features (which now turn `auth` on). The client gets

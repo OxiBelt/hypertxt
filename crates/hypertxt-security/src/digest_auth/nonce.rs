@@ -116,6 +116,16 @@ impl NonceKey {
         self
     }
 
+    /// The tolerance for timestamps in the future, in the unit of `now`.
+    ///
+    /// A server that keeps the nonce counts it has seen can forget a
+    /// nonce first seen at `t` once `now` passes `t + max_age +
+    /// clock_skew`: the nonce was issued by `t + clock_skew` at the
+    /// latest, so [`check`](Self::check) finds it stale from then on.
+    pub fn clock_skew(&self) -> u64 {
+        self.clock_skew
+    }
+
     /// A nonce for time `now`, bound to `context`, with a salt from the
     /// provider's random source.
     pub fn issue(&self, now: u64, context: &[u8]) -> Result<String, Error> {

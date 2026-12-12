@@ -390,6 +390,11 @@ impl DigestServer {
         })
     }
 
+    /// The realm.
+    pub fn realm(&self) -> &[u8] {
+        &self.realm
+    }
+
     /// The server with these algorithms, one challenge each, in order of
     /// preference (§3.7). Fails if the list is empty, repeats an
     /// algorithm, or the provider lacks a hash.

@@ -198,6 +198,7 @@ mod rustcrypto {
         assert_eq!(values, [CHALLENGE_SHA256, CHALLENGE_MD5]);
         let stale = rfc_3_9_1_server().challenges(b"n2", true).unwrap();
         assert!(DigestChallenge::parse(&stale[0]).unwrap().stale());
+        assert_eq!(rfc_3_9_1_server().realm(), REALM.as_bytes());
     }
 
     #[test]
@@ -584,6 +585,8 @@ mod rustcrypto {
             .with_clock_skew(0);
         assert_eq!(strict.check(n, 1000, 60, b"realm"), NonceCheck::Valid);
         assert_eq!(strict.check(n, 999, 60, b"realm"), NonceCheck::Invalid);
+        assert_eq!(key.clock_skew(), DEFAULT_NONCE_CLOCK_SKEW);
+        assert_eq!(strict.clock_skew(), 0);
         let lenient = NonceKey::new(provider(), &[7; 32])
             .unwrap()
             .with_clock_skew(30);
