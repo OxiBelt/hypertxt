@@ -643,6 +643,8 @@ on them.
 | `problem-details` | `problem_details` | Problem Details for HTTP APIs (RFC 9457, which obsoletes RFC 7807): `application/problem+json`, members of the wrong type ignored, extensions kept; enables `json` | Done; the XML format is not supported |
 | `linkset` | `linkset` | Link sets (RFC 9264): `application/linkset` and `application/linkset+json`, converted to and from `Link`s; enables `link` and `json` | Done |
 | `api-catalog` | `api_catalog` | API catalogs (RFC 9727): the `/.well-known/api-catalog` path, the profile, catalog documents and `api-catalog` links; enables `linkset` | Done; serving the well-known URI is meant for HTTPS and waits for TLS |
+| `query` | `query` | The QUERY method (RFC 10008): `Accept-Query`, media types and ranges, request checks, redirect methods; needs `sf` | Done |
+| `incremental` | `incremental` | Incremental forwarding (RFC 10036): the `Incremental` field, `Proxy-Status` refusals (RFC 9209); needs `sf` | Done |
 
 `sf` parses exactly as RFC 9651 §4.2 says, without recursion and with
 allocations proportional to the input, so the field size limits of the
@@ -687,6 +689,10 @@ the `hypertxt` crate re-exports:
 | `delta`: `A-IM` with weights, `IM`, `Delta-Base`, a server's view of a delta request (`A-IM` with a delta coding and `If-None-Match` entity tags), the 226 and 406 heads; no delta or compression formats and no caching of 226 | `delta` | RFC 3229 | Done |
 | `tcn`: `Negotiate`, `TCN`, `Variant-Vary`, structured entity tags, list and choice responses with the 506 check; feature tags, sets, predicates and features attributes, `Accept-Features` with three-valued truth; `Alternates` with variant descriptions; no remote variant selection algorithm (RFC 2295 defines none) | `tcn` | RFC 2295 | Done |
 | 428, 429, 431, 511 | none | RFC 6585 | Constants; `hypertxt-h1` and `hypertxt-h2` answer 431 to field sections over their limits |
+
+`Method::QUERY` is not behind `query`: a registered method's safety and
+idempotence (RFC 9110 §16.1) do not depend on the features of a build, so
+the client retries a QUERY request like any idempotent one in every build.
 
 ## Open design questions
 

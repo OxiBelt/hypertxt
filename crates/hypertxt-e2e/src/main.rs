@@ -12,13 +12,23 @@
 //!   or `2`), as the harness runs curl with
 //!   `--write-out '\n%{http_version}'`. With `h2c` the client uses HTTP/2
 //!   prior knowledge;
+//! - `query <protocol> <url>`: as `client`, but sends a `QUERY` request
+//!   (RFC 10008) with [`BODY`] as its `text/plain` content;
+//! - `incremental <protocol> <url>`: as `client`, but sends a `POST` marked
+//!   `Incremental: ?1` (RFC 10036) whose content is [`BODY`] in two
+//!   pieces, and sends the second piece only once the server echoed the
+//!   first, so the exchange fails unless both directions move content
+//!   while the request is open;
 //! - `fields <protocol> <url>`: sends `GET <url>` and prints what the
 //!   `hypertxt` parsers read from the header fields of a 2xx response
 //!   (the header-field scenarios of [`fields`]), followed by what
 //!   `client` prints;
 //! - `server <protocol> <port>`: answers `GET` and `HEAD` for any path on
-//!   `port` with [`BODY`] until it is stopped, adding the fields of
-//!   [`fields::add`] for [`fields::PATH`]. With `http/1.1` the server
+//!   `port` with [`BODY`], adding the fields of [`fields::add`] for
+//!   [`fields::PATH`], `QUERY` with `text/plain` content with that
+//!   content, and a `POST` marked `Incremental: ?1` by echoing each piece
+//!   of its content as it arrives, until it is stopped. Its responses advertise
+//!   `Accept-Query: text/plain`. With `http/1.1` the server
 //!   speaks HTTP/1.1 only; with `h2c` it also accepts the HTTP/2 preface
 //!   and `Upgrade: h2c`. It sends 103 (Early Hints) before its answer to
 //!   `GET /hints` ([`hints`]);
@@ -47,9 +57,11 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use hypertxt::client::Client;
-use hypertxt::server::Server;
+use hypertxt::query::AcceptQuery;
+use hypertxt::server::{Server, query};
 use hypertxt::{
-    Body, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode,
+    Body, HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
+    StatusCode, Uri, incremental,
 };
 
 /// Protocols this peer can run, in the harness's names (`http/1.1` over
@@ -72,11 +84,17 @@ const BODY: &str = "hypertxt-e2e\n";
 /// The longest response body the client reads.
 const MAX_BODY: usize = 1 << 20;
 
+/// The media type of QUERY content that the server takes and the client
+/// sends.
+const QUERY_TYPE: &str = "text/plain";
+
 /// How long the client waits for the whole exchange.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 const USAGE: &str = "usage: hypertxt-e2e <capabilities | version | \
-                     client <protocol> <url> | fields <protocol> <url> | \
+                     client <protocol> <url> | query <protocol> <url> | \
+                     incremental <protocol> <url> | \
+                     fields <protocol> <url> | \
                      server <protocol> <port> | hints <protocol> <url> | \
                      dav-client <protocol> <url> <basic | class2> | \
                      dav-server <protocol> <port> <root> | \
@@ -106,6 +124,14 @@ fn main() -> ExitCode {
         },
         ["hints", protocol, url] => match check_protocol(protocol) {
             Ok(()) => runtime(client(protocol, url, Output::Hints)),
+            Err(code) => code,
+        },
+        ["query", protocol, url] => match check_protocol(protocol) {
+            Ok(()) => runtime(client(protocol, url, Output::Query)),
+            Err(code) => code,
+        },
+        ["incremental", protocol, url] => match check_protocol(protocol) {
+            Ok(()) => runtime(client(protocol, url, Output::Incremental)),
             Err(code) => code,
         },
         ["fields", protocol, url] => match check_protocol(protocol) {
@@ -202,6 +228,12 @@ fn runtime(task: impl Future<Output = ExitCode>) -> ExitCode {
 enum Output {
     /// The body, a newline and the HTTP version.
     Body,
+    /// What [`Output::Body`] prints, of a `QUERY` request with [`BODY`]
+    /// as its content.
+    Query,
+    /// What [`Output::Body`] prints, of an incremental `POST`
+    /// ([`incremental_exchange`]).
+    Incremental,
     /// The summary of the header fields ([`fields::summary`]), then
     /// what [`Output::Body`] prints.
     Fields,
@@ -216,9 +248,19 @@ async fn client(protocol: &str, url: &str, output: Output) -> ExitCode {
         .build();
     let received = hints::Received::default();
     let exchange = async {
+        if let Output::Incremental = output {
+            let (status, version, body) = incremental_exchange(&client, url)
+                .await
+                .map_err(|error| format!("request failed: {error}"))?;
+            return Ok((status, version, HeaderMap::new(), body));
+        }
         let response = match output {
             Output::Hints => hints::get(&client, url, &received).await?,
-            Output::Body | Output::Fields => client
+            Output::Query => client
+                .query(url, HeaderValue::from_static(QUERY_TYPE), BODY)
+                .await
+                .map_err(|error| format!("request failed: {error}"))?,
+            Output::Body | Output::Fields | Output::Incremental => client
                 .get(url)
                 .await
                 .map_err(|error| format!("request failed: {error}"))?,
@@ -226,7 +268,7 @@ async fn client(protocol: &str, url: &str, output: Output) -> ExitCode {
         let status = response.status();
         let version = response.head.version;
         let headers: HeaderMap = match output {
-            Output::Body | Output::Hints => HeaderMap::new(),
+            Output::Body | Output::Hints | Output::Query | Output::Incremental => HeaderMap::new(),
             Output::Fields => response.head.headers.clone(),
         };
         let body = response
@@ -251,7 +293,7 @@ async fn client(protocol: &str, url: &str, output: Output) -> ExitCode {
                 return ExitCode::FAILURE;
             }
             let summary = match output {
-                Output::Body => String::new(),
+                Output::Body | Output::Query | Output::Incremental => String::new(),
                 Output::Hints => received.lines(),
                 Output::Fields => match fields::summary(&headers) {
                     Ok(summary) => summary,
@@ -323,8 +365,9 @@ async fn server(protocol: &str, port: u16) -> ExitCode {
 }
 
 /// Answers `GET` and `HEAD` with [`BODY`] (and the fields of
-/// [`fields::add`] for [`fields::PATH`]) and any other method with 405;
-/// `GET /hints` gets 103 (Early Hints) first.
+/// [`fields::add`] for [`fields::PATH`]), `QUERY` with its content, an
+/// incremental `POST` with an echo, and any other method with 405; `GET
+/// /hints` gets 103 (Early Hints) first.
 async fn answer(request: Request<Body>) -> Response<Body> {
     eprintln!(
         "{} {} {}",
@@ -332,17 +375,39 @@ async fn answer(request: Request<Body>) -> Response<Body> {
         request.head.path.as_ref().map_or("", |path| path.as_str()),
         request.head.version,
     );
-    if request.method() != &Method::GET && request.method() != &Method::HEAD {
+    let accepted = AcceptQuery::parse(QUERY_TYPE.as_bytes()).ok();
+    let mut response = if request.method() == &Method::QUERY {
+        query_answer(request, accepted.as_ref()).await
+    } else if request.method() == &Method::POST
+        && incremental::wants_incremental(&request.head.headers)
+    {
+        incremental_echo(request)
+    } else if request.method() == &Method::GET || request.method() == &Method::HEAD {
+        if request.method() == &Method::GET {
+            hints::send(&request).await;
+        }
+        get_answer(&request)
+    } else {
         let mut head = ResponseHead::new(StatusCode::METHOD_NOT_ALLOWED);
         head.headers.insert(
             HeaderName::from_static("allow"),
-            HeaderValue::from_static("GET, HEAD"),
+            HeaderValue::from_static("GET, HEAD, QUERY, POST"),
         );
-        return Response::new(head, Body::empty());
+        Response::new(head, Body::empty())
+    };
+    // RFC 10008 §3: Accept-Query signals support for QUERY and the query
+    // formats the resource takes; the field applies to every response.
+    if let Some(value) = accepted.and_then(|accepted| accepted.to_header_value().ok()) {
+        response
+            .head
+            .headers
+            .insert(HeaderName::ACCEPT_QUERY, value);
     }
-    if request.method() == &Method::GET {
-        hints::send(&request).await;
-    }
+    response
+}
+
+/// The answer to `GET` and `HEAD`.
+fn get_answer(request: &Request<Body>) -> Response<Body> {
     let mut head = ResponseHead::new(StatusCode::OK);
     head.headers.insert(
         HeaderName::CONTENT_TYPE,
@@ -359,4 +424,83 @@ async fn answer(request: Request<Body>) -> Response<Body> {
         );
     }
     Response::new(head, Body::full(BODY))
+}
+
+/// Answers a QUERY request (RFC 10008) with its content, which must be
+/// `text/plain`.
+async fn query_answer(request: Request<Body>, accepted: Option<&AcceptQuery>) -> Response<Body> {
+    if let Err(refusal) = query::check(&request, accepted) {
+        return refusal;
+    }
+    match request.body.collect_limited(MAX_BODY).await {
+        Ok(content) => {
+            let mut head = ResponseHead::new(StatusCode::OK);
+            head.headers.insert(
+                HeaderName::CONTENT_TYPE,
+                HeaderValue::from_static(QUERY_TYPE),
+            );
+            Response::new(head, Body::full(content))
+        }
+        Err(_) => Response::new(
+            ResponseHead::new(StatusCode::CONTENT_TOO_LARGE),
+            Body::empty(),
+        ),
+    }
+}
+
+/// Sends [`BODY`] in two pieces in an incremental `POST`, the second once
+/// the first came back, and returns the status, version and echoed body.
+async fn incremental_exchange(
+    client: &Client,
+    url: &str,
+) -> Result<(StatusCode, hypertxt::Version, Vec<u8>), hypertxt::Error> {
+    let uri = Uri::from_bytes(url.as_bytes())
+        .map_err(|_| hypertxt::Error::from(hypertxt::ErrorKind::InvalidUri))?;
+    let mut head = RequestHead::from_uri(Method::POST, uri);
+    head.headers
+        .insert(HeaderName::INCREMENTAL, incremental::header_value(true));
+    let (mut sender, content) = Body::channel(1);
+    let (first, second) = BODY.split_at(BODY.len() / 2);
+    sender.send_data(first).await?;
+    let response = client.request(Request::new(head, content)).await?;
+    let status = response.status();
+    let version = response.head.version;
+    let mut body = response.body;
+    let mut echoed = Vec::new();
+    while echoed.len() < first.len() {
+        match body.data().await {
+            Some(data) => echoed.extend_from_slice(&data?),
+            None => break,
+        }
+    }
+    sender.send_data(second).await?;
+    sender.finish();
+    echoed.extend_from_slice(&body.collect_limited(MAX_BODY).await?);
+    Ok((status, version, echoed))
+}
+
+/// Answers an incremental `POST` (RFC 10036) with its content, each piece
+/// sent on as soon as it arrives, in a response marked `Incremental: ?1`.
+fn incremental_echo(request: Request<Body>) -> Response<Body> {
+    let (mut sender, body) = Body::channel(1);
+    let mut content = request.body;
+    tokio::spawn(async move {
+        let mut total = 0;
+        while let Some(data) = content.data().await {
+            let Ok(data) = data else { return };
+            total += data.len();
+            if total > MAX_BODY || sender.send_data(data).await.is_err() {
+                return;
+            }
+        }
+        sender.finish();
+    });
+    let mut head = ResponseHead::new(StatusCode::OK);
+    head.headers.insert(
+        HeaderName::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain"),
+    );
+    head.headers
+        .insert(HeaderName::INCREMENTAL, incremental::header_value(true));
+    Response::new(head, body)
 }
