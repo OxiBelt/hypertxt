@@ -17,9 +17,27 @@ include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 [package.metadata.docs.rs]
 all-features = true
 
-# Optional header field syntaxes, one module each (src/lib.rs). None has a
-# dependency.
+# Optional parts of the HTTP semantics and optional header field syntaxes,
+# one module each (src/lib.rs). None has a dependency. The `hypertxt`
+# crate passes each one through and adds what it needs at run time.
 [features]
+# The authentication framework (RFC 9110 §11): `hypertxt_core::auth`.
+auth = []
+# HTTP caching (RFC 9111): `hypertxt_core::cache`.
+cache = []
+# Conditional requests (RFC 9110 §13): `hypertxt_core::conditional`.
+conditional = []
+# Content negotiation (RFC 9110 §12): `hypertxt_core::negotiation`.
+negotiation = []
+# Range requests (RFC 9110 §14): `hypertxt_core::range`.
+range = []
+# Following redirects (RFC 9110 §15.4): `hypertxt_core::redirect`.
+redirect = []
+# Internationalized Resource Identifiers (RFC 3987): `hypertxt_core::iri`.
+iri = []
+# The Web origin concept and the `Origin` field (RFC 6454):
+# `hypertxt_core::origin`.
+origin = []
 # Structured Field Values for HTTP (RFC 9651): `hypertxt_core::sf`.
 sf = []
 # Extended parameter values (RFC 8187): `hypertxt_core::ext_value`.
@@ -50,6 +68,21 @@ api-catalog = ["linkset"]
 deprecation = ["sf"]
 # The `Sunset` field (RFC 8594): `hypertxt_core::sunset`.
 sunset = []
+# Extensible priorities (RFC 9218): `hypertxt_core::priority`, the
+# `Priority` field on Structured Fields.
+priority = ["sf"]
+# Alternative services (RFC 7838): `hypertxt_core::alt_svc`, the `Alt-Svc`
+# field and a cache of advertised alternatives.
+alt-svc = []
+# WebDAV (RFC 4918) and its binding extensions (RFC 5842):
+# `hypertxt_core::webdav`.
+webdav = []
+# PATCH (RFC 5789): `patch`, the `Accept-Patch` field.
+patch = []
+# Early data (RFC 8470): `early_data`, the `Early-Data` field and 425.
+early-data = []
+# Delta encoding in HTTP (RFC 3229), its negotiation only: `delta`.
+delta = []
 
 [[test]]
 name = "sf_suite"

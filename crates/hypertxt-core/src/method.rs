@@ -8,8 +8,9 @@ use crate::token::is_token;
 
 /// A request method (RFC 9110 §9).
 ///
-/// The methods of RFC 9110 and `PATCH` (RFC 5789) have constants; any other
-/// method is an extension method, a case-sensitive token.
+/// The methods of RFC 9110, `PATCH` (RFC 5789), the WebDAV methods
+/// (RFC 4918) and the WebDAV binding methods (RFC 5842) have constants;
+/// any other method is an extension method, a case-sensitive token.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Method(Repr);
 
@@ -24,6 +25,16 @@ enum Repr {
     Options,
     Trace,
     Patch,
+    Propfind,
+    Proppatch,
+    Mkcol,
+    Copy,
+    Move,
+    Lock,
+    Unlock,
+    Bind,
+    Unbind,
+    Rebind,
     Extension(Box<str>),
 }
 
@@ -46,6 +57,26 @@ impl Method {
     pub const TRACE: Self = Self(Repr::Trace);
     /// `PATCH` (RFC 5789).
     pub const PATCH: Self = Self(Repr::Patch);
+    /// `PROPFIND` (RFC 4918 §9.1).
+    pub const PROPFIND: Self = Self(Repr::Propfind);
+    /// `PROPPATCH` (RFC 4918 §9.2).
+    pub const PROPPATCH: Self = Self(Repr::Proppatch);
+    /// `MKCOL` (RFC 4918 §9.3).
+    pub const MKCOL: Self = Self(Repr::Mkcol);
+    /// `COPY` (RFC 4918 §9.8).
+    pub const COPY: Self = Self(Repr::Copy);
+    /// `MOVE` (RFC 4918 §9.9).
+    pub const MOVE: Self = Self(Repr::Move);
+    /// `LOCK` (RFC 4918 §9.10).
+    pub const LOCK: Self = Self(Repr::Lock);
+    /// `UNLOCK` (RFC 4918 §9.11).
+    pub const UNLOCK: Self = Self(Repr::Unlock);
+    /// `BIND` (RFC 5842 §4).
+    pub const BIND: Self = Self(Repr::Bind);
+    /// `UNBIND` (RFC 5842 §5).
+    pub const UNBIND: Self = Self(Repr::Unbind);
+    /// `REBIND` (RFC 5842 §6).
+    pub const REBIND: Self = Self(Repr::Rebind);
 
     /// Parses a method from its bytes, which must be a token (RFC 9110
     /// §5.6.2). Method names are case-sensitive: `get` is an extension
@@ -61,6 +92,16 @@ impl Method {
             b"OPTIONS" => Repr::Options,
             b"TRACE" => Repr::Trace,
             b"PATCH" => Repr::Patch,
+            b"PROPFIND" => Repr::Propfind,
+            b"PROPPATCH" => Repr::Proppatch,
+            b"MKCOL" => Repr::Mkcol,
+            b"COPY" => Repr::Copy,
+            b"MOVE" => Repr::Move,
+            b"LOCK" => Repr::Lock,
+            b"UNLOCK" => Repr::Unlock,
+            b"BIND" => Repr::Bind,
+            b"UNBIND" => Repr::Unbind,
+            b"REBIND" => Repr::Rebind,
             _ if is_token(bytes) => {
                 // A token is ASCII, so it is valid UTF-8.
                 let name = core::str::from_utf8(bytes).map_err(|_| InvalidMethod)?;
@@ -83,20 +124,48 @@ impl Method {
             Repr::Options => "OPTIONS",
             Repr::Trace => "TRACE",
             Repr::Patch => "PATCH",
+            Repr::Propfind => "PROPFIND",
+            Repr::Proppatch => "PROPPATCH",
+            Repr::Mkcol => "MKCOL",
+            Repr::Copy => "COPY",
+            Repr::Move => "MOVE",
+            Repr::Lock => "LOCK",
+            Repr::Unlock => "UNLOCK",
+            Repr::Bind => "BIND",
+            Repr::Unbind => "UNBIND",
+            Repr::Rebind => "REBIND",
             Repr::Extension(name) => name,
         }
     }
 
-    /// Whether the method is safe (RFC 9110 §9.2.1). Extension methods are
-    /// not known to be safe.
+    /// Whether the method is safe (RFC 9110 §9.2.1), as the IANA HTTP
+    /// Method Registry records it: of the WebDAV methods only `PROPFIND`
+    /// is. Extension methods are not known to be safe.
     pub fn is_safe(&self) -> bool {
-        matches!(self.0, Repr::Get | Repr::Head | Repr::Options | Repr::Trace)
+        matches!(
+            self.0,
+            Repr::Get | Repr::Head | Repr::Options | Repr::Trace | Repr::Propfind
+        )
     }
 
-    /// Whether the method is idempotent (RFC 9110 §9.2.2). Extension
-    /// methods are not known to be idempotent.
+    /// Whether the method is idempotent (RFC 9110 §9.2.2), as the IANA
+    /// HTTP Method Registry records it: every WebDAV method but `LOCK` is.
+    /// Extension methods are not known to be idempotent.
     pub fn is_idempotent(&self) -> bool {
-        self.is_safe() || matches!(self.0, Repr::Put | Repr::Delete)
+        self.is_safe()
+            || matches!(
+                self.0,
+                Repr::Put
+                    | Repr::Delete
+                    | Repr::Proppatch
+                    | Repr::Mkcol
+                    | Repr::Copy
+                    | Repr::Move
+                    | Repr::Unlock
+                    | Repr::Bind
+                    | Repr::Unbind
+                    | Repr::Rebind
+            )
     }
 }
 
@@ -172,6 +241,16 @@ mod tests {
             Method::OPTIONS,
             Method::TRACE,
             Method::PATCH,
+            Method::PROPFIND,
+            Method::PROPPATCH,
+            Method::MKCOL,
+            Method::COPY,
+            Method::MOVE,
+            Method::LOCK,
+            Method::UNLOCK,
+            Method::BIND,
+            Method::UNBIND,
+            Method::REBIND,
         ] {
             assert_eq!(Method::from_bytes(method.as_str().as_bytes()), Ok(method));
         }
@@ -183,10 +262,8 @@ mod tests {
         assert_ne!(get, Method::GET);
         assert_eq!(get, "get");
         assert!(!get.is_safe());
-        assert_eq!(
-            Method::from_bytes(b"PROPFIND").unwrap().as_str(),
-            "PROPFIND"
-        );
+        assert_eq!(Method::from_bytes(b"PROPFIND"), Ok(Method::PROPFIND));
+        assert_ne!(Method::from_bytes(b"propfind"), Ok(Method::PROPFIND));
     }
 
     #[test]
@@ -201,5 +278,20 @@ mod tests {
         assert!(Method::GET.is_safe() && Method::GET.is_idempotent());
         assert!(!Method::PUT.is_safe() && Method::PUT.is_idempotent());
         assert!(!Method::POST.is_safe() && !Method::POST.is_idempotent());
+        assert!(!Method::PATCH.is_safe() && !Method::PATCH.is_idempotent());
+        assert!(Method::PROPFIND.is_safe() && Method::PROPFIND.is_idempotent());
+        assert!(!Method::LOCK.is_safe() && !Method::LOCK.is_idempotent());
+        for method in [
+            Method::PROPPATCH,
+            Method::MKCOL,
+            Method::COPY,
+            Method::MOVE,
+            Method::UNLOCK,
+            Method::BIND,
+            Method::UNBIND,
+            Method::REBIND,
+        ] {
+            assert!(!method.is_safe() && method.is_idempotent(), "{method}");
+        }
     }
 }
