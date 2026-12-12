@@ -6,6 +6,22 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-security`: Digest access authentication (RFC 7616) in the
+  `digest_auth` module (feature `digest-auth`): `MD5`, `SHA-256`,
+  `SHA-512-256` and their `-sess` variants through the crypto provider,
+  `qop` `auth` and `auth-int` (with an incremental entity digest),
+  `userhash`, `username*` (RFC 8187), the PRECIS profiles under
+  `charset=UTF-8`, `stale`, `opaque` and `domain`. The client picks the
+  strongest challenge, refuses a new challenge in the session with a
+  weaker algorithm, without the `userhash` it had or without the
+  `auth-int` it used, keeps the nonce count, checks the `rspauth` of
+  `Authentication-Info` in constant time, and takes its `nextnonce` only
+  after a successful check;
+  the server builds challenges, verifies credentials against a password
+  or a stored `H(A1)` with the same work for unknown users and a caller
+  hook for nonce freshness and replays, builds `Authentication-Info`, and
+  offers stateless HMAC-SHA-256 nonces with a timestamp and a small
+  clock-skew allowance. Parameter counts and sizes are bounded.
 - `hypertxt-security`: the `Basic` authentication scheme (RFC 7617) in
   the `basic` module (feature `basic`): challenges with `realm` and
   `charset="UTF-8"`, client credentials with the PRECIS
