@@ -24,6 +24,7 @@
 //! | Feature | Module | Specification |
 //! |---|---|---|
 //! | `sf` | [`sf`] | Structured Field Values (RFC 9651) |
+//! | `ext-value` | [`ext_value`] | Extended parameter values (RFC 8187) |
 
 #![no_std]
 
@@ -68,6 +69,8 @@ compile_error!(
 pub mod date;
 pub mod encoding;
 pub mod etag;
+#[cfg(feature = "ext-value")]
+pub mod ext_value;
 pub mod field;
 pub mod header;
 pub mod media_type;
