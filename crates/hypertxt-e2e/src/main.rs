@@ -20,10 +20,22 @@
 //! - `hints <protocol> <url>`: as `client`, but prints the interim
 //!   responses first ([`hints`]);
 //! - `dav-server <protocol> <port> <root>` and
-//!   `dav-client <protocol> <url> <profile>`: WebDAV ([`webdav`]).
+//!   `dav-client <protocol> <url> <profile>`: WebDAV ([`webdav`]);
+//! - `semantics-client <protocol> <base>` and
+//!   `semantics-server <protocol> <port>`: conditional requests, ranges,
+//!   redirects, negotiation and caching ([`semantics`]).
+//!
+//! The WebSocket capabilities are `ws` (RFC 6455 over HTTP/1.1) and
+//! `ws-h2c` (RFC 8441 over `h2c` with prior knowledge). Their client takes
+//! a `ws://` URL and prints the server's greeting in the same shape, the
+//! HTTP version being that of the handshake's response; their server also
+//! accepts WebSocket handshakes, as [`websocket`] describes, and answers
+//! other requests like the `http/1.1` or `h2c` server.
 
 mod hints;
+mod semantics;
 mod webdav;
+mod websocket;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -35,11 +47,18 @@ use hypertxt::{
 };
 
 /// Protocols this peer can run, in the harness's names (`http/1.1` over
-/// TCP, `h2c`, and the TLS ones `http/1.1-tls` and `h2`).
-const CAPABILITIES: &[&str] = &["http/1.1", "h2c"];
+/// TCP, `h2c`, the WebSocket ones `ws` and `ws-h2c`, and the TLS ones
+/// `http/1.1-tls` and `h2`).
+const CAPABILITIES: &[&str] = &["http/1.1", "h2c", "ws", "ws-h2c"];
 
 /// The capability of HTTP/2 over cleartext TCP.
 const H2C: &str = "h2c";
+
+/// The capability of WebSockets over HTTP/1.1 (RFC 6455).
+const WS: &str = "ws";
+
+/// The capability of WebSockets over `h2c` (RFC 8441).
+const WS_H2C: &str = "ws-h2c";
 
 /// The body the server answers with, the same as the harness's peers.
 const BODY: &str = "hypertxt-e2e\n";
@@ -54,7 +73,9 @@ const USAGE: &str = "usage: hypertxt-e2e <capabilities | version | \
                      client <protocol> <url> | server <protocol> <port> | \
                      hints <protocol> <url> | \
                      dav-client <protocol> <url> <basic | class2> | \
-                     dav-server <protocol> <port> <root>>";
+                     dav-server <protocol> <port> <root> | \
+                     semantics-client <protocol> <base> | \
+                     semantics-server <protocol> <port>>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -71,6 +92,9 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["client", protocol, url] => match check_protocol(protocol) {
+            Ok(()) if [WS, WS_H2C].contains(protocol) => {
+                runtime(websocket::client(*protocol == WS_H2C, url))
+            }
             Ok(()) => runtime(client(protocol, url, false)),
             Err(code) => code,
         },
@@ -100,9 +124,34 @@ fn main() -> ExitCode {
                 Err(code) => code,
             }
         }
+        ["semantics-client", protocol, base] => match check_protocol(protocol) {
+            Ok(()) => runtime(report(semantics::client(protocol, base))),
+            Err(code) => code,
+        },
+        ["semantics-server", protocol, port] => {
+            if let Err(code) = check_protocol(protocol) {
+                return code;
+            }
+            let Ok(port) = port.parse::<u16>() else {
+                eprintln!("invalid port `{port}`\n{USAGE}");
+                return ExitCode::from(2);
+            };
+            runtime(report(semantics::server(protocol, port)))
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// The exit code of a scenario command, printing its failure.
+async fn report(task: impl Future<Output = Result<(), String>>) -> ExitCode {
+    match task.await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            eprintln!("FAIL {failure}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -211,7 +260,8 @@ async fn dav_server(protocol: &str, port: u16, root: &str) -> ExitCode {
 
 async fn server(protocol: &str, port: u16) -> ExitCode {
     let server = Server::builder()
-        .http2(protocol == H2C)
+        .http2(protocol == H2C || protocol == WS_H2C)
+        .extended_connect(protocol == WS_H2C)
         .bind(("0.0.0.0", port))
         .await;
     let server = match server {
@@ -222,7 +272,12 @@ async fn server(protocol: &str, port: u16) -> ExitCode {
         }
     };
     eprintln!("listening on port {port} ({protocol})");
-    match server.serve(answer).await {
+    let served = if protocol == WS || protocol == WS_H2C {
+        server.serve(websocket::answer).await
+    } else {
+        server.serve(answer).await
+    };
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("server failed: {error}");

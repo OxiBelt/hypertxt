@@ -1,6 +1,7 @@
 # Apache httpd peer server: HTTP/1.1 and h2c (prior knowledge and the
 # HTTP/1.1 `Upgrade: h2c` of RFC 7540), and h2 and HTTP/1.1 over TLS
-# (ALPN). The ports are the `httpd` suite's in tests/e2e/e2e.py; the test
+# (ALPN), and a WebSocket proxy (RFC 6455 and RFC 8441) to the hypertxt-e2e
+# server. The ports are the `httpd` suite's in tests/e2e/e2e.py; the test
 # PKI is mounted at /pki at run time. The Debian image, not the Alpine one:
 # mod_dav_fs keeps dead properties in a database of the default DBM driver
 # of APR, which the Alpine image does not have.

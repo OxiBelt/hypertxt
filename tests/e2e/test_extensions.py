@@ -262,8 +262,10 @@ class ScenarioTest(unittest.TestCase):
 
 class PeerConfigTest(unittest.TestCase):
     def test_nginx_serves_webdav_in_every_server(self) -> None:
+        """Every server that answers itself, not the WebSocket proxy."""
         config = (e2e.PEER_DIR / "nginx.conf").read_text()
-        servers = config.count("server {")
+        servers = config.count('location / { return 200 "hypertxt-e2e\\n"; }')
+        self.assertEqual(servers, 3)
         self.assertEqual(config.count("include hypertxt-e2e-dav.conf;"), servers)
         dav = (e2e.PEER_DIR / "nginx-dav.conf").read_text()
         self.assertIn(f"location {extensions.PEER_DAV_PATH} {{", dav)

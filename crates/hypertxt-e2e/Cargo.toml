@@ -15,7 +15,20 @@ path = "src/main.rs"
 
 [dependencies]
 # The peer runs the high-level API, one feature per protocol it speaks.
-hypertxt = { path = "../hypertxt", default-features = false, features = ["h1", "h2", "webdav"] }
+hypertxt = { path = "../hypertxt", default-features = false, features = [
+    "h1",
+    "h2",
+    # The semantics scenarios (src/semantics.rs).
+    "cache",
+    "conditional",
+    "negotiation",
+    "range",
+    "redirect",
+    "extended-connect",
+    "ws",
+    # The WebDAV scenarios (src/webdav.rs).
+    "webdav",
+] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 
 [lints]
