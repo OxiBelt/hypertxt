@@ -5,6 +5,7 @@ members = [
   "crates/hypertxt-h1",
   "crates/hypertxt-h2",
   "crates/hypertxt-h3",
+  "crates/hypertxt-ws",
   "crates/hypertxt",
   "crates/hypertxt-e2e",
 ]

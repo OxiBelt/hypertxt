@@ -101,3 +101,11 @@ sources = ["crates/hypertxt-h2/src/**", "crates/hypertxt-core/src/**"]
 harness = ["fuzz/src/h2_conn.rs", "fuzz/src/h2_conn/**"]
 topic = "h2"
 sources = ["crates/hypertxt-h2/src/**", "crates/hypertxt-core/src/**"]
+
+[targets.ws_frame]
+topic = "ws"
+sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/frame.rs", "crates/hypertxt-ws/src/frame_tests.rs"]
+
+[targets.ws_handshake]
+topic = "ws"
+sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/handshake.rs", "crates/hypertxt-ws/src/handshake_tests.rs", "crates/hypertxt-ws/src/sha1.rs", "crates/hypertxt-core/src/field.rs", "crates/hypertxt-core/src/encoding.rs", "crates/hypertxt-core/src/token.rs", "crates/hypertxt-core/src/header/**", "crates/hypertxt-h1/src/parse.rs"]

@@ -46,7 +46,52 @@ pub const TARGETS: &[Target] = &[
         crate::h2_client_conn,
         crate::h2_conn::client_seeds,
     ),
+    ("ws_frame", crate::ws_frame, ws_frame),
+    ("ws_handshake", crate::ws_handshake, ws_handshake),
 ];
+
+fn ws_frame() -> Vec<Vec<u8>> {
+    [
+        // §5.7: "Hello" unmasked and masked, fragmented, a ping.
+        &b"\x81\x05Hello"[..],
+        b"\x81\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58\x01\x03Hel\x80\x02lo",
+        b"\x89\x05Hello\x8a\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58",
+        // 16- and 64-bit lengths, one not minimal.
+        b"\x82\x7e\x01\x00",
+        b"\x82\x7f\x00\x00\x00\x00\x00\x00\x00\x03abc",
+        // Close frames: a code and reason, empty, one octet, masked.
+        b"\x88\x05\x03\xe8bye\x88\x00\x88\x01\x03",
+        b"\x88\x82\x01\x02\x03\x04\x02\xea",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn ws_handshake() -> Vec<Vec<u8>> {
+    [
+        // §1.2 and §1.3.
+        &b"\x00GET /chat HTTP/1.1\r\nHost: server.example.com\r\n\
+           Upgrade: websocket\r\nConnection: Upgrade\r\n\
+           Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+           Origin: http://example.com\r\n\
+           Sec-WebSocket-Protocol: chat, superchat\r\n\
+           Sec-WebSocket-Version: 13\r\n\r\n"[..],
+        b"\x00GET / HTTP/1.1\r\nHost: a\r\nUpgrade: WebSocket\r\n\
+          Connection: keep-alive, Upgrade\r\n\
+          Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\
+          Sec-WebSocket-Version: 8\r\n\r\n",
+        b"\x01HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+          Connection: Upgrade\r\n\
+          Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\
+          Sec-WebSocket-Protocol: chat\r\n\r\n",
+        b"\x01HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+          Connection: Upgrade\r\nSec-WebSocket-Accept: x\r\n\r\n",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
 
 fn core_encoding() -> Vec<Vec<u8>> {
     [
