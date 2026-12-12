@@ -26,6 +26,13 @@ hypertxt = { path = "../hypertxt", default-features = false, features = [
     "redirect",
     "extended-connect",
     "ws",
+    # The header-field scenarios (src/fields.rs).
+    "client-hints",
+    "content-disposition",
+    "deprecation",
+    "link",
+    "link-template",
+    "sunset",
 ] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 
