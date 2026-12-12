@@ -18,6 +18,7 @@ pub mod input;
 pub mod seeds;
 
 mod core_auth;
+mod core_cache;
 mod core_conditional;
 mod core_encoding;
 mod core_field;
@@ -35,6 +36,7 @@ mod h2_frame;
 mod hpack;
 
 pub use core_auth::core_auth;
+pub use core_cache::core_cache;
 pub use core_conditional::core_conditional;
 pub use core_encoding::core_encoding;
 pub use core_field::core_field;
