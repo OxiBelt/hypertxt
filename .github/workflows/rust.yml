@@ -2,10 +2,19 @@ name: Rust
 
 on:
   push:
+    branches: [main]
+    tags: ['**']
   pull_request:
   schedule:
     - cron: '0 5 * * 1'
   workflow_dispatch:
+
+# A newer push to the same pull request replaces the run of the older
+# one; runs on main, tags and schedules are never cancelled. Branches
+# other than main are checked through their pull requests.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -169,6 +178,37 @@ jobs:
             --stage-dir "${RUNNER_TEMP}/package-stage" \
             --target-dir "${RUNNER_TEMP}/package-target"
 
+  # The fuzz targets need a nightly toolchain to be instrumented, which only
+  # the Fuzz workflow (fuzz.yml) installs. This job keeps the cargo-fuzz
+  # project (outside the workspace, fuzz/README.md) building on the pinned
+  # toolchain and runs each harness over its generated seeds.
+  fuzz-harness:
+    name: Fuzz harnesses (stable build and seeds)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: scripts/ci/install-rust.sh
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path fuzz/Cargo.toml --check
+
+      - name: Check
+        run: cargo check --manifest-path fuzz/Cargo.toml --all-targets --locked
+
+      - name: Clippy
+        run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Run the harnesses over their seeds
+        run: cargo test --manifest-path fuzz/Cargo.toml --locked
+
   dependencies:
     name: Dependency policy (cargo-deny)
     runs-on: ubuntu-26.04
@@ -201,3 +241,7 @@ jobs:
 
       - name: Check advisories, licenses, bans and sources
         run: cargo deny --locked --all-features check
+
+      # The cargo-fuzz project is outside the workspace (fuzz/README.md).
+      - name: Check the fuzz project
+        run: cargo deny --manifest-path fuzz/Cargo.toml --locked check

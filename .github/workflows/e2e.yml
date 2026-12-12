@@ -10,10 +10,19 @@ name: Docker E2E
 
 on:
   push:
+    branches: [main]
+    tags: ['**']
   pull_request:
   schedule:
     - cron: '0 1 * * 1'
   workflow_dispatch:
+
+# A newer push to the same pull request replaces the run of the older
+# one; runs on main, tags and schedules are never cancelled. Branches
+# other than main are checked through their pull requests.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
