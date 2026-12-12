@@ -21,6 +21,21 @@ published crate of the workspace (docs/Maintenance.md#releases).
     `Transfer-Encoding`;
   - the response to an unparseable request is close-delimited, and
     cannot use `Transfer-Encoding`.
+- `hypertxt-h2`: HTTP/2 conformance fixes (RFC 9113):
+  - split `cookie` fields are joined into one with `; ` (§8.2.3);
+  - fields that `connection` names are not sent (§8.2.2);
+  - `http` and `https` requests without `:authority` or `host` are
+    malformed, and cannot be sent (§8.3.1);
+  - content that does not match the `content-length` sent cannot be sent,
+    reported as the new `SendError::ContentLength` (§8.1.1);
+  - `HEADERS` on a lower peer stream identifier that is not among the
+    recently closed streams is a `PROTOCOL_ERROR` (§5.1.1);
+  - streams the peer makes this endpoint reset before it answered count
+    against `max_cancelled_streams` ("MadeYouReset", CVE-2025-8671).
+- `hypertxt`: the HTTP/2 server answers `500` when a response's
+  `content-length` differs from its body's known length, and a closing
+  HTTP/2 server connection reads what the client still sends for up to a
+  second.
 - `hypertxt`: the server dates its error responses, and after a peer
   error it reads what the client still sends (for up to 2 s, when a head
   timeout is set) before closing, so that the error response is not lost

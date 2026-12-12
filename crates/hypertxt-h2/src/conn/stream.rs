@@ -43,6 +43,12 @@ pub(super) struct Stream {
     /// its `content-length` says: the request was `HEAD`, or the status
     /// is 204 or 304.
     pub(super) no_content: bool,
+    /// What may still be sent on the stream as its `content-length`
+    /// declares, if it does (RFC 9113 §8.1.1).
+    pub(super) send_remaining: Option<u64>,
+    /// On a server stream, whether the request was `HEAD`, so that the
+    /// response has no content.
+    pub(super) head_request: bool,
     /// On a server stream, whether the application took the request.
     pub(super) request_taken: bool,
     /// Whether this endpoint answered or refused the stream by itself
@@ -78,6 +84,8 @@ impl Stream {
             expected_len: None,
             received_len: 0,
             no_content: false,
+            send_remaining: None,
+            head_request: false,
             request_taken: false,
             refused: false,
             final_response: false,
