@@ -15,7 +15,12 @@
 //! - `server <protocol> <port>`: answers `GET` and `HEAD` for any path on
 //!   `port` with [`BODY`] until it is stopped. With `http/1.1` the server
 //!   speaks HTTP/1.1 only; with `h2c` it also accepts the HTTP/2 preface
-//!   and `Upgrade: h2c`.
+//!   and `Upgrade: h2c`;
+//! - `semantics-client <protocol> <base>` and
+//!   `semantics-server <protocol> <port>`: conditional requests, ranges,
+//!   redirects, negotiation and caching ([`semantics`]).
+
+mod semantics;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -43,7 +48,9 @@ const MAX_BODY: usize = 1 << 20;
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 const USAGE: &str = "usage: hypertxt-e2e <capabilities | version | \
-                     client <protocol> <url> | server <protocol> <port>>";
+                     client <protocol> <url> | server <protocol> <port> | \
+                     semantics-client <protocol> <base> | \
+                     semantics-server <protocol> <port>>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -73,9 +80,34 @@ fn main() -> ExitCode {
             };
             runtime(server(protocol, port))
         }
+        ["semantics-client", protocol, base] => match check_protocol(protocol) {
+            Ok(()) => runtime(report(semantics::client(protocol, base))),
+            Err(code) => code,
+        },
+        ["semantics-server", protocol, port] => {
+            if let Err(code) = check_protocol(protocol) {
+                return code;
+            }
+            let Ok(port) = port.parse::<u16>() else {
+                eprintln!("invalid port `{port}`\n{USAGE}");
+                return ExitCode::from(2);
+            };
+            runtime(report(semantics::server(protocol, port)))
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// The exit code of a scenario command, printing its failure.
+async fn report(task: impl Future<Output = Result<(), String>>) -> ExitCode {
+    match task.await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            eprintln!("FAIL {failure}");
+            ExitCode::FAILURE
         }
     }
 }

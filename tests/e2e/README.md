@@ -41,6 +41,17 @@ every suite. The peer images are the official images, pinned by digest in
   `hypertxt-e2e capabilities` reports and are pending for the others; the
   run fails if the binary reports a name no protocol of the harness has.
 
+- **Semantics** (`semantics.py`): HTTP semantics and caching for the
+  cleartext protocols hypertxt has. `hypertxt-e2e semantics-client` checks
+  conditional requests (`If-None-Match`, `If-Modified-Since`), a range,
+  a followed redirect and a revalidated or fresh hit of the client cache
+  against the suite's server and against the hypertxt semantics server
+  (`semantics-server`, reachable as `semantics-<protocol>` on port 8090).
+  curl then checks the semantics server: 304, 412, 206 with one or more
+  ranges, `If-Range`, 416, a redirect, content negotiation with 406, and
+  an HTTP/1.0 request. The suites' servers serve `/e2e.txt` as a static
+  file and redirect `/redirect` to it.
+
 The capability names are `http/1.1` (`http1`), `h2c` (`h2c`),
 `http/1.1-tls` (`http1-tls`) and `h2` (`h2`); `h2c-upgrade` is a peer
 baseline only. hypertxt reports `http/1.1` and `h2c`, both ways: the

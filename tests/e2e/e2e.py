@@ -16,6 +16,10 @@ Two kinds of scenario exist:
   pending until `hypertxt-e2e capabilities` reports their protocol; the run
   fails when the binary reports a protocol the harness does not know.
 
+The scenarios of HTTP semantics and caching (conditional requests, ranges,
+redirects, negotiation, HTTP/1.0 and the client cache) run after them;
+`semantics.py` defines their checks.
+
 Commands (tests/e2e/README.md describes them):
 
     e2e.py matrix
@@ -38,6 +42,8 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+import semantics
 
 ROOT = Path(__file__).resolve().parents[2]
 E2E_DIR = ROOT / "tests" / "e2e"
@@ -449,6 +455,11 @@ def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None)
                 else:
                     log(f"FAIL {scenario.name}: {failure}")
                     failures += 1
+
+            failures += semantics.run(
+                current, suite_name, suite.ports, capabilities, PROTOCOLS,
+                hypertxt_image(arch), CLIENT_IMAGE, log,
+            )
         except (subprocess.CalledProcessError, RuntimeError) as error:
             log(f"ERROR {error}")
             failures += 1

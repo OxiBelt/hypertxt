@@ -3,4 +3,5 @@
 # tests/e2e/e2e.py; the test PKI is mounted at /pki at run time.
 FROM nginx:1.30-alpine@sha256:f0727776f9401cbf050049551a438f4a5343b007220b14c9432af54a0bb9a849
 COPY nginx.conf /etc/nginx/hypertxt-e2e.conf
+COPY e2e.txt /usr/share/hypertxt-e2e/e2e.txt
 CMD ["nginx", "-c", "/etc/nginx/hypertxt-e2e.conf", "-g", "daemon off;"]
