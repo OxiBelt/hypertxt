@@ -12,21 +12,29 @@
 //!
 //! RFC 2295 is Experimental, and defines no remote variant selection
 //! algorithm; hypertxt does not run one. [`VariantList`] builds list and
-//! choice responses, and [`Negotiate`] tells which of them the request
-//! allows (§12.1). Feature negotiation (§6) describes variants by the
-//! features they need ([`FeatureList`]) and user agents by the features
-//! they have ([`FeatureSet`], and [`AcceptFeatures`] for what a request
-//! tells of them).
+//! choice responses from the variant list in [`Alternates`], and
+//! [`Negotiate`] tells which of them the request allows (§12.1).
+//! Feature negotiation (§6) describes variants by the features they need
+//! ([`FeatureList`]) and user agents by the features they have
+//! ([`FeatureSet`], and [`AcceptFeatures`] for what a request tells of
+//! them).
 //!
 //! ```
-//! use hypertxt_core::tcn::{Negotiate, Tcn, ResponseType, VariantList};
-//! use hypertxt_core::{HeaderName, HeaderValue, ResponseHead, StatusCode};
+//! use hypertxt_core::tcn::{
+//!     Alternates, Negotiate, ResponseType, Tcn, VariantDescription, VariantList,
+//! };
+//! use hypertxt_core::{HeaderValue, StatusCode};
 //!
 //! let negotiate = Negotiate::parse(b"trans, vlist").unwrap();
 //! assert!(negotiate.requires_list_response());
 //!
+//! let paper = VariantDescription::new("paper.1", 900)
+//!     .unwrap()
+//!     .with_type("text/html")
+//!     .unwrap();
+//! let alternates = Alternates::new(vec![paper]);
 //! let variants = VariantList::new(
-//!     HeaderValue::from_static(r#"{"paper.1" 0.9 {type text/html}}"#),
+//!     alternates.to_header_value(),
 //!     "1234",
 //!     HeaderValue::from_static("negotiate, accept"),
 //! )
@@ -48,10 +56,12 @@ use crate::token::is_token;
 use crate::{HeaderMap, HeaderName, HeaderValue};
 
 mod accept;
+mod alternates;
 mod feature;
 mod response;
 
 pub use accept::{AcceptFeatures, FeatureExpr};
+pub use alternates::{Alternates, VariantDescription};
 pub use feature::{FeatureElement, FeatureList, FeatureSet, FeatureTag, Predicate, TagValue};
 pub use response::{
     ResponseType, ServerOverride, Tcn, VariantList, VariantVary, split_structured, structured_etag,
