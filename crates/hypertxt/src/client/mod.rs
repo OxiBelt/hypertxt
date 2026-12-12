@@ -256,7 +256,9 @@ impl Client {
     /// ends the exchange with an empty body and the connection is dropped,
     /// so no data of another protocol is ever sent optimistically
     /// (RFC 9931), and the connection of a refused `CONNECT` is not reused.
-    /// With HTTP/2 prior knowledge, `CONNECT` is not supported.
+    /// With HTTP/2 prior knowledge, `CONNECT` is not supported, except an
+    /// extended `CONNECT` with the `extended-connect` feature (RFC 8441),
+    /// whose body is the tunnel's data (see the module docs).
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
@@ -360,8 +362,12 @@ impl Client {
         }
         // A CONNECT request has no content (RFC 9110 §9.3.6); data meant for
         // the tunnel waits for the 2xx response (RFC 9931 §8), which this
-        // client does not take: it is refused before any connection.
+        // client does not take: it is refused before any connection. An
+        // extended CONNECT (RFC 8441) is HTTP/2 only, where the stream's
+        // DATA frames carry the tunnel (RFC 9113 §8.5); HTTP/1.1, which
+        // RFC 9931 is about, refuses its protocol.
         if head.method == Method::CONNECT
+            && head.protocol.is_none()
             && (body.length() != Some(0)
                 || head.headers.contains(HeaderName::CONTENT_LENGTH)
                 || head.headers.contains(HeaderName::TRANSFER_ENCODING))
