@@ -8,8 +8,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hypertxt::auth::{AuthData, AuthParam, Challenge, Credentials};
-use hypertxt::client::Client;
+use hypertxt::auth::{AuthData, AuthParam, Credentials};
+use hypertxt::client::{Client, Unauthorized};
 use hypertxt::server::Server;
 use hypertxt::{
     Body, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
@@ -56,9 +56,18 @@ fn post(base: &str, body: Body) -> Request<Body> {
     Request::new(RequestHead::from_uri(Method::POST, uri), body)
 }
 
-fn basic(_: &RequestHead, challenges: &[Challenge]) -> Option<Credentials> {
-    let basic = challenges.iter().find(|c| c.scheme_is("basic"))?;
-    assert_eq!(basic.realm(), Some(&b"simple"[..]));
+/// Basic credentials, only for the loopback server and its realm.
+fn basic(unauthorized: &Unauthorized<'_>) -> Option<Credentials> {
+    let authority = unauthorized.request.authority.as_ref()?;
+    if authority.host() != "127.0.0.1" {
+        return None;
+    }
+    assert_eq!(unauthorized.response.status, StatusCode::UNAUTHORIZED);
+    let basic = unauthorized
+        .challenges
+        .iter()
+        .find(|c| c.scheme_is("basic") && c.realm() == Some(&b"simple"[..]))?;
+    assert_eq!(basic.param("charset"), Some(&b"UTF-8"[..]));
     Credentials::new("Basic", AuthData::Token68("dXNlcjpwYXNz".into())).ok()
 }
 
@@ -88,12 +97,12 @@ async fn returns_the_401_when_not_answered() {
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     // An authenticator that declines.
     let client = Client::builder()
-        .authenticator(|_: &RequestHead, _: &[Challenge]| None)
+        .authenticator(|_: &Unauthorized<'_>| None)
         .build();
     let response = client.request(post(&base, Body::from("a"))).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     // Wrong credentials are sent once, not again and again.
-    let wrong = |_: &RequestHead, _: &[Challenge]| {
+    let wrong = |_: &Unauthorized<'_>| {
         Credentials::new(
             "Basic",
             AuthData::Params(vec![AuthParam::new("x", "y").unwrap()]),

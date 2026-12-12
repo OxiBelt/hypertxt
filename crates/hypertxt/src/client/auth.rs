@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use hypertxt_core::auth::{Challenge, Credentials};
-use hypertxt_core::{HeaderMap, HeaderName, RequestHead, Response, StatusCode};
+use hypertxt_core::{HeaderMap, HeaderName, RequestHead, Response, ResponseHead, StatusCode};
 
 use crate::body::Body;
 
@@ -16,22 +16,48 @@ use crate::body::Body;
 /// credentials it returned for that request, and the request body can be
 /// sent again (it is held in memory). The authentication schemes
 /// themselves (`Basic`, `Digest`, `Bearer` and others) are implemented on
-/// top of this trait. A closure
-/// `Fn(&RequestHead, &[Challenge]) -> Option<Credentials>` is an
-/// authenticator.
+/// top of this trait. A closure `Fn(&Unauthorized<'_>) -> Option<Credentials>`
+/// is an authenticator.
+///
+/// Credentials belong to a protection space: the origin and the realm of
+/// the challenge (RFC 9110 §11.5). The client asks the authenticator for
+/// every server that answers `401`, so an authenticator must check the
+/// scheme and authority of [`Unauthorized::request`] and the realm before
+/// it hands out credentials, and should refuse to send a password in clear
+/// over `http` to a server it does not trust.
+///
+/// The answer is synchronous: a scheme that needs I/O to get credentials
+/// (such as refreshing a token) gets them beforehand.
 pub trait Authenticator: Send + Sync {
-    /// The credentials to send `request` again with, in answer to
-    /// `challenges`, or `None` to return the `401` response to the caller.
-    fn respond(&self, request: &RequestHead, challenges: &[Challenge]) -> Option<Credentials>;
+    /// The credentials to send the request again with, or `None` to return
+    /// the `401` response to the caller.
+    fn respond(&self, unauthorized: &Unauthorized<'_>) -> Option<Credentials>;
 }
 
 impl<F> Authenticator for F
 where
-    F: Fn(&RequestHead, &[Challenge]) -> Option<Credentials> + Send + Sync,
+    F: Fn(&Unauthorized<'_>) -> Option<Credentials> + Send + Sync,
 {
-    fn respond(&self, request: &RequestHead, challenges: &[Challenge]) -> Option<Credentials> {
-        self(request, challenges)
+    fn respond(&self, unauthorized: &Unauthorized<'_>) -> Option<Credentials> {
+        self(unauthorized)
     }
+}
+
+/// What an [`Authenticator`] answers: a `401` response to a request.
+///
+/// More context may be added later, so the struct cannot be built outside
+/// the client.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Unauthorized<'a> {
+    /// The request that was refused, as sent (with any `Authorization`
+    /// field it carried).
+    pub request: &'a RequestHead,
+    /// The head of the `401` response.
+    pub response: &'a ResponseHead,
+    /// The challenges of the response, from every `WWW-Authenticate` field
+    /// line that parses, in order.
+    pub challenges: &'a [Challenge],
 }
 
 /// An authenticator held by the client settings.
@@ -66,8 +92,6 @@ fn parse_all(headers: &HeaderMap) -> Vec<Challenge> {
 /// Sets the `Authorization` field of `head` to `credentials`, marked
 /// sensitive so that HTTP/2 never indexes it.
 pub(super) fn authorize(head: &mut RequestHead, credentials: &Credentials) {
-    head.headers.insert(
-        HeaderName::AUTHORIZATION,
-        credentials.to_sensitive_header_value(),
-    );
+    head.headers
+        .insert(HeaderName::AUTHORIZATION, credentials.to_header_value());
 }

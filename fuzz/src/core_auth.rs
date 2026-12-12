@@ -25,7 +25,7 @@ pub fn core_auth(data: &[u8]) {
     }
     if let Ok(credentials) = Credentials::parse(data) {
         check(credentials.scheme(), credentials.data());
-        let value = credentials.to_sensitive_header_value();
+        let value = credentials.to_header_value();
         assert!(value.is_sensitive());
         assert_eq!(Credentials::parse(value.as_bytes()), Ok(credentials));
     }

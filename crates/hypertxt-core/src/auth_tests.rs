@@ -88,7 +88,7 @@ fn credentials() {
         digest.to_header_value().as_bytes(),
         br#"Digest username="Mufasa", realm="http-auth@example.org", nc=00000001"#
     );
-    assert!(digest.to_sensitive_header_value().is_sensitive());
+    assert!(digest.to_header_value().is_sensitive());
     assert_eq!(
         Credentials::parse(b"Custom").unwrap().data(),
         &AuthData::None
@@ -168,4 +168,22 @@ fn authentication_info() {
     for bad in [&b"a"[..], b"a=b c", b"a=1, a=2", b"a=\"x"] {
         assert_eq!(parse_params(bad), Err(InvalidField), "{bad:?}");
     }
+}
+
+#[test]
+fn normalises_and_scales() {
+    // No parameters round-trips as no data.
+    let empty = Challenge::new("Basic", AuthData::Params(vec![])).unwrap();
+    assert_eq!(empty.data(), &AuthData::None);
+    // A value that is not a token is written, and reported, as quoted.
+    assert!(param("realm", "a b").is_quoted() && !param("realm", "ab").is_quoted());
+    // Thousands of distinct parameters parse; one repeat is refused.
+    let mut value = String::from("X ");
+    for i in 0..5000 {
+        value.push_str(&format!("p{i}=1, "));
+    }
+    let challenges = Challenge::parse_list(value.as_bytes()).unwrap();
+    assert_eq!(challenges.len(), 1);
+    value.push_str("p42=2");
+    assert_eq!(Challenge::parse_list(value.as_bytes()), Err(InvalidField));
 }
