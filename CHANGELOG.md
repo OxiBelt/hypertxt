@@ -157,6 +157,15 @@ published crate of the workspace (docs/Maintenance.md#releases).
   frame headers, masking and close payloads (`frame`), and the connection
   state machine (`conn::Connection`): messages, fragments, control
   frames, UTF-8 checks, a message size limit and the closing handshake.
+- WebSocket connections on Tokio, feature `ws` of `hypertxt` (which also
+  re-exports `hypertxt-ws` as `hypertxt::ws`): `websocket::WebSocket`
+  with its `Sender` and `Receiver` halves, `Client::websocket` and
+  `Client::websocket_with` for `ws://` URIs, and `websocket::Accept` and
+  `websocket::Upgrade` for services, over HTTP/1.1 `Upgrade` and, with
+  `extended-connect`, over `h2c` (RFC 8441). `server::Upgraded::deliver`
+  hands a connection over for callers of `serve_connection`, and
+  `server::Upgraded` is now `#[non_exhaustive]`; new error kinds
+  `WebSocketHandshake`, `WebSocket` and `WebSocketSend`.
 - The `ORIGIN` frame (RFC 8336), feature `origin-frame` of `hypertxt-h2`
   and `hypertxt`: `frame::OriginFrame`, `frame::encode_origin`, the
   bounded `origin::OriginSet`, `Config::initial_origin`,

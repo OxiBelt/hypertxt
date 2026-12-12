@@ -98,7 +98,8 @@ the `hypertxt` crate adds the Tokio API on top. It lands in this order:
 |---|---|---|
 | Handshake and framing | Opening handshake over HTTP/1.1 and HTTP/2, frame headers, masking, close payloads | Done (sans-I/O) |
 | Connection | Messages, fragments, control frames, UTF-8 checks, the closing handshake, limits | Done (sans-I/O) |
-| Tokio API | `ws://` client and server over HTTP/1.1 `Upgrade` and `h2c` extended `CONNECT`, Docker end-to-end tests | Next; `wss://` waits for browntls |
+| Tokio API | `ws://` client and server over HTTP/1.1 `Upgrade` and `h2c` extended `CONNECT` (`hypertxt::websocket`) | Done; `wss://` waits for browntls |
+| End-to-end tests | WebSocket scenarios in the Docker matrix | Next |
 
 ## HTTP/3
 

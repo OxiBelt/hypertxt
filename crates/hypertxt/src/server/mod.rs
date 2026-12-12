@@ -85,7 +85,7 @@ where
 /// A connection that switched protocols: the service answered an
 /// `Upgrade` request with 101 (Switching Protocols), or a `CONNECT`
 /// request with 2xx.
-#[derive(Debug)]
+#[non_exhaustive]
 pub struct Upgraded<T> {
     /// The request that asked for the switch.
     pub request: RequestHead,
@@ -93,6 +93,46 @@ pub struct Upgraded<T> {
     pub io: T,
     /// Bytes already received from the peer in the new protocol.
     pub read_buf: Vec<u8>,
+    /// Where the response asked the connection to go.
+    #[cfg_attr(not(feature = "ws"), allow(dead_code))]
+    pub(crate) claim: Option<crate::body::Claim>,
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Upgraded<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Upgraded")
+            .field("request", &self.request)
+            .field("io", &self.io)
+            .field("read_buf", &self.read_buf)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "ws")]
+impl<T> Upgraded<T>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+{
+    /// Hands the connection to the [`websocket::Upgrade`] of the response
+    /// that switched protocols, as [`Server`] does before it calls the
+    /// [`on_upgrade`](Builder::on_upgrade) hook. Gives the connection
+    /// back when the response did not come from
+    /// [`Accept`](crate::websocket::Accept); if its `Upgrade` was dropped,
+    /// the connection is closed.
+    ///
+    /// [`websocket::Upgrade`]: crate::websocket::Upgrade
+    pub fn deliver(mut self) -> Option<Self> {
+        match self.claim.take() {
+            Some(claim) => {
+                // A WebSocket whose `Upgrade` is gone is dropped: the
+                // connection switched to it, so no other protocol can
+                // take over.
+                let _ = claim.send((Box::new(self.io), self.read_buf));
+                None
+            }
+            None => Some(self),
+        }
+    }
 }
 
 type UpgradeHook = Arc<dyn Fn(Upgraded<TcpStream>) + Send + Sync>;
@@ -326,9 +366,14 @@ impl Server {
             let service = Arc::clone(&service);
             let config = Arc::clone(&config);
             tokio::spawn(async move {
-                if let Ok(Some(upgraded)) = serve_connection(stream, &*service, &config).await
-                    && let Some(hook) = &config.on_upgrade
-                {
+                let Ok(Some(upgraded)) = serve_connection(stream, &*service, &config).await else {
+                    return;
+                };
+                #[cfg(feature = "ws")]
+                let Some(upgraded) = upgraded.deliver() else {
+                    return;
+                };
+                if let Some(hook) = &config.on_upgrade {
                     hook(upgraded);
                 }
             });

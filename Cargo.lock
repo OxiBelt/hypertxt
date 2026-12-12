@@ -15,6 +15,7 @@ dependencies = [
  "hypertxt-core",
  "hypertxt-h1",
  "hypertxt-h2",
+ "hypertxt-ws",
  "tokio",
 ]
 

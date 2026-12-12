@@ -31,6 +31,10 @@
 //! resets the stream with `CANCEL`, which ends both directions. HTTP/1.1
 //! cannot carry a protocol, so the request fails there.
 //!
+//! With the `ws` feature, [`Client::websocket`] opens WebSocket
+//! connections ([`crate::websocket`]); other protocol switches (101
+//! responses, plain `CONNECT` tunnels over HTTP/1.1) end the exchange.
+//!
 //! ```no_run
 //! use hypertxt::client::Client;
 //! use hypertxt::{Body, Method, Request, RequestHead, Uri};
@@ -53,6 +57,8 @@ mod exchange;
 #[cfg(feature = "h2")]
 mod h2;
 mod pool;
+#[cfg(feature = "ws")]
+mod websocket;
 
 use std::sync::Arc;
 use std::time::Duration;
