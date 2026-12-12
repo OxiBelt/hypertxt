@@ -86,6 +86,16 @@ pub const TARGETS: &[Target] = &[
         crate::sec_signatures,
         crate::sec_signatures::seeds,
     ),
+    (
+        "sec_basic_bearer",
+        crate::sec_basic_bearer,
+        crate::sec_auth::sec_basic_bearer_seeds,
+    ),
+    (
+        "sec_digest_auth",
+        crate::sec_digest_auth,
+        crate::sec_auth::sec_digest_auth_seeds,
+    ),
 ];
 
 /// Programs for `ws_conn`: a server and a client receiving fragments,
