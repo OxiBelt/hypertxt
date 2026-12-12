@@ -22,6 +22,7 @@ which layers are implemented.
 | `hypertxt-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
 | `hypertxt-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing, the connection state machine; `no_std` with `alloc` | yes |
 | `hypertxt-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
+| `hypertxt-security` | low | HTTP authentication schemes, message signatures, digests and encrypted content coding, behind a cryptography provider interface | yes |
 | `hypertxt` | high | Client and server API; re-exports the low-level crates by feature | yes |
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
@@ -32,7 +33,10 @@ fuzzes their untrusted-input surfaces ([Fuzz targets](../fuzz/README.md)).
 The dependency graph points one way: `hypertxt` depends on the protocol
 crates and re-exports `hypertxt-core` at its root, and each protocol crate
 depends on `hypertxt-core` once it has items. No protocol crate depends on
-another, and the shared types do not depend on any protocol. Dependencies
+another, and the shared types do not depend on any protocol.
+Of the workspace crates, `hypertxt-security` depends on `hypertxt-core`
+only; it is re-exported as `hypertxt::security` by the `security`
+feature. Dependencies
 are declared when the first item that uses them lands (Cargo warns about
 unused ones).
 
@@ -693,6 +697,55 @@ the `hypertxt` crate re-exports:
 `Method::QUERY` is not behind `query`: a registered method's safety and
 idempotence (RFC 9110 §16.1) do not depend on the features of a build, so
 the client retries a QUERY request like any idempotent one in every build.
+## Security (`hypertxt-security`)
+
+`hypertxt-security` holds the HTTP security mechanisms without I/O: it
+parses and builds the field values of authentication, signatures and
+digests, keeps the state of a mechanism between messages where it has
+one, and transforms body bytes for encrypted content coding. The caller
+owns time, storage (nonce counters, credentials, keys) and the transport.
+It is `no_std` with `alloc`.
+
+The cryptography sits behind a provider interface, as in `browntls-core`:
+the `crypto` module defines `CryptoProvider`, a table of the primitives the
+mechanisms need (hashes, AEADs, signature algorithms, random numbers), and
+builds HMAC, HKDF, PBKDF2 and constant-time comparison over its hashes.
+The signature table lists `SignatureScheme`s (RSASSA-PSS, RSASSA-PKCS1-v1_5,
+ECDSA P-256 and P-384, Ed25519), which load private keys from PKCS #8 and
+other encodings and public keys from SPKI and others, and sign and verify
+with them; ECDSA signatures are the fixed-length `r || s` that RFC 9421
+uses. The KAM3 group table lists `KamGroup`s (the MODP groups of RFC 3526
+and P-256 and P-521) with the operations of the key exchange of Mutual
+authentication (RFC 8121), which check every received element. The
+`rustcrypto` feature (on by default) provides
+`crypto::rustcrypto::provider()`, built on the RustCrypto crates. A
+provider built on browntls's own primitives can follow once browntls is
+released ([dependencies](Maintenance.md#dependencies)).
+
+Each mechanism is a feature that adds its module. The protocol rules come
+from the newest RFC where two disagree:
+
+| Module | Mechanism | Status |
+|---|---|---|
+| `crypto` | Provider interface, HMAC (RFC 2104), HKDF (RFC 5869), PBKDF2 (RFC 8018) | Done |
+| `precis` | PRECIS username and password profiles (RFC 8265, obsoleting RFC 7613; RFC 8264) | Done |
+| `basic` | `Basic` authentication (RFC 7617), with the PRECIS profiles of RFC 8265 for `charset="UTF-8"` and a bound on decoded credentials | Done |
+| `bearer` | `Bearer` tokens (RFC 6750 as updated by RFC 9700): `Authorization`, the form body (only with methods whose content has defined semantics, ASCII only), the URI query by server opt-in only (RFC 9700 §4.3.2 forbids clients to send it), and `WWW-Authenticate` challenges with error codes | Done |
+| `digest_auth` | `Digest` access authentication (RFC 7616) with `Authentication-Info` (RFC 9110 §11.6.3, obsoleting RFC 7615): `MD5`, `SHA-256`, `SHA-512-256` and `-sess`, `auth` and `auth-int`, `userhash`, `username*`, client sessions with `rspauth` checks, server verification against a password or `H(A1)`, and stateless HMAC nonces | Done |
+| `scram` | SCRAM authentication (RFC 7804): SCRAM-SHA-256 and the legacy SCRAM-SHA-1, client and server, without channel binding | Done |
+| `hoba` | HTTP Origin-Bound Authentication (RFC 7486): challenges, the to-be-signed blob, client results signed and verified with RSA-SHA256 or RSA-SHA1, `Hobareg`; not the registration and JavaScript flows | Done |
+| `mutual` | Mutual authentication (RFC 8120) with the KAM3 algorithms of RFC 8121 (2048- and 4096-bit MODP groups, P-256, P-521) through the provider's KAM3 groups: every message and parameter of §4 with strict value parsing and bounds, `Optional-WWW-Authenticate` (RFC 8053), client and server state machines, stored `J(pi)` credentials, fake sessions for unknown users, a bounded `nc` window, `host` validation; `tls-server-end-point` and `tls-unique` only with caller-given channel binding data until the TLS integration | Done |
+| `ece` | The `aes128gcm` encrypted content coding (RFC 8188) | Done |
+| `digest_fields` | `Content-Digest`, `Repr-Digest` and `Want-*` (RFC 9530, obsoleting RFC 3230's `Digest` and `Want-Digest`, which are not implemented) | Done |
+| `signatures` | HTTP Message Signatures (RFC 9421): component values, signature bases, `Signature-Input`, `Signature`, `Accept-Signature`, signing and verification with a caller-given policy and time | Done |
+
+The authentication framework of RFC 9110 §11 (challenges, credentials and
+their parameters) and Structured Fields (RFC 9651), which signatures and
+digests are written in, belong to `hypertxt-core`. The high-level API
+drives these modules for the client (answering challenges, signing,
+encrypting and digesting bodies) and the server (checking credentials,
+signatures and digests); TLS-only rules, such as sending `Bearer` tokens
+over TLS only, wait for the TLS integration.
 
 ## Open design questions
 

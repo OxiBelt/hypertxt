@@ -6,6 +6,79 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-security`: Mutual authentication (RFC 8120) in the `mutual`
+  module (feature `mutual`), with the KAM3 algorithms of RFC 8121
+  (`iso-kam3-dl-2048-sha256`, `iso-kam3-dl-4096-sha512`,
+  `iso-kam3-ec-p256-sha256`, `iso-kam3-ec-p521-sha512`): the 401-INIT,
+  401-STALE, req-KEX-C1, 401-KEX-S1, req-VFY-C and 200-VFY-S messages and
+  `Optional-WWW-Authenticate` (RFC 8053) with strict parsing of every
+  value type and bounds, RFC 8187 extended parameters, PRECIS usernames
+  and passwords (RFC 8265), client and server state machines, server
+  credentials stored as `J(pi)`, fake sessions for unknown users, a
+  bounded nonce number window, constant-time verifier checks, and the
+  `host` validation method; `tls-server-end-point` and `tls-unique` take
+  caller-given channel binding data until the TLS integration. The crypto
+  provider gains a table of KAM3 groups (`crypto::pake::KamGroup`) whose
+  RustCrypto implementation checks every received element (range and
+  subgroup of the MODP groups, curve points) and refuses identity
+  results; it adds the `p521` and `crypto-bigint` dependencies.
+- `hypertxt-security`: Digest access authentication (RFC 7616) in the
+  `digest_auth` module (feature `digest-auth`): `MD5`, `SHA-256`,
+  `SHA-512-256` and their `-sess` variants through the crypto provider,
+  `qop` `auth` and `auth-int` (with an incremental entity digest),
+  `userhash`, `username*` (RFC 8187), the PRECIS profiles under
+  `charset=UTF-8`, `stale`, `opaque` and `domain`. The client picks the
+  strongest challenge, refuses a new challenge in the session with a
+  weaker algorithm, without the `userhash` it had or without the
+  `auth-int` it used, keeps the nonce count, checks the `rspauth` of
+  `Authentication-Info` in constant time, and takes its `nextnonce` only
+  after a successful check;
+  the server builds challenges, verifies credentials against a password
+  or a stored `H(A1)` with the same work for unknown users and a caller
+  hook for nonce freshness and replays, builds `Authentication-Info`, and
+  offers stateless HMAC-SHA-256 nonces with a timestamp and a small
+  clock-skew allowance. Parameter counts and sizes are bounded.
+- `hypertxt-security`: the `Basic` authentication scheme (RFC 7617) in
+  the `basic` module (feature `basic`): challenges with `realm` and
+  `charset="UTF-8"`, client credentials with the PRECIS
+  UsernameCasePreserved and OpaqueString profiles (RFC 8265) under
+  `charset="UTF-8"`, and strict decoding of received credentials, bounded
+  to 4096 octets by default, with a constant-time password comparison.
+- `hypertxt-security`: `Bearer` tokens (RFC 6750 as updated by RFC 9700)
+  in the `bearer` module (feature `bearer`): `b64token` checks,
+  `Authorization: Bearer` credentials, the `access_token` of form bodies
+  (refused with a body that is not ASCII or with `GET`, `HEAD`, `DELETE`,
+  `TRACE` or `CONNECT`, whose content has no defined semantics, RFC 6750
+  §2.2),
+  the URI query only by an explicit server opt-in (clients must not send
+  it, RFC 9700 §4.3.2), one method per request, and `WWW-Authenticate`
+  challenges with `realm`, `scope`, `error`, `error_description` and
+  `error_uri` and the status code of each error.
+- `hypertxt-security`: HTTP Origin-Bound Authentication (RFC 7486) in the
+  `hoba` module (feature `hoba`): the `challenge`, `max-age` and `realm`
+  parameters of the challenge, the to-be-signed blob of RFC 7486 §2, the
+  `kid.challenge.nonce.sig` client result in the `result` parameter,
+  signing with a client key and verification against the registered key,
+  the server's origin (normalized as RFC 6454 serializes origins, with
+  IPv6 literals in the form of RFC 5952) and the challenge's age
+  (RSA-SHA256 and RSA-SHA1 through the provider), challenges that a
+  server issues into a state that is not `Clone`, with a consuming
+  verification of the issued challenge that spends a `max-age=0`
+  challenge and bounds its life by a server-chosen lifetime, the
+  `Hobareg` field and the fresh challenge body, with bounds on every
+  field. Registration, logout and HOBA-js are
+  left to applications.
+- `hypertxt-security`: SCRAM authentication (RFC 7804) in the `scram`
+  module (feature `scram`): SCRAM-SHA-256 and the legacy SCRAM-SHA-1,
+  client and server state machines over the messages of RFC 5802
+  without channel binding (a GS2 header other than `n` is refused, as
+  RFC 7804 §5 requires), a check of the mechanism and `sid` of
+  credentials that does not spend the server's session, stored
+  credentials derived from a password,
+  the `realm`, `sid`, `data`, `sr`, `ttl` and `stale` parameters of
+  `WWW-Authenticate`, `Authorization` and `Authentication-Info`, PRECIS
+  profiles for usernames and passwords (RFC 8265), constant-time
+  checks, and bounds on message sizes and iteration counts.
 - `hypertxt-core`: the `Sunset` field (RFC 8594) in the `sunset` module,
   behind the `sunset` feature (on by default in `hypertxt`): an HTTP-date
   read in any of its formats and written as an IMF-fixdate, compared with
@@ -281,6 +354,41 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt-core`: the RFC 4648 data encodings (`encoding`): base64,
   base64url, base32, base32hex and base16, with and without padding, and
   strict canonical decoding.
+- `hypertxt-security`: HTTP Message Signatures (RFC 9421) in the
+  `signatures` module (feature `signatures`): derived and field component
+  values (`sf`, `key`, `bs`, `tr`, `req`), signature bases,
+  `Signature-Input`, `Signature` and `Accept-Signature`, signing with the
+  provider's algorithms or HMAC-SHA256, and verification against a policy
+  (required components, algorithms, age and expiry against a time the
+  caller gives, tag) with bounds on labels, components and base size.
+- `hypertxt-security`: digital signatures in the crypto provider: the
+  `SignatureScheme` table of `CryptoProvider` (RSASSA-PSS with SHA-512,
+  RSASSA-PKCS1-v1_5 with SHA-256 and SHA-1, ECDSA P-256 and P-384 with
+  fixed-length `r || s` signatures, Ed25519), with keys loaded from
+  PKCS #8, PKCS #1, SEC 1, SPKI and raw encodings, and the RustCrypto
+  implementation on `rsa`, `p256`, `p384` and `ed25519-dalek`.
+- `hypertxt-security`: Digest Fields (RFC 9530) in the `digest_fields`
+  module, behind the `digest-fields` feature: parsing of `Content-Digest`,
+  `Repr-Digest` and their `Want-*` preference fields, incremental
+  `sha-256` and `sha-512` digests with the crypto provider, canonical
+  field values, constant-time verification and the choice of algorithm
+  from a preference field. The deprecated algorithms of the registry are
+  recognized but never computed nor accepted.
+- `hypertxt-security`: a new sans-I/O crate for the HTTP security
+  mechanisms, re-exported as `hypertxt::security` with the `security`
+  feature. Its `crypto` module holds the `CryptoProvider` interface
+  (hashes, AES-128-GCM, random numbers), HMAC, HKDF, PBKDF2 and
+  constant-time comparison, and the RustCrypto provider (feature
+  `rustcrypto`, on by default).
+- `hypertxt-security`: the `precis` module (feature `precis`), with the
+  PRECIS username and password profiles of RFC 8265
+  (`UsernameCaseMapped`, `UsernameCasePreserved`, `OpaqueString`) over
+  the string classes of RFC 8264, on Unicode 18.0 tables generated by
+  `scripts/unicode/generate_tables.py`.
+- `hypertxt-security`: the `aes128gcm` encrypted content coding (RFC 8188)
+  as the sans-I/O `ece` module (feature `ece`): a streaming `Encoder` and
+  `Decoder` with key lookup by key ID, `encrypt` and `decrypt`, and a
+  record size limit for the decoder (1 MiB by default).
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
   `.cargo/config.toml`.

@@ -30,6 +30,13 @@ With `ws` and `h1`, `hypertxt::websocket` adds WebSocket connections to the
 client (`ws://`) and the server, over HTTP/1.1 and, with `extended-connect`,
 over `h2c` (RFC 8441).
 
+The `security` feature adds the HTTP security mechanisms of
+`hypertxt-security` as `hypertxt::security`, with the cryptography provider
+of the `rustcrypto` feature (on by default). Each mechanism is a feature
+of the same name that turns `security` on: `basic`, `bearer`,
+`digest-auth`, `digest-fields`, `ece`, `hoba`, `mutual`, `precis`, `scram`
+and `signatures`.
+
 See the [project README](https://github.com/OxiBelt/hypertxt#readme).
 
 On x86-64, the x86-64-v3 CPU level is required (AVX2, BMI2 and FMA, among
