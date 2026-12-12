@@ -42,18 +42,18 @@ pub fn webdav_fields(data: &[u8]) {
         let written = lock_token_value(&token).expect("a read token can be written");
         assert_eq!(parse_lock_token(written.as_bytes()), Ok(token));
     }
-    if let Ok(classes) = parse_dav(data)
-        && !classes.is_empty()
-    {
+    if let Ok(classes) = parse_dav(data) {
         let written = dav_value(&classes).expect("read classes can be written");
         assert_eq!(parse_dav(written.as_bytes()), Ok(classes), "{written}");
     }
     if let Ok(header) = IfHeader::parse(data) {
         let written = header.to_string();
         let again = IfHeader::parse(written.as_bytes()).expect("a written If parses");
-        // Entity tags with obs-text are written lossily.
-        if data.is_ascii() {
+        // Entity tags with obs-text are written lossily, as U+FFFD; the
+        // writer is stable either way.
+        if !written.contains('\u{fffd}') {
             assert_eq!(again, header, "{written}");
         }
+        assert_eq!(again.to_string(), written);
     }
 }

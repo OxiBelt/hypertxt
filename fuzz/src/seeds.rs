@@ -152,7 +152,7 @@ fn h2_frame() -> Vec<Vec<u8>> {
 }
 
 fn webdav_xml() -> Vec<Vec<u8>> {
-    let documents: [&[u8]; 9] = [
+    let documents: [&[u8]; 11] = [
         b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:propfind xmlns:D=\"DAV:\"><D:prop>\
           <D:getetag/><R:x xmlns:R=\"urn:r\"/></D:prop></D:propfind>",
         b"<propfind xmlns=\"DAV:\"><allprop/><include><supported-lock/></include></propfind>",
@@ -175,11 +175,14 @@ fn webdav_xml() -> Vec<Vec<u8>> {
           </D:lock-token-submitted></D:error>",
         b"<D:bind xmlns:D=\"DAV:\"><D:segment>s</D:segment><D:href>/x</D:href></D:bind>",
         b"<D:unbind xmlns:D=\"DAV:\"><D:segment>s</D:segment></D:unbind>",
+        b"<D:rebind xmlns:D=\"DAV:\"><D:segment>t</D:segment><D:href>/y</D:href></D:rebind>",
+        b"<D:supportedlock xmlns:D=\"DAV:\"><D:lockentry><D:lockscope><D:exclusive/>\
+          </D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry></D:supportedlock>",
     ];
     let mut seeds = Vec::new();
     for document in documents {
-        for selector in [0u8, 0xff] {
-            let mut seed = vec![selector];
+        for limits in [[0u8, 0], [0xff, 0xff]] {
+            let mut seed = limits.to_vec();
             seed.extend_from_slice(document);
             seeds.push(seed);
         }
@@ -205,7 +208,21 @@ fn webdav_fields() -> Vec<Vec<u8>> {
 }
 
 fn negotiation_fields() -> Vec<Vec<u8>> {
-    [
+    // An `Alternates`, then the parameters of a choice response: the list
+    // flag, the override, the validator, location, list and variant
+    // `Vary` and the variant's `ETag`.
+    let mut choice = b"{\"a.html\" 1 {type text/html}}\0".to_vec();
+    choice.extend_from_slice(&[1, 2]);
+    for field in [
+        &b"vlv"[..],
+        b"a.html?x=1",
+        b"negotiate, accept",
+        b"cookie",
+        b"W/\"e\"",
+    ] {
+        put_short_field(&mut choice, field);
+    }
+    let mut seeds: Vec<Vec<u8>> = [
         &b"application/json-patch+json, text/x-diff;charset=\"utf-8\""[..],
         b"vcdiff, diffe;q=0.5, gzip;x=\"a, b\", identity;q=0",
         b"vcdiff, gzip",
@@ -222,5 +239,7 @@ fn negotiation_fields() -> Vec<Vec<u8>> {
     ]
     .iter()
     .map(|s| s.to_vec())
-    .collect()
+    .collect();
+    seeds.push(choice);
+    seeds
 }
