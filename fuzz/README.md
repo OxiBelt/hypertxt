@@ -1,7 +1,8 @@
 # Fuzz targets
 
 A [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) project for the
-untrusted-input surfaces of hypertxt: the shared types of `hypertxt-core`,
+untrusted-input surfaces of hypertxt: the shared types and header-field
+syntaxes of `hypertxt-core`,
 the HTTP/1.1 head parsers, writers, body framing, chunked coding and
 connection state machines of `hypertxt-h1`, the HTTP/2 framing layer,
 HPACK and connection state machine of `hypertxt-h2`, and the WebSocket
@@ -48,6 +49,9 @@ returns without panicking.
 | `hpack` | h2 | mode, then field blocks or a round-trip program | Two `Decoder`s, one with a fuzzed field list limit, agree on every error and on the fields; fuzzed field lists and table size changes go through `Encoder` and `Decoder` unchanged, sensitive fields staying never indexed |
 | `h2_server_conn` | h2 | configuration, start mode, then operations | `Connection::server` (or `server_upgraded` from a fuzzed or generated `HTTP2-Settings` field) after the client preface: only valid frames sent, requests on new client streams in increasing order, data delivered and not released within the connection window, answers to the peer within the control backlog |
 | `h2_client_conn` | h2 | configuration, then operations | `Connection::client` after the server's `SETTINGS`: likewise, with responses only on streams it opened |
+| `header_fields` | fields | bytes given to every parser | Structured Field Items, Lists and Dictionaries, RFC 8187 values, `Content-Disposition`, `Link`, `Accept-CH` and `Deprecation`: what is accepted serializes to a field value that parses again to an equal value; safe file names hold no path separators or controls |
+| `uri_templates` | fields | a template and a `Link-Template` field | URI Templates expand within the length limit; `Link-Template` fields serialize and parse again to equal templates, which expand to `Link`s that serialize to one valid link |
+| `json_formats` | fields | bytes given to every parser | JSON and problem details serialize and parse again to equal values; a link set written as JSON reads back and writes the same text; one in the `Link` syntax reads back from its own text |
 | `ws_frame` | ws | frames | `hypertxt-ws` framing: a frame header takes exactly the octets it reports, no prefix of it decodes, and written again in the fewest octets it decodes the same; masking whole and in pieces agrees and masking twice restores the payload; a close payload that reads writes back to the same octets |
 | `ws_conn` | ws | role, limit, then operations | `hypertxt-ws` `Connection`: peer octets received whole and byte by byte give the same events, errors and output; everything sent decodes as frames the role may send (masked by a client only, control frames final and short, one close frame and only pongs after it), and looking at the output twice adds nothing; messages stay within the limit; a failed connection keeps failing |
 | `ws_handshake` | ws | mode, then an HTTP/1.1 request or response | `hypertxt-ws` opening handshake on heads from `hypertxt-h1`: a request a server accepts gets a response for each offered subprotocol and for none, which a client with the same key and offer accepts with the same choice; refused requests map to 400 or 426; a response passes a client's check only as a 101 with the matching `Sec-WebSocket-Accept` and an offered subprotocol |
