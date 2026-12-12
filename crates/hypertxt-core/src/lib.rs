@@ -3,7 +3,13 @@
 //! This crate holds what every protocol layer and the high-level API have
 //! in common (RFC 9110 semantics): [`Method`], [`StatusCode`], [`Version`],
 //! the fields of [`header`], the target URI components of [`uri`], and the
-//! [`RequestHead`] and [`ResponseHead`] of a message. The protocol crates
+//! [`RequestHead`] and [`ResponseHead`] of a message. It also holds the
+//! common syntax of field values in [`field`] (RFC 9110 §5.6), which the
+//! parsers of individual fields build on, the values that many fields
+//! share (dates in [`date`], media types in [`media_type`], entity tags in
+//! [`etag`]), and the RFC 4648 data [`encoding`]s that field values use
+//! for binary data.
+//! The protocol crates
 //! (`hypertxt-h1`, `hypertxt-h2` and later `hypertxt-h3`) map their wire
 //! formats onto these types, so code written against them does not depend
 //! on the negotiated HTTP version.
@@ -11,6 +17,23 @@
 //! The types validate what they hold against the rules that every HTTP
 //! version shares; each protocol layer adds its own stricter wire rules.
 //! The crate needs only `alloc` and has no dependencies.
+//!
+//! Header field syntaxes that not every application needs are optional
+//! modules, each behind the Cargo feature of the same name:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `sf` | [`sf`] | Structured Field Values (RFC 9651) |
+//! | `ext-value` | [`ext_value`] | Extended parameter values (RFC 8187) |
+//! | `content-disposition` | [`content_disposition`] | `Content-Disposition` (RFC 6266); enables `ext-value` |
+//! | `link` | [`link`] | The `Link` field (RFC 8288); enables `ext-value` |
+//! | `uri-template` | [`uri_template`] | URI Templates (RFC 6570) |
+//! | `link-template` | [`link_template`] | The `Link-Template` field (RFC 9652); enables `sf`, `uri-template` and `link` |
+//! | `client-hints` | [`client_hints`] | The `Accept-CH` field (RFC 8942); enables `sf` |
+//! | `deprecation` | [`deprecation`] | The `Deprecation` field (RFC 9745); enables `sf` |
+//! | `json` | [`json`] | JSON (RFC 8259), strict, with the I-JSON rules |
+//! | `problem-details` | [`problem_details`] | Problem Details for HTTP APIs (RFC 9457); enables `json` |
+//! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
 
 #![no_std]
 
@@ -52,13 +75,40 @@ compile_error!(
      `[target.'cfg(target_arch = \"x86_64\")']` in `.cargo/config.toml`)"
 );
 
+#[cfg(feature = "client-hints")]
+pub mod client_hints;
+#[cfg(feature = "content-disposition")]
+pub mod content_disposition;
+pub mod date;
+#[cfg(feature = "deprecation")]
+pub mod deprecation;
+pub mod encoding;
+pub mod etag;
+#[cfg(feature = "ext-value")]
+pub mod ext_value;
+pub mod field;
 pub mod header;
+#[cfg(feature = "json")]
+pub mod json;
+#[cfg(feature = "link")]
+pub mod link;
+#[cfg(feature = "link-template")]
+pub mod link_template;
+#[cfg(feature = "linkset")]
+pub mod linkset;
+pub mod media_type;
 mod message;
 mod method;
+#[cfg(feature = "problem-details")]
+pub mod problem_details;
 mod protocol;
+#[cfg(feature = "sf")]
+pub mod sf;
 mod status;
 mod token;
 pub mod uri;
+#[cfg(feature = "uri-template")]
+pub mod uri_template;
 mod version;
 
 #[doc(inline)]

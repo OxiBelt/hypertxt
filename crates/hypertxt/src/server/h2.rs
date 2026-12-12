@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use std::time::SystemTime;
 
 use hypertxt_core::{
     HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
@@ -353,10 +352,8 @@ fn send_head(
             .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(length));
     }
     if config.date_header && !head.headers.contains(HeaderName::DATE) {
-        let date = crate::date::imf_fixdate(SystemTime::now());
-        if let Ok(value) = HeaderValue::try_from(date) {
-            head.headers.append(HeaderName::DATE, value);
-        }
+        head.headers
+            .append(HeaderName::DATE, crate::clock::now().to_header_value());
     }
     let end = !has_body || length == Some(0);
     match conn.send_response(id, &head, end) {
