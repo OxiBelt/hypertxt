@@ -26,6 +26,8 @@ default = ["rustcrypto"]
 rustcrypto = ["dep:md-5", "dep:sha1", "dep:sha2", "dep:aes-gcm", "dep:getrandom"]
 # The PRECIS username and password profiles (RFC 8265): `precis`.
 precis = []
+# The `aes128gcm` encrypted content coding (RFC 8188): `ece`.
+ece = []
 
 [dependencies]
 hypertxt-core = { workspace = true }
