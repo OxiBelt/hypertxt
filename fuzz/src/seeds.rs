@@ -17,6 +17,7 @@ pub const TARGETS: &[Target] = &[
     ("core_encoding", crate::core_encoding, core_encoding),
     ("core_alt_svc", crate::core_alt_svc, core_alt_svc),
     ("core_field", crate::core_field, core_field),
+    ("core_redirect", crate::core_redirect, core_redirect),
     ("core_semantics", crate::core_semantics, core_semantics),
     ("core_uri", crate::core_uri, core_uri),
     ("iri_origin", crate::iri_origin, iri_origin),
@@ -252,6 +253,23 @@ fn core_uri() -> Vec<Vec<u8>> {
     ]
     .iter()
     .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_redirect() -> Vec<Vec<u8>> {
+    [
+        (1, 2, &b"../c?d#e"[..]),
+        (3, 3, b"http://a/b#f\n//other:81/x"),
+        (5, 2, b"https://h/p\nhttp://h/p"),
+        (6, 1, b"/ \xc3\xa9"),
+        (2, 0, b"http://u@h/"),
+    ]
+    .iter()
+    .map(|&(status, method, rest)| {
+        let mut input = vec![status, method];
+        input.extend_from_slice(rest);
+        input
+    })
     .collect()
 }
 

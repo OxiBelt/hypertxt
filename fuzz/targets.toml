@@ -33,6 +33,15 @@ sources = ["crates/hypertxt-core/src/alt_svc.rs", "crates/hypertxt-core/src/alt_
 topic = "core"
 sources = ["crates/hypertxt-core/src/field.rs", "crates/hypertxt-core/src/field_tests.rs", "crates/hypertxt-core/src/token.rs"]
 
+[targets.core_redirect]
+topic = "core"
+sources = [
+  "crates/hypertxt-core/src/redirect.rs",
+  "crates/hypertxt-core/src/redirect_tests.rs",
+  "crates/hypertxt-core/src/uri.rs",
+  "crates/hypertxt-core/src/uri/**",
+]
+
 [targets.core_semantics]
 topic = "core"
 sources = [
