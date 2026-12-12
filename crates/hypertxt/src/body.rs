@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hypertxt_core::HeaderMap;
+use hypertxt_core::{HeaderMap, ResponseHead};
 use tokio::sync::{Notify, mpsc};
 
 use crate::error::{Error, ErrorKind};
@@ -29,10 +29,27 @@ pub struct Body {
     inner: Inner,
     length: Option<u64>,
     trailers: Option<HeaderMap>,
+    /// On a request body the server made: where the service sends interim
+    /// responses (`server::Informational`).
+    #[cfg_attr(not(feature = "h1"), allow(dead_code))]
+    informational: Option<mpsc::Sender<ResponseHead>>,
+    /// Where an HTTP/1.1 server connection goes once this body's response
+    /// switched protocols.
+    upgrade: Option<Claim>,
 }
 
+/// Takes over a server connection after the 101 response that a
+/// `websocket::Accept` made.
+#[cfg(all(feature = "ws", feature = "h1"))]
+pub(crate) type Claim = crate::websocket::Claim;
+#[cfg(not(all(feature = "ws", feature = "h1")))]
+pub(crate) type Claim = std::convert::Infallible;
+
 enum Inner {
-    Full(Option<Vec<u8>>),
+    /// Shared, so that keeping a copy for sending the request again (after
+    /// a stale connection, a challenge or a redirect) does not copy the
+    /// data; reading it copies it while a copy is kept.
+    Full(Option<Arc<Vec<u8>>>),
     Channel {
         rx: mpsc::Receiver<Result<Frame, Error>>,
         finished: Arc<AtomicBool>,
@@ -52,9 +69,26 @@ impl Body {
         let data = data.into();
         Self {
             length: Some(data.len() as u64),
-            inner: Inner::Full((!data.is_empty()).then_some(data)),
+            inner: Inner::Full((!data.is_empty()).then(|| Arc::new(data))),
             trailers: None,
+            informational: None,
+            upgrade: None,
         }
+    }
+
+    /// An empty body whose response hands the connection to `claim` once
+    /// it switched protocols.
+    #[cfg(all(feature = "ws", feature = "h1"))]
+    pub(crate) fn upgrade(claim: Claim) -> Self {
+        let mut body = Self::empty();
+        body.upgrade = Some(claim);
+        body
+    }
+
+    /// Where the connection goes after a protocol switch, if anywhere.
+    #[cfg_attr(not(feature = "h1"), allow(dead_code))]
+    pub(crate) fn take_upgrade(&mut self) -> Option<Claim> {
+        self.upgrade.take()
     }
 
     /// A streamed body of unknown length and the sender that feeds it. The
@@ -81,11 +115,28 @@ impl Body {
             },
             length,
             trailers: None,
+            informational: None,
+            upgrade: None,
         };
         (sender, body)
     }
 
-    /// A copy of a body held in memory, for retrying a request.
+    /// Lets the service of this request send interim responses through
+    /// `sender`.
+    #[cfg(feature = "h1")]
+    pub(crate) fn set_informational(&mut self, sender: mpsc::Sender<ResponseHead>) {
+        self.informational = Some(sender);
+    }
+
+    /// Where interim responses to this request go, on a request body the
+    /// server made.
+    #[cfg(feature = "h1")]
+    pub(crate) fn informational(&self) -> Option<&mpsc::Sender<ResponseHead>> {
+        self.informational.as_ref()
+    }
+
+    /// A copy of a body held in memory, for retrying a request. The data
+    /// is shared, not copied.
     #[cfg_attr(not(feature = "h1"), allow(dead_code))]
     pub(crate) fn try_clone(&self) -> Option<Self> {
         match &self.inner {
@@ -93,8 +144,22 @@ impl Body {
                 inner: Inner::Full(data.clone()),
                 length: self.length,
                 trailers: None,
+                informational: None,
+                upgrade: None,
             }),
             Inner::Channel { .. } => None,
+        }
+    }
+
+    /// A body sharing `data`, which reading copies.
+    #[cfg(all(feature = "h1", feature = "cache"))]
+    pub(crate) fn shared(data: Arc<Vec<u8>>) -> Self {
+        Self {
+            length: Some(data.len() as u64),
+            inner: Inner::Full((!data.is_empty()).then_some(data)),
+            trailers: None,
+            informational: None,
+            upgrade: None,
         }
     }
 
@@ -121,7 +186,12 @@ impl Body {
     /// The next frame, or `None` at the end of the body.
     pub async fn frame(&mut self) -> Option<Result<Frame, Error>> {
         match &mut self.inner {
-            Inner::Full(data) => data.take().map(|d| Ok(Frame::Data(d))),
+            // The last holder takes the data; others copy it.
+            Inner::Full(data) => data.take().map(|d| {
+                Ok(Frame::Data(
+                    Arc::try_unwrap(d).unwrap_or_else(|d| (*d).clone()),
+                ))
+            }),
             Inner::Channel {
                 rx,
                 finished,

@@ -6,8 +6,10 @@
 //! - `Transfer-Encoding` together with `Content-Length` is an error, in
 //!   requests and in responses (RFC 9112 §6.3 allows treating it as one);
 //! - `Transfer-Encoding` in an HTTP/1.0 message is an error (§6.1);
-//! - the only transfer coding is `chunked`, once (other codings are
-//!   [`ErrorKind::UnsupportedTransferCoding`]);
+//! - `chunked` may appear once; a request whose last transfer coding is
+//!   not `chunked` is an error (§6.3), a response whose last coding is not
+//!   `chunked` ends when the connection closes (§6.3), and other codings
+//!   before a final `chunked` are [`ErrorKind::UnsupportedTransferCoding`];
 //! - `Content-Length` values must be digits and, when repeated, equal
 //!   (RFC 9110 §8.6).
 
@@ -27,7 +29,9 @@ pub enum Framing {
     Length(u64),
     /// The body uses the chunked transfer coding.
     Chunked,
-    /// The body ends when the connection closes (responses only).
+    /// The body ends when the connection closes (responses only). It is
+    /// still in the codings that `Transfer-Encoding` names, if any (a
+    /// response whose last coding is not `chunked`).
     Close,
 }
 
@@ -38,7 +42,14 @@ pub enum Framing {
 /// the bytes after its head are never split between a body and a tunnel
 /// differently from another implementation (RFC 9931).
 pub fn request_framing(head: &RequestHead) -> Result<Framing, Error> {
-    let chunked = transfer_encoding(&head.headers, head.version)?;
+    let chunked = match codings(&head.headers, head.version)? {
+        Codings::None => false,
+        Codings::Chunked => true,
+        Codings::Unsupported => return Err(ErrorKind::UnsupportedTransferCoding.into()),
+        // A request body without a final `chunked` has no length: 400
+        // (RFC 9112 §6.3).
+        Codings::NotChunked => return Err(ErrorKind::TransferEncoding.into()),
+    };
     let length = content_length(&head.headers)?;
     if head.method == Method::CONNECT {
         if chunked {
@@ -66,8 +77,18 @@ pub fn response_framing(method: &Method, head: &ResponseHead) -> Result<Framing,
     if !response_has_body(method, head.status) {
         return Ok(Framing::Empty);
     }
-    let chunked = transfer_encoding(&head.headers, head.version)?;
+    let coding = codings(&head.headers, head.version)?;
     let length = content_length(&head.headers)?;
+    let chunked = match coding {
+        Codings::None => false,
+        Codings::Chunked => true,
+        Codings::Unsupported => return Err(ErrorKind::UnsupportedTransferCoding.into()),
+        // Without a final `chunked` the body ends when the connection
+        // closes (RFC 9112 §6.3); with `Content-Length` too it stays an
+        // error.
+        Codings::NotChunked if length.is_none() => return Ok(Framing::Close),
+        Codings::NotChunked => return Err(ErrorKind::TransferEncoding.into()),
+    };
     match (chunked, length) {
         (true, Some(_)) => Err(ErrorKind::TransferEncoding.into()),
         (true, None) => Ok(Framing::Chunked),
@@ -87,14 +108,38 @@ pub fn response_has_body(method: &Method, status: StatusCode) -> bool {
         || (*method == Method::CONNECT && status.is_success()))
 }
 
-/// Whether the fields ask for the chunked coding. `Ok(false)` when there
-/// is no `Transfer-Encoding`.
+/// The transfer codings of a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Codings {
+    /// No `Transfer-Encoding`.
+    None,
+    /// `chunked` alone.
+    Chunked,
+    /// Other codings, then `chunked`.
+    Unsupported,
+    /// The last coding is not `chunked`.
+    NotChunked,
+}
+
+/// Whether the fields ask for the chunked coding alone. `Ok(false)` when
+/// there is no `Transfer-Encoding`; other codings are errors.
 pub(crate) fn transfer_encoding(fields: &HeaderMap, version: Version) -> Result<bool, Error> {
-    let mut seen_field = false;
+    match codings(fields, version)? {
+        Codings::None => Ok(false),
+        Codings::Chunked => Ok(true),
+        Codings::Unsupported => Err(ErrorKind::UnsupportedTransferCoding.into()),
+        Codings::NotChunked => Err(ErrorKind::TransferEncoding.into()),
+    }
+}
+
+fn codings(fields: &HeaderMap, version: Version) -> Result<Codings, Error> {
+    let mut seen = false;
     let mut chunked = false;
+    let mut other = false;
+    let mut last_chunked = false;
     for value in fields.get_all(HeaderName::TRANSFER_ENCODING) {
-        seen_field = true;
         for coding in value.as_bytes().split(|&b| b == b',') {
+            seen = true;
             let coding = trim_ows(coding);
             // RFC 9110 §5.6.1 lets a recipient ignore empty list elements,
             // but an implementation that reads only one of several field
@@ -102,23 +147,28 @@ pub(crate) fn transfer_encoding(fields: &HeaderMap, version: Version) -> Result<
             if coding.is_empty() {
                 return Err(ErrorKind::TransferEncoding.into());
             }
-            if !coding.eq_ignore_ascii_case(b"chunked") {
-                return Err(ErrorKind::UnsupportedTransferCoding.into());
-            }
-            if chunked {
+            last_chunked = coding.eq_ignore_ascii_case(b"chunked");
+            if !last_chunked {
+                other = true;
+            } else if chunked {
                 // `chunked` twice (RFC 9112 §6.1).
                 return Err(ErrorKind::TransferEncoding.into());
+            } else {
+                chunked = true;
             }
-            chunked = true;
         }
     }
-    if !seen_field {
-        return Ok(false);
+    if !seen {
+        return Ok(Codings::None);
     }
-    if version == Version::Http10 || !chunked {
+    if version == Version::Http10 {
         return Err(ErrorKind::TransferEncoding.into());
     }
-    Ok(true)
+    Ok(match (last_chunked, other) {
+        (false, _) => Codings::NotChunked,
+        (true, true) => Codings::Unsupported,
+        (true, false) => Codings::Chunked,
+    })
 }
 
 /// The `Content-Length`, if the fields have one.
@@ -266,15 +316,54 @@ mod tests {
             framing(&[("transfer-encoding", "gzip, chunked")]),
             Err(ErrorKind::UnsupportedTransferCoding)
         );
+        // A request whose last coding is not `chunked` has no length.
+        for bad in ["chunked;x=1", "gzip", "chunked, gzip", "chunked, identity"] {
+            assert_eq!(
+                framing(&[("transfer-encoding", bad)]),
+                Err(ErrorKind::TransferEncoding),
+                "{bad:?}"
+            );
+        }
         assert_eq!(
-            framing(&[("transfer-encoding", "chunked;x=1")]),
-            Err(ErrorKind::UnsupportedTransferCoding)
+            framing(&[
+                ("transfer-encoding", "chunked"),
+                ("transfer-encoding", "identity")
+            ]),
+            Err(ErrorKind::TransferEncoding)
         );
         let http10 = request(Version::Http10, &[("transfer-encoding", "chunked")]);
         assert_eq!(
             request_framing(&http10).map_err(|e| e.kind()),
             Err(ErrorKind::TransferEncoding)
         );
+    }
+
+    #[test]
+    fn response_transfer_encodings() {
+        let response = |codings: &'static str, length: Option<&'static str>| {
+            let mut head = ResponseHead::new(StatusCode::OK);
+            head.headers.append(
+                HeaderName::TRANSFER_ENCODING,
+                HeaderValue::from_static(codings),
+            );
+            if let Some(length) = length {
+                head.headers
+                    .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_static(length));
+            }
+            response_framing(&Method::GET, &head).map_err(|e| e.kind())
+        };
+        // Without a final `chunked` the connection close ends the body.
+        assert_eq!(response("gzip", None), Ok(Framing::Close));
+        assert_eq!(response("chunked, gzip", None), Ok(Framing::Close));
+        assert_eq!(
+            response("gzip", Some("3")),
+            Err(ErrorKind::TransferEncoding)
+        );
+        assert_eq!(
+            response("gzip, chunked", None),
+            Err(ErrorKind::UnsupportedTransferCoding)
+        );
+        assert_eq!(response("chunked", None), Ok(Framing::Chunked));
     }
 
     #[test]

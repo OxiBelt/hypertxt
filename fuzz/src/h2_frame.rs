@@ -7,12 +7,16 @@
 //! header and payload, and no prefix of it may decode. A decoded frame that
 //! an encoder can write (every type but `PRIORITY` and unknown types) is
 //! encoded again and must decode to the same frame, without the padding
-//! and priority fields the encoders do not write.
+//! and priority fields the encoders do not write. The extension frames of
+//! the enabled features (`ALTSVC`, `PRIORITY_UPDATE`), which decode as
+//! unknown frames, must read their payload only on success and encode back
+//! to the same frame.
 
 use hypertxt_h2::frame::{
     self, DEFAULT_MAX_FRAME_SIZE, FRAME_HEADER_LEN, Frame, FrameError, FrameHeader,
     MAX_MAX_FRAME_SIZE,
 };
+use hypertxt_h2::origin::OriginSet;
 
 /// The `h2_frame` fuzz target.
 pub fn h2_frame(data: &[u8]) {
@@ -81,9 +85,13 @@ fn round_trip(decoded: &Frame<'_>, max_frame_size: u32) {
         Frame::Continuation(f) => {
             frame::encode_continuation(&mut out, f.stream_id, f.fragment, f.end_headers)
         }
+        Frame::Unknown(u) => {
+            extension(&u);
+            return;
+        }
         // Without `END_HEADERS` the encoders would set it; the priority
-        // and unknown types have no encoder.
-        Frame::Headers(_) | Frame::PushPromise(_) | Frame::Priority(_) | Frame::Unknown(_) => {
+        // type has no encoder.
+        Frame::Headers(_) | Frame::PushPromise(_) | Frame::Priority(_) => {
             return;
         }
     };
@@ -118,5 +126,59 @@ fn round_trip(decoded: &Frame<'_>, max_frame_size: u32) {
             );
         }
         (a, b) => assert_eq!(a, b),
+    }
+}
+
+/// Reads an extension frame and encodes it back.
+fn extension(u: &frame::Unknown<'_>) {
+    let mut out = Vec::new();
+    if let Some(result) = frame::AltSvcFrame::decode(u) {
+        let Ok(f) = result else {
+            assert!(
+                u.payload.len()
+                    < 2 + usize::from(u16::from_be_bytes([
+                        u.payload.first().copied().unwrap_or(0),
+                        u.payload.get(1).copied().unwrap_or(0),
+                    ]))
+            );
+            return;
+        };
+        assert_eq!(2 + f.origin.len() + f.field_value.len(), u.payload.len());
+        frame::encode_altsvc(&mut out, u.header.stream_id, f.origin, f.field_value).unwrap();
+    } else if let Some(result) = frame::OriginFrame::decode(u) {
+        let Ok(f) = result else {
+            return;
+        };
+        assert!(u.header.stream_id.is_zero());
+        let entries: Vec<&[u8]> = f.entries().collect();
+        let mut set = OriginSet::new("https://example.com").unwrap();
+        assert_eq!(set.receive(&f), f.is_understood());
+        assert!(set.origins().count() <= OriginSet::MAX_ORIGINS);
+        assert!(set.origins().all(|o| o.len() <= OriginSet::MAX_ORIGIN_LEN));
+        if !f.is_understood() {
+            // Not checked, so its payload need not be entries.
+            return;
+        }
+        let len: usize = entries.iter().map(|e| 2 + e.len()).sum();
+        assert_eq!(len, u.payload.len());
+        frame::encode_origin(&mut out, &entries).unwrap();
+    } else if let Some(result) = frame::PriorityUpdate::decode(u) {
+        let Ok(f) = result else {
+            return;
+        };
+        assert!(u.header.stream_id.is_zero() && !f.prioritized_stream_id.is_zero());
+        frame::encode_priority_update(&mut out, f.prioritized_stream_id, f.field_value).unwrap();
+    } else {
+        return;
+    }
+    let mut expected = u.header;
+    expected.flags = 0;
+    assert_eq!(&out[..FRAME_HEADER_LEN], &expected.encode());
+    if u.header.frame_type == frame::FrameType::PRIORITY_UPDATE {
+        // The reserved bit of the prioritized stream is not kept.
+        assert_eq!(out[FRAME_HEADER_LEN] & 0x7f, u.payload[0] & 0x7f);
+        assert_eq!(&out[FRAME_HEADER_LEN + 1..], &u.payload[1..]);
+    } else {
+        assert_eq!(&out[FRAME_HEADER_LEN..], u.payload);
     }
 }

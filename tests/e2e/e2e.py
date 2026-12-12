@@ -16,6 +16,15 @@ Two kinds of scenario exist:
   pending until `hypertxt-e2e capabilities` reports their protocol; the run
   fails when the binary reports a protocol the harness does not know.
 
+The scenarios of HTTP semantics and caching (conditional requests, ranges,
+redirects, negotiation, HTTP/1.0 and the client cache) run after them;
+`semantics.py` defines their checks.
+
+The WebSocket protocols have no server among the peers: the suite's server
+is a proxy to a `hypertxt-e2e` server, so their curl scenario through the
+proxy needs hypertxt too. curl cannot speak WebSocket over HTTP/2, so a
+`hypertxt-e2e` client checks the server of `ws-h2c`.
+
 Commands (tests/e2e/README.md describes them):
 
     e2e.py matrix
@@ -39,12 +48,40 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import semantics
+
 ROOT = Path(__file__).resolve().parents[2]
 E2E_DIR = ROOT / "tests" / "e2e"
 PEER_DIR = E2E_DIR / "peer"
 
 # The body every peer server returns, and its path on each server.
 BODY = "hypertxt-e2e\n"
+
+# The header-field scenarios: every server (the suites' and hypertxt's)
+# answers `GET FIELDS_PATH` with `FIELDS`, which the suites' servers send
+# as configured (peer/nginx-fields.conf, peer/httpd.conf) and the
+# hypertxt server writes with its serializers. `FIELDS_SUMMARY` is what
+# the hypertxt parsers read from them (`hypertxt-e2e fields`).
+FIELDS_PATH = "/fields"
+FIELDS = {
+    "link": '</chapter2>; rel="next"; title*=UTF-8\'de\'n%C3%A4chstes%20Kapitel, '
+            '<https://example.com/api>; rel="service-desc"; type="application/openapi+json"',
+    "link-template": '"/users/{username}";rel="https://example.org/rel/user"',
+    "content-disposition": 'attachment; filename="_ rates.txt"; '
+                           "filename*=UTF-8''%E2%82%AC%20rates.txt",
+    "accept-ch": "sec-ch-ua-platform, sec-ch-ua-model",
+    "deprecation": "@1688169599",
+    "sunset": "Mon, 31 Dec 2018 23:59:59 GMT",
+}
+FIELDS_SUMMARY = (
+    'link next </chapter2>; title="n\u00e4chstes Kapitel" (de)\n'
+    'link service-desc <https://example.com/api>; type="application/openapi+json"\n'
+    "link-template https://example.org/rel/user /users/{username} -> </users/alice>\n"
+    'content-disposition attachment filename="\u20ac rates.txt" safe="\u20ac rates.txt"\n'
+    "accept-ch sec-ch-ua-platform sec-ch-ua-model\n"
+    "deprecation 1688169599\n"
+    "sunset Mon, 31 Dec 2018 23:59:59 GMT\n"
+)
 LABEL = "hypertxt-e2e.run"
 
 
@@ -69,12 +106,23 @@ class Protocol:
 
     description: str
     scheme: str
-    curl_flags: tuple[str, ...]
-    # `%{http_version}` as curl reports it.
+    # None when curl cannot speak the protocol.
+    curl_flags: tuple[str, ...] | None
+    # `%{http_version}` as curl reports it (of the handshake's response for
+    # a WebSocket).
     version: str
     # The `hypertxt-e2e capabilities` name that enables the hypertxt
     # scenarios of this protocol, or None when hypertxt has none.
     capability: str | None
+    # A WebSocket: the clients use `WS_ECHO_PATH`, or `WS_GREETING_PATH`
+    # for curl, which cannot send messages.
+    websocket: bool = False
+    # The protocol of the `hypertxt-e2e` server that the suite's server
+    # proxies to, as `hypertxt-<backend>`, or None when it answers itself.
+    backend: str | None = None
+    # The protocol whose curl request shows that a server is ready, when
+    # it is not this one.
+    probe: str | None = None
 
 
 PROTOCOLS: dict[str, Protocol] = {
@@ -90,7 +138,20 @@ PROTOCOLS: dict[str, Protocol] = {
         "http/1.1-tls",
     ),
     "h2": Protocol("h2 over TLS (ALPN h2)", "https", ("--http2",), "2", "h2"),
+    "ws": Protocol(
+        "WebSocket over HTTP/1.1 (RFC 6455)", "ws", (), "1.1", "ws",
+        websocket=True, backend="ws", probe="http1",
+    ),
+    "ws-h2c": Protocol(
+        "WebSocket over h2c (RFC 8441)", "ws", None, "2", "ws-h2c",
+        websocket=True, backend="ws", probe="h2c",
+    ),
 }
+
+# The paths of the `hypertxt-e2e` WebSocket server: it greets with `BODY`
+# and then echoes messages, or closes right after the greeting.
+WS_ECHO_PATH = "/"
+WS_GREETING_PATH = "/greeting"
 
 
 @dataclass(frozen=True)
@@ -107,13 +168,16 @@ SUITES: dict[str, Suite] = {
         "nginx 1.30",
         "nginx.Dockerfile",
         "/",
-        {"http1": 8080, "h2c": 8081, "http1-tls": 8443, "h2": 8443},
+        {"http1": 8080, "h2c": 8081, "http1-tls": 8443, "h2": 8443, "ws": 8082},
     ),
     "httpd": Suite(
         "Apache httpd 2.4",
         "httpd.Dockerfile",
         "/e2e.txt",
-        {"http1": 8080, "h2c": 8080, "h2c-upgrade": 8080, "http1-tls": 8443, "h2": 8443},
+        {
+            "http1": 8080, "h2c": 8080, "h2c-upgrade": 8080,
+            "http1-tls": 8443, "h2": 8443, "ws": 8082, "ws-h2c": 8082,
+        },
     ),
 }
 
@@ -133,23 +197,66 @@ class Scenario:
     client: str
     # "peer" or "hypertxt".
     server: str
+    # A header-field scenario: `GET FIELDS_PATH`, checked against `FIELDS`
+    # (curl) or `FIELDS_SUMMARY` (hypertxt).
+    fields: bool = False
+
+    @property
+    def capabilities(self) -> set[str]:
+        """The `hypertxt-e2e` capabilities the scenario needs."""
+        spec = PROTOCOLS[self.protocol]
+        needed = set()
+        if "hypertxt" in (self.client, self.server) and spec.capability:
+            needed.add(spec.capability)
+        if self.server == "peer" and spec.backend is not None:
+            backend = PROTOCOLS[spec.backend].capability
+            if backend:
+                needed.add(backend)
+        return needed
 
     @property
     def needs_hypertxt(self) -> bool:
-        return "hypertxt" in (self.client, self.server)
+        return bool(self.capabilities)
 
 
 def scenarios(suite: str) -> list[Scenario]:
-    """The scenarios of a suite: baselines first, then hypertxt ones."""
+    """The scenarios of a suite: curl against its server first, then the
+    hypertxt client against it and curl (or, for a protocol curl cannot
+    speak, the hypertxt client) against the hypertxt server."""
+    def peer(name: str) -> str:
+        return f"{suite} -> hypertxt" if PROTOCOLS[name].backend else suite
+
+    ports = SUITES[suite].ports
     result = [
-        Scenario(f"curl -> {suite} ({name})", name, "curl", "peer")
-        for name in SUITES[suite].ports
+        Scenario(f"curl -> {peer(name)} ({name})", name, "curl", "peer")
+        for name in ports
+        if PROTOCOLS[name].curl_flags is not None
     ]
-    for name in SUITES[suite].ports:
+    for name in ports:
+        spec = PROTOCOLS[name]
+        if spec.capability is None:
+            continue
+        result.append(Scenario(f"hypertxt -> {peer(name)} ({name})", name, "hypertxt", "peer"))
+        client = "curl" if spec.curl_flags is not None else "hypertxt"
+        result.append(Scenario(f"{client} -> hypertxt ({name})", name, client, "hypertxt"))
+    # The header-field scenarios (`FIELDS_PATH`) of the protocols that are
+    # not WebSockets: curl against the suite's server, then both hypertxt
+    # directions.
+    fields = [name for name in ports if not PROTOCOLS[name].websocket]
+    result += [
+        Scenario(f"curl -> {suite} ({name}, fields)", name, "curl", "peer", True)
+        for name in fields
+        if PROTOCOLS[name].curl_flags is not None
+    ]
+    for name in fields:
         if PROTOCOLS[name].capability is None:
             continue
-        result.append(Scenario(f"hypertxt -> {suite} ({name})", name, "hypertxt", "peer"))
-        result.append(Scenario(f"curl -> hypertxt ({name})", name, "curl", "hypertxt"))
+        result.append(Scenario(
+            f"hypertxt -> {suite} ({name}, fields)", name, "hypertxt", "peer", True
+        ))
+        result.append(Scenario(
+            f"curl -> hypertxt ({name}, fields)", name, "curl", "hypertxt", True
+        ))
     return result
 
 
@@ -278,6 +385,7 @@ class Run:
     ) -> tuple[int, str, str]:
         """Run the reference client; return its exit status, output and errors."""
         spec = PROTOCOLS[protocol]
+        assert spec.curl_flags is not None
         url = f"{spec.scheme}://{host}:{port}{path}"
         result = docker(
             "run", "--rm", "--network", self.network,
@@ -290,17 +398,47 @@ class Run:
         )
         return result.returncode, result.stdout, result.stderr
 
-    def hypertxt_client(
-        self, protocol: str, port: int, path: str
-    ) -> tuple[int, str, str]:
-        """Run the `hypertxt-e2e` client against the suite's server.
+    def curl_fields(self, protocol: str, port: int, host: str) -> tuple[int, str, str]:
+        """Run the reference client for `FIELDS_PATH`; its output is the
+        body, a newline, the HTTP version, a newline and the response
+        fields as curl's `%{header_json}`."""
+        spec = PROTOCOLS[protocol]
+        url = f"{spec.scheme}://{host}:{port}{FIELDS_PATH}"
+        result = docker(
+            "run", "--rm", "--network", self.network,
+            "--volume", f"{self.volume}:/pki:ro",
+            CLIENT_IMAGE,
+            "--silent", "--show-error", "--fail", "--max-time", "10",
+            "--cacert", "/pki/ca.crt", *spec.curl_flags,
+            "--write-out", "\n%{http_version}\n%{header_json}", url,
+            check=False, capture=True,
+        )
+        return result.returncode, result.stdout, result.stderr
 
-        Its output has the shape of `curl()`'s: the body, a newline and
-        the HTTP version.
+    def hypertxt_fields(self, protocol: str, port: int) -> tuple[int, str, str]:
+        """Run `hypertxt-e2e fields` against the suite's server."""
+        spec = PROTOCOLS[protocol]
+        assert spec.capability is not None
+        url = f"{spec.scheme}://server:{port}{FIELDS_PATH}"
+        result = docker(
+            "run", "--rm", "--network", self.network,
+            "--volume", f"{self.volume}:/pki:ro",
+            hypertxt_image(self.arch), "fields", spec.capability, url,
+            check=False, capture=True,
+        )
+        return result.returncode, result.stdout, result.stderr
+
+    def hypertxt_client(
+        self, protocol: str, port: int, path: str, host: str = "server"
+    ) -> tuple[int, str, str]:
+        """Run the `hypertxt-e2e` client.
+
+        Its output has the shape of `curl()`'s: the body (the echo, for a
+        WebSocket), a newline and the HTTP version.
         """
         spec = PROTOCOLS[protocol]
         assert spec.capability is not None
-        url = f"{spec.scheme}://server:{port}{path}"
+        url = f"{spec.scheme}://{host}:{port}{path}"
         result = docker(
             "run", "--rm", "--network", self.network,
             "--volume", f"{self.volume}:/pki:ro",
@@ -318,7 +456,7 @@ class Run:
             hypertxt_image(self.arch), alias,
             "server", spec.capability, str(HYPERTXT_PORT),
         )
-        wait_ready(self, protocol, HYPERTXT_PORT, HYPERTXT_PATH, alias)
+        wait_ready(self, spec.probe or protocol, HYPERTXT_PORT, HYPERTXT_PATH, alias)
         return alias
 
     def save_logs(self, artifact_dir: Path | None) -> None:
@@ -361,6 +499,8 @@ def check_output(
     scenario: Scenario, status: int, output: str, errors: str
 ) -> str | None:
     """Check a client's result; return the failure, or None on success."""
+    if scenario.fields:
+        return check_fields_output(scenario, status, output, errors)
     spec = PROTOCOLS[scenario.protocol]
     body, _, negotiated = output.rpartition("\n")
     if status != 0:
@@ -371,6 +511,38 @@ def check_output(
     return None
 
 
+def check_fields_output(
+    scenario: Scenario, status: int, output: str, errors: str
+) -> str | None:
+    """Check the result of a header-field scenario."""
+    if status != 0:
+        return f"{scenario.client} exited with {status}: {errors.strip()}"
+    spec = PROTOCOLS[scenario.protocol]
+    if scenario.client == "hypertxt":
+        # The summary, then the body and the version as `client` prints.
+        summary = output[:len(FIELDS_SUMMARY)]
+        if summary != FIELDS_SUMMARY:
+            return f"read {output!r}, expected {FIELDS_SUMMARY!r} first"
+        rest, header_json = output[len(FIELDS_SUMMARY):], None
+    else:
+        # curl writes `%{header_json}` over several lines, from a `{`.
+        rest, brace, header_json = output.partition("\n{")
+        header_json = brace[1:] + header_json
+    body, _, negotiated = rest.rpartition("\n")
+    if negotiated != spec.version or body != BODY:
+        return f"HTTP/{negotiated} {body!r}, expected HTTP/{spec.version} {BODY!r}"
+    if header_json is None:
+        return None
+    try:
+        headers = json.loads(header_json)
+    except json.JSONDecodeError as error:
+        return f"curl wrote no header JSON ({error}): {header_json!r}"
+    for name, value in FIELDS.items():
+        if headers.get(name) != [value]:
+            return f"{name}: {headers.get(name)!r}, expected {[value]!r}"
+    return None
+
+
 def run_scenario(
     current: Run, suite: Suite, scenario: Scenario, servers: dict[str, str | None]
 ) -> tuple[int, str, str]:
@@ -378,12 +550,10 @@ def run_scenario(
 
     `servers` maps the protocols whose hypertxt server was started to its
     host, or to None when it did not start, and gains the servers this
-    call starts. Raises RuntimeError when the server is not running.
+    call starts: the scenario's own, or the one the suite's server proxies
+    to. Raises RuntimeError when that server is not running.
     """
-    protocol = scenario.protocol
-    if scenario.client == "hypertxt":
-        return current.hypertxt_client(protocol, suite.ports[protocol], suite.path)
-    if scenario.server == "hypertxt":
+    def hypertxt_server(protocol: str) -> str:
         if protocol not in servers:
             servers[protocol] = None
             try:
@@ -393,8 +563,25 @@ def run_scenario(
         host = servers[protocol]
         if host is None:
             raise RuntimeError(f"the hypertxt server of {protocol} did not start")
-        return current.curl(protocol, HYPERTXT_PORT, HYPERTXT_PATH, host)
-    return current.curl(protocol, suite.ports[protocol], suite.path)
+        return host
+
+    protocol = scenario.protocol
+    spec = PROTOCOLS[protocol]
+    if scenario.server == "hypertxt":
+        host, port, path = hypertxt_server(protocol), HYPERTXT_PORT, HYPERTXT_PATH
+    else:
+        if spec.backend is not None:
+            hypertxt_server(spec.backend)
+        host, port, path = "server", suite.ports[protocol], suite.path
+    if spec.websocket:
+        path = WS_GREETING_PATH if scenario.client == "curl" else WS_ECHO_PATH
+    if scenario.fields and scenario.client == "hypertxt":
+        return current.hypertxt_fields(protocol, port)
+    if scenario.fields:
+        return current.curl_fields(protocol, port, host)
+    if scenario.client == "hypertxt":
+        return current.hypertxt_client(protocol, port, path, host)
+    return current.curl(protocol, port, path, host)
 
 
 def check_host(arch_name: str) -> None:
@@ -433,9 +620,13 @@ def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None)
             servers: dict[str, str | None] = {}
             for scenario in scenarios(suite_name):
                 spec = PROTOCOLS[scenario.protocol]
-                if scenario.needs_hypertxt and spec.capability not in capabilities:
+                missing = scenario.capabilities - capabilities
+                if missing:
+                    names = ", ".join(sorted(
+                        p.description for p in PROTOCOLS.values() if p.capability in missing
+                    ))
                     log(f"PENDING {scenario.name}: hypertxt does not implement "
-                        f"{spec.description} yet")
+                        f"{names} yet")
                     continue
                 try:
                     status, output, errors = run_scenario(
@@ -449,6 +640,11 @@ def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None)
                 else:
                     log(f"FAIL {scenario.name}: {failure}")
                     failures += 1
+
+            failures += semantics.run(
+                current, suite_name, suite.ports, capabilities, PROTOCOLS,
+                hypertxt_image(arch), CLIENT_IMAGE, log,
+            )
         except (subprocess.CalledProcessError, RuntimeError) as error:
             log(f"ERROR {error}")
             failures += 1
