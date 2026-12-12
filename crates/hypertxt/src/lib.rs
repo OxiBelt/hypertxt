@@ -25,6 +25,13 @@
 //! | `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
 //! | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
 //!
+//! The optional field syntaxes of `hypertxt-core` are features of the same
+//! name, re-exported at the root with the other shared types:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
+//!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {

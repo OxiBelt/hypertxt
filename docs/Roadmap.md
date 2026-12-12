@@ -6,6 +6,7 @@
 | Shared types | `hypertxt-core`: RFC 9110 semantics | In progress |
 | HTTP/1.1 | `hypertxt-h1`: RFC 9112 low-level layer | Done over TCP, in the Docker end-to-end matrix; TLS waits for browntls |
 | HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | `h2c` done, in the Docker end-to-end matrix; `h2` waits for browntls |
+| Header fields | Optional field syntaxes of `hypertxt-core`: Structured Fields, links, content disposition, origins and related RFCs | In progress |
 | High-level API | `hypertxt`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
 | HTTP/3 | `hypertxt-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
@@ -48,6 +49,21 @@ waits for the TLS integration. The low-level layers of
 | Server | `h2c` in the high-level server: prior knowledge and `Upgrade` | Done |
 | Client | `h2c` in the high-level client, with prior knowledge | Done |
 | End-to-end | `h2c` both ways in the Docker matrix, against nginx, Apache httpd and curl | Done |
+
+## Header fields
+
+Field syntaxes land in `hypertxt-core` as optional modules
+([Architecture](Architecture.md#header-fields)), each with its high-level
+use in `hypertxt` where one is needed:
+
+| Step | Scope | Status |
+|---|---|---|
+| Structured Fields | RFC 9651 (`sf`) | Done |
+| Parameter values and content disposition | RFC 8187, RFC 6266 | Planned |
+| Links | RFC 8288 (obsoletes RFC 5988), URI Templates (RFC 6570), `Link-Template` (RFC 9652) | Planned |
+| IRIs and origins | RFC 3987, RFC 6454, on the RFC 3986 parser | Planned |
+| Client Hints, deprecation and sunset | RFC 8942, RFC 9745, RFC 8594 | Planned |
+| Link sets, problem details, API catalogs | RFC 9264, RFC 9457, RFC 9727 | Planned |
 
 ## HTTP/3
 

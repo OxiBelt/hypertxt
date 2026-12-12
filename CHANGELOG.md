@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: Structured Field Values for HTTP (RFC 9651) in the
+  `sf` module, behind the `sf` feature (on by default in `hypertxt`, which
+  re-exports it as `hypertxt::sf`): parsing of Items, Lists and
+  Dictionaries, also from several field lines, and canonical
+  serialization, tested against the HTTP working group's
+  structured-field-tests.
 - `hypertxt-core`: HTTP dates (`date::HttpDate`) in the three formats of
   RFC 9110 §5.6.7 with two-digit years read relative to a given time,
   `Retry-After` values, media types (`media_type::MediaType`) and entity

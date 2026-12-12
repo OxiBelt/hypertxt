@@ -17,6 +17,13 @@
 //! The types validate what they hold against the rules that every HTTP
 //! version shares; each protocol layer adds its own stricter wire rules.
 //! The crate needs only `alloc` and has no dependencies.
+//!
+//! Header field syntaxes that not every application needs are optional
+//! modules, each behind the Cargo feature of the same name:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `sf` | [`sf`] | Structured Field Values (RFC 9651) |
 
 #![no_std]
 
@@ -66,6 +73,8 @@ pub mod header;
 pub mod media_type;
 mod message;
 mod method;
+#[cfg(feature = "sf")]
+pub mod sf;
 mod status;
 mod token;
 pub mod uri;
