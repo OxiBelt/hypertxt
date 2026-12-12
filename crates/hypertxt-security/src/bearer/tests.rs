@@ -44,7 +44,7 @@ fn rfc6750_section_2_1_authorization_field() {
     let token = BearerToken::new("mF_9.B5f-4.1JqM").unwrap();
     let credentials = token.to_credentials();
     assert_eq!(credentials.to_header_value(), "Bearer mF_9.B5f-4.1JqM");
-    assert!(credentials.to_sensitive_header_value().is_sensitive());
+    assert!(credentials.to_header_value().is_sensitive());
 
     let received = Credentials::parse(b"Bearer mF_9.B5f-4.1JqM").unwrap();
     let token = BearerToken::from_credentials(&received).unwrap();

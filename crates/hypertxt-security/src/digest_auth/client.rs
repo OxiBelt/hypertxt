@@ -50,7 +50,7 @@ struct Session {
 pub struct Authorization {
     /// The credentials to send in `Authorization` (or
     /// `Proxy-Authorization`), with
-    /// [`Credentials::to_sensitive_header_value`].
+    /// [`Credentials::to_header_value`].
     pub credentials: Credentials,
     /// What the response's `Authentication-Info` must prove, for
     /// [`DigestClient::verify_authentication_info`].

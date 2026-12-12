@@ -417,7 +417,7 @@ mod rustcrypto {
                     EntityDigest::compute(provider(), algorithm, b"request body").unwrap()
                 });
                 let a = client.authorize("PUT", "/x?y", body.as_ref()).unwrap();
-                let value = a.credentials.to_sensitive_header_value();
+                let value = a.credentials.to_header_value();
                 let c = DigestCredentials::parse(&Credentials::parse(value.as_bytes()).unwrap())
                     .unwrap();
                 assert_eq!(c.nc(), n);
