@@ -6,6 +6,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: URI Templates (RFC 6570, levels 1 to 4) in the
+  `uri_template` module, behind the `uri-template` feature (on by default
+  in `hypertxt`), tested against the uritemplate-test suite.
 - `hypertxt-core`: Web Linking (RFC 8288, which obsoletes RFC 5988) in the
   `link` module, behind the `link` feature (on by default in `hypertxt`):
   the `Link` field parsed as RFC 8288 Appendix B describes, with `title*`

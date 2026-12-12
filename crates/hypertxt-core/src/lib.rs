@@ -27,6 +27,7 @@
 //! | `ext-value` | [`ext_value`] | Extended parameter values (RFC 8187) |
 //! | `content-disposition` | [`content_disposition`] | `Content-Disposition` (RFC 6266); enables `ext-value` |
 //! | `link` | [`link`] | The `Link` field (RFC 8288); enables `ext-value` |
+//! | `uri-template` | [`uri_template`] | URI Templates (RFC 6570) |
 
 #![no_std]
 
@@ -87,6 +88,8 @@ pub mod sf;
 mod status;
 mod token;
 pub mod uri;
+#[cfg(feature = "uri-template")]
+pub mod uri_template;
 mod version;
 
 #[doc(inline)]

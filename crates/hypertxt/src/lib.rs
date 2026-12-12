@@ -34,6 +34,7 @@
 //! | `ext-value` (default) | `hypertxt::ext_value` | Extended parameter values (RFC 8187) |
 //! | `content-disposition` (default) | `hypertxt::content_disposition` | `Content-Disposition` (RFC 6266) |
 //! | `link` (default) | `hypertxt::link` | The `Link` field (RFC 8288) |
+//! | `uri-template` (default) | `hypertxt::uri_template` | URI Templates (RFC 6570) |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
