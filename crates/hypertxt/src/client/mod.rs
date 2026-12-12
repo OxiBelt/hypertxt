@@ -17,6 +17,16 @@
 //! stream. The connection closes after the idle timeout, or when the
 //! server sends `GOAWAY`. The HTTP/1.1 `Upgrade` to `h2c` is not used.
 //!
+//! With the `extended-connect` feature and HTTP/2, a `CONNECT` request
+//! with a [`RequestHead::protocol`], such as `websocket`, is an extended
+//! `CONNECT` (RFC 8441): it waits for the server's settings and fails with
+//! `SendError::ExtendedConnectDisabled` if the server does not accept it.
+//! After a 2xx response, the request body carries the tunnel's data to
+//! the server and the response body the data from it; finishing the
+//! request body closes the client's direction. Dropping the response body
+//! resets the stream with `CANCEL`, which ends both directions. HTTP/1.1
+//! cannot carry a protocol, so the request fails there.
+//!
 //! ```no_run
 //! use hypertxt::client::Client;
 //! use hypertxt::{Body, Method, Request, RequestHead, Uri};
@@ -217,7 +227,9 @@ impl Client {
     /// ends the exchange with an empty body and the connection is dropped,
     /// so no data of another protocol is ever sent optimistically
     /// (RFC 9931), and the connection of a refused `CONNECT` is not reused.
-    /// With HTTP/2 prior knowledge, `CONNECT` is not supported.
+    /// With HTTP/2 prior knowledge, `CONNECT` is not supported, except an
+    /// extended `CONNECT` with the `extended-connect` feature (RFC 8441),
+    /// whose body is the tunnel's data (see the module docs).
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
@@ -279,8 +291,12 @@ impl Client {
         }
         // A CONNECT request has no content (RFC 9110 §9.3.6); data meant for
         // the tunnel waits for the 2xx response (RFC 9931 §8), which this
-        // client does not take: it is refused before any connection.
+        // client does not take: it is refused before any connection. An
+        // extended CONNECT (RFC 8441) is HTTP/2 only, where the stream's
+        // DATA frames carry the tunnel (RFC 9113 §8.5); HTTP/1.1, which
+        // RFC 9931 is about, refuses its protocol.
         if head.method == Method::CONNECT
+            && head.protocol.is_none()
             && (body.length() != Some(0)
                 || head.headers.contains(HeaderName::CONTENT_LENGTH)
                 || head.headers.contains(HeaderName::TRANSFER_ENCODING))

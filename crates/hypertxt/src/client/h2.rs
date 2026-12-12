@@ -224,6 +224,9 @@ struct Exchange {
     pump: Option<Pump>,
     /// Whether the response has no content whatever it says.
     no_content: bool,
+    /// Whether the request is a `CONNECT`, whose 2xx response carries a
+    /// tunnel rather than content.
+    connect: bool,
     /// Why the request body failed, for `advance` to act on.
     failed: Option<Error>,
 }
@@ -369,6 +372,9 @@ impl Driver {
         let status = head.status.as_u16();
         let length = if end_stream || exchange.no_content || status == 204 || status == 304 {
             Some(0)
+        } else if exchange.connect && head.status.is_success() {
+            // The tunnel's data has no length (RFC 9110 §9.3.6).
+            None
         } else {
             // The HTTP/2 layer checked the value.
             head.headers
@@ -402,10 +408,17 @@ impl Driver {
 
     /// Opens streams for waiting requests while the server allows.
     fn open_streams(&mut self) {
+        // Extended CONNECT requests wait for the server's settings, which
+        // tell whether it accepts them (RFC 8441 §3).
+        let mut held = VecDeque::new();
         while !self.closing {
             let Some(command) = self.waiting.pop_front() else {
                 break;
             };
+            if command.head.protocol.is_some() && !self.conn.peer_settings_received() {
+                held.push_back(command);
+                continue;
+            }
             let Command {
                 head,
                 mut body,
@@ -447,9 +460,17 @@ impl Driver {
                     body: outbox,
                     pump,
                     no_content: head.method == Method::HEAD,
+                    connect: head.method == Method::CONNECT,
                     failed: None,
                 },
             );
+        }
+        while let Some(command) = held.pop_back() {
+            self.waiting.push_front(command);
+        }
+        if self.closing {
+            // What waits goes to another connection.
+            self.stop_taking();
         }
     }
 

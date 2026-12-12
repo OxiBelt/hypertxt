@@ -337,6 +337,12 @@ fn send_head(
     let status = head.status.as_u16();
     let tunnel = *method == Method::CONNECT && head.status.is_success();
     let has_body = *method != Method::HEAD && status != 204 && status != 304;
+    if tunnel {
+        // The data that follows is the tunnel's, not content (RFC 9110
+        // §9.3.6).
+        head.headers.remove(HeaderName::CONTENT_LENGTH);
+        head.headers.remove(HeaderName::TRANSFER_ENCODING);
+    }
     if has_body
         && !tunnel
         && !head.headers.contains(HeaderName::CONTENT_LENGTH)

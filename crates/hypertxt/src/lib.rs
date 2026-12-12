@@ -42,6 +42,13 @@
 //! | `problem-details` (default) | `hypertxt::problem_details` | Problem Details for HTTP APIs (RFC 9457) |
 //! | `linkset` (default) | `hypertxt::linkset` | Link sets (RFC 9264) |
 //!
+//! HTTP extensions are features too, off by default; each enables the
+//! sans-I/O part in the low-level crates and the high-level API on top:
+//!
+//! | Feature | RFC | High-level API |
+//! |---|---|---|
+//! | `extended-connect` | RFC 8441 | `server::Builder::extended_connect`, [`RequestHead::protocol`] in the `h2c` client |
+//!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {

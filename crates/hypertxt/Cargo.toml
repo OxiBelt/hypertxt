@@ -25,6 +25,11 @@ default = ["h1", "h2", "sf", "ext-value", "content-disposition", "link", "uri-te
 h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
 h2 = ["dep:hypertxt-h2"]
+# Extended CONNECT (RFC 8441) over `h2c`: `hypertxt::h2` gets it, and with
+# `h1` (which the client and server need) `server::Builder::extended_connect`
+# and requests with `RequestHead::protocol` in the client, which carry a
+# tunnel such as a WebSocket in the bodies.
+extended-connect = ["h2", "hypertxt-h2/extended-connect"]
 
 # Optional header field syntaxes of `hypertxt-core`, passed through; see its
 # manifest.
