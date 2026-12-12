@@ -12,12 +12,13 @@
   A server's profile says which steps it supports: nginx only has the
   methods that change the namespace (`basic`); Apache httpd and hypertxt
   also have properties and locks (`class2`, RFC 4918 compliance class 2);
-- `hints`: `GET HINTS_PATH` from the plain `hypertxt-e2e server`, which
-  sends 103 (Early Hints) with `HINTS_LINK` before its final response.
+- `hints`: `GET HINTS_PATH` from a server that sends 103 (Early Hints)
+  with `HINTS_LINK` before its final response: the plain `hypertxt-e2e
+  server`, and Apache httpd on HTTP/2 (`H2EarlyHint`, `SUITE_HINTS`).
   curl prints every response head it gets; `hypertxt-e2e hints` prints the
   interim responses as `HINTS`, then the body and version as `client`.
-  The suites' servers send Early Hints only from a proxied backend, so
-  both clients run against hypertxt.
+  nginx sends Early Hints only from a proxied backend, and httpd none on
+  HTTP/1.1, so those have no hints scenarios.
 
 This module only builds commands and checks outputs; `e2e.py` runs them.
 """
@@ -51,6 +52,9 @@ HYPERTXT_DAV_ROOT = "/srv"
 HYPERTXT_DAV_TMPFS = f"{HYPERTXT_DAV_ROOT}:uid=65532,gid=65532,mode=0700,size=16m"
 
 HINTS_PATH = "/hints"
+# The HTTP versions (`Protocol.version`) on which each suite's server sends
+# Early Hints for `HINTS_PATH`.
+SUITE_HINTS: dict[str, tuple[str, ...]] = {"nginx": (), "httpd": ("2",)}
 HINTS_LINK = "</style.css>; rel=preload; as=style"
 # What `hypertxt-e2e hints` prints for the interim responses.
 HINTS = f"103 {HINTS_LINK}\n"
@@ -123,7 +127,7 @@ STEPS: tuple[Step, ...] = (
     Step("get", "GET", "a.txt", (200,), content=True),
     Step("propfind", "PROPFIND", "", (207,),
          headers=("Depth: 1", f"Content-Type: {XML_TYPE}"), body=PROPFIND_ALL,
-         contains=("a.txt<", f">{len(CONTENT)}<"), class2=True),
+         contains=("a.txt<", f"getcontentlength>{len(CONTENT)}<"), class2=True),
     Step("proppatch", "PROPPATCH", "a.txt", (207,),
          headers=(f"Content-Type: {XML_TYPE}",), body=PROPPATCH_COLOR,
          contains=(" 200 ",), class2=True),

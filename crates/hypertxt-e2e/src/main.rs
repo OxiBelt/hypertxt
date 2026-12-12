@@ -148,7 +148,10 @@ async fn client(protocol: &str, url: &str, hints: bool) -> ExitCode {
         let response = if hints {
             hints::get(&client, url, &received).await?
         } else {
-            client.get(url).await.map_err(|error| error.to_string())?
+            client
+                .get(url)
+                .await
+                .map_err(|error| format!("request failed: {error}"))?
         };
         let status = response.status();
         let version = response.head.version;
@@ -156,7 +159,7 @@ async fn client(protocol: &str, url: &str, hints: bool) -> ExitCode {
             .body
             .collect_limited(MAX_BODY)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| format!("request failed: {error}"))?;
         Ok::<_, String>((status, version, body))
     };
     match tokio::time::timeout(CLIENT_TIMEOUT, exchange).await {

@@ -151,7 +151,8 @@ class Scenario:
 
 
 def scenarios(suite: str) -> list[Scenario]:
-    """The scenarios of a suite: baselines first, then hypertxt ones."""
+    """The scenarios of a suite: the plain baselines, the plain hypertxt
+    ones, then those of the extensions (`extension_scenarios`)."""
     result = [
         Scenario(f"curl -> {suite} ({name})", name, "curl", "peer")
         for name in SUITES[suite].ports
@@ -166,8 +167,9 @@ def scenarios(suite: str) -> list[Scenario]:
 
 def extension_scenarios(suite: str) -> list[Scenario]:
     """The WebDAV and Early Hints scenarios of a suite, for the protocols
-    hypertxt has or will have. curl also runs the WebDAV steps against the
-    suite's server, which checks its configuration."""
+    hypertxt has or will have. curl also runs them against the suite's
+    server, which checks its configuration; these baselines run for every
+    protocol."""
     peer_profile = extensions.SUITE_PROFILES[suite]
     dav = extensions.HYPERTXT_PROFILE
     result = []
@@ -185,10 +187,13 @@ def extension_scenarios(suite: str) -> list[Scenario]:
                 f"{client} -> {target} ({name}, webdav)", name, client, server,
                 "webdav", profile,
             ))
-        for client in ("curl", "hypertxt"):
+        hints = [("curl", "hypertxt"), ("hypertxt", "hypertxt")]
+        if PROTOCOLS[name].version in extensions.SUITE_HINTS[suite]:
+            hints = [("curl", "peer"), ("hypertxt", "peer"), *hints]
+        for client, server in hints:
+            target = suite if server == "peer" else "hypertxt"
             result.append(Scenario(
-                f"{client} -> hypertxt ({name}, hints)", name, client, "hypertxt",
-                "hints",
+                f"{client} -> {target} ({name}, hints)", name, client, server, "hints",
             ))
     return result
 
@@ -354,18 +359,8 @@ class Run:
         self, protocol: str, port: int, path: str, host: str = "server"
     ) -> tuple[int, str, str]:
         """Run the reference client; return its exit status, output and errors."""
-        spec = PROTOCOLS[protocol]
-        url = f"{spec.scheme}://{host}:{port}{path}"
-        result = docker(
-            "run", "--rm", "--network", self.network,
-            "--volume", f"{self.volume}:/pki:ro",
-            CLIENT_IMAGE,
-            "--silent", "--show-error", "--fail", "--max-time", "10",
-            "--cacert", "/pki/ca.crt", *spec.curl_flags,
-            "--write-out", "\n%{http_version}", url,
-            check=False, capture=True,
-        )
-        return result.returncode, result.stdout, result.stderr
+        url = f"{PROTOCOLS[protocol].scheme}://{host}:{port}{path}"
+        return self.curl_with(protocol, "--fail", "--write-out", "\n%{http_version}", url)
 
     def hypertxt_client(
         self, protocol: str, port: int, path: str
@@ -378,13 +373,7 @@ class Run:
         spec = PROTOCOLS[protocol]
         assert spec.capability is not None
         url = f"{spec.scheme}://server:{port}{path}"
-        result = docker(
-            "run", "--rm", "--network", self.network,
-            "--volume", f"{self.volume}:/pki:ro",
-            hypertxt_image(self.arch), "client", spec.capability, url,
-            check=False, capture=True,
-        )
-        return result.returncode, result.stdout, result.stderr
+        return self.client(hypertxt_image(self.arch), "client", spec.capability, url)
 
     def start_hypertxt_server(self, protocol: str) -> str:
         """Start the `hypertxt-e2e` server of `protocol`; return its host."""
@@ -501,8 +490,11 @@ def run_extension(
     spec = PROTOCOLS[protocol]
     capability = spec.capability or ""
     if scenario.extension == "hints":
-        host = hypertxt_server(current, protocol, servers)
-        url = f"{spec.scheme}://{host}:{HYPERTXT_PORT}{extensions.HINTS_PATH}"
+        if scenario.server == "hypertxt":
+            host, port = hypertxt_server(current, protocol, servers), HYPERTXT_PORT
+        else:
+            host, port = "server", suite.ports[protocol]
+        url = f"{spec.scheme}://{host}:{port}{extensions.HINTS_PATH}"
         if scenario.client == "hypertxt":
             return current.client(hypertxt_image(current.arch), "hints", capability, url)
         return current.curl_with(protocol, *extensions.curl_hints_arguments(), url)

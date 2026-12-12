@@ -113,6 +113,12 @@ class CapabilitiesTest(unittest.TestCase):
                         },
                         "hints": {("curl", "hypertxt"), ("hypertxt", "hypertxt")},
                     }[extension]
+                    if extension == "hints" and any(
+                        p.capability == name and p.version in versions
+                        for versions in extensions.SUITE_HINTS.values()
+                        for p in e2e.PROTOCOLS.values()
+                    ):
+                        expected = expected | {("hypertxt", "peer")}
                     self.assertEqual(kinds, expected)
 
     def test_tls_and_cleartext_capabilities_differ(self) -> None:

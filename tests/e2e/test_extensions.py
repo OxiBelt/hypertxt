@@ -223,9 +223,9 @@ class ScenarioTest(unittest.TestCase):
 
     def test_run_extension(self) -> None:
         fake = FakeRun()
-        suite = e2e.SUITES["nginx"]
+        suite = e2e.SUITES["httpd"]
         servers: dict[str, str | None] = {}
-        for scenario in e2e.scenarios("nginx"):
+        for scenario in e2e.scenarios("httpd"):
             if scenario.protocol != "h2c" or scenario.extension is None:
                 continue
             status, output, errors = e2e.run_scenario(
@@ -239,16 +239,25 @@ class ScenarioTest(unittest.TestCase):
         clients = [call for call in fake.calls if call[0] == "client"]
         image = e2e.hypertxt_image("amd64")
         self.assertEqual(clients, [
-            ("client", image, "dav-client", "h2c", "http://server:8081/dav/hypertxt-h2c/",
-             "basic"),
+            ("client", image, "dav-client", "h2c", "http://server:8080/dav/hypertxt-h2c/",
+             "class2"),
             ("client", image, "dav-client", "h2c",
              "http://hypertxt-dav-h2c:8080/hypertxt-h2c/", "class2"),
+            ("client", image, "hints", "h2c", "http://server:8080/hints"),
             ("client", image, "hints", "h2c", "http://hypertxt-h2c:8080/hints"),
         ])
         urls = {call[3] for call in fake.calls if call[0] == "curl"}
-        self.assertIn("http://server:8081/dav/curl-h2c/a.txt", urls)
+        self.assertIn("http://server:8080/dav/curl-h2c/a.txt", urls)
         self.assertIn("http://hypertxt-dav-h2c:8080/curl-h2c/a.txt", urls)
+        self.assertIn("http://server:8080/hints", urls)
         self.assertIn("http://hypertxt-h2c:8080/hints", urls)
+
+    def test_hints_only_where_the_peer_sends_them(self) -> None:
+        peer = {
+            (suite, s.protocol) for suite in e2e.SUITES for s in e2e.scenarios(suite)
+            if s.extension == "hints" and s.server == "peer"
+        }
+        self.assertEqual(peer, {("httpd", "h2c"), ("httpd", "h2")})
 
 
 class PeerConfigTest(unittest.TestCase):
@@ -260,6 +269,15 @@ class PeerConfigTest(unittest.TestCase):
         self.assertIn(f"location {extensions.PEER_DAV_PATH} {{", dav)
         dockerfile = (e2e.PEER_DIR / "nginx.Dockerfile").read_text()
         self.assertIn("COPY nginx-dav.conf /etc/nginx/hypertxt-e2e-dav.conf", dockerfile)
+
+    def test_httpd_sends_early_hints(self) -> None:
+        config = (e2e.PEER_DIR / "httpd.conf").read_text()
+        self.assertIn(
+            f'<Location "{extensions.HINTS_PATH}">\n'
+            f'    H2EarlyHint Link "{extensions.HINTS_LINK}"\n</Location>',
+            config,
+        )
+        self.assertIn("H2EarlyHints on", config)
 
     def test_httpd_serves_webdav(self) -> None:
         config = (e2e.PEER_DIR / "httpd.conf").read_text()

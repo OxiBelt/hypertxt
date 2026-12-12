@@ -7,6 +7,7 @@
 FROM httpd:2.4@sha256:4824ff345b79cc64bcbde06c90f01437cd1bf3bb017d50b407080c873a3a95a5
 COPY httpd.conf /usr/local/apache2/conf/hypertxt-e2e.conf
 COPY e2e.txt /usr/local/apache2/hypertxt-e2e/e2e.txt
+COPY e2e.txt /usr/local/apache2/hypertxt-e2e/hints
 # The WebDAV tree and the lock database of mod_dav_fs.
 RUN mkdir /usr/local/apache2/hypertxt-e2e/dav /usr/local/apache2/hypertxt-e2e-dav-lock \
     && chown daemon:daemon /usr/local/apache2/hypertxt-e2e/dav \

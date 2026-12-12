@@ -59,28 +59,33 @@ tests check that every capability runs both ways in some suite.
 
 ## Extension scenarios
 
-[`extensions.py`](extensions.py) defines scenarios of HTTP extensions, which
-run in every suite for the protocols hypertxt reports, and stay pending for
-the others as the plain ones do:
+[`extensions.py`](extensions.py) defines scenarios of HTTP extensions. As
+with the plain ones, those with hypertxt on a side run for the protocols
+hypertxt reports and stay pending for the others, and curl runs them
+against the suite's server for every protocol, which checks the peer's
+configuration:
 
 - **WebDAV** (RFC 4918): a client runs a fixed sequence of requests in a new
   collection and checks each answer: `MKCOL`, `PUT`, `GET`, `PROPFIND`,
   `PROPPATCH` of a dead property, `COPY`, `MOVE`, `LOCK`, a `PUT` without
   the lock token (423) and with it, `UNLOCK` and `DELETE`. curl sends them
-  one at a time; `hypertxt-e2e dav-client` sends them with the hypertxt
-  WebDAV client. The servers are the suite's (`curl -> nginx`,
-  `hypertxt -> nginx`) and `hypertxt-e2e dav-server`, the hypertxt file
-  system server (`curl -> hypertxt`, `hypertxt -> hypertxt`). nginx's
+  one at a time and checks exact statuses; `hypertxt-e2e dav-client` sends
+  them with the hypertxt WebDAV client, which accepts every success status
+  RFC 4918 allows for a method (200 or 204 for `UNLOCK`, for example).
+  The servers are the suite's (`curl -> nginx`, `hypertxt -> nginx`)
+  and `hypertxt-e2e dav-server`, the hypertxt file system server
+  (`curl -> hypertxt`, `hypertxt -> hypertxt`). nginx's
   WebDAV module has no properties or locks, so the nginx suite runs the
   `basic` profile without them, and accepts its 204 (No Content) for a new
   `COPY` or `MOVE` destination where RFC 4918 asks for 201 (Created). The
   peers serve WebDAV under `/dav/` ([nginx](peer/nginx-dav.conf),
   [httpd](peer/httpd.conf)).
-- **Early Hints** (RFC 8297): `GET /hints` from the `hypertxt-e2e` server,
-  which sends 103 (Early Hints) with a `Link` field first. curl and
-  `hypertxt-e2e hints` both check the interim and the final response.
-  nginx and httpd send Early Hints only from a proxied backend, so these
-  scenarios have no peer server.
+- **Early Hints** (RFC 8297): `GET /hints` from a server that sends 103
+  (Early Hints) with a `Link` field first: the `hypertxt-e2e` server, and
+  httpd on HTTP/2 (`H2EarlyHint`). curl and `hypertxt-e2e hints` both
+  check the interim and the final response. nginx sends Early Hints only
+  from a proxied backend and httpd none on HTTP/1.1, so those have no
+  hints scenarios.
 
 The httpd suite uses the Debian image of httpd: mod_dav_fs keeps dead
 properties in a database of APR's default DBM driver, which the Alpine

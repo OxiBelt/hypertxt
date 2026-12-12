@@ -103,6 +103,7 @@ pub(crate) async fn client(
         client,
         base: url.trim_end_matches('/').to_owned() + "/",
         profile,
+        version: if http2 { "HTTP/2" } else { "HTTP/1.1" },
     };
     match tokio::time::timeout(TIMEOUT, steps.run(out)).await {
         Ok(result) => result,
@@ -116,6 +117,8 @@ struct Steps {
     /// The collection, with a final `/`.
     base: String,
     profile: Profile,
+    /// The HTTP version of every answer the steps check themselves.
+    version: &'static str,
 }
 
 impl Steps {
@@ -217,7 +220,8 @@ impl Steps {
     /// Whether a `COPY` or `MOVE` to a new destination answered as it
     /// should. nginx answers 204 (No Content) for files, which reads as
     /// [`Transfer::Replaced`], where RFC 4918 §9.8.5 asks for 201
-    /// (Created); profile `basic` accepts both.
+    /// (Created); profile `basic`, nginx's, accepts both (the client
+    /// reads no other status as success).
     fn created(&self, transfer: Transfer) -> bool {
         transfer == Transfer::Created || self.profile == Profile::Basic
     }
@@ -351,6 +355,7 @@ impl Steps {
             .await
             .map_err(|error| fail(step, DavError::Http(error)))?;
         let answered = response.status();
+        let version = response.head.version;
         let body = response
             .body
             .collect_limited(MAX_BODY)
@@ -358,6 +363,9 @@ impl Steps {
             .map_err(|error| fail(step, error))?;
         if answered != status {
             return Err(fail(step, format!("{answered}, expected {status}")));
+        }
+        if version.as_str() != self.version {
+            return Err(fail(step, format!("{version}, expected {}", self.version)));
         }
         Ok(body.to_vec())
     }
