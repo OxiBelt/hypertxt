@@ -240,10 +240,18 @@ pub struct Negotiate {
 
 impl Negotiate {
     /// A field with `directives`, of which there must be at least one;
-    /// an extension's value must be a token.
+    /// an extension's value must be a token, and an extension must not
+    /// read as another directive (`trans`, `*` or `1.0`, for example).
     pub fn new(directives: Vec<Directive>) -> Result<Self, InvalidTcn> {
         let valid = directives.iter().all(|directive| match directive {
-            Directive::Extension(extension) => extension.has_token_value(),
+            Directive::Extension(extension) => {
+                extension.has_token_value()
+                    && (extension.value().is_some()
+                        || !matches!(
+                            Directive::parse(extension.name().as_bytes()),
+                            Ok(parsed) if parsed != *directive
+                        ))
+            }
             _ => true,
         });
         if directives.is_empty() || !valid {
@@ -321,9 +329,15 @@ impl Negotiate {
         })
     }
 
-    /// Whether the server must send a list response (§12.1): the user
-    /// agent negotiates transparently but allows no choice, unless the
-    /// server performs a server-side override.
+    /// Whether the request leaves the server nothing but a list response
+    /// (§12.1): the user agent negotiates transparently but allows no
+    /// choice, and the server performs no server-side override.
+    ///
+    /// `false` does not make a choice response allowed: a server that
+    /// runs none of the algorithms this field allows (see
+    /// [`allows_rvsa`](Self::allows_rvsa) and
+    /// [`allows_guess_small`](Self::allows_guess_small)) must still send
+    /// a list response. hypertxt runs no algorithm itself.
     pub fn requires_list_response(&self) -> bool {
         self.is_transparent() && !self.allows_choice()
     }
@@ -359,6 +373,18 @@ pub(crate) fn is_uri_reference(text: &str) -> bool {
         && text
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&b))
+}
+
+/// Whether `text` names a neighboring variant (RFC 2295 §2.2) relative
+/// to the request URI: one path segment, other than `.` and `..`, with
+/// no scheme and no fragment, and an optional query. Its URL up to the
+/// last slash is then that of the negotiable resource.
+pub(crate) fn is_neighbor(text: &str) -> bool {
+    let segment = text.split('?').next().unwrap_or_default();
+    is_uri_reference(text)
+        && !matches!(segment, "" | "." | "..")
+        && !segment.contains(['/', ':'])
+        && !text.contains('#')
 }
 
 /// A field value from text built of checked parts.

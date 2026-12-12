@@ -92,6 +92,21 @@ fn refuses_invalid_negotiate() {
         );
     }
     assert_eq!(Negotiate::new(Vec::new()), Err(InvalidTcn));
+    // An extension must not read back as another directive.
+    for name in ["trans", "VLIST", "guess-small", "*", "1.0"] {
+        let extension = Extension::new(name, None).unwrap();
+        assert_eq!(
+            Negotiate::new(alloc::vec![Directive::Extension(extension)]),
+            Err(InvalidTcn),
+            "{name}"
+        );
+    }
+    let valued = Extension::new("trans", Some("1")).unwrap();
+    let negotiate = Negotiate::new(alloc::vec![Directive::Extension(valued)]).unwrap();
+    assert_eq!(
+        Negotiate::parse(negotiate.to_header_value().as_bytes()).unwrap(),
+        negotiate
+    );
     let quoted = Extension::new("x", Some("\"a b\"")).unwrap();
     assert_eq!(
         Negotiate::new(alloc::vec![Directive::Extension(quoted)]),
@@ -139,6 +154,9 @@ fn parses_tcn() {
         b"choice, keep, x-a=\"b, c\", re-choose=1"
     );
     assert_eq!(Tcn::parse(tcn.to_header_value().as_bytes()).unwrap(), tcn);
+    // A repeated element is the same element.
+    let twice = Tcn::parse(b"list, list, keep, KEEP").unwrap();
+    assert_eq!(twice.to_header_value().as_bytes(), b"list, keep");
     for bad in [
         &b"list, choice"[..],
         b"keep, re-choose",
@@ -271,6 +289,8 @@ fn builds_list_responses() {
         ("x", "1", ""),
         ("x", "", "*"),
         ("x", "a;b", "*"),
+        ("x", "1", "a b"),
+        ("x", "1", "*, a"),
     ] {
         assert_eq!(
             VariantList::new(value(alternates), validator, value(vary)),
@@ -309,7 +329,11 @@ fn builds_choice_responses() {
     assert_eq!(all("tcn"), [b"choice"]);
     assert_eq!(all("content-location"), [b"paper.1"]);
     assert_eq!(all("variant-vary"), [&b"cookie"[..], b"user-agent"]);
-    assert_eq!(all("vary"), [b"negotiate, accept, accept-language"]);
+    // HTTP/1.1 caches see the list's and the variant's fields.
+    assert_eq!(
+        all("vary"),
+        [b"negotiate, accept, accept-language, cookie, user-agent"]
+    );
     assert_eq!(all("alternates"), [variants().alternates().as_bytes()]);
     assert_eq!(all("etag"), [b"\"gonkyyyy;1234\""]);
     assert_eq!(
@@ -331,6 +355,43 @@ fn builds_choice_responses() {
         .choice(variant(), "paper.1", false, Some(ServerOverride::ReChoose))
         .unwrap();
     assert!(again.headers.contains("alternates"));
+}
+
+#[test]
+fn keeps_choice_details() {
+    // A weak tag stays weak; a query names the same neighbor.
+    let mut weak = ResponseHead::new(StatusCode::OK);
+    weak.headers
+        .append(HeaderName::from_static("etag"), value("W/\"x\""));
+    weak.headers
+        .append(HeaderName::VARIANT_VARY, value("accept-charset"));
+    let head = variants().choice(weak, "paper.1?v=2", true, None).unwrap();
+    let field = |name: &str| head.headers.get(name).unwrap().as_bytes();
+    assert_eq!(field("etag"), b"W/\"x;1234\"");
+    assert_eq!(field("content-location"), b"paper.1?v=2");
+    // Without a Vary of its own, the variant gets the list's.
+    assert_eq!(field("vary"), b"negotiate, accept, accept-language");
+    // A Variant-Vary the variant had is kept (step c only adds).
+    assert_eq!(field("variant-vary"), b"accept-charset");
+
+    // `*` on either side makes `Vary: *`.
+    let mut any = ResponseHead::new(StatusCode::OK);
+    any.headers
+        .append(HeaderName::from_static("vary"), value("*"));
+    let head = variants().choice(any, "paper.1", true, None).unwrap();
+    assert_eq!(head.headers.get("vary").unwrap().as_bytes(), b"*");
+    let star = VariantList::new(value("x"), "1", value("*")).unwrap();
+    let head = star.choice(variant(), "paper.1", true, None).unwrap();
+    assert_eq!(head.headers.get("vary").unwrap().as_bytes(), b"*");
+    // A field the list already varies on is listed once.
+    let mut same = ResponseHead::new(StatusCode::OK);
+    same.headers
+        .append(HeaderName::from_static("vary"), value("Accept, x-a"));
+    let head = variants().choice(same, "paper.1", true, None).unwrap();
+    assert_eq!(
+        head.headers.get("vary").unwrap().as_bytes(),
+        b"negotiate, accept, accept-language, x-a"
+    );
 }
 
 #[test]
@@ -356,6 +417,32 @@ fn refuses_negotiating_variants() {
             Err(InvalidTcn)
         );
     }
+    for location in [
+        "http://evil.example/x",
+        "//evil.example/x",
+        "/other/dir",
+        "sub/x",
+        "../x",
+        "..",
+        ".",
+        "x:y",
+        "?q",
+        "x#f",
+    ] {
+        assert_eq!(
+            variants().choice(variant(), location, true, None),
+            Err(InvalidTcn),
+            "{location}"
+        );
+    }
+    let mut bad_vary = variant();
+    bad_vary
+        .headers
+        .append(HeaderName::from_static("vary"), value("a b"));
+    assert_eq!(
+        variants().choice(bad_vary, "paper.1", true, None),
+        Err(InvalidTcn)
+    );
     let mut two_tags = variant();
     two_tags
         .headers

@@ -4,7 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::{Extension, InvalidTcn, header_value, is_uri_reference};
+use super::{Extension, InvalidTcn, header_value, is_neighbor};
 use crate::syntax::{is_entity_tag, split_list, trim_ows};
 use crate::{HeaderMap, HeaderName, HeaderValue, ResponseHead, StatusCode};
 
@@ -71,8 +71,8 @@ impl Tcn {
         Ok(self)
     }
 
-    /// Parses one field value; more than one response type or override
-    /// is refused.
+    /// Parses one field value; two different response types or
+    /// overrides are refused, a repeated one is not.
     pub fn parse(value: &[u8]) -> Result<Self, InvalidTcn> {
         let mut tcn = Self::default();
         tcn.push(value)?;
@@ -103,10 +103,18 @@ impl Tcn {
                 Some(_) => None,
             };
             match element {
-                Some(Known::Type(response_type)) if self.response_type.is_none() => {
+                Some(Known::Type(response_type))
+                    if self
+                        .response_type
+                        .is_none_or(|known| known == response_type) =>
+                {
                     self.response_type = Some(response_type);
                 }
-                Some(Known::Override(server_override)) if self.server_override.is_none() => {
+                Some(Known::Override(server_override))
+                    if self
+                        .server_override
+                        .is_none_or(|known| known == server_override) =>
+                {
                     self.server_override = Some(server_override);
                 }
                 Some(_) => return Err(InvalidTcn),
@@ -292,25 +300,28 @@ pub struct VariantList {
     alternates: HeaderValue,
     validator: String,
     vary: HeaderValue,
+    /// `vary`, parsed.
+    varies: VariantVary,
 }
 
 impl VariantList {
-    /// A variant list; `alternates` and `vary` must not be empty, and
-    /// `validator` must be a variant list validator that fits an entity
-    /// tag (no `;`, `"` or `\`).
+    /// A variant list; `alternates` must not be empty, `vary` must be a
+    /// `Vary` value (`*` or field names), and `validator` a variant list
+    /// validator that fits an entity tag (no `;`, `"` or `\`).
     pub fn new(
         alternates: HeaderValue,
         validator: &str,
         vary: HeaderValue,
     ) -> Result<Self, InvalidTcn> {
-        let blank = |value: &HeaderValue| trim_ows(value.as_bytes()).is_empty();
-        if blank(&alternates) || blank(&vary) || !is_validator(validator) {
+        let varies = VariantVary::parse(vary.as_bytes())?;
+        if trim_ows(alternates.as_bytes()).is_empty() || !is_validator(validator) {
             return Err(InvalidTcn);
         }
         Ok(Self {
             alternates,
             validator: String::from(validator),
             vary,
+            varies,
         })
     }
 
@@ -352,19 +363,27 @@ impl VariantList {
     }
 
     /// Turns `variant`, the response of the chosen variant resource at
-    /// `location` (relative to the request URI, or absolute), into a
-    /// choice response (RFC 2295 §10.2, steps 3 and 4 of an origin
-    /// server): `TCN: choice`, `Content-Location`, a `Variant-Vary` for
-    /// each `Vary` of the variant, `Alternates` when `with_list` (which
+    /// `location`, into a choice response (RFC 2295 §10.2, steps 3 and 4
+    /// of an origin server): `TCN: choice`, `Content-Location`, a
+    /// `Variant-Vary` for each `Vary` of the variant, `Alternates` when
+    /// `with_list` (which
     /// [`Negotiate::wants_variant_list`](super::Negotiate::wants_variant_list)
-    /// requires) or for `re-choose`, this list's `Vary`, and the variant's
-    /// `ETag` made structured.
+    /// requires) or for `re-choose`, a `Vary` with this list's fields and
+    /// the variant's (RFC 9110 §12.5.5 needs both for HTTP/1.1 caches),
+    /// and the variant's `ETag` made structured. Expires (step f) is left
+    /// to the application.
+    ///
+    /// A choice response may only carry a neighboring variant (§10.2), so
+    /// `location` must be relative to the request URI and one path
+    /// segment, such as `paper.1` or `paper.1?q=1`; this also keeps
+    /// `Content-Location` from naming another resource (§14.2).
     ///
     /// When `variant` carries a `TCN` field, the variant negotiates too,
     /// and the answer is the 506 head of [`variant_also_negotiates`]
     /// instead; the application then drops the variant's body.
-    /// `Err` for a 1xx or 304 `variant`, an invalid `location` or an
-    /// `ETag` that is not one entity tag.
+    /// `Err` for a 1xx or 304 `variant`, a `location` that is not a
+    /// neighbor, an invalid `Vary` or an `ETag` that is not one entity
+    /// tag; the variant is consumed either way.
     pub fn choice(
         &self,
         mut variant: ResponseHead,
@@ -372,7 +391,7 @@ impl VariantList {
         with_list: bool,
         server_override: Option<ServerOverride>,
     ) -> Result<ResponseHead, InvalidTcn> {
-        if !is_negotiated_status(variant.status) || !is_uri_reference(location) {
+        if !is_negotiated_status(variant.status) || !is_neighbor(location) {
             return Err(InvalidTcn);
         }
         if variant.headers.contains(HeaderName::TCN) {
@@ -389,6 +408,23 @@ impl VariantList {
                 (Some(_), Some(_)) => return Err(InvalidTcn),
             }
         };
+        let mut variant_vary = None;
+        for vary in headers.get_all(VARY) {
+            push_vary(&mut variant_vary, vary.as_bytes())?;
+        }
+        let vary = match (&self.varies, variant_vary) {
+            (_, None) => self.vary.clone(),
+            (VariantVary::Any, _) | (_, Some(VariantVary::Any)) => HeaderValue::from_static("*"),
+            (VariantVary::Fields(own), Some(VariantVary::Fields(theirs))) => {
+                let mut names = own.clone();
+                for name in theirs {
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                VariantVary::Fields(names).to_header_value()?
+            }
+        };
         let tcn = Tcn::new(Some(ResponseType::Choice), server_override);
         headers.insert(HeaderName::TCN, tcn.to_header_value());
         let location = HeaderValue::from_bytes(location.as_bytes()).map_err(|_| InvalidTcn)?;
@@ -400,7 +436,7 @@ impl VariantList {
         if with_list || server_override == Some(ServerOverride::ReChoose) {
             headers.insert(HeaderName::ALTERNATES, self.alternates.clone());
         }
-        headers.insert(VARY, self.vary.clone());
+        headers.insert(VARY, vary);
         if let Some(tag) = tag {
             headers.insert(ETAG, header_value_bytes(tag));
         }
