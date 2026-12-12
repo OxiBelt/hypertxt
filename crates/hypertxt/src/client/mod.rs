@@ -59,6 +59,8 @@ mod exchange;
 #[cfg(feature = "h2")]
 mod h2;
 mod pool;
+#[cfg(feature = "redirect")]
+mod redirect;
 #[cfg(feature = "ws")]
 mod websocket;
 
@@ -78,6 +80,8 @@ use pool::{Key, Pool};
 
 #[cfg(feature = "auth")]
 pub use auth::{Authenticator, Unauthorized};
+#[cfg(feature = "redirect")]
+pub use redirect::{RedirectAttempt, RedirectPolicy};
 
 /// Client settings.
 #[derive(Clone, Debug)]
@@ -93,6 +97,12 @@ struct Config {
     /// Answers `401` challenges.
     #[cfg(feature = "auth")]
     authenticator: Option<auth::Shared>,
+    /// The most redirects a request follows; 0 follows none.
+    #[cfg(feature = "redirect")]
+    max_redirects: usize,
+    /// Decides which redirects are followed.
+    #[cfg(feature = "redirect")]
+    redirect_policy: Option<redirect::Shared>,
     /// How many origins the cache of alternative services holds.
     #[cfg(feature = "alt-svc")]
     alt_svc_origins: usize,
@@ -113,6 +123,10 @@ impl Default for Config {
             http2: None,
             #[cfg(feature = "auth")]
             authenticator: None,
+            #[cfg(feature = "redirect")]
+            max_redirects: 0,
+            #[cfg(feature = "redirect")]
+            redirect_policy: None,
             #[cfg(feature = "alt-svc")]
             alt_svc_origins: 256,
         }
@@ -192,14 +206,47 @@ impl Builder {
         self
     }
 
+    /// Follows up to `max` redirects (`301`, `302`, `303`, `307`, `308`,
+    /// RFC 9110 §15.4) for each request, returning the last response; 0,
+    /// the default, follows none. A request that ran out of redirects
+    /// returns the last redirect response.
+    ///
+    /// A redirect to a scheme the client does not support, a `Location`
+    /// that is missing or invalid, and a `307` or `308` for a request whose
+    /// body is not held in memory are not followed: the redirect response
+    /// is returned. When the origin changes, `Authorization`,
+    /// `Proxy-Authorization`, cookies and `Host` are not sent to the new
+    /// one; a `303` (and a `301` or `302` for `POST`) turns the request
+    /// into a `GET` without content
+    /// ([`Redirect::apply`](crate::redirect::Redirect::apply)). Other
+    /// fields are sent on: a [`RedirectPolicy`] removes the ones that must
+    /// not reach another origin. With redirects on, a body held in memory
+    /// is kept for sending it again, shared until it is sent.
+    #[cfg(feature = "redirect")]
+    pub fn follow_redirects(mut self, max: usize) -> Self {
+        self.config.max_redirects = max;
+        self
+    }
+
+    /// Asks `policy` before following each redirect
+    /// ([`follow_redirects`](Self::follow_redirects)): it can refuse it or
+    /// change the next request. Without one, every redirect to `http` is
+    /// followed, up to the limit.
+    #[cfg(feature = "redirect")]
+    pub fn redirect_policy(mut self, policy: impl RedirectPolicy + 'static) -> Self {
+        self.config.redirect_policy = Some(redirect::Shared(Arc::new(policy)));
+        self
+    }
+
     /// Answers the challenges of `401 Unauthorized` responses: the request
     /// is sent once more with the credentials `authenticator` returns
     /// (RFC 9110 §11.6.2), if its body is held in memory. Off by default.
     ///
     /// The authenticator must scope its credentials to the origin and realm
     /// they are for ([`Authenticator`]). With an authenticator, the client
-    /// keeps a copy of every body held in memory until the response head
-    /// arrives, so that it can send it again.
+    /// keeps a reference to every body held in memory until the response
+    /// head arrives, so that it can send it again; the data is shared
+    /// while it is kept and copied when it is sent.
     #[cfg(feature = "auth")]
     pub fn authenticator(mut self, authenticator: impl Authenticator + 'static) -> Self {
         self.config.authenticator = Some(auth::Shared(Arc::new(authenticator)));
@@ -283,6 +330,8 @@ impl Client {
     /// With an authenticator (`Builder::authenticator`, feature `auth`), a
     /// `401` response whose challenges it answers is dropped and the
     /// request sent again, once, with the credentials in `Authorization`.
+    /// With `Builder::follow_redirects` (feature `redirect`), redirects are
+    /// followed, each hop answering challenges on its own.
     ///
     /// A `CONNECT` request must have an empty body and no framing fields
     /// (RFC 9110 §9.3.6). Over HTTP/1.1, protocol switches are not taken: a
@@ -294,6 +343,15 @@ impl Client {
     /// extended `CONNECT` with the `extended-connect` feature (RFC 8441),
     /// whose body is the tunnel's data (see the module docs).
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
+        #[cfg(feature = "redirect")]
+        if self.inner.config.max_redirects > 0 {
+            return self.follow(request, self.inner.config.max_redirects).await;
+        }
+        self.authenticated(request).await
+    }
+
+    /// Sends `request`, answering a challenge if an authenticator is set.
+    async fn authenticated(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
         #[cfg(feature = "auth")]
         if let Some(authenticator) = &self.inner.config.authenticator {
             let (head, body) = request.into_parts();

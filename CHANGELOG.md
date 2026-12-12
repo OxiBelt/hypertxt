@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: redirects of RFC 9110 §15.4 (`redirect`, feature
+  `redirect`): the next target, method and content of a `301`, `302`,
+  `303`, `307` or `308`, and the fields to drop across origins.
+- `hypertxt`: the `redirect` feature, with
+  `client::Builder::follow_redirects` (off by default) and
+  `client::RedirectPolicy` for refusing redirects or changing the next
+  request. A body held in memory is shared, not copied, when the client
+  keeps it for sending again.
 - `hypertxt-core`: the Web origin concept of RFC 6454 (`origin`, feature
   `origin`): origins of URI references, same-origin comparison, the ASCII
   serialization and the `Origin` field (`HeaderName::ORIGIN`). The

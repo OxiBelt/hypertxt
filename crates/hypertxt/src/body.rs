@@ -42,7 +42,10 @@ pub(crate) type Claim = crate::websocket::Claim;
 pub(crate) type Claim = std::convert::Infallible;
 
 enum Inner {
-    Full(Option<Vec<u8>>),
+    /// Shared, so that keeping a copy for sending the request again (after
+    /// a stale connection, a challenge or a redirect) does not copy the
+    /// data; reading it copies it while a copy is kept.
+    Full(Option<Arc<Vec<u8>>>),
     Channel {
         rx: mpsc::Receiver<Result<Frame, Error>>,
         finished: Arc<AtomicBool>,
@@ -62,7 +65,7 @@ impl Body {
         let data = data.into();
         Self {
             length: Some(data.len() as u64),
-            inner: Inner::Full((!data.is_empty()).then_some(data)),
+            inner: Inner::Full((!data.is_empty()).then(|| Arc::new(data))),
             trailers: None,
             upgrade: None,
         }
@@ -112,7 +115,8 @@ impl Body {
         (sender, body)
     }
 
-    /// A copy of a body held in memory, for retrying a request.
+    /// A copy of a body held in memory, for retrying a request. The data
+    /// is shared, not copied.
     #[cfg_attr(not(feature = "h1"), allow(dead_code))]
     pub(crate) fn try_clone(&self) -> Option<Self> {
         match &self.inner {
@@ -149,7 +153,12 @@ impl Body {
     /// The next frame, or `None` at the end of the body.
     pub async fn frame(&mut self) -> Option<Result<Frame, Error>> {
         match &mut self.inner {
-            Inner::Full(data) => data.take().map(|d| Ok(Frame::Data(d))),
+            // The last holder takes the data; others copy it.
+            Inner::Full(data) => data.take().map(|d| {
+                Ok(Frame::Data(
+                    Arc::try_unwrap(d).unwrap_or_else(|d| (*d).clone()),
+                ))
+            }),
             Inner::Channel {
                 rx,
                 finished,
