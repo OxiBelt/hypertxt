@@ -414,7 +414,20 @@ fn store(
         .body
         .length()
         .is_some_and(|length| length > max as u64);
-    if !policy.is_storable() || too_large {
+    // A body still in a transfer coding (one that does not end in
+    // `chunked`, read until the close) would be replayed without it, as
+    // `Transfer-Encoding` is not stored (§3.1).
+    let transfer_coded = response
+        .head
+        .headers
+        .get_all(HeaderName::TRANSFER_ENCODING)
+        .any(|value| {
+            !value
+                .as_bytes()
+                .trim_ascii()
+                .eq_ignore_ascii_case(b"chunked")
+        });
+    if !policy.is_storable() || too_large || transfer_coded {
         return response;
     }
     let (head, mut body) = response.into_parts();

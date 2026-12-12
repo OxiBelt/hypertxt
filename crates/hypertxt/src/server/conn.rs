@@ -19,6 +19,10 @@ use crate::error::Error;
 /// Frames buffered between the connection and a request body.
 const BODY_CHANNEL: usize = 4;
 const READ_BUF: usize = 16 * 1024;
+/// How long, and for how many bytes, a connection closed after a peer
+/// error still reads what the peer sends.
+const LINGER: std::time::Duration = std::time::Duration::from_secs(2);
+const LINGER_BYTES: usize = 1 << 20;
 
 type Handler<'a> = Pin<Box<dyn Future<Output = Response<Body>> + Send + 'a>>;
 
@@ -71,6 +75,7 @@ where
         deadline: None,
         awaiting_demand: false,
         error: None,
+        linger: false,
         #[cfg(feature = "h2")]
         h2_upgrade: None,
     };
@@ -151,6 +156,10 @@ struct Driver<'a, T> {
     /// reads it.
     awaiting_demand: bool,
     error: Option<Error>,
+    /// The connection closes after a peer error, possibly with unread
+    /// request bytes: read them for a while after the close, so that the
+    /// error response is not lost to a reset (RFC 9112 §9.6).
+    linger: bool,
     /// The HTTP/2 connection that takes over once the 101 response to an
     /// `Upgrade: h2c` request is sent.
     #[cfg(feature = "h2")]
@@ -193,6 +202,9 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             if self.conn.is_closed() {
                 self.io.flush().await?;
                 let _ = self.io.shutdown().await;
+                if self.linger {
+                    self.drain().await;
+                }
                 return match self.error.take() {
                     Some(error) => Err(error),
                     None => Ok(None),
@@ -205,6 +217,26 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             self.update_deadline();
             self.wait().await?;
         }
+    }
+
+    /// Reads and drops what the peer still sends, until it closes, for at
+    /// most `LINGER` (or the head timeout, if shorter) and `LINGER_BYTES`.
+    /// Without a head timeout the server uses no timer, which the runtime
+    /// may lack, and closes at once.
+    async fn drain(&mut self) {
+        let Some(head_timeout) = self.config.header_read_timeout else {
+            return;
+        };
+        let drain = async {
+            let mut total = 0;
+            while total < LINGER_BYTES {
+                match self.io.read(&mut self.read_buf).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => total += n,
+                }
+            }
+        };
+        let _ = tokio::time::timeout(LINGER.min(head_timeout), drain).await;
     }
 
     /// Takes the connection's events until it needs more input, or until a
@@ -330,6 +362,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         if !error.is_peer() {
             return Err(error.into());
         }
+        self.linger = true;
         if let Some(sender) = self.request_body.take() {
             // The handler sees a truncated body.
             drop(sender);
@@ -342,6 +375,12 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             let mut head = ResponseHead::new(status);
             head.headers
                 .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(0));
+            // An origin server with a clock dates its error responses too
+            // (RFC 9110 §6.6.1).
+            if self.config.date_header {
+                head.headers
+                    .append(HeaderName::DATE, crate::clock::now().to_header_value());
+            }
             if self.conn.send_response(head).is_ok() {
                 let _ = self.conn.finish(&HeaderMap::new());
             }

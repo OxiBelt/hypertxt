@@ -298,3 +298,42 @@ async fn releases_the_connection_when_the_body_is_dropped() {
         .unwrap();
     assert!(cache.is_empty());
 }
+
+#[tokio::test]
+async fn transfer_coded_bodies_are_not_stored() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    // A body in a coding the client does not decode, read until the
+    // close: stored without `Transfer-Encoding`, it would be replayed as
+    // if it were not coded.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            counter.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0; 4096];
+            let _ = socket.read(&mut buf).await.unwrap();
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nCache-Control: max-age=600\r\n\
+                      Transfer-Encoding: gzip\r\n\r\nCODED",
+                )
+                .await
+                .unwrap();
+            let _ = socket.shutdown().await;
+        }
+    });
+    let cache = MemoryCache::new(1 << 20);
+    let client = setup(cache.clone());
+    let uri = format!("http://{addr}/");
+    for _ in 0..2 {
+        let (response, body) = get(&client, &uri).await;
+        assert_eq!(body, b"CODED");
+        assert!(response.headers().contains(HeaderName::TRANSFER_ENCODING));
+    }
+    assert!(cache.is_empty());
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+}
