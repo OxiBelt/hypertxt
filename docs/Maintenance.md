@@ -60,10 +60,14 @@ downloaded tools to explicit versions with SHA-256 checksums from the
 official upstream release. Jobs get `contents: read` unless they need more,
 and checkouts do not persist credentials.
 
-Dependabot proposes weekly updates of the GitHub Actions and Cargo
-dependencies and of the digest-pinned images of the
-[end-to-end peers](../tests/e2e/README.md). Review the generated changes
-before merging; there is no automatic merge.
+The repository checks, Rust and Docker E2E workflows run on pushes to
+`main` and tags, on pull requests, weekly and by hand. Other branches are
+checked through their pull requests (GitHub runs none while a pull request
+has a merge conflict), so a push to a pull request's branch starts one run
+of each, not two. A newer push to a pull request cancels the runs of the
+older one (a `concurrency` group per workflow and pull request); runs on
+`main`, tags and schedules are never cancelled, and the release preflight
+needs the `push` runs of the tagged `main` commit.
 
 ## Dependencies
 
