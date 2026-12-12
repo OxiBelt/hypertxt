@@ -19,6 +19,8 @@ pub mod seeds;
 
 mod core_encoding;
 mod core_field;
+mod core_incremental;
+mod core_query;
 mod core_semantics;
 mod core_types;
 mod h1_chunked;
@@ -30,6 +32,8 @@ mod hpack;
 
 pub use core_encoding::core_encoding;
 pub use core_field::core_field;
+pub use core_incremental::core_incremental;
+pub use core_query::core_query;
 pub use core_semantics::core_semantics;
 pub use core_types::core_types;
 pub use h1_chunked::h1_chunked;

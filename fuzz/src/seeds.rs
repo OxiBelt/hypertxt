@@ -16,6 +16,12 @@ pub const TARGETS: &[Target] = &[
     ("core_encoding", crate::core_encoding, core_encoding),
     ("core_field", crate::core_field, core_field),
     ("core_semantics", crate::core_semantics, core_semantics),
+    ("core_query", crate::core_query, core_query),
+    (
+        "core_incremental",
+        crate::core_incremental,
+        core_incremental,
+    ),
     ("h1_request_head", crate::h1_request_head, h1_request_head),
     (
         "h1_response_head",
@@ -75,6 +81,54 @@ fn core_field() -> Vec<Vec<u8>> {
     .iter()
     .map(|s| s.to_vec())
     .collect()
+}
+
+fn core_query() -> Vec<Vec<u8>> {
+    let program = |accept: &[u8], types: &[&[u8]], status: u16| {
+        let mut out = Vec::new();
+        put_short_field(&mut out, accept);
+        out.push(u8::try_from(types.len()).unwrap());
+        for value in types {
+            put_short_field(&mut out, value);
+        }
+        out.extend_from_slice(&status.to_be_bytes());
+        out
+    };
+    vec![
+        br#"application/sql; charset="UTF-8""#.to_vec(),
+        b"text/plain;charset=utf-8;format=flowed".to_vec(),
+        program(
+            br#"application/jsonpath, "application/sql";charset="UTF-8""#,
+            &[b"application/sql; charset=utf-8"],
+            307,
+        ),
+        program(b"text/*, */*;q=x", &[b"text/csv"], 303),
+        program(
+            b"application/x-www-form-urlencoded",
+            &[b"text/plain", b"text/csv"],
+            308,
+        ),
+        program(b"", &[b"*/*"], 200),
+        program(b"(", &[], 301),
+    ]
+}
+
+fn core_incremental() -> Vec<Vec<u8>> {
+    let program = |lines: &[&[u8]], proxy: &[u8]| {
+        let mut out = vec![u8::try_from(lines.len()).unwrap()];
+        for line in lines {
+            put_short_field(&mut out, line);
+        }
+        out.extend_from_slice(proxy);
+        out
+    };
+    vec![
+        program(&[b"?1"], b"proxy.example.net"),
+        program(&[b"?0;a=1"], b"proxy with space"),
+        program(&[b"?1", b"?1"], b""),
+        program(&[b"1"], b"tab\tname"),
+        program(&[], b"caf\xc3\xa9"),
+    ]
 }
 
 fn core_semantics() -> Vec<Vec<u8>> {
