@@ -6,6 +6,22 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-security`: Mutual authentication (RFC 8120) in the `mutual`
+  module (feature `mutual`), with the KAM3 algorithms of RFC 8121
+  (`iso-kam3-dl-2048-sha256`, `iso-kam3-dl-4096-sha512`,
+  `iso-kam3-ec-p256-sha256`, `iso-kam3-ec-p521-sha512`): the 401-INIT,
+  401-STALE, req-KEX-C1, 401-KEX-S1, req-VFY-C and 200-VFY-S messages and
+  `Optional-WWW-Authenticate` (RFC 8053) with strict parsing of every
+  value type and bounds, RFC 8187 extended parameters, PRECIS usernames
+  and passwords (RFC 8265), client and server state machines, server
+  credentials stored as `J(pi)`, fake sessions for unknown users, a
+  bounded nonce number window, constant-time verifier checks, and the
+  `host` validation method; `tls-server-end-point` and `tls-unique` take
+  caller-given channel binding data until the TLS integration. The crypto
+  provider gains a table of KAM3 groups (`crypto::pake::KamGroup`) whose
+  RustCrypto implementation checks every received element (range and
+  subgroup of the MODP groups, curve points) and refuses identity
+  results; it adds the `p521` and `crypto-bigint` dependencies.
 - `hypertxt-security`: Digest access authentication (RFC 7616) in the
   `digest_auth` module (feature `digest-auth`): `MD5`, `SHA-256`,
   `SHA-512-256` and their `-sess` variants through the crypto provider,

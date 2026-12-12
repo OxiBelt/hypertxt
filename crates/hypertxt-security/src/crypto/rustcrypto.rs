@@ -1,6 +1,7 @@
 //! A [`CryptoProvider`] built on the RustCrypto crates (`md-5`, `sha1`,
-//! `sha2`, `aes-gcm`, `rsa`, `p256`, `p384`, `ed25519-dalek`) and the
-//! operating system's random numbers (`getrandom`).
+//! `sha2`, `aes-gcm`, `rsa`, `p256`, `p384`, `p521`, `ed25519-dalek`,
+//! `crypto-bigint`) and the operating system's random numbers
+//! (`getrandom`).
 
 use alloc::boxed::Box;
 
@@ -12,11 +13,18 @@ use super::{
     HashAlgorithm, HashContext, HashFunction, Output, SecureRandom,
 };
 
+mod pake;
+mod pake_dl;
+#[cfg(test)]
+pub(crate) mod pake_tests;
+#[cfg(test)]
+pub(crate) mod pake_vectors;
 mod signature;
 
-/// The RustCrypto provider: every [`HashAlgorithm`], [`AeadAlgorithm`]
-/// and [`SignatureAlgorithm`](super::SignatureAlgorithm), and `getrandom`
-/// for random bytes.
+/// The RustCrypto provider: every [`HashAlgorithm`], [`AeadAlgorithm`],
+/// [`SignatureAlgorithm`](super::SignatureAlgorithm) and
+/// [`KamGroupId`](super::pake::KamGroupId), and `getrandom` for random
+/// bytes.
 pub fn provider() -> &'static CryptoProvider {
     static PROVIDER: CryptoProvider = CryptoProvider {
         hashes: &[
@@ -35,6 +43,12 @@ pub fn provider() -> &'static CryptoProvider {
             &signature::EcdsaP256,
             &signature::EcdsaP384,
             &signature::Ed25519,
+        ],
+        kam_groups: &[
+            &pake_dl::MODP2048,
+            &pake_dl::MODP4096,
+            &pake::P256,
+            &pake::P521,
         ],
         random: &OsRandom,
     };

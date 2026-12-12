@@ -33,6 +33,8 @@ rustcrypto = [
   "dep:p256",
   "dep:p384",
   "dep:ed25519-dalek",
+  "dep:crypto-bigint",
+  "dep:p521",
 ]
 # The PRECIS username and password profiles (RFC 8265): `precis`.
 precis = []
@@ -54,6 +56,10 @@ signatures = ["hypertxt-core/sf"]
 scram = ["hypertxt-core/auth", "precis"]
 # HTTP Origin-Bound Authentication (RFC 7486): `hoba`.
 hoba = ["hypertxt-core/auth"]
+# Mutual authentication (RFC 8120) with the KAM3 algorithms (RFC 8121):
+# `mutual`, with RFC 8187 extended parameters (RFC 8120 §3.1) and the
+# PRECIS profiles (§9).
+mutual = ["hypertxt-core/auth", "hypertxt-core/ext-value", "precis"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
@@ -77,6 +83,11 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8
 p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8"], optional = true }
 # Ed25519 (RFC 8032), with keys cleared on drop.
 ed25519-dalek = { version = "3", default-features = false, features = ["pkcs8", "zeroize"], optional = true }
+# The groups of the KAM3 key exchange (RFC 8121): constant-time modular
+# arithmetic for the 2048- and 4096-bit MODP groups (already in the graph
+# through `rsa`) and the P-521 curve (P-256 comes from `p256`).
+crypto-bigint = { version = "0.7", default-features = false, features = ["zeroize"], optional = true }
+p521 = { version = "0.14", default-features = false, features = ["arithmetic"], optional = true }
 
 [dev-dependencies]
 # Differential oracle for HMAC with every hash of the RustCrypto provider.

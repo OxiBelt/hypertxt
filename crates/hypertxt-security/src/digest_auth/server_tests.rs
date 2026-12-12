@@ -747,6 +747,7 @@ mod rustcrypto {
             ],
             aeads: &[],
             signatures: &[],
+            kam_groups: &[],
             random: &NoRandom,
         };
 

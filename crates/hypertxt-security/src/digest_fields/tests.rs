@@ -524,6 +524,7 @@ mod rustcrypto {
             hashes,
             aeads: &[],
             signatures: &[],
+            kam_groups: &[],
             random: provider().random,
         };
         assert_eq!(

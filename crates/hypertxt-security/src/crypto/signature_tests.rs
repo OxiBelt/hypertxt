@@ -79,6 +79,7 @@ fn provider_lists_every_algorithm() {
         hashes: &[],
         aeads: &[],
         signatures: &[],
+        kam_groups: &[],
         random: provider().random,
     };
     assert_eq!(
