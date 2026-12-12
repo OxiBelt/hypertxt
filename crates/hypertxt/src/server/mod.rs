@@ -49,6 +49,8 @@
 #[cfg(feature = "conditional")]
 mod conditional;
 mod conn;
+#[cfg(feature = "early-data")]
+mod early_data;
 #[cfg(feature = "h2")]
 mod h2;
 mod informational;
@@ -72,6 +74,8 @@ use crate::body::Body;
 #[cfg(feature = "conditional")]
 pub use conditional::check_preconditions;
 pub use conn::serve_connection;
+#[cfg(feature = "early-data")]
+pub use early_data::RejectEarlyData;
 pub use informational::Informational;
 #[cfg(feature = "negotiation")]
 pub use negotiation::choose_media_type;

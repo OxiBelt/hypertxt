@@ -52,6 +52,14 @@
 //! | `priority` | [`priority`] | The `Priority` field (RFC 9218); enables `sf` |
 //! | `alt-svc` | [`alt_svc`] | The `Alt-Svc` field and a cache of alternative services (RFC 7838) |
 //! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
+//! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
+//! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
+//!
+//! Without a feature, since it needs no more than a status code and a
+//! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers
+//! (RFC 7725). The status codes of RFC 6585 (428, 429,
+//! 431, 511) are [`StatusCode`] constants; the HTTP/1.1 and HTTP/2
+//! layers answer 431 to field sections over their limits.
 
 #![no_std]
 
@@ -108,6 +116,8 @@ pub mod content_disposition;
 pub mod date;
 #[cfg(feature = "deprecation")]
 pub mod deprecation;
+#[cfg(feature = "early-data")]
+pub mod early_data;
 pub mod encoding;
 pub mod etag;
 #[cfg(feature = "ext-value")]
@@ -118,6 +128,7 @@ pub mod header;
 pub mod iri;
 #[cfg(feature = "json")]
 pub mod json;
+pub mod legal;
 #[cfg(feature = "link")]
 pub mod link;
 #[cfg(feature = "link-template")]
@@ -131,6 +142,8 @@ mod method;
 pub mod negotiation;
 #[cfg(feature = "origin")]
 pub mod origin;
+#[cfg(feature = "patch")]
+pub mod patch;
 #[cfg(feature = "priority")]
 pub mod priority;
 #[cfg(feature = "problem-details")]
