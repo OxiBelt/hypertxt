@@ -11,7 +11,8 @@ document is the source of truth for contributor workflow;
 Root documents describe the project and its policies. Rust crates live in
 `crates/`, technical documentation in `docs/`, CI and release helpers in
 `scripts/`, portable repository checks in `tests/scripts/`, the Docker
-end-to-end harness in `tests/e2e/`, agent skills in `.agents/`, the Cargo
+end-to-end harness in `tests/e2e/`, the cargo-fuzz project in `fuzz/`
+(outside the workspace), agent skills in `.agents/`, the Cargo
 build configuration in `.cargo/`, and GitHub automation in `.github/`. Do
 not create empty runtime directories or modules to imply an architecture:
 [Architecture](docs/Architecture.md) records the intended structure until
@@ -121,6 +122,32 @@ arm64, and beta and nightly on Linux x86-64 (nightly failures do not fail the
 run). It also stages the released crates as a release would and packages them
 (`release_contract.py package-check`), and runs `cargo deny` (advisories,
 licences, bans, sources) with a checksum-pinned binary.
+
+The fuzz harnesses in `fuzz/` (a cargo-fuzz project outside the workspace,
+with its own lockfile) are checked with the pinned toolchain, and the fuzz
+target list with the planner; both run in CI:
+
+```sh
+cargo fmt --manifest-path fuzz/Cargo.toml --check
+cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
+cargo test --manifest-path fuzz/Cargo.toml --locked
+python3 -B scripts/fuzz/plan.py check
+```
+
+Fuzzing itself needs a nightly toolchain and `cargo-fuzz`, pinned in the
+[Fuzz workflow](.github/workflows/fuzz.yml), which fuzzes the targets whose
+sources changed on pull requests and every target weekly. Changes to
+parsers, codecs or connection state should fuzz the affected targets
+locally for a few minutes, and new modules should add or extend a target;
+see [Fuzz targets](fuzz/README.md):
+
+```sh
+FUZZ_TOOLCHAIN=nightly-2026-11-30 scripts/fuzz/run-targets.sh 120 h1_server_conn
+```
+
+A fuzz crash is a potential vulnerability: handle it under
+[SECURITY.md](SECURITY.md) and keep its input and log out of public issues,
+pull requests and commits.
 
 The Docker end-to-end matrix runs HTTP clients and servers in separate
 containers: nginx and Apache httpd with curl as the reference client, over

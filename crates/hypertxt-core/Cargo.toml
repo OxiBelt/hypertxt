@@ -22,6 +22,30 @@ all-features = true
 [features]
 # Structured Field Values for HTTP (RFC 9651): `hypertxt_core::sf`.
 sf = []
+# Extended parameter values (RFC 8187): `hypertxt_core::ext_value`.
+ext-value = []
+# The `Content-Disposition` field (RFC 6266):
+# `hypertxt_core::content_disposition`.
+content-disposition = ["ext-value"]
+# Web Linking, the `Link` field (RFC 8288, which obsoletes RFC 5988):
+# `hypertxt_core::link`.
+link = ["ext-value"]
+# URI Templates (RFC 6570): `hypertxt_core::uri_template`.
+uri-template = []
+# The `Link-Template` field (RFC 9652): `hypertxt_core::link_template`.
+link-template = ["sf", "uri-template", "link"]
+# HTTP Client Hints, the `Accept-CH` field (RFC 8942):
+# `hypertxt_core::client_hints`.
+client-hints = ["sf"]
+# JSON (RFC 8259) for problem details and link sets: `hypertxt_core::json`.
+json = []
+# Problem Details for HTTP APIs (RFC 9457):
+# `hypertxt_core::problem_details`.
+problem-details = ["json"]
+# Link sets (RFC 9264): `hypertxt_core::linkset`.
+linkset = ["link", "json"]
+# The `Deprecation` field (RFC 9745): `hypertxt_core::deprecation`.
+deprecation = ["sf"]
 # The QUERY method (RFC 10008): `hypertxt_core::query`, with the
 # `Accept-Query` Structured Field.
 query = ["sf"]
@@ -29,6 +53,10 @@ query = ["sf"]
 [[test]]
 name = "sf_suite"
 required-features = ["sf"]
+
+[[test]]
+name = "uri_template_suite"
+required-features = ["uri-template"]
 
 [lints]
 workspace = true
