@@ -14,8 +14,17 @@ name = "hypertxt-e2e"
 path = "src/main.rs"
 
 [dependencies]
-# The peer runs the high-level API, one feature per protocol it speaks.
-hypertxt = { path = "../hypertxt", default-features = false, features = ["h1", "h2"] }
+# The peer runs the high-level API, one feature per protocol it speaks,
+# and the header-field features of its `fields` scenarios.
+hypertxt = { path = "../hypertxt", default-features = false, features = [
+  "h1",
+  "h2",
+  "client-hints",
+  "content-disposition",
+  "deprecation",
+  "link",
+  "link-template",
+] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 
 [lints]
