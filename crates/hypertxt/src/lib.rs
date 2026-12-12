@@ -35,6 +35,8 @@
 //! | `conditional` | `hypertxt::conditional` (RFC 9110 §13) | `server::check_preconditions` answers `304` and `412` |
 //! | `range` | `hypertxt::range` (RFC 9110 §14) | `server::respond_with_ranges` answers `206` and `416` |
 //! | `redirect` | `hypertxt::redirect` (RFC 9110 §15.4) | `client::Builder::follow_redirects` |
+//! | `iri` | `hypertxt::iri` (RFC 3987) | |
+//! | `origin` | `hypertxt::origin` (RFC 6454) | |
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]

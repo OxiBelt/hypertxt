@@ -32,6 +32,7 @@ mod h1_head;
 mod h2_conn;
 mod h2_frame;
 mod hpack;
+mod iri_origin;
 
 pub use core_auth::core_auth;
 pub use core_conditional::core_conditional;
@@ -48,6 +49,7 @@ pub use h1_head::{h1_request_head, h1_response_head};
 pub use h2_conn::{h2_client_conn, h2_server_conn};
 pub use h2_frame::h2_frame;
 pub use hpack::hpack;
+pub use iri_origin::iri_origin;
 
 use hypertxt_h1::Limits;
 
