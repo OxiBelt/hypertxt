@@ -76,6 +76,16 @@ pub const TARGETS: &[Target] = &[
     ("json_formats", crate::json_formats, json_formats),
     ("sec_precis", crate::sec_precis, crate::sec_precis::seeds),
     ("sec_ece", crate::sec_ece, crate::sec_ece::seeds),
+    (
+        "sec_digest_fields",
+        crate::sec_digest_fields,
+        crate::sec_digest_fields::seeds,
+    ),
+    (
+        "sec_signatures",
+        crate::sec_signatures,
+        crate::sec_signatures::seeds,
+    ),
 ];
 
 /// Programs for `ws_conn`: a server and a client receiving fragments,
