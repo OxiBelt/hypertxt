@@ -2,9 +2,12 @@
 //!
 //! Exponentiations with a secret exponent (`S_c1`, `S_s1` and the client's
 //! quotient) and the inversion modulo `r` run in constant time over the
-//! full width of the group; those with a public hash exponent (`pi` for
-//! `J`, `t1`, `t2`) are bounded by the hash length. Received elements are
-//! public, so their checks may take variable time.
+//! full width of the group; those with a hash exponent (`pi` for `J`,
+//! `t1`, `t2`) run in constant time over the hash length. Elements are
+//! checked in constant time too (range and Jacobi symbol): the stored `J`
+//! is password-equivalent and goes through the same check as received
+//! elements, and RFC 8121 §5.1 requires computation times independent of
+//! the values of group elements.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -109,7 +112,7 @@ impl<const LIMBS: usize> Modp<LIMBS> {
             return Err(CryptoError::InvalidElement);
         }
         let x = Monty::new(&x, params);
-        if !matches!(x.jacobi_symbol_vartime(), JacobiSymbol::One) {
+        if !matches!(x.jacobi_symbol(), JacobiSymbol::One) {
             return Err(CryptoError::InvalidElement);
         }
         Ok(x)

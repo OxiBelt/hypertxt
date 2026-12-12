@@ -44,6 +44,14 @@ impl Target {
     /// `tls-server-end-point` or `tls-unique` (RFC 5929 §4.1, §3.1),
     /// which only the TLS layer can give: this phase of hypertxt has none,
     /// and nothing here checks the data.
+    ///
+    /// The data is taken when a [`Client`](super::Client) starts a key
+    /// exchange or a [`Server`](super::Server) is built, and kept for the
+    /// session. `tls-unique` differs per connection and RFC 8120 §7.2
+    /// asks for it each time it is used, so with `tls-unique` a client
+    /// session and a server must be used on one connection only; on
+    /// another connection the verifiers do not match and the
+    /// authentication fails.
     pub fn with_channel_binding(mut self, validation: Validation, data: Vec<u8>) -> Self {
         self.binding = Some((validation, data));
         self
@@ -64,11 +72,11 @@ impl Target {
         self.port
     }
 
-    /// The `auth-scope` of a challenge without one: the host, the
-    /// single-host type that RFC 8120 §5 calls the default (§4.1 says the
-    /// single-server type instead; see the module documentation).
-    pub fn default_scope(&self) -> &str {
-        &self.host
+    /// The `auth-scope` of a challenge without one: the single-server
+    /// scope of RFC 8120 §4.1 (§5 calls the single-host type the default
+    /// instead; see the module documentation).
+    pub fn default_scope(&self) -> String {
+        self.single_server_scope()
     }
 
     /// The single-server scope of this server: `<scheme>://<host>`, with

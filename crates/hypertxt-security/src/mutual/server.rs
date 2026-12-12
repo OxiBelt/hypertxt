@@ -45,10 +45,14 @@ impl StoredCredentials {
     ) -> Result<Self, Error> {
         let username = enforce_username(username)?;
         let password = enforce_password(password)?;
-        let scope = space
-            .auth_scope
-            .as_deref()
-            .unwrap_or_else(|| target.default_scope());
+        let default;
+        let scope = match space.auth_scope.as_deref() {
+            Some(scope) => scope,
+            None => {
+                default = target.default_scope();
+                default.as_str()
+            }
+        };
         let (group, hash) = kam::primitives(provider, space.algorithm)?;
         let pi = kam::pi(
             hash,
@@ -173,7 +177,7 @@ impl Server {
                 return Err(Error::ScopeMismatch);
             }
             Some(_) => {}
-            None => config.space.auth_scope = Some(String::from(target.default_scope())),
+            None => config.space.auth_scope = Some(target.default_scope()),
         }
         if config.nc_window == 0
             || config.nc_window > MAX_NC_WINDOW
@@ -236,8 +240,10 @@ impl Server {
         group.check_element(&message.kc1)?;
         let (j, fake) = match stored {
             Some(stored) if stored.algorithm == algorithm => (stored.as_bytes(), false),
-            Some(_) => return Err(Error::RealmMismatch),
-            None => (self.decoy.as_bytes(), true),
+            // A credential for another algorithm is answered like an
+            // unknown user, so that the error does not tell which users
+            // exist (RFC 8120 §11, Note 2).
+            Some(_) | None => (self.decoy.as_bytes(), true),
         };
         let t1 = kam::t1(hash, &message.kc1);
         let random = self.provider.random;

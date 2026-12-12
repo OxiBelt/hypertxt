@@ -65,6 +65,7 @@ impl Client {
     /// [`Error::UnsupportedAlgorithm`] when the provider lacks the
     /// algorithm's group or hash.
     pub fn key_exchange(&self, space: &AuthRealm) -> Result<(KexC1, ClientKex), Error> {
+        let default;
         let scope = match &space.auth_scope {
             Some(scope) => {
                 if !AuthScope::parse(scope)?.covers(&self.target) {
@@ -72,7 +73,10 @@ impl Client {
                 }
                 scope.as_str()
             }
-            None => self.target.default_scope(),
+            None => {
+                default = self.target.default_scope();
+                default.as_str()
+            }
         };
         let vh = self.target.vh(space.validation)?;
         let (group, hash) = kam::primitives(self.provider, space.algorithm)?;
@@ -222,7 +226,8 @@ impl ClientSession {
     /// needed.
     pub fn request(&mut self) -> Result<(VfyC, PendingVfy), Error> {
         let nc = self.next_nc;
-        if nc > self.nc_max {
+        // `u64::MAX` is never sent, so that the count cannot wrap or repeat.
+        if nc > self.nc_max || nc == u64::MAX {
             return Err(Error::NonceExhausted);
         }
         let (_, hash) = kam::primitives(self.provider, self.space.algorithm)?;

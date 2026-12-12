@@ -126,9 +126,12 @@
 //! inconsistent about the scope of a challenge without `auth-scope`: §4.1
 //! says the single-server type, §5 the single-host type, which it calls
 //! the default. The value enters the password derivation `pi`, so client
-//! and server must agree: this module takes the host (§5), and a
-//! [`Server`] always sends the parameter so that the ambiguity never
-//! arises with it.
+//! and server must agree. This module follows §4.1: it is the sentence
+//! that defines an omitted parameter, the drafts updated it (from
+//! "single-port" to "single-server") while §5's sentence stayed as in the
+//! first draft, and it is the narrower scope, matching sessions kept per
+//! host and port (§6). A [`Server`] always sends the parameter so that
+//! the ambiguity never arises with it.
 //!
 //! # Usernames and passwords
 //!

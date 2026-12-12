@@ -123,8 +123,12 @@ mod server {
     #[test]
     fn server_sends_the_scope_and_checks_its_settings() {
         let s = setup(ServerConfig::new(space()));
-        // Without auth-scope in the settings, the host (RFC 8120 §5).
-        assert_eq!(s.server.space().auth_scope.as_deref(), Some("example.com"));
+        // Without auth-scope in the settings, the single-server scope
+        // (RFC 8120 §4.1).
+        assert_eq!(
+            s.server.space().auth_scope.as_deref(),
+            Some("http://example.com")
+        );
         let init = s.server.init(Reason::Initial);
         assert_eq!(init.space, *s.server.space());
         let bad = |f: fn(&mut ServerConfig)| {
@@ -257,14 +261,15 @@ mod server {
             s.server.key_exchange(&kex_c1, Some(&s.stored)).unwrap_err(),
             Error::RealmMismatch
         );
-        // Credentials of another algorithm.
+        // Credentials of another algorithm: answered like an unknown user
+        // (RFC 8120 §11, Note 2), and the verification fails.
         let p521 = AuthRealm::new(Algorithm::IsoKam3EcP521Sha512, Validation::Host, b"r");
         let other = StoredCredentials::derive(provider(), &p521, &target(), "u", "p").unwrap();
-        let (kex_c1, _) = s.client.key_exchange(s.server.space()).unwrap();
-        assert_eq!(
-            s.server.key_exchange(&kex_c1, Some(&other)).unwrap_err(),
-            Error::RealmMismatch
-        );
+        let (kex_c1, kex) = s.client.key_exchange(s.server.space()).unwrap();
+        let (kex_s1, mut session) = s.server.key_exchange(&kex_c1, Some(&other)).unwrap();
+        let mut client = kex.finish(&kex_s1).unwrap();
+        let (vfy, _) = client.request().unwrap();
+        assert_eq!(s.server.verify(&mut session, &vfy), Err(Error::AuthFailed));
     }
 
     #[test]

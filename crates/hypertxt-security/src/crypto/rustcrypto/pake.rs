@@ -22,8 +22,8 @@ use crate::crypto::pake::{KamGroup, KamGroupId, KamSecret};
 use crate::crypto::{CryptoError, SecureRandom};
 
 /// How many times a secret is drawn before the random source is deemed
-/// broken: a draw is rejected with a probability of at most 1/2 (P-521)
-/// and usually far less.
+/// broken: for every group a draw is rejected with a negligible
+/// probability (below 2^-64), so reaching the bound means a broken source.
 pub(super) const MAX_DRAWS: usize = 128;
 
 /// The P-256 group.
