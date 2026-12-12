@@ -45,6 +45,17 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `client::RedirectPolicy` for refusing redirects or changing the next
   request. A body held in memory is shared, not copied, when the client
   keeps it for sending again.
+- `hypertxt-core`: the Web origin concept of RFC 6454 (`origin`, feature
+  `origin`): origins of URI references, same-origin comparison, the ASCII
+  serialization and the `Origin` field (`HeaderName::ORIGIN`). The
+  `hypertxt` feature `origin` passes it through. A fuzz target
+  (`iri_origin`) covers IRIs and origins.
+- `hypertxt-core`: Internationalized Resource Identifiers of RFC 3987
+  (`iri`, feature `iri`): IRI references with the `ucschar` and
+  `iprivate` rules and without bidirectional formatting characters, their
+  mapping to URIs (§3.1), the conversion of URIs back to IRIs (§3.2),
+  resolution and comparison through normalized URIs. The `hypertxt`
+  feature `iri` passes it through.
 - `hypertxt-core`: URI references of RFC 3986 (`uri::Reference`): strict
   parsing with user information and fragments, resolution against a base
   (§5.2), syntax- and scheme-based normalization (§6.2.2, §6.2.3) and
