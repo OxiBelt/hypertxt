@@ -56,6 +56,7 @@ pub(crate) fn enforce_password(input: &str) -> Result<Zeroizing<String>, Prepare
 
 /// Whether `bytes` holds an ASCII control character (RFC 5234 `CTL`:
 /// 0x00 to 0x1F and 0x7F).
+#[cfg(feature = "basic")]
 pub(crate) fn has_ascii_control(bytes: &[u8]) -> bool {
     bytes.iter().any(|&b| b < 0x20 || b == 0x7f)
 }

@@ -41,6 +41,9 @@ precis = []
 basic = ["hypertxt-core/auth", "precis"]
 # `Bearer` tokens (RFC 6750 as updated by RFC 9700): `bearer`.
 bearer = ["hypertxt-core/auth"]
+# Digest access authentication (RFC 7616): `digest_auth`, with RFC 8187
+# `username*` and the PRECIS profiles for `charset=UTF-8`.
+digest-auth = ["hypertxt-core/auth", "hypertxt-core/ext-value", "precis"]
 # The `aes128gcm` encrypted content coding (RFC 8188): `ece`.
 ece = []
 # Digest Fields (RFC 9530): `digest_fields`, over Structured Fields.

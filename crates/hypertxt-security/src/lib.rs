@@ -22,6 +22,9 @@
 //!   7617), with the PRECIS profiles for `charset="UTF-8"`;
 //! - `bearer` (feature `bearer`): `Bearer` tokens (RFC 6750 as updated by
 //!   RFC 9700), in `Authorization`, a form body or, by opt-in, the query;
+//! - `digest_auth` (feature `digest-auth`): Digest access authentication
+//!   (RFC 7616) with `MD5`, `SHA-256` and `SHA-512-256`, for clients and
+//!   servers, with `Authentication-Info` and stateless nonces;
 //! - `digest_fields` (feature `digest-fields`): `Content-Digest`,
 //!   `Repr-Digest` and their `Want-*` fields (RFC 9530);
 //! - `ece` (feature `ece`): the `aes128gcm` encrypted content coding (RFC
@@ -46,6 +49,8 @@ pub mod basic;
 #[cfg(feature = "bearer")]
 pub mod bearer;
 pub mod crypto;
+#[cfg(feature = "digest-auth")]
+pub mod digest_auth;
 #[cfg(feature = "digest-fields")]
 pub mod digest_fields;
 #[cfg(feature = "ece")]
@@ -56,5 +61,5 @@ pub mod precis;
 pub mod signatures;
 #[cfg(test)]
 mod test_keys;
-#[cfg(feature = "basic")]
+#[cfg(any(feature = "basic", feature = "digest-auth"))]
 mod userpass;
