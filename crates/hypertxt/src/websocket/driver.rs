@@ -335,7 +335,7 @@ impl Driver {
                 }, if taking => Woke::Command(command),
                 () = events.closed(), if watching && !has_pending => Woke::Abandoned,
                 _ = senders, if senders_alive => Woke::SendersGone,
-                () = shared.close_requested.notified() => Woke::CloseRequested,
+                () = shared.close_requested.notified(), if open => Woke::CloseRequested,
                 () = async {
                     match deadline {
                         Some(deadline) => sleep_until(deadline).await,
@@ -394,6 +394,11 @@ impl Driver {
         let Some(status) = close else {
             return;
         };
+        // Senders still waiting for room fail rather than queue behind
+        // the close; what is queued is still taken.
+        if let Some(commands) = &mut self.commands {
+            commands.close();
+        }
         while let Some(command) = self.commands.as_mut().and_then(|c| c.try_recv().ok()) {
             self.command(command);
         }
@@ -407,8 +412,8 @@ impl Driver {
     }
 
     fn command(&mut self, command: Command) {
-        // Sending fails only once a close frame went out, which the
-        // senders were told; what they queued before is dropped.
+        // Sending fails only once a close frame went out or the
+        // connection failed; the senders were told then.
         let _ = match command {
             Command::Message(Message::Text(text)) => self.conn.send_text(&text),
             Command::Message(Message::Binary(data)) => self.conn.send_binary(&data),

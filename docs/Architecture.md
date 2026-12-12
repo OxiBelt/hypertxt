@@ -566,22 +566,21 @@ in one frame each.
 
 ### Tokio API (`hypertxt::websocket`)
 
-With the `ws` and `h1` features, `hypertxt::websocket` runs a
-`hypertxt-ws` connection in a Tokio task of its own. A `WebSocket` is a
-handle to that task: a bounded channel of commands (messages, pings,
-close) and one of events, so sending and receiving can go on in separate
-tasks after `split`. A close skips that queue: the task takes it with
-the commands queued before it, whatever the output holds, so its
-deadline starts at once. The task reads only while the application has
-room for events, takes commands only while less than 64 KiB of output
-waits,
-answers pings and the closing handshake, and fails the connection as
-`hypertxt-ws` says. After a close frame it waits at most `CLOSE_TIMEOUT`
-(10 s) for the peer; after both close frames the server closes the
-transport, and the client waits that long for it to (§7.1.1). Dropping
-every handle closes with 1000 once the queued commands are written, and
-gives the connection `CLOSE_TIMEOUT` to do so even if the peer stops
-reading.
+With the `ws` and `h1` features, `hypertxt::websocket` runs a `hypertxt-
+ws` connection in a Tokio task of its own. A `WebSocket` is a handle to
+that task: a bounded channel of commands (messages and pings) and one of
+events, so sending and receiving can go on in separate tasks after
+`split`. A close skips that queue: the task takes it with the commands
+queued before it, whatever the output holds, and fails the senders still
+waiting, so its deadline starts at once. The task reads only while the
+application has room for events, takes commands only while less than 64
+KiB of output waits, answers pings and the closing handshake, and fails
+the connection as `hypertxt-ws` says. After a close frame it waits at most
+`CLOSE_TIMEOUT` (10 s) for the peer; after both close frames the server
+closes the transport, and the client waits that long for it to (§7.1.1).
+Dropping every handle closes with 1000 once the queued commands are
+written, and gives the connection `CLOSE_TIMEOUT` to do so even if the
+peer stops reading.
 
 The transport is either the TCP connection after an HTTP/1.1 101
 response, split into halves, or the request and response bodies of an

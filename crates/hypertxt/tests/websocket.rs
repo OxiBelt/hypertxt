@@ -583,7 +583,7 @@ async fn closing_behind_unread_output_times_out() {
         // Never reads again, until the test ends.
         done_rx.recv().await;
     });
-    let mut socket = Client::new()
+    let socket = Client::new()
         .websocket(&format!("ws://{addr}/"))
         .await
         .unwrap();
@@ -595,17 +595,37 @@ async fn closing_behind_unread_output_times_out() {
         .await
         .is_ok()
     {}
+    let (sender, mut socket) = socket.split();
+    // A send that waits for room when the close comes fails rather than
+    // go out after the close frame.
+    let racer = {
+        let sender = sender.clone();
+        tokio::spawn(async move { sender.send_text("racing").await })
+    };
+    tokio::task::yield_now().await;
+    assert!(!racer.is_finished());
     // Queued behind the messages, which the peer does not read.
-    socket.close(None).await.unwrap();
+    // Paused time makes these limits pass at once if nothing ends.
+    let limit = hypertxt::websocket::CLOSE_TIMEOUT * 2;
+    tokio::time::timeout(limit, sender.close(None))
+        .await
+        .expect("close does not wait")
+        .unwrap();
+    let raced = tokio::time::timeout(limit, racer).await.unwrap().unwrap();
+    assert!(raced.is_err(), "the racing message was accepted");
     let started = tokio::time::Instant::now();
-    let error = socket.recv().await.unwrap().unwrap_err();
+    let error = tokio::time::timeout(limit, socket.recv())
+        .await
+        .expect("the deadline ends the connection")
+        .unwrap()
+        .unwrap_err();
     assert!(matches!(error.kind(), ErrorKind::Timeout), "{error:?}");
     assert!(socket.recv().await.is_none());
     // The deadline ended it, to the timer's millisecond.
     let limit = hypertxt::websocket::CLOSE_TIMEOUT + Duration::from_millis(10);
     assert!(started.elapsed() <= limit, "{:?}", started.elapsed());
     // Nothing more is sent.
-    let error = socket.send_text("late").await.unwrap_err();
+    let error = sender.send_text("late").await.unwrap_err();
     assert!(
         matches!(error.kind(), ErrorKind::WebSocketSend(_)),
         "{error:?}"

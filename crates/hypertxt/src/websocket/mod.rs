@@ -249,8 +249,8 @@ pub(crate) struct Shared {
 impl Sender {
     /// Sends a message. It waits while the task holds 8 commands and
     /// 64 KiB of output that the peer has not read, and fails with
-    /// [`SendError::Closed`] once this end sent a close frame or the
-    /// connection is gone; a message queued just before is dropped.
+    /// [`SendError::Closed`] once [`close`](Self::close) was called or
+    /// the connection is gone, also while it waits.
     ///
     /// [`SendError::Closed`]: hypertxt_ws::conn::SendError::Closed
     pub async fn send(&self, message: Message) -> Result<(), Error> {
