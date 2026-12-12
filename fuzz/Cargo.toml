@@ -39,6 +39,18 @@ hypertxt-core = { path = "../crates/hypertxt-core", features = [
 ] }
 hypertxt-h1 = { path = "../crates/hypertxt-h1" }
 hypertxt-h2 = { path = "../crates/hypertxt-h2", features = ["alt-svc", "extended-connect", "origin-frame", "priority"] }
+hypertxt-security = { path = "../crates/hypertxt-security", features = [
+  "basic",
+  "bearer",
+  "digest-auth",
+  "digest-fields",
+  "ece",
+  "hoba",
+  "mutual",
+  "precis",
+  "scram",
+  "signatures",
+] }
 hypertxt-ws = { path = "../crates/hypertxt-ws" }
 libfuzzer-sys = "0.4"
 
@@ -263,6 +275,20 @@ bench = false
 [[bin]]
 name = "core_incremental"
 path = "fuzz_targets/core_incremental.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sec_precis"
+path = "fuzz_targets/sec_precis.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sec_ece"
+path = "fuzz_targets/sec_ece.rs"
 test = false
 doc = false
 bench = false

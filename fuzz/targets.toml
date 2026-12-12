@@ -240,3 +240,11 @@ sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/handshake.rs
 [targets.ws_conn]
 topic = "ws"
 sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/conn.rs", "crates/hypertxt-ws/src/conn_tests.rs", "crates/hypertxt-ws/src/frame.rs"]
+
+[targets.sec_precis]
+topic = "security"
+sources = ["crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/lib.rs"]
+
+[targets.sec_ece]
+topic = "security"
+sources = ["crates/hypertxt-security/src/ece/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/kdf.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs"]

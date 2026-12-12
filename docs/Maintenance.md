@@ -131,7 +131,8 @@ browntls primitives are released and can back a second provider.
 
 [`fuzz/`](../fuzz/README.md) holds cargo-fuzz targets for the parsers of
 `hypertxt-core`, the HTTP/1.1 heads, framing, chunked coding and connection
-state machines, and the HTTP/2 frames, HPACK and connection state machine.
+state machines, the HTTP/2 frames, HPACK and connection state machine,
+the WebSocket protocol and the security mechanisms of `hypertxt-security`.
 CI builds the harnesses with the pinned stable toolchain and runs them over
 generated seeds; the [Fuzz workflow](../.github/workflows/fuzz.yml) fuzzes
 the targets as a matrix with a pinned nightly toolchain: for two minutes on
