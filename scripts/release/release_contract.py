@@ -45,6 +45,7 @@ RELEASE_CRATES = (
     "hypertxt-h1",
     "hypertxt-h2",
     "hypertxt-security",
+    "hypertxt-ws",
     "hypertxt",
 )
 REGISTRY = ["crates-io"]
