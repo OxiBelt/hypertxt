@@ -81,7 +81,7 @@ fn checks_the_deprecation_is_not_later() {
 }
 
 #[test]
-fn round_trips_every_year_boundary() {
+fn round_trips_from_the_header_value() {
     for secs in [i64::from(i32::MIN), -1, 0, 1_546_300_799, 253_402_300_799] {
         let s = Sunset::new(at(secs));
         let v = s.to_header_value();

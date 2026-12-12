@@ -20,12 +20,16 @@
 //! `sunset` relation type (§6; `link::rel::SUNSET` with the `link`
 //! feature) points to the sunset policy. A `Deprecation` field (RFC 9745)
 //! that comes with it must not be later than the sunset (RFC 9745 §4);
-//! [`Sunset::allows_deprecation`] checks that with the `deprecation`
+//! `Sunset::allows_deprecation` checks that with the `deprecation`
 //! feature.
+//!
+//! Unlike `Deprecation`, a Structured Field Date in seconds, the sunset is
+//! an HTTP-date and is kept as one, [`HttpDate`].
 
 use core::fmt;
 
 use crate::date::{HttpDate, InvalidDate};
+use crate::field::trim_ows;
 use crate::header::HeaderValue;
 
 /// A `Sunset` field value (RFC 8594 §3): an HTTP-date, which may be in the
@@ -126,17 +130,6 @@ impl fmt::Debug for Sunset {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("Sunset").field(&self.date).finish()
     }
-}
-
-/// The bytes of `value` without leading and trailing spaces and tabs.
-fn trim_ows(value: &[u8]) -> &[u8] {
-    let is_ows = |b: &u8| matches!(b, b' ' | b'\t');
-    let start = value.iter().position(|b| !is_ows(b)).unwrap_or(value.len());
-    let end = value
-        .iter()
-        .rposition(|b| !is_ows(b))
-        .map_or(start, |i| i + 1);
-    &value[start..end]
 }
 
 /// A `Sunset` field to ignore.
