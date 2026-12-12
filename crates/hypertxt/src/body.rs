@@ -130,6 +130,17 @@ impl Body {
         }
     }
 
+    /// A body sharing `data`, which reading copies.
+    #[cfg(all(feature = "h1", feature = "cache"))]
+    pub(crate) fn shared(data: Arc<Vec<u8>>) -> Self {
+        Self {
+            length: Some(data.len() as u64),
+            inner: Inner::Full((!data.is_empty()).then_some(data)),
+            trailers: None,
+            upgrade: None,
+        }
+    }
+
     /// Sets the exact length of a streamed body, which the connection then
     /// sends as `Content-Length` instead of using the chunked coding. The
     /// sender must send exactly that many bytes.
