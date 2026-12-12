@@ -146,6 +146,17 @@ impl From<u64> for HeaderValue {
     }
 }
 
+/// A field name as a value, as in `Vary` or `Connection`: a name is a
+/// token, so it is always a valid value.
+impl From<&super::HeaderName> for HeaderValue {
+    fn from(name: &super::HeaderName) -> Self {
+        Self {
+            bytes: Cow::Owned(name.as_str().as_bytes().to_vec()),
+            sensitive: false,
+        }
+    }
+}
+
 impl AsRef<[u8]> for HeaderValue {
     fn as_ref(&self) -> &[u8] {
         self.as_bytes()

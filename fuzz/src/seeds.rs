@@ -22,6 +22,11 @@ pub const TARGETS: &[Target] = &[
     ("core_encoding", crate::core_encoding, core_encoding),
     ("core_alt_svc", crate::core_alt_svc, core_alt_svc),
     ("core_field", crate::core_field, core_field),
+    (
+        "core_negotiation",
+        crate::core_negotiation,
+        core_negotiation,
+    ),
     ("core_range", crate::core_range, core_range),
     ("core_redirect", crate::core_redirect, core_redirect),
     ("core_semantics", crate::core_semantics, core_semantics),
@@ -282,6 +287,23 @@ fn core_uri() -> Vec<Vec<u8>> {
         b"[v7.a:b]",
         b"/a{b}%zz?c|d",
         b"%41%2f%",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_negotiation() -> Vec<Vec<u8>> {
+    [
+        &b"text/*;q=0.3, text/plain;q=0.7, text/plain;format=flowed, */*;q=0.5"[..],
+        b"text/html;level=1;q=0.5;ext=x\napplication/json",
+        b"iso-8859-5, unicode-1-1;q=0.8",
+        b"gzip;q=1.0, identity; q=0.5, *;q=0",
+        b"da, en-gb;q=0.8, en;q=0.7\n*;q=0.1",
+        b"Accept-Language",
+        b"Origin, ACCEPT\naccept",
+        b"*\nUser-Agent",
+        b"x-gzip;q=0.5, gzip, x-compress;q=0",
     ]
     .iter()
     .map(|s| s.to_vec())

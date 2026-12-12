@@ -49,6 +49,8 @@ mod conditional;
 mod conn;
 #[cfg(feature = "h2")]
 mod h2;
+#[cfg(feature = "negotiation")]
+mod negotiation;
 #[cfg(feature = "range")]
 mod range;
 
@@ -67,6 +69,8 @@ use crate::body::Body;
 #[cfg(feature = "conditional")]
 pub use conditional::check_preconditions;
 pub use conn::serve_connection;
+#[cfg(feature = "negotiation")]
+pub use negotiation::choose_media_type;
 #[cfg(feature = "range")]
 pub use range::{MAX_RANGES, respond_with_ranges};
 
