@@ -13,6 +13,9 @@ pub type Target = (&'static str, fn(&[u8]), fn() -> Vec<Vec<u8>>);
 /// Every fuzz target.
 pub const TARGETS: &[Target] = &[
     ("core_types", crate::core_types, core_types),
+    ("core_encoding", crate::core_encoding, core_encoding),
+    ("core_field", crate::core_field, core_field),
+    ("core_semantics", crate::core_semantics, core_semantics),
     ("h1_request_head", crate::h1_request_head, h1_request_head),
     (
         "h1_response_head",
@@ -46,6 +49,52 @@ pub const TARGETS: &[Target] = &[
     ("uri_templates", crate::uri_templates, uri_templates),
     ("json_formats", crate::json_formats, json_formats),
 ];
+
+fn core_encoding() -> Vec<Vec<u8>> {
+    [
+        &b""[..],
+        b"Zm9vYmFy",
+        b"Zm9vYg==",
+        b"-_8",
+        b"MZXW6YQ=",
+        b"CPNMUOJ1E8======",
+        b"666f6F",
+        b"Zh==",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_field() -> Vec<Vec<u8>> {
+    [
+        &br#"text/html; charset="utf-8", text/plain;q=0.5"#[..],
+        b"gzip;q=1.0, identity; q=0.5, *;q=0",
+        br#""a\"b", (c (d) \)), ,e"#,
+        b"1.0 fred, 1.1 p.example.net (Apache/1.1)",
+        b"0.125",
+        b"(nested (comment))",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_semantics() -> Vec<Vec<u8>> {
+    [
+        &b"Sun, 06 Nov 1994 08:49:37 GMT"[..],
+        b"\x30\x00\x00\x00Sunday, 06-Nov-94 08:49:37 GMT",
+        b"Sun Nov  6 08:49:37 1994",
+        b"120",
+        br#"text/html; charset="utf-8""#,
+        br#"multipart/form-data;boundary="a b""#,
+        br#"W/"xyzzy""#,
+        br#""a", W/"b,c" ,, "d""#,
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
 
 fn header_fields() -> Vec<Vec<u8>> {
     [

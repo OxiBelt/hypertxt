@@ -45,6 +45,27 @@ path = "src/lib.rs"
 debug = "line-tables-only"
 
 [[bin]]
+name = "core_encoding"
+path = "fuzz_targets/core_encoding.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_field"
+path = "fuzz_targets/core_field.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_semantics"
+path = "fuzz_targets/core_semantics.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "core_types"
 path = "fuzz_targets/core_types.rs"
 test = false
