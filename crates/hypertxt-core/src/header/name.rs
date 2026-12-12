@@ -132,6 +132,21 @@ header_names! {
     WWW_AUTHENTICATE = "www-authenticate";
 }
 
+// Fields of the header-field modules (structured fields, links, content
+// disposition and related RFCs), kept apart from the RFC 9110 list.
+header_names! {
+    /// `accept-ch` (RFC 8942 §3.1).
+    ACCEPT_CH = "accept-ch";
+    /// `content-disposition` (RFC 6266 §4).
+    CONTENT_DISPOSITION = "content-disposition";
+    /// `deprecation` (RFC 9745 §2).
+    DEPRECATION = "deprecation";
+    /// `link` (RFC 8288 §3).
+    LINK = "link";
+    /// `link-template` (RFC 9652 §2).
+    LINK_TEMPLATE = "link-template";
+}
+
 // HTTP extensions: RFC 9218 and RFC 7838.
 header_names! {
     /// `priority` (RFC 9218 §5).
