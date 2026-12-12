@@ -46,8 +46,8 @@ jobs:
       # The workspace run above enables every feature. The `hypertxt` crate
       # must also build with each protocol alone and with none, WebSocket
       # with and without HTTP/1.1 and HTTP/2, HTTP/1.1 with an optional
-      # field module but no HTTP/2, and the protocol crates without their
-      # extension features.
+      # field module but no HTTP/2, the protocol crates without their
+      # extension features, and `hypertxt-security` without a provider.
       - name: Clippy (feature sets)
         run: |
           cargo clippy -p hypertxt-h2 --all-targets --no-default-features --locked -- -D warnings
@@ -59,6 +59,18 @@ jobs:
           cargo clippy -p hypertxt --all-targets --features ws --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features h1,query --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features h1,incremental --locked -- -D warnings
+          cargo clippy -p hypertxt --all-targets --no-default-features --features security --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --features basic --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --features bearer --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --features digest-auth --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --features digest-fields --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --features ece --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --features precis --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --features signatures --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --features scram --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --features hoba --locked -- -D warnings
+          cargo clippy -p hypertxt-security --all-targets --no-default-features --features mutual --locked -- -D warnings
 
       - name: Documentation
         env:
@@ -166,6 +178,17 @@ jobs:
           cargo test -p hypertxt --features ws --locked
           cargo test -p hypertxt --no-default-features --features h1,query --locked
           cargo test -p hypertxt --no-default-features --features h1,incremental --locked
+          cargo test -p hypertxt-security --no-default-features --locked
+          cargo test -p hypertxt-security --no-default-features --features basic --locked
+          cargo test -p hypertxt-security --no-default-features --features bearer --locked
+          cargo test -p hypertxt-security --no-default-features --features digest-auth --locked
+          cargo test -p hypertxt-security --no-default-features --features digest-fields --locked
+          cargo test -p hypertxt-security --no-default-features --features ece --locked
+          cargo test -p hypertxt-security --no-default-features --features precis --locked
+          cargo test -p hypertxt-security --no-default-features --features signatures --locked
+          cargo test -p hypertxt-security --no-default-features --features scram --locked
+          cargo test -p hypertxt-security --no-default-features --features hoba --locked
+          cargo test -p hypertxt-security --no-default-features --features mutual --locked
 
   # The released crates must package and build from their package contents
   # alone, as crates.io will build them. The development tree publishes

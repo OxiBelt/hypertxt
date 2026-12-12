@@ -19,6 +19,10 @@ and HTTPS and `h2` wait for the TLS integration.
   ([README](crates/hypertxt-h1/README.md)).
 - `crates/hypertxt-h2`: the HTTP/2 low-level connection layer, for `h2` and
   `h2c` ([README](crates/hypertxt-h2/README.md)).
+- `crates/hypertxt-security`: the sans-I/O HTTP security mechanisms
+  (authentication schemes, message signatures, digests and encrypted
+  content coding), as `hypertxt::security` with the `security` feature
+  ([README](crates/hypertxt-security/README.md)).
 - `crates/hypertxt-ws`: the WebSocket Protocol (RFC 6455) without I/O
   ([README](crates/hypertxt-ws/README.md)).
 - `crates/hypertxt-e2e`: the unpublished HTTP peer of the
