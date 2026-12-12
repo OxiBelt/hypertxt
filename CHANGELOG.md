@@ -6,6 +6,17 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the WebDAV methods (RFC 4918) and binding methods
+  (RFC 5842) as `Method` constants, safe and idempotent as the IANA method
+  registry records them; the status codes 207, 208, 226, 423, 424, 425,
+  451, 506, 507, 508 and 511 (RFC 4918, 5842, 3229, 8470, 7725, 2295 and
+  6585); and the field names of PATCH, Early-Data, WebDAV, delta encoding
+  and transparent content negotiation. 102 (Processing) gets no constant,
+  since RFC 4918 removed it. The HTTP/1.1 client now sends the idempotent
+  WebDAV methods again, once, when a pooled connection turns out to be
+  closed, as it does for `PUT` and `DELETE`; a repeated `COPY` or `MOVE`
+  may then report a different status, such as 404 when the first attempt
+  had moved the source.
 - `hypertxt-h1`: HTTP/1.1 conformance fixes (RFC 9112, RFC 9110):
   - a request whose last transfer coding is not `chunked` gets `400`, not
     `501`;
