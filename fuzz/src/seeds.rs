@@ -16,6 +16,7 @@ pub const TARGETS: &[Target] = &[
     ("core_encoding", crate::core_encoding, core_encoding),
     ("core_alt_svc", crate::core_alt_svc, core_alt_svc),
     ("core_field", crate::core_field, core_field),
+    ("core_semantics", crate::core_semantics, core_semantics),
     ("h1_request_head", crate::h1_request_head, h1_request_head),
     (
         "h1_response_head",
@@ -176,6 +177,22 @@ fn core_field() -> Vec<Vec<u8>> {
         b"1.0 fred, 1.1 p.example.net (Apache/1.1)",
         b"0.125",
         b"(nested (comment))",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_semantics() -> Vec<Vec<u8>> {
+    [
+        &b"Sun, 06 Nov 1994 08:49:37 GMT"[..],
+        b"\x30\x00\x00\x00Sunday, 06-Nov-94 08:49:37 GMT",
+        b"Sun Nov  6 08:49:37 1994",
+        b"120",
+        br#"text/html; charset="utf-8""#,
+        br#"multipart/form-data;boundary="a b""#,
+        br#"W/"xyzzy""#,
+        br#""a", W/"b,c" ,, "d""#,
     ]
     .iter()
     .map(|s| s.to_vec())

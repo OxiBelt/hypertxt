@@ -2,7 +2,6 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::time::SystemTime;
 
 use hypertxt_core::{
     HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
@@ -470,10 +469,8 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(length));
         }
         if self.config.date_header && !head.headers.contains(HeaderName::DATE) {
-            let date = crate::date::imf_fixdate(SystemTime::now());
-            if let Ok(value) = HeaderValue::try_from(date) {
-                head.headers.append(HeaderName::DATE, value);
-            }
+            head.headers
+                .append(HeaderName::DATE, crate::clock::now().to_header_value());
         }
         #[cfg(feature = "alt-svc")]
         if let Some((_, value)) = &self.config.alt_svc

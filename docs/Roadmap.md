@@ -61,11 +61,18 @@ use in `hypertxt` where one is needed:
 | Step | Scope | Status |
 |---|---|---|
 | Structured Fields | RFC 9651 (`sf`) | Done |
-| Parameter values and content disposition | RFC 8187, RFC 6266 | Planned |
-| Links | RFC 8288 (obsoletes RFC 5988), URI Templates (RFC 6570), `Link-Template` (RFC 9652) | Planned |
+| Extended parameter values | RFC 8187 (`ext-value`) | Done |
+| Content disposition | RFC 6266 (`content-disposition`) | Done |
+| Links | RFC 8288 (`link`, obsoletes RFC 5988) | Done |
+| URI Templates | RFC 6570 (`uri-template`) | Done |
+| `Link-Template` | RFC 9652 (`link-template`) | Done |
 | IRIs and origins | RFC 3987, RFC 6454, on the RFC 3986 parser | Planned |
-| Client Hints, deprecation and sunset | RFC 8942, RFC 9745, RFC 8594 | Planned |
-| Link sets, problem details, API catalogs | RFC 9264, RFC 9457, RFC 9727 | Planned |
+| Client Hints | RFC 8942 (`client-hints`): `Accept-CH`; the client's opt-in store waits for TLS, since only secure transports may opt in | Done |
+| Deprecation and sunset | RFC 9745 (`deprecation`), RFC 8594 | `Deprecation` done; `Sunset` waits for the shared HTTP-date type |
+| JSON | RFC 8259 (`json`), the base of the next row | Done |
+| Problem details | RFC 9457 (`problem-details`), JSON format | Done |
+| Link sets | RFC 9264 (`linkset`) | Done |
+| API catalogs | RFC 9727 | Planned |
 
 ## HTTP extensions
 
