@@ -68,7 +68,8 @@ use in `hypertxt` where one is needed:
 | Client Hints | RFC 8942 (`client-hints`): `Accept-CH`; the client's opt-in store waits for TLS, since only secure transports may opt in | Done |
 | Deprecation and sunset | RFC 9745 (`deprecation`), RFC 8594 | `Deprecation` done; `Sunset` waits for the shared HTTP-date type |
 | JSON | RFC 8259 (`json`), the base of the next row | Done |
-| Link sets, problem details, API catalogs | RFC 9264, RFC 9457, RFC 9727 | Planned |
+| Problem details | RFC 9457 (`problem-details`), JSON format | Done |
+| Link sets, API catalogs | RFC 9264, RFC 9727 | Planned |
 
 ## HTTP/3
 

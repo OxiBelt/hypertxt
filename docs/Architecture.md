@@ -312,6 +312,7 @@ on them.
 | `client-hints` | `client_hints` | HTTP Client Hints (RFC 8942): the `Accept-CH` field; enables `sf` | Done; the per-origin opt-in store of the client needs secure transports and waits for TLS |
 | `deprecation` | `deprecation` | The `Deprecation` field (RFC 9745): a Structured Field Date, compared with a `Sunset` date; enables `sf` | Done; `Sunset` (RFC 8594) waits for the shared HTTP-date type |
 | `json` | `json` | JSON (RFC 8259) for problem details and link sets: strict parsing with the I-JSON rules (RFC 7493) and a nesting limit, numbers kept as text, compact serialization | Done |
+| `problem-details` | `problem_details` | Problem Details for HTTP APIs (RFC 9457, which obsoletes RFC 7807): `application/problem+json`, members of the wrong type ignored, extensions kept; enables `json` | Done; the XML format is not supported |
 
 `sf` parses exactly as RFC 9651 §4.2 says, without recursion and with
 allocations proportional to the input, so the field size limits of the

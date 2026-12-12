@@ -20,7 +20,7 @@ all-features = true
 # Each protocol is a feature that adds its low-level crate as a module
 # (docs/Architecture.md).
 [features]
-default = ["h1", "h2", "sf", "ext-value", "content-disposition", "link", "uri-template", "link-template", "client-hints", "deprecation", "json"]
+default = ["h1", "h2", "sf", "ext-value", "content-disposition", "link", "uri-template", "link-template", "client-hints", "deprecation", "json", "problem-details"]
 # HTTP/1.1: `hypertxt::h1` (`hypertxt-h1`).
 h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
@@ -46,6 +46,8 @@ client-hints = ["sf", "hypertxt-core/client-hints"]
 deprecation = ["sf", "hypertxt-core/deprecation"]
 # JSON (RFC 8259): `hypertxt::json`.
 json = ["hypertxt-core/json"]
+# Problem Details for HTTP APIs (RFC 9457): `hypertxt::problem_details`.
+problem-details = ["json", "hypertxt-core/problem-details"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
