@@ -337,6 +337,20 @@ fn send_head(
     let status = head.status.as_u16();
     let tunnel = *method == Method::CONNECT && head.status.is_success();
     let has_body = *method != Method::HEAD && status != 204 && status != 304;
+    // A declared length that the body cannot match would make the
+    // response malformed (RFC 9113 §8.1.1): answer 500 instead.
+    if has_body
+        && !tunnel
+        && let Some(length) = length
+        && let Some(declared) = head.headers.get(HeaderName::CONTENT_LENGTH)
+        && declared
+            .to_str()
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|declared| declared != length)
+    {
+        return internal_error(conn, id);
+    }
     if has_body
         && !tunnel
         && !head.headers.contains(HeaderName::CONTENT_LENGTH)

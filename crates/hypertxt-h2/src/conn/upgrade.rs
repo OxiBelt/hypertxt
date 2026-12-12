@@ -115,6 +115,7 @@ impl Connection {
             .map_err(|_| UpgradeError::InvalidSettings)?;
         let mut stream = Stream::new(conn.peer.initial_window_size, conn.recv_initial_window);
         stream.recv = Half::Closed;
+        stream.head_request = head.method == Method::HEAD;
         conn.streams.insert(UPGRADE_STREAM, stream);
         conn.last_peer_id = UPGRADE_STREAM;
         conn.push_event(Event::Request {

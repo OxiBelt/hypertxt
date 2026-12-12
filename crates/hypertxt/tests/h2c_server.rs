@@ -289,6 +289,22 @@ async fn invalid_service_responses_become_500() {
         peer.streams[&id].status,
         Some(StatusCode::INTERNAL_SERVER_ERROR)
     );
+
+    // A content-length that the body cannot match (RFC 9113 §8.1.1).
+    let addr = start(|_request: Request<Body>| async move {
+        let mut head = ResponseHead::new(StatusCode::OK);
+        head.headers
+            .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_static("10"));
+        Response::new(head, Body::from("abc"))
+    })
+    .await;
+    let mut peer = Peer::connect(&addr).await;
+    let id = peer.send(&head(Method::GET, "/"), b"").await;
+    peer.wait(&[id]).await;
+    assert_eq!(
+        peer.streams[&id].status,
+        Some(StatusCode::INTERNAL_SERVER_ERROR)
+    );
 }
 
 #[tokio::test]

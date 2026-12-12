@@ -32,6 +32,10 @@ const READ_HIGH_WATER: usize = 4 * WRITE_HIGH_WATER;
 /// How long a closing connection may take to send what is left, such as
 /// `GOAWAY`, to a peer that does not read.
 const CLOSE_LINGER: Duration = Duration::from_secs(5);
+/// How long, and for how many bytes, a closed connection still reads what
+/// the peer sends.
+const DRAIN: Duration = Duration::from_secs(1);
+const DRAIN_BYTES: usize = 1 << 20;
 
 type Item = Result<Frame, Error>;
 type Room = Pin<
@@ -147,6 +151,22 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Transport<T> {
         };
         let sent = tokio::time::timeout(CLOSE_LINGER, send).await;
         let _ = self.io.shutdown().await;
+        // Read what the peer still sends (requests that crossed our
+        // `GOAWAY`) until it closes too, briefly: closing with unread input
+        // resets the connection, and the peer could lose the `GOAWAY`
+        // before it reads it (RFC 9113 §6.8).
+        let drain = async {
+            use tokio::io::AsyncReadExt;
+            let mut buf = [0; 8192];
+            let mut total = 0;
+            while total < DRAIN_BYTES {
+                match self.io.read(&mut buf).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => total += n,
+                }
+            }
+        };
+        let _ = tokio::time::timeout(DRAIN, drain).await;
         match sent {
             Ok(result) => Ok(result?),
             Err(_) => Err(Error::new(ErrorKind::Timeout)),

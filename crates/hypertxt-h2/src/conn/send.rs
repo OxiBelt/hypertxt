@@ -58,9 +58,11 @@ impl Connection {
             return Err(SendError::ConcurrencyLimit);
         }
         let list = fields::request_fields(head).map_err(SendError::InvalidHead)?;
+        let declared = declared_length(&head.headers, false, end_stream)?;
         let mut stream = Stream::new(self.peer.initial_window_size, self.recv_initial_window);
         stream.send = if end_stream { Half::Closed } else { Half::Open };
         stream.no_content = head.method == Method::HEAD;
+        stream.send_remaining = declared;
         self.queue_fields(id, list, end_stream);
         self.streams.insert(id, stream);
         self.next_local_id += 2;
@@ -94,11 +96,18 @@ impl Connection {
         }
         let status = head.status.as_digits();
         let list = fields::response_fields(head, &status).map_err(SendError::InvalidHead)?;
+        let no_content = s.head_request || matches!(head.status.as_u16(), 204 | 304);
+        let declared = if interim {
+            None
+        } else {
+            declared_length(&head.headers, no_content, end_stream)?
+        };
         self.queue_fields(stream_id, list, end_stream);
         if let Some(s) = self.streams.get_mut(&stream_id)
             && !interim
         {
             s.send = if end_stream { Half::Closed } else { Half::Open };
+            s.send_remaining = declared;
         }
         if end_stream {
             self.on_stream_progress(stream_id);
@@ -141,6 +150,12 @@ impl Connection {
         if s.reset || s.send != Half::Open {
             return Err(SendError::InvalidStream);
         }
+        if let Some(remaining) = s.send_remaining {
+            let len = data.len() as u64;
+            if len > remaining || (end_stream && len < remaining) {
+                return Err(SendError::ContentLength);
+            }
+        }
         let n = data.len().min(self.send_capacity(stream_id));
         let end = end_stream && n == data.len();
         if n == 0 && !end {
@@ -158,6 +173,9 @@ impl Connection {
         self.conn_send_window -= n as i64;
         if let Some(s) = self.streams.get_mut(&stream_id) {
             s.send_window -= n as i64;
+            if let Some(remaining) = &mut s.send_remaining {
+                *remaining -= n as u64;
+            }
             if end {
                 s.send = Half::Closed;
             }
@@ -182,6 +200,9 @@ impl Connection {
             .ok_or(SendError::InvalidStream)?;
         if s.reset || s.send != Half::Open {
             return Err(SendError::InvalidStream);
+        }
+        if s.send_remaining.is_some_and(|n| n > 0) {
+            return Err(SendError::ContentLength);
         }
         let list = fields::trailer_fields(trailers).map_err(SendError::InvalidHead)?;
         self.queue_fields(stream_id, list, true);
@@ -238,4 +259,24 @@ impl Connection {
     pub fn abort(&mut self, code: ErrorCode, reason: &str) {
         let _ = self.fail(code, reason);
     }
+}
+
+/// What the content of a message sent with `headers` must add up to: its
+/// `content-length`, or 0 when the message has no content whatever that
+/// says (`no_content`, RFC 9110 §8.6). A message that ends with its head
+/// cannot declare content.
+fn declared_length(
+    headers: &HeaderMap,
+    no_content: bool,
+    end_stream: bool,
+) -> Result<Option<u64>, SendError> {
+    let declared = fields::content_length(headers)
+        .map_err(|_| SendError::InvalidHead("invalid content-length"))?;
+    if no_content {
+        return Ok(Some(0));
+    }
+    if end_stream && declared.is_some_and(|n| n > 0) {
+        return Err(SendError::ContentLength);
+    }
+    Ok(declared)
 }

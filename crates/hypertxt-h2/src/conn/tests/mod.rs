@@ -1,6 +1,7 @@
 //! Tests of the connection state machine: a client and a server talking
 //! to each other, and a scripted peer sending raw frames.
 
+mod conformance;
 mod exchange;
 mod upgrade;
 mod violations;

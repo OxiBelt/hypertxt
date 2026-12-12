@@ -243,8 +243,10 @@ bytes.
   answered with 431 by a server, with the HPACK state kept), the buffered
   field block (`max_field_block_size`, a connection error since the block
   cannot be skipped), streams cancelled beyond those completed
-  (`max_cancelled_streams`, against the "rapid reset" attack), resets this
-  endpoint sends for the peer's errors (`max_error_resets`), answers to
+  (`max_cancelled_streams`, against the "rapid reset" attack; streams the
+  peer makes this endpoint reset before it answered count too, against
+  "MadeYouReset"), resets this endpoint sends for the peer's errors
+  (`max_error_resets`), answers to
   pings and settings the peer does not read (`max_control_backlog`), and
   runs of empty `DATA` or `CONTINUATION` frames (`max_empty_frames`). Each
   ends the connection with `ENHANCE_YOUR_CALM`. A request the peer cancels
@@ -260,10 +262,10 @@ bytes.
   `is_closed` tells when the transport can be closed.
 
 Not covered yet: server push, and the `SETTINGS` acknowledgement timeout
-and other timers (the caller owns time). `HEADERS` on a lower client
-stream identifier that was never used is reported as `STREAM_CLOSED`, not
-`PROTOCOL_ERROR`, since skipped identifiers are not tracked; both end the
-connection.
+and other timers (the caller owns time). `HEADERS` on a lower peer stream
+identifier that is not among the recently closed streams is a
+`PROTOCOL_ERROR` (§5.1.1); one that is gets `STREAM_CLOSED`. Both end
+the connection.
 
 ### Upgrade from HTTP/1.1
 

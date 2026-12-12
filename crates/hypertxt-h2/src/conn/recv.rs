@@ -329,6 +329,13 @@ impl Connection {
                 return Err(self.fail(ErrorCode::PROTOCOL_ERROR, "HEADERS on an idle stream"));
             }
             Lookup::Closed { recent: true } => return Ok(()),
+            // A peer stream id below one it used, and never used itself:
+            // an unexpected stream identifier (RFC 9113 §5.1.1).
+            Lookup::Closed { recent: false }
+                if !self.is_local(id) && !self.recently_closed_set.contains_key(&id) =>
+            {
+                return Err(self.fail(ErrorCode::PROTOCOL_ERROR, "stream identifier went back"));
+            }
             Lookup::Closed { recent: false } => {
                 return Err(self.fail(ErrorCode::STREAM_CLOSED, "HEADERS on a closed stream"));
             }
@@ -400,6 +407,7 @@ impl Connection {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
         stream.expected_len = expected;
+        stream.head_request = head.method == hypertxt_core::Method::HEAD;
         self.streams.insert(id, stream);
         self.push_event(Event::Request {
             stream_id: id,
@@ -512,23 +520,14 @@ impl Connection {
             Lookup::Closed { .. } => return Ok(()),
             Lookup::Known => {}
         }
+        // A peer that opens streams and cancels them before they complete
+        // costs this endpoint work for nothing (CVE-2023-44487).
+        self.note_cancelled(id)?;
         let Some(s) = self.streams.get(&id) else {
             return Ok(());
         };
         if s.reset {
             return Ok(());
-        }
-        // A peer that opens streams and cancels them before they complete
-        // costs this endpoint work for nothing (CVE-2023-44487).
-        if !self.is_local(id) && s.send != Half::Closed {
-            self.cancelled_streams = self.cancelled_streams.saturating_add(1);
-            let budget = self
-                .config
-                .max_cancelled_streams
-                .saturating_add(self.completed_streams);
-            if self.cancelled_streams > budget {
-                return Err(self.fail(ErrorCode::ENHANCE_YOUR_CALM, "too many cancelled streams"));
-            }
         }
         // A client keeps a complete response that the server follows with
         // a reset, to stop the request body (RFC 9113 §8.1). A server drops
