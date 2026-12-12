@@ -1,6 +1,6 @@
 //! What the application sends.
 
-use hypertxt_core::{HeaderMap, Method, RequestHead, ResponseHead};
+use hypertxt_core::{HeaderMap, HeaderName, Method, RequestHead, ResponseHead};
 
 use super::fields;
 use super::stream::{Half, Stream};
@@ -33,10 +33,28 @@ impl Connection {
         }
     }
 
+    /// Whether the peer allows extended `CONNECT` (RFC 8441 §3).
+    fn check_extended_connect(&self) -> Result<(), SendError> {
+        #[cfg(feature = "extended-connect")]
+        return if self.peer.enable_connect_protocol {
+            Ok(())
+        } else {
+            Err(SendError::ExtendedConnectDisabled)
+        };
+        #[cfg(not(feature = "extended-connect"))]
+        Err(SendError::InvalidHead(
+            "extended CONNECT needs the extended-connect feature",
+        ))
+    }
+
     /// Opens a stream with a request (client only) and returns its
     /// identifier. With `end_stream`, the request has no content.
     ///
     /// The head needs a scheme and a path, or an authority for `CONNECT`.
+    /// A head with a [`protocol`](RequestHead::protocol) is an extended
+    /// `CONNECT` request (RFC 8441), which needs a scheme, a path and an
+    /// authority, the `extended-connect` feature, and the server's
+    /// consent (`SendError::ExtendedConnectDisabled` otherwise).
     /// Its authority, or else its `host` field, is sent as `:authority`;
     /// connection-specific fields (`connection`, `keep-alive`,
     /// `proxy-connection`, `transfer-encoding`, `upgrade`, and `te` other
@@ -57,10 +75,26 @@ impl Connection {
         if self.open_streams(Role::Client) >= self.peer.max_concurrent_streams {
             return Err(SendError::ConcurrencyLimit);
         }
+        if head.protocol.is_some() {
+            self.check_extended_connect()?;
+        }
+        // RFC 9110 §9.3.6: a CONNECT request has no content.
+        if head.method == Method::CONNECT
+            && fields::content_length(&head.headers)
+                .map_err(SendError::InvalidHead)?
+                .is_some_and(|n| n > 0)
+        {
+            return Err(SendError::InvalidHead(
+                "content-length in a CONNECT request",
+            ));
+        }
         let list = fields::request_fields(head).map_err(SendError::InvalidHead)?;
+        let declared = declared_length(&head.headers, false, end_stream)?;
         let mut stream = Stream::new(self.peer.initial_window_size, self.recv_initial_window);
         stream.send = if end_stream { Half::Closed } else { Half::Open };
         stream.no_content = head.method == Method::HEAD;
+        stream.send_remaining = declared;
+        stream.connect = head.method == Method::CONNECT;
         self.queue_fields(id, list, end_stream);
         self.streams.insert(id, stream);
         self.next_local_id += 2;
@@ -71,6 +105,14 @@ impl Connection {
     /// interim (1xx) response can come before the final one, never with
     /// `end_stream`. With `end_stream`, the final response has no content.
     /// Connection-specific fields are dropped as for requests.
+    ///
+    /// A final response that declares a `content-length` must send that
+    /// much content (none for `HEAD`, 204 and 304): with `end_stream` and
+    /// a length above 0 it fails with [`SendError::ContentLength`], as do
+    /// later [`send_data`](Self::send_data) and
+    /// [`send_trailers`](Self::send_trailers) calls that would not match
+    /// it (RFC 9113 §8.1.1). Requests are held to their `content-length`
+    /// the same way.
     pub fn send_response(
         &mut self,
         stream_id: StreamId,
@@ -92,13 +134,33 @@ impl Connection {
         if s.reset || s.send != Half::Idle {
             return Err(SendError::InvalidStream);
         }
+        let tunnel = s.connect && head.status.is_success();
+        if tunnel
+            && (head.headers.contains(HeaderName::CONTENT_LENGTH)
+                || head.headers.contains(HeaderName::TRANSFER_ENCODING))
+        {
+            // RFC 9110 §9.3.6.
+            return Err(SendError::InvalidHead(
+                "content-length or transfer-encoding in a 2xx response to CONNECT",
+            ));
+        }
         let status = head.status.as_digits();
         let list = fields::response_fields(head, &status).map_err(SendError::InvalidHead)?;
+        let no_content = s.head_request || matches!(head.status.as_u16(), 204 | 304);
+        let declared = if interim || tunnel {
+            // A 2xx to CONNECT has no content-length (checked above): the
+            // tunnel carries any number of octets.
+            None
+        } else {
+            declared_length(&head.headers, no_content, end_stream)?
+        };
         self.queue_fields(stream_id, list, end_stream);
         if let Some(s) = self.streams.get_mut(&stream_id)
             && !interim
         {
             s.send = if end_stream { Half::Closed } else { Half::Open };
+            s.send_remaining = declared;
+            s.tunnel = tunnel;
         }
         if end_stream {
             self.on_stream_progress(stream_id);
@@ -141,6 +203,12 @@ impl Connection {
         if s.reset || s.send != Half::Open {
             return Err(SendError::InvalidStream);
         }
+        if let Some(remaining) = s.send_remaining {
+            let len = data.len() as u64;
+            if len > remaining || (end_stream && len < remaining) {
+                return Err(SendError::ContentLength);
+            }
+        }
         let n = data.len().min(self.send_capacity(stream_id));
         let end = end_stream && n == data.len();
         if n == 0 && !end {
@@ -158,6 +226,9 @@ impl Connection {
         self.conn_send_window -= n as i64;
         if let Some(s) = self.streams.get_mut(&stream_id) {
             s.send_window -= n as i64;
+            if let Some(remaining) = &mut s.send_remaining {
+                *remaining -= n as u64;
+            }
             if end {
                 s.send = Half::Closed;
             }
@@ -182,6 +253,13 @@ impl Connection {
             .ok_or(SendError::InvalidStream)?;
         if s.reset || s.send != Half::Open {
             return Err(SendError::InvalidStream);
+        }
+        // A tunnel carries DATA only (RFC 9113 §8.5).
+        if s.tunnel || (self.role == Role::Client && s.connect) {
+            return Err(SendError::InvalidHead("trailers on a CONNECT stream"));
+        }
+        if s.send_remaining.is_some_and(|n| n > 0) {
+            return Err(SendError::ContentLength);
         }
         let list = fields::trailer_fields(trailers).map_err(SendError::InvalidHead)?;
         self.queue_fields(stream_id, list, true);
@@ -238,4 +316,24 @@ impl Connection {
     pub fn abort(&mut self, code: ErrorCode, reason: &str) {
         let _ = self.fail(code, reason);
     }
+}
+
+/// What the content of a message sent with `headers` must add up to: its
+/// `content-length`, or 0 when the message has no content whatever that
+/// says (`no_content`, RFC 9110 §8.6). A message that ends with its head
+/// cannot declare content.
+fn declared_length(
+    headers: &HeaderMap,
+    no_content: bool,
+    end_stream: bool,
+) -> Result<Option<u64>, SendError> {
+    let declared = fields::content_length(headers)
+        .map_err(|_| SendError::InvalidHead("invalid content-length"))?;
+    if no_content {
+        return Ok(Some(0));
+    }
+    if end_stream && declared.is_some_and(|n| n > 0) {
+        return Err(SendError::ContentLength);
+    }
+    Ok(declared)
 }

@@ -2,10 +2,19 @@ name: Rust
 
 on:
   push:
+    branches: [main]
+    tags: ['**']
   pull_request:
   schedule:
     - cron: '0 5 * * 1'
   workflow_dispatch:
+
+# A newer push to the same pull request replaces the run of the older
+# one; runs on main, tags and schedules are never cancelled. Branches
+# other than main are checked through their pull requests.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -35,13 +44,21 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
       # The workspace run above enables every feature. The `hypertxt` crate
-      # must also build with each protocol alone and with none, and
-      # `hypertxt-security` without a provider.
-      - name: Clippy (hypertxt feature sets)
+      # must also build with each protocol alone and with none, WebSocket
+      # with and without HTTP/1.1 and HTTP/2, HTTP/1.1 with an optional
+      # field module but no HTTP/2, the protocol crates without their
+      # extension features, and `hypertxt-security` without a provider.
+      - name: Clippy (feature sets)
         run: |
+          cargo clippy -p hypertxt-h2 --all-targets --no-default-features --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features h1 --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features h2 --locked -- -D warnings
+          cargo clippy -p hypertxt --all-targets --no-default-features --features ws --locked -- -D warnings
+          cargo clippy -p hypertxt --all-targets --no-default-features --features h1,ws --locked -- -D warnings
+          cargo clippy -p hypertxt --all-targets --features ws --locked -- -D warnings
+          cargo clippy -p hypertxt --all-targets --no-default-features --features h1,query --locked -- -D warnings
+          cargo clippy -p hypertxt --all-targets --no-default-features --features h1,incremental --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features security --locked -- -D warnings
           cargo clippy -p hypertxt-security --all-targets --no-default-features --locked -- -D warnings
           cargo clippy -p hypertxt-security --all-targets --no-default-features --features basic --locked -- -D warnings
@@ -150,11 +167,16 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features --locked
 
-      - name: Test the hypertxt feature sets
+      - name: Test the feature sets
         run: |
+          cargo test -p hypertxt-h2 --no-default-features --locked
           cargo test -p hypertxt --no-default-features --locked
           cargo test -p hypertxt --no-default-features --features h1 --locked
           cargo test -p hypertxt --no-default-features --features h2 --locked
+          cargo test -p hypertxt --no-default-features --features h1,ws --locked
+          cargo test -p hypertxt --features ws --locked
+          cargo test -p hypertxt --no-default-features --features h1,query --locked
+          cargo test -p hypertxt --no-default-features --features h1,incremental --locked
           cargo test -p hypertxt-security --no-default-features --locked
           cargo test -p hypertxt-security --no-default-features --features basic --locked
           cargo test -p hypertxt-security --no-default-features --features bearer --locked
