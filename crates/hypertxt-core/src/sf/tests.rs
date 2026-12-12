@@ -208,3 +208,31 @@ fn parameters_map_operations() {
     assert_eq!(params.remove("a"), Some(BareItem::Integer(3)));
     assert_eq!(params.serialize().unwrap(), ";b=2");
 }
+
+#[test]
+fn many_keys_parse_quickly_and_keep_duplicate_semantics() {
+    // 20,000 distinct keys, then a duplicate of the first one: quadratic
+    // insertion took seconds on fields of this size.
+    let mut field = String::new();
+    for i in 0..20_000u32 {
+        let key: String = i
+            .to_string()
+            .bytes()
+            .map(|d| char::from(b'a' + (d - b'0')))
+            .collect();
+        field.push_str(&key);
+        field.push_str("=1, ");
+    }
+    field.push_str("a=2");
+    let dict = Dictionary::parse(field.as_bytes()).unwrap();
+    assert_eq!(dict.len(), 20_000);
+    assert_eq!(dict.get_index(0).map(|(k, _)| k.as_str()), Some("a"));
+    assert_eq!(
+        dict.get("a")
+            .and_then(ListEntry::as_item)
+            .map(|i| &i.bare_item),
+        Some(&BareItem::Integer(2))
+    );
+    let item = Item::parse(b"x;b=1;a;b=2").unwrap();
+    assert_eq!(item.params.serialize().unwrap(), ";b=2;a");
+}
