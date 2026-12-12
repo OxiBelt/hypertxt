@@ -6,6 +6,7 @@ use hypertxt_h1::framing::{Framing, response_framing};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 
+use super::OnInformational;
 use super::pool::{Pooled, Slot};
 use crate::body::{Body, BodySender, Frame};
 use crate::error::{Error, ErrorKind};
@@ -22,9 +23,10 @@ pub(super) async fn run(
     pooled: Pooled,
     request: Request<Body>,
     slot: Slot,
+    on_informational: Option<OnInformational>,
 ) -> Result<Response<Body>, Error> {
     let (tx, rx) = oneshot::channel();
-    tokio::spawn(drive(pooled, request, slot, tx));
+    tokio::spawn(drive(pooled, request, slot, tx, on_informational));
     rx.await
         .map_err(|_| Error::new(ErrorKind::ConnectionClosed))?
 }
@@ -50,11 +52,20 @@ struct Exchange {
     pooled: Pooled,
     method: Method,
     head_tx: Option<HeadSender>,
+    on_informational: Option<OnInformational>,
     request_body: Option<Body>,
     response_body: Option<BodySender>,
     pending: Option<Pending>,
     response_done: bool,
     read_buf: Vec<u8>,
+    /// Output of the connection not yet written to the transport. It is
+    /// written while the response is read, so that a server that answers
+    /// while the request is still being sent, and waits for its response
+    /// to be read, cannot stall both sides (RFC 10036, incremental
+    /// delivery in both directions).
+    out: Vec<u8>,
+    /// How much of `out` is already written.
+    sent: usize,
 }
 
 enum Pending {
@@ -66,11 +77,18 @@ enum Woke {
     RequestFrame(Option<Result<Frame, Error>>),
     Room(bool),
     Read(std::io::Result<usize>),
+    Wrote(std::io::Result<usize>),
     /// The caller dropped the response future or the response body.
     Abandoned,
 }
 
-async fn drive(mut pooled: Pooled, request: Request<Body>, slot: Slot, head_tx: HeadSender) {
+async fn drive(
+    mut pooled: Pooled,
+    request: Request<Body>,
+    slot: Slot,
+    head_tx: HeadSender,
+    on_informational: Option<OnInformational>,
+) {
     let (head, body) = request.into_parts();
     let method = head.method.clone();
     if let Err(error) = pooled.conn.send_request(head) {
@@ -91,11 +109,14 @@ async fn drive(mut pooled: Pooled, request: Request<Body>, slot: Slot, head_tx: 
         pooled,
         method,
         head_tx: Some(head_tx),
+        on_informational,
         request_body,
         response_body: None,
         pending: None,
         response_done: false,
         read_buf: vec![0; READ_BUF],
+        out: Vec::new(),
+        sent: 0,
     };
     match exchange.run().await {
         Ok(true) => slot.put(exchange.pooled),
@@ -108,9 +129,13 @@ impl Exchange {
     /// Drives the exchange; `Ok(true)` when the connection can be reused.
     async fn run(&mut self) -> Result<bool, Error> {
         loop {
-            if self.pooled.conn.has_output() && !self.write_output().await? {
-                // The caller gave up while the peer was not reading.
-                return Ok(false);
+            if self.pooled.conn.has_output() {
+                let output = self.pooled.conn.take_output();
+                if self.out.is_empty() {
+                    self.out = output;
+                } else {
+                    self.out.extend_from_slice(&output);
+                }
             }
             if self.response_done {
                 if self.request_body.is_some() {
@@ -119,9 +144,17 @@ impl Exchange {
                     // not reused.
                     return Ok(false);
                 }
+                if !self.out.is_empty() && !self.write_output()? {
+                    // The request's end did not fit in the transport: the
+                    // caller already has the whole response and nothing
+                    // could bound a wait for a peer that stopped reading,
+                    // so the connection is dropped instead.
+                    return Ok(false);
+                }
                 return Ok(self.pooled.conn.is_ready());
             }
             if self.pooled.conn.is_closed() || self.pooled.conn.is_upgraded() {
+                // Output left for a connection that ends is not sent.
                 if self.pending.is_some() {
                     // The end of a close-delimited body still has to reach
                     // the reader.
@@ -149,40 +182,25 @@ impl Exchange {
         }
     }
 
-    /// Writes the connection's output; `Ok(false)` when the caller drops
-    /// the response future or body first, so a peer that stops reading
-    /// cannot hold the task.
-    async fn write_output(&mut self) -> Result<bool, Error> {
-        let output = self.pooled.conn.take_output();
-        let Self {
-            pooled,
-            head_tx,
-            response_body,
-            ..
-        } = self;
-        let abandoned = async {
-            tokio::select! {
-                () = async {
-                    match head_tx {
-                        Some(head_tx) => head_tx.closed().await,
-                        None => std::future::pending().await,
-                    }
-                } => {}
-                () = async {
-                    match response_body {
-                        Some(sender) => sender.channel_sender().closed().await,
-                        None => std::future::pending().await,
-                    }
-                } => {}
+    /// Writes the rest of the output, once the response was read, as far
+    /// as the transport takes it without waiting; `Ok(false)` when some is
+    /// left.
+    fn write_output(&mut self) -> Result<bool, Error> {
+        while self.sent < self.out.len() {
+            match self.pooled.io.try_write(&self.out[self.sent..]) {
+                Ok(0) => {
+                    return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
+                }
+                Ok(n) => self.sent += n,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    return Ok(false);
+                }
+                Err(error) => return Err(error.into()),
             }
-        };
-        tokio::select! {
-            written = pooled.io.write_all(&output) => {
-                written?;
-                Ok(true)
-            }
-            () = abandoned => Ok(false),
         }
+        self.out.clear();
+        self.sent = 0;
+        Ok(true)
     }
 
     fn process_events(&mut self) -> Result<(), Error> {
@@ -191,7 +209,13 @@ impl Exchange {
                 return Ok(());
             };
             match event {
-                ClientEvent::Informational(_) => {}
+                ClientEvent::Informational(head) => {
+                    if let Some(on_informational) = &self.on_informational
+                        && self.head_tx.as_ref().is_some_and(|tx| !tx.is_closed())
+                    {
+                        on_informational(head);
+                    }
+                }
                 ClientEvent::Response(head) => {
                     let switched = head.status == StatusCode::SWITCHING_PROTOCOLS
                         || (self.method == Method::CONNECT && head.status.is_success());
@@ -274,7 +298,10 @@ impl Exchange {
     }
 
     async fn wait(&mut self) -> Result<(), Error> {
-        let sending = self.request_body.is_some();
+        // The next piece of the request body is taken only once the last
+        // one was written, which bounds the output held here.
+        let writing = !self.out.is_empty();
+        let sending = self.request_body.is_some() && !writing;
         let has_pending = self.pending.is_some();
         let reading = self.pooled.conn.wants_read() && !has_pending;
         let has_head_tx = self.head_tx.is_some();
@@ -283,9 +310,11 @@ impl Exchange {
             let head_tx = &mut self.head_tx;
             let request_body = &mut self.request_body;
             let response_body = &self.response_body;
-            let io = &mut self.pooled.io;
+            let (mut reader, mut writer) = self.pooled.io.split();
             let read_buf = &mut self.read_buf;
+            let out = &self.out[self.sent..];
             tokio::select! {
+                written = writer.write(out), if writing => Woke::Wrote(written),
                 frame = async {
                     match request_body {
                         Some(body) => body.frame().await,
@@ -298,7 +327,7 @@ impl Exchange {
                         None => false,
                     }
                 }, if has_pending => Woke::Room(room),
-                read = io.read(read_buf), if reading => Woke::Read(read),
+                read = reader.read(read_buf), if reading => Woke::Read(read),
                 () = async {
                     match head_tx {
                         Some(head_tx) => head_tx.closed().await,
@@ -337,6 +366,16 @@ impl Exchange {
                 self.head_tx = None;
                 self.response_body = None;
             }
+            Woke::Wrote(written) => match written? {
+                0 => return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into()),
+                n => {
+                    self.sent += n;
+                    if self.sent == self.out.len() {
+                        self.out.clear();
+                        self.sent = 0;
+                    }
+                }
+            },
             Woke::Read(read) => match read? {
                 0 => self.pooled.conn.receive_eof(),
                 n => self.pooled.conn.receive(&self.read_buf[..n]),

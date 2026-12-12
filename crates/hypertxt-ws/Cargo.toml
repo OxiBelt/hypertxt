@@ -1,0 +1,21 @@
+[package]
+name = "hypertxt-ws"
+description = "The WebSocket Protocol (RFC 6455) of hypertxt, without I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Released by scripts/release/release_contract.py (RELEASE_CRATES).
+publish.workspace = true
+documentation = "https://docs.rs/hypertxt-ws"
+readme = "README.md"
+keywords = ["websocket", "http"]
+categories = ["network-programming", "web-programming::websocket"]
+include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
+
+[dependencies]
+hypertxt-core = { workspace = true }
+
+[lints]
+workspace = true
