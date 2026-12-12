@@ -17,6 +17,9 @@
 pub mod input;
 pub mod seeds;
 
+mod core_encoding;
+mod core_field;
+mod core_semantics;
 mod core_types;
 mod h1_chunked;
 mod h1_conn;
@@ -28,6 +31,9 @@ mod hpack;
 mod json_formats;
 mod uri_templates;
 
+pub use core_encoding::core_encoding;
+pub use core_field::core_field;
+pub use core_semantics::core_semantics;
 pub use core_types::core_types;
 pub use h1_chunked::h1_chunked;
 pub use h1_conn::{h1_client_conn, h1_server_conn};
