@@ -35,6 +35,23 @@
 //! | `iri` | `hypertxt::iri` (RFC 3987) | |
 //! | `origin` | `hypertxt::origin` (RFC 6454) | |
 //!
+//! The optional field syntaxes of `hypertxt-core` are features of the same
+//! name, re-exported at the root with the other shared types:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `sf` (default) | `hypertxt::sf` | Structured Field Values (RFC 9651) |
+//! | `ext-value` (default) | `hypertxt::ext_value` | Extended parameter values (RFC 8187) |
+//! | `content-disposition` (default) | `hypertxt::content_disposition` | `Content-Disposition` (RFC 6266) |
+//! | `link` (default) | `hypertxt::link` | The `Link` field (RFC 8288) |
+//! | `uri-template` (default) | `hypertxt::uri_template` | URI Templates (RFC 6570) |
+//! | `link-template` (default) | `hypertxt::link_template` | The `Link-Template` field (RFC 9652) |
+//! | `client-hints` (default) | `hypertxt::client_hints` | The `Accept-CH` field (RFC 8942) |
+//! | `deprecation` (default) | `hypertxt::deprecation` | The `Deprecation` field (RFC 9745) |
+//! | `json` (default) | `hypertxt::json` | JSON (RFC 8259) |
+//! | `problem-details` (default) | `hypertxt::problem_details` | Problem Details for HTTP APIs (RFC 9457) |
+//! | `linkset` (default) | `hypertxt::linkset` | Link sets (RFC 9264) |
+//!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
 //! # async fn run() -> Result<(), hypertxt::Error> {
