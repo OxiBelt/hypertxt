@@ -14,6 +14,7 @@ pub type Target = (&'static str, fn(&[u8]), fn() -> Vec<Vec<u8>>);
 pub const TARGETS: &[Target] = &[
     ("core_types", crate::core_types, core_types),
     ("core_encoding", crate::core_encoding, core_encoding),
+    ("core_field", crate::core_field, core_field),
     ("h1_request_head", crate::h1_request_head, h1_request_head),
     (
         "h1_response_head",
@@ -55,6 +56,20 @@ fn core_encoding() -> Vec<Vec<u8>> {
         b"CPNMUOJ1E8======",
         b"666f6F",
         b"Zh==",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_field() -> Vec<Vec<u8>> {
+    [
+        &br#"text/html; charset="utf-8", text/plain;q=0.5"#[..],
+        b"gzip;q=1.0, identity; q=0.5, *;q=0",
+        br#""a\"b", (c (d) \)), ,e"#,
+        b"1.0 fred, 1.1 p.example.net (Apache/1.1)",
+        b"0.125",
+        b"(nested (comment))",
     ]
     .iter()
     .map(|s| s.to_vec())

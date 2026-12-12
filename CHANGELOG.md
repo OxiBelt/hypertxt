@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt-core`: the common field value syntax of RFC 9110 §5.6
+  (`field`): comma-separated lists, tokens, quoted strings, comments,
+  parameters and weights; and the field names of RFC 9110 and RFC 9111 as
+  `HeaderName` constants.
 - `hypertxt-core`: the RFC 4648 data encodings (`encoding`): base64,
   base64url, base32, base32hex and base16, with and without padding, and
   strict canonical decoding.

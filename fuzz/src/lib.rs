@@ -18,6 +18,7 @@ pub mod input;
 pub mod seeds;
 
 mod core_encoding;
+mod core_field;
 mod core_types;
 mod h1_chunked;
 mod h1_conn;
@@ -27,6 +28,7 @@ mod h2_frame;
 mod hpack;
 
 pub use core_encoding::core_encoding;
+pub use core_field::core_field;
 pub use core_types::core_types;
 pub use h1_chunked::h1_chunked;
 pub use h1_conn::{h1_client_conn, h1_server_conn};
