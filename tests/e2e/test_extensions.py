@@ -1,0 +1,272 @@
+"""Tests of the WebDAV and Early Hints scenarios that need neither Docker nor
+Rust.
+
+Run with `python3 -B -m unittest discover -s tests/e2e -p 'test_*.py'`.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import e2e  # noqa: E402
+import extensions  # noqa: E402
+
+PEER_SRC = e2e.ROOT / "crates" / "hypertxt-e2e" / "src"
+
+
+def curl_output(body: str, status: int, version: str = "1.1",
+                token: str = "", dav: str = "") -> str:
+    """What curl prints for a step with `CurlSession.arguments`."""
+    return f"{body}\n{status}\n{version}\n{token}\n{dav}"
+
+
+class StepsTest(unittest.TestCase):
+    def test_profiles(self) -> None:
+        names = [step.name for step in extensions.steps("class2")]
+        self.assertEqual(names, [step.name for step in extensions.STEPS])
+        self.assertEqual(len(names), len(set(names)))
+        basic = [step.name for step in extensions.steps("basic")]
+        self.assertEqual(basic, [
+            "mkcol", "put", "get", "copy", "move", "get-moved", "get-source",
+            "delete", "get-deleted",
+        ])
+        with self.assertRaises(ValueError):
+            extensions.steps("class3")
+
+    def test_suites_have_profiles(self) -> None:
+        self.assertEqual(set(extensions.SUITE_PROFILES), set(e2e.SUITES))
+        for profile in (*extensions.SUITE_PROFILES.values(), extensions.HYPERTXT_PROFILE):
+            self.assertIn(profile, extensions.PROFILES)
+
+    def test_peer_runs_the_same_steps(self) -> None:
+        """`hypertxt-e2e dav-client` reports the steps of `STEPS`, in order."""
+        source = (PEER_SRC / "webdav.rs").read_text()
+        run = source[source.index("async fn run("):source.index("async fn properties(")]
+        locks = source[source.index("async fn locks("):source.index("async fn expect(")]
+        push = r'out\.push\("([a-z-]+)"\)'
+        # `run` calls `locks` where it writes `self.locks(out)`.
+        before, after = run.split("self.locks(out)")
+        pushed = [
+            *re.findall(push, before), *re.findall(push, locks), *re.findall(push, after)
+        ]
+        self.assertEqual(pushed, [step.name for step in extensions.STEPS])
+
+    def test_peer_constants(self) -> None:
+        hints = (PEER_SRC / "hints.rs").read_text()
+        self.assertIn(f'LINK: &str = "{extensions.HINTS_LINK}";', hints)
+        self.assertIn(f'PATH: &str = "{extensions.HINTS_PATH}";', hints)
+        webdav = (PEER_SRC / "webdav.rs").read_text()
+        self.assertIn(f'NAMESPACE: &str = "{extensions.NAMESPACE}";', webdav)
+        self.assertIn('CONTENT: &str = "hypertxt-e2e\\n";', webdav)
+        self.assertEqual(extensions.CONTENT, e2e.BODY)
+
+
+class CurlSessionTest(unittest.TestCase):
+    BASE = "http://server:8080/dav/curl-http1/"
+
+    def step(self, name: str) -> extensions.Step:
+        return next(step for step in extensions.STEPS if step.name == name)
+
+    def test_arguments(self) -> None:
+        session = extensions.CurlSession(self.BASE, "class2", "1.1")
+        arguments = session.arguments(self.step("copy"))
+        self.assertEqual(arguments[:2], ["--request", "COPY"])
+        self.assertIn(f"Destination: {self.BASE}b.txt", arguments)
+        self.assertEqual(arguments[-1], f"{self.BASE}a.txt")
+        self.assertEqual(session.arguments(self.step("mkcol"))[-1], self.BASE)
+        with self.assertRaises(ValueError):
+            session.arguments(self.step("unlock"))
+        session.token = "urn:uuid:1"
+        self.assertIn("Lock-Token: <urn:uuid:1>", session.arguments(self.step("unlock")))
+        self.assertIn("If: (<urn:uuid:1>)", session.arguments(self.step("put-token")))
+
+    def test_status_and_version(self) -> None:
+        session = extensions.CurlSession(self.BASE, "class2", "2")
+        mkcol = self.step("mkcol")
+        self.assertIsNone(session.check(mkcol, 0, curl_output("", 201, "2"), ""))
+        self.assertIn("HTTP/1.1", session.check(mkcol, 0, curl_output("", 201), ""))
+        self.assertIn("405", session.check(mkcol, 0, curl_output("", 405, "2"), ""))
+        self.assertIn("refused", session.check(mkcol, 7, "", "refused"))
+        self.assertIn("no status", session.check(mkcol, 0, "garbage", ""))
+        self.assertEqual(session.passed, ["mkcol"])
+
+    def test_nginx_transfers(self) -> None:
+        """204 for a new `COPY` destination passes on `basic` servers only."""
+        copy = self.step("copy")
+        basic = extensions.CurlSession(self.BASE, "basic", "1.1")
+        self.assertIsNone(basic.check(copy, 0, curl_output("", 204), ""))
+        class2 = extensions.CurlSession(self.BASE, "class2", "1.1")
+        self.assertIsNotNone(class2.check(copy, 0, curl_output("", 204), ""))
+        self.assertIsNone(class2.check(copy, 0, curl_output("", 201), ""))
+
+    def test_content_options_and_lock(self) -> None:
+        session = extensions.CurlSession(self.BASE, "class2", "1.1")
+        get = self.step("get")
+        self.assertIsNone(session.check(get, 0, curl_output(extensions.CONTENT, 200), ""))
+        self.assertIsNotNone(session.check(get, 0, curl_output("other", 200), ""))
+        options = self.step("options")
+        self.assertIsNone(session.check(options, 0, curl_output("", 200, dav="1,2, 3"), ""))
+        self.assertIn("classes", session.check(options, 0, curl_output("", 200, dav="1"), ""))
+        lock = self.step("lock")
+        body = "<D:locktoken><D:href>urn:uuid:7</D:href></D:locktoken>"
+        self.assertIn("Lock-Token", session.check(lock, 0, curl_output(body, 200), ""))
+        self.assertIsNone(
+            session.check(lock, 0, curl_output(body, 200, token="<urn:uuid:7>"), "")
+        )
+        self.assertEqual(session.token, "urn:uuid:7")
+        other = extensions.CurlSession(self.BASE, "class2", "1.1")
+        failure = other.check(lock, 0, curl_output("", 200, token="<urn:uuid:7>"), "")
+        self.assertIn("urn:uuid:7", failure)
+
+    def test_check_webdav(self) -> None:
+        names = "\n".join(step.name for step in extensions.steps("basic"))
+        self.assertIsNone(extensions.check_webdav("curl", "basic", 0, names, ""))
+        failure = extensions.check_webdav("curl", "class2", 0, names, "")
+        self.assertIn("after mkcol, put", failure)
+        failure = extensions.check_webdav("hypertxt", "basic", 1, "mkcol\n", "step put failed")
+        self.assertEqual(failure, "hypertxt exited with 1 after mkcol: step put failed")
+
+
+class HintsTest(unittest.TestCase):
+    def test_hypertxt_output(self) -> None:
+        output = f"{extensions.HINTS}{extensions.CONTENT}\n2"
+        self.assertIsNone(extensions.check_hints("hypertxt", "2", 0, output, ""))
+        self.assertIn("HTTP/1.1", extensions.check_hints("hypertxt", "1.1", 0, output, ""))
+        output = f"{extensions.CONTENT}\n2"
+        self.assertIn("expected", extensions.check_hints("hypertxt", "2", 0, output, ""))
+
+    def test_curl_output(self) -> None:
+        link = extensions.HINTS_LINK
+        for version, line in (("1.1", "HTTP/1.1 103 Early Hints"), ("2", "HTTP/2 103 ")):
+            final = line.replace("103 Early Hints", "200 OK").replace("103", "200")
+            output = (
+                f"{line}\r\nlink: {link}\r\n\r\n"
+                f"{final}\r\ncontent-length: 13\r\n\r\n{extensions.CONTENT}\n{version}"
+            )
+            with self.subTest(version=version):
+                self.assertIsNone(extensions.check_hints("curl", version, 0, output, ""))
+        no_hints = f"HTTP/1.1 200 OK\r\n\r\n{extensions.CONTENT}\n1.1"
+        self.assertIsNotNone(extensions.check_hints("curl", "1.1", 0, no_hints, ""))
+        other_link = (
+            f"HTTP/1.1 103 Early Hints\r\nlink: </a.js>\r\n\r\n"
+            f"HTTP/1.1 200 OK\r\n\r\n{extensions.CONTENT}\n1.1"
+        )
+        self.assertIn("Link", extensions.check_hints("curl", "1.1", 0, other_link, ""))
+
+
+class FakeRun:
+    """Records the containers `run_extension` would run."""
+
+    arch = "amd64"
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.pending: list[extensions.Step] = []
+
+    def client(self, image: str, *args: str):
+        self.calls.append(("client", image, *args))
+        return 0, "", ""
+
+    def curl_with(self, protocol: str, *args: str):
+        """Answer a WebDAV step as it should be: the step is the next of
+        `STEPS` with the request's method and target."""
+        method, url = args[1], args[-1]
+        self.calls.append(("curl", protocol, method, url))
+        if url.endswith(extensions.HINTS_PATH):
+            return 0, "", ""
+        if method == "MKCOL":
+            self.pending = list(extensions.STEPS)
+        while True:
+            step = self.pending.pop(0)
+            if step.method == method and url.endswith("/" + step.member):
+                break
+        token = "<urn:uuid:1>" if step.name == "lock" else ""
+        # A body that passes the step's checks.
+        body = extensions.CONTENT if step.content else "".join(
+            text.replace("{token}", "urn:uuid:1") for text in step.contains
+        )
+        version = e2e.PROTOCOLS[protocol].version
+        output = curl_output(body, step.statuses[0], version, token, dav="1, 2")
+        return 0, output, ""
+
+    def start_hypertxt_server(self, protocol: str) -> str:
+        self.calls.append(("start", protocol))
+        return f"hypertxt-{protocol}"
+
+    def start_hypertxt_dav_server(self, protocol: str) -> str:
+        self.calls.append(("start-dav", protocol))
+        return f"hypertxt-dav-{protocol}"
+
+
+class ScenarioTest(unittest.TestCase):
+    def test_scenarios_and_collections(self) -> None:
+        for suite in e2e.SUITES:
+            scenarios = [s for s in e2e.scenarios(suite) if s.extension]
+            self.assertTrue(scenarios)
+            webdav = [s for s in scenarios if s.extension == "webdav"]
+            collections = {
+                (s.server, s.protocol, extensions.collection("/", s.client, s.protocol))
+                for s in webdav
+            }
+            self.assertEqual(len(collections), len(webdav))
+            for scenario in webdav:
+                expected = (
+                    extensions.SUITE_PROFILES[suite] if scenario.server == "peer"
+                    else extensions.HYPERTXT_PROFILE
+                )
+                self.assertEqual(scenario.profile, expected)
+
+    def test_run_extension(self) -> None:
+        fake = FakeRun()
+        suite = e2e.SUITES["nginx"]
+        servers: dict[str, str | None] = {}
+        for scenario in e2e.scenarios("nginx"):
+            if scenario.protocol != "h2c" or scenario.extension is None:
+                continue
+            status, output, errors = e2e.run_scenario(
+                fake, suite, scenario, servers  # type: ignore[arg-type]
+            )
+            if scenario.client == "curl" and scenario.extension == "webdav":
+                self.assertEqual((status, errors), (0, ""), scenario.name)
+                expected = [step.name for step in extensions.steps(scenario.profile)]
+                self.assertEqual(output.split(), expected)
+        self.assertEqual(servers, {"dav:h2c": "hypertxt-dav-h2c", "h2c": "hypertxt-h2c"})
+        clients = [call for call in fake.calls if call[0] == "client"]
+        image = e2e.hypertxt_image("amd64")
+        self.assertEqual(clients, [
+            ("client", image, "dav-client", "h2c", "http://server:8081/dav/hypertxt-h2c/",
+             "basic"),
+            ("client", image, "dav-client", "h2c",
+             "http://hypertxt-dav-h2c:8080/hypertxt-h2c/", "class2"),
+            ("client", image, "hints", "h2c", "http://hypertxt-h2c:8080/hints"),
+        ])
+        urls = {call[3] for call in fake.calls if call[0] == "curl"}
+        self.assertIn("http://server:8081/dav/curl-h2c/a.txt", urls)
+        self.assertIn("http://hypertxt-dav-h2c:8080/curl-h2c/a.txt", urls)
+        self.assertIn("http://hypertxt-h2c:8080/hints", urls)
+
+
+class PeerConfigTest(unittest.TestCase):
+    def test_nginx_serves_webdav_in_every_server(self) -> None:
+        config = (e2e.PEER_DIR / "nginx.conf").read_text()
+        servers = config.count("server {")
+        self.assertEqual(config.count("include hypertxt-e2e-dav.conf;"), servers)
+        dav = (e2e.PEER_DIR / "nginx-dav.conf").read_text()
+        self.assertIn(f"location {extensions.PEER_DAV_PATH} {{", dav)
+        dockerfile = (e2e.PEER_DIR / "nginx.Dockerfile").read_text()
+        self.assertIn("COPY nginx-dav.conf /etc/nginx/hypertxt-e2e-dav.conf", dockerfile)
+
+    def test_httpd_serves_webdav(self) -> None:
+        config = (e2e.PEER_DIR / "httpd.conf").read_text()
+        directory = f"/usr/local/apache2/hypertxt-e2e{extensions.PEER_DAV_PATH.rstrip('/')}"
+        self.assertIn(f"<Directory {directory}>\n    Dav On\n</Directory>", config)
+        self.assertIn("LoadModule dav_fs_module", config)
+
+
+if __name__ == "__main__":
+    unittest.main()

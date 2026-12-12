@@ -15,7 +15,15 @@
 //! - `server <protocol> <port>`: answers `GET` and `HEAD` for any path on
 //!   `port` with [`BODY`] until it is stopped. With `http/1.1` the server
 //!   speaks HTTP/1.1 only; with `h2c` it also accepts the HTTP/2 preface
-//!   and `Upgrade: h2c`.
+//!   and `Upgrade: h2c`. It sends 103 (Early Hints) before its answer to
+//!   `GET /hints` ([`hints`]);
+//! - `hints <protocol> <url>`: as `client`, but prints the interim
+//!   responses first ([`hints`]);
+//! - `dav-server <protocol> <port> <root>` and
+//!   `dav-client <protocol> <url> <profile>`: WebDAV ([`webdav`]).
+
+mod hints;
+mod webdav;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -43,7 +51,10 @@ const MAX_BODY: usize = 1 << 20;
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 const USAGE: &str = "usage: hypertxt-e2e <capabilities | version | \
-                     client <protocol> <url> | server <protocol> <port>>";
+                     client <protocol> <url> | server <protocol> <port> | \
+                     hints <protocol> <url> | \
+                     dav-client <protocol> <url> <basic | class2> | \
+                     dav-server <protocol> <port> <root>>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -60,18 +71,34 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["client", protocol, url] => match check_protocol(protocol) {
-            Ok(()) => runtime(client(protocol, url)),
+            Ok(()) => runtime(client(protocol, url, false)),
+            Err(code) => code,
+        },
+        ["hints", protocol, url] => match check_protocol(protocol) {
+            Ok(()) => runtime(client(protocol, url, true)),
             Err(code) => code,
         },
         ["server", protocol, port] => {
+            match check_protocol(protocol).and_then(|()| parse_port(port)) {
+                Ok(port) => runtime(server(protocol, port)),
+                Err(code) => code,
+            }
+        }
+        ["dav-client", protocol, url, profile] => {
             if let Err(code) = check_protocol(protocol) {
                 return code;
             }
-            let Ok(port) = port.parse::<u16>() else {
-                eprintln!("invalid port `{port}`\n{USAGE}");
+            let Some(profile) = webdav::Profile::parse(profile) else {
+                eprintln!("unknown profile `{profile}`\n{USAGE}");
                 return ExitCode::from(2);
             };
-            runtime(server(protocol, port))
+            runtime(dav_client(protocol, url, profile))
+        }
+        ["dav-server", protocol, port, root] => {
+            match check_protocol(protocol).and_then(|()| parse_port(port)) {
+                Ok(port) => runtime(dav_server(protocol, port, root)),
+                Err(code) => code,
+            }
         }
         _ => {
             eprintln!("{USAGE}");
@@ -90,6 +117,13 @@ fn check_protocol(protocol: &str) -> Result<(), ExitCode> {
     }
 }
 
+fn parse_port(port: &str) -> Result<u16, ExitCode> {
+    port.parse().map_err(|_| {
+        eprintln!("invalid port `{port}`\n{USAGE}");
+        ExitCode::from(2)
+    })
+}
+
 /// Runs `task` on a single-threaded Tokio runtime.
 fn runtime(task: impl Future<Output = ExitCode>) -> ExitCode {
     match tokio::runtime::Builder::new_current_thread()
@@ -104,16 +138,26 @@ fn runtime(task: impl Future<Output = ExitCode>) -> ExitCode {
     }
 }
 
-async fn client(protocol: &str, url: &str) -> ExitCode {
+/// `GET url`; with `hints`, the interim responses are printed first.
+async fn client(protocol: &str, url: &str, hints: bool) -> ExitCode {
     let client = Client::builder()
         .http2_prior_knowledge(protocol == H2C)
         .build();
+    let received = hints::Received::default();
     let exchange = async {
-        let response = client.get(url).await?;
+        let response = if hints {
+            hints::get(&client, url, &received).await?
+        } else {
+            client.get(url).await.map_err(|error| error.to_string())?
+        };
         let status = response.status();
         let version = response.head.version;
-        let body = response.body.collect_limited(MAX_BODY).await?;
-        Ok::<_, hypertxt::Error>((status, version, body))
+        let body = response
+            .body
+            .collect_limited(MAX_BODY)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok::<_, String>((status, version, body))
     };
     match tokio::time::timeout(CLIENT_TIMEOUT, exchange).await {
         Err(_) => {
@@ -121,7 +165,7 @@ async fn client(protocol: &str, url: &str) -> ExitCode {
             ExitCode::FAILURE
         }
         Ok(Err(error)) => {
-            eprintln!("request failed: {error}");
+            eprintln!("{error}");
             ExitCode::FAILURE
         }
         Ok(Ok((status, version, body))) => {
@@ -131,8 +175,33 @@ async fn client(protocol: &str, url: &str) -> ExitCode {
             }
             let body = String::from_utf8_lossy(&body);
             let version = version.as_str().trim_start_matches("HTTP/");
-            print!("{body}\n{version}");
+            print!("{}{body}\n{version}", received.lines());
             ExitCode::SUCCESS
+        }
+    }
+}
+
+async fn dav_client(protocol: &str, url: &str, profile: webdav::Profile) -> ExitCode {
+    let mut passed = Vec::new();
+    let result = webdav::client(protocol == H2C, url, profile, &mut passed).await;
+    for step in passed {
+        println!("{step}");
+    }
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            eprintln!("{failure}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn dav_server(protocol: &str, port: u16, root: &str) -> ExitCode {
+    match webdav::server(protocol == H2C, port, root).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("WebDAV server failed: {error}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -159,7 +228,8 @@ async fn server(protocol: &str, port: u16) -> ExitCode {
     }
 }
 
-/// Answers `GET` and `HEAD` with [`BODY`] and any other method with 405.
+/// Answers `GET` and `HEAD` with [`BODY`] and any other method with 405;
+/// `GET /hints` gets 103 (Early Hints) first.
 async fn answer(request: Request<Body>) -> Response<Body> {
     eprintln!(
         "{} {} {}",
@@ -174,6 +244,9 @@ async fn answer(request: Request<Body>) -> Response<Body> {
             HeaderValue::from_static("GET, HEAD"),
         );
         return Response::new(head, Body::empty());
+    }
+    if request.method() == &Method::GET {
+        hints::send(&request).await;
     }
     let mut head = ResponseHead::new(StatusCode::OK);
     head.headers.insert(
