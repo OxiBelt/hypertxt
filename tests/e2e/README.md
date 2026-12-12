@@ -43,6 +43,17 @@ by digest in `tests/e2e/peer/` and updated by Dependabot.
   the baseline does. They run for the protocols that
   `hypertxt-e2e capabilities` reports and are pending for the others; the
   run fails if the binary reports a name no protocol of the harness has.
+- **Semantics** (`semantics.py`): HTTP semantics and caching for the
+  cleartext protocols hypertxt has. `hypertxt-e2e semantics-client` checks
+  conditional requests (`If-None-Match` and `If-Modified-Since`, matching
+  and not), a range, a redirect (unfollowed, then followed) and a hit of
+  the client cache against the suite's server and against the hypertxt
+  semantics server (`semantics-server`, reachable as
+  `semantics-<protocol>` on port 8090), with a line per check. curl then
+  checks the semantics server: 304, 412, 206 with one or more ranges,
+  `If-Range` with a tag and a date, 416, a redirect, content negotiation
+  with 406, and an HTTP/1.0 request. The suites' servers serve `/e2e.txt`
+  as a static file and redirect `/redirect` to it.
 - **WebSocket**: neither nginx nor httpd is a WebSocket server, so the
   suite's server is a proxy on port 8082 to the `hypertxt-e2e` server of
   `ws`, reachable as `hypertxt-ws`: nginx and httpd over HTTP/1.1, and
@@ -78,9 +89,12 @@ a newline and the HTTP version as the harness runs curl, and
 with the same body as the suites' servers (and, for `ws` and `ws-h2c`,
 WebSocket handshakes as above). The harness starts one
 `hypertxt-e2e` server per protocol, reachable as `hypertxt-<protocol>` on
-port 8080, when the first scenario needs it. When a protocol lands, add it
-to `CAPABILITIES` and to both commands in the same change; the harness unit
-tests check that every capability runs both ways in some suite.
+port 8080, when the first scenario needs it. `semantics-client <capability>
+<base>` and `semantics-server <capability> <port>` run the semantics
+scenarios. When a protocol lands, add it to `CAPABILITIES` and to these
+commands in the same change, and to `semantics.CLEARTEXT` if it should run
+the semantics scenarios; the harness unit tests check that every
+capability runs both ways in some suite.
 
 Every run builds and starts the `hypertxt-e2e` image (a static musl binary in
 a `scratch` image) and checks its version, so the image pipeline is tested on

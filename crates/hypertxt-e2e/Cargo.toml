@@ -18,6 +18,12 @@ path = "src/main.rs"
 hypertxt = { path = "../hypertxt", default-features = false, features = [
     "h1",
     "h2",
+    # The semantics scenarios (src/semantics.rs).
+    "cache",
+    "conditional",
+    "negotiation",
+    "range",
+    "redirect",
     "extended-connect",
     "ws",
 ] }
