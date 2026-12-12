@@ -91,7 +91,8 @@
 //! `hypertxt-security` as `hypertxt::security`, with the cryptography
 //! provider of the `rustcrypto` feature (on by default). Each mechanism is
 //! a feature of the same name that turns `security` on: `basic`, `bearer`,
-//! `digest-auth`, `digest-fields`, `ece`, `precis` and `signatures`.
+//! `digest-auth`, `digest-fields`, `ece`, `precis`, `scram` and
+//! `signatures`.
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]

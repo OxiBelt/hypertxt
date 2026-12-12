@@ -195,13 +195,17 @@ fn utf8_charset_applies_the_precis_profiles() {
 
 #[test]
 fn space_separated_userparts() {
-    // RFC 8265 §3.5: each userpart is enforced on its own.
+    // RFC 8265 §3.1, §3.5: each userpart is enforced on its own.
     let c = credentials("J\u{e4}s\u{f8}n Doe", "pw", Charset::Utf8).unwrap();
     assert_eq!(
         UserPass::decode(&c).unwrap().user_id(),
         "J\u{e4}s\u{f8}n Doe".as_bytes()
     );
-    for bad in [" a", "a ", "a  b", " "] {
+    // Userparts may be separated by more than one space (RFC 8265 §3.1),
+    // which are kept; none may lead or trail.
+    let c = credentials("a  b", "pw", Charset::Utf8).unwrap();
+    assert_eq!(UserPass::decode(&c).unwrap().user_id(), b"a  b");
+    for bad in [" a", "a ", " ", "a  "] {
         assert_eq!(
             credentials(bad, "pw", Charset::Utf8).unwrap_err(),
             Error::Precis(precis::Error::Empty),

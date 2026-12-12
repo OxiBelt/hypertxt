@@ -536,7 +536,12 @@ mod rustcrypto {
         assert!(utf8.charset_utf8());
         let new = |u: &str, p: &str| DigestClient::new(provider(), utf8.clone(), u, p);
         assert_eq!(new("a\u{ff1a}b", "p").unwrap_err(), Error::ColonInUsername);
-        assert!(matches!(new("a  b", "p"), Err(Error::Precis(_))));
+        // Userparts may be separated by more than one space (RFC 8265
+        // §3.1), but none may lead or trail.
+        assert!(new("a  b", "p").is_ok());
+        for bad in [" a", "a ", "a  "] {
+            assert!(matches!(new(bad, "p"), Err(Error::Precis(_))), "{bad:?}");
+        }
         assert!(matches!(new("a", ""), Err(Error::Precis(_))));
         // Fullwidth letters are width-mapped, so the name is ASCII.
         let mut client = new("\u{ff2d}ufasa", "Circle of Life").unwrap();

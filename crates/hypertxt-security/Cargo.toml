@@ -50,6 +50,8 @@ ece = []
 digest-fields = ["hypertxt-core/sf"]
 # HTTP Message Signatures (RFC 9421): `signatures`, over Structured Fields.
 signatures = ["hypertxt-core/sf"]
+# SCRAM authentication (RFC 7804): `scram`, with the PRECIS profiles.
+scram = ["hypertxt-core/auth", "precis"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
