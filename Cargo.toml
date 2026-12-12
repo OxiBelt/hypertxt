@@ -8,6 +8,8 @@ members = [
   "crates/hypertxt",
   "crates/hypertxt-e2e",
 ]
+# The cargo-fuzz project has its own workspace and lockfile (fuzz/README.md).
+exclude = ["fuzz"]
 
 [workspace.package]
 # Development version: releases stage the tag version in a disposable
