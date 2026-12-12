@@ -52,6 +52,9 @@ auth = ["hypertxt-core/auth"]
 # Conditional requests (RFC 9110 §13): `hypertxt::conditional`, and
 # `server::check_preconditions` (with `h1`).
 conditional = ["hypertxt-core/conditional"]
+# Content negotiation (RFC 9110 §12): `hypertxt::negotiation`, and
+# `server::choose_media_type` (with `h1`).
+negotiation = ["hypertxt-core/negotiation"]
 # Range requests (RFC 9110 §14): `hypertxt::range`, and
 # `server::respond_with_ranges` (with `h1`; it needs `If-Range`, so
 # `conditional`).

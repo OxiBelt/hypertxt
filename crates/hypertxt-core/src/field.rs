@@ -444,6 +444,12 @@ impl<'a> Parameters<'a> {
         self.0.iter().map(|(n, v)| (n.as_str(), v))
     }
 
+    /// Keeps the first `len` parameters.
+    #[cfg(feature = "negotiation")]
+    pub(crate) fn truncate(&mut self, len: usize) {
+        self.0.truncate(len);
+    }
+
     /// The number of parameters.
     pub fn len(&self) -> usize {
         self.0.len()

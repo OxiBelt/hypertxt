@@ -42,6 +42,15 @@ sources = ["crates/hypertxt-core/src/alt_svc.rs", "crates/hypertxt-core/src/alt_
 topic = "core"
 sources = ["crates/hypertxt-core/src/field.rs", "crates/hypertxt-core/src/field_tests.rs", "crates/hypertxt-core/src/token.rs"]
 
+[targets.core_negotiation]
+topic = "core"
+sources = [
+  "crates/hypertxt-core/src/negotiation.rs",
+  "crates/hypertxt-core/src/negotiation_tests.rs",
+  "crates/hypertxt-core/src/media_type.rs",
+  "crates/hypertxt-core/src/field.rs",
+]
+
 [targets.core_range]
 topic = "core"
 sources = [
