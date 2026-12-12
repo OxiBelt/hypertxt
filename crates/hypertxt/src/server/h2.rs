@@ -55,6 +55,8 @@ where
         scheduler: Scheduler::new(),
         #[cfg(feature = "priority")]
         ready: Vec::new(),
+        #[cfg(feature = "alt-svc")]
+        advertised: Vec::new(),
     };
     if !input.is_empty() {
         let _ = driver.conn.recv(input);
@@ -75,6 +77,10 @@ struct Driver<'a, T> {
     /// The responses with data to send, kept to reuse its memory.
     #[cfg(feature = "priority")]
     ready: Vec<(StreamId, Priority)>,
+    /// The authorities whose alternative services an `ALTSVC` frame
+    /// advertised on this connection (RFC 7838 §4), and when.
+    #[cfg(feature = "alt-svc")]
+    advertised: Vec<(String, Instant)>,
 }
 
 /// One request and its response.
@@ -88,6 +94,14 @@ struct Exchange<'a> {
     /// The parameters of the response's `Priority` field (RFC 9218 §8).
     #[cfg(feature = "priority")]
     priority: Option<PriorityParams>,
+    /// The authority of the request, in lowercase, when the server
+    /// advertises alternative services.
+    #[cfg(feature = "alt-svc")]
+    authority: Option<String>,
+    /// Whether the request is a plain `CONNECT`, whose 2xx response
+    /// starts a tunnel rather than answering for an origin.
+    #[cfg(feature = "alt-svc")]
+    plain_connect: bool,
 }
 
 enum Answer {
@@ -219,6 +233,14 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         let (head_tx, head_rx) = oneshot::channel();
         let (body_tx, outbox) = http2::outbox();
         let method = head.method.clone();
+        #[cfg(feature = "alt-svc")]
+        let authority = self.config.alt_svc.as_ref().and(
+            head.authority
+                .as_ref()
+                .map(|a| a.as_str().to_ascii_lowercase()),
+        );
+        #[cfg(feature = "alt-svc")]
+        let plain_connect = head.method == Method::CONNECT && head.protocol.is_none();
         let call = service.call(Request::new(head, body));
         let handler = Box::pin(async move {
             let response: Response<Body> = call.await;
@@ -237,6 +259,10 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 body: outbox,
                 #[cfg(feature = "priority")]
                 priority: None,
+                #[cfg(feature = "alt-svc")]
+                authority,
+                #[cfg(feature = "alt-svc")]
+                plain_connect,
             },
         );
     }
@@ -254,6 +280,18 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 {
                     exchange.priority = PriorityParams::from_headers(&head.0.headers);
                 }
+                #[cfg(feature = "alt-svc")]
+                let mut head = head;
+                #[cfg(feature = "alt-svc")]
+                advertise(
+                    &mut self.conn,
+                    self.config,
+                    &mut self.advertised,
+                    id,
+                    exchange.authority.as_deref(),
+                    exchange.plain_connect,
+                    &mut head.0,
+                );
                 let answer = send_head(&mut self.conn, self.config, id, &exchange.method, head);
                 exchange.response = answer;
             }
@@ -442,4 +480,59 @@ fn internal_error(conn: &mut Connection, id: StreamId) -> Answer {
         Ok(()) => Answer::Done,
         Err(_) => Answer::Failed,
     }
+}
+
+/// The most authorities of a connection that get an `ALTSVC` frame; the
+/// responses for others carry the field.
+#[cfg(feature = "alt-svc")]
+const MAX_ADVERTISED: usize = 16;
+
+/// Advertises the configured alternative services for the response on
+/// `id` (RFC 7838): with an `ALTSVC` frame on its stream the first time
+/// its authority is answered on the connection, and again once half the
+/// shortest `ma` passed, so that clients keep them fresh (§3.1); or else
+/// with the field.
+#[cfg(feature = "alt-svc")]
+fn advertise(
+    conn: &mut Connection,
+    config: &Config,
+    advertised: &mut Vec<(String, Instant)>,
+    id: StreamId,
+    authority: Option<&str>,
+    plain_connect: bool,
+    head: &mut ResponseHead,
+) {
+    use hypertxt_core::alt_svc::AltSvc;
+
+    let Some((alt_svc, value)) = &config.alt_svc else {
+        return;
+    };
+    if !super::conn::advertises(head, plain_connect) {
+        return;
+    }
+    if let Some(authority) = authority {
+        let now = Instant::now();
+        let refresh = match alt_svc {
+            AltSvc::Alternatives(list) => list.iter().map(|a| a.max_age() / 2).min(),
+            AltSvc::Clear => None,
+        };
+        let known = advertised.iter().position(|(a, _)| a == authority);
+        if let Some(i) = known {
+            let stale =
+                refresh.is_some_and(|secs| now.duration_since(advertised[i].1).as_secs() >= secs);
+            if !stale {
+                return;
+            }
+        }
+        if (known.is_some() || advertised.len() < MAX_ADVERTISED)
+            && conn.send_altsvc(id, None, alt_svc).is_ok()
+        {
+            match known {
+                Some(i) => advertised[i].1 = now,
+                None => advertised.push((authority.to_owned(), now)),
+            }
+            return;
+        }
+    }
+    head.headers.append(HeaderName::ALT_SVC, value.clone());
 }

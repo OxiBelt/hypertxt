@@ -147,4 +147,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   field and a bounded cache of advertised alternatives in
   `hypertxt_core::alt_svc`, re-exported as `hypertxt::alt_svc`, and the
   `ALTSVC` frame in `hypertxt-h2` (`Event::AltSvc`,
-  `Connection::send_altsvc`).
+  `Connection::send_altsvc`); the server advertises alternatives
+  (`server::Builder::alt_svc`) and the client keeps what servers advertise
+  (`Client::alternatives`, `Client::network_changed`) without connecting
+  to them.

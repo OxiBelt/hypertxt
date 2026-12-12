@@ -107,6 +107,9 @@ pub struct Config {
     /// The HTTP/2 settings, when `h2c` is accepted.
     #[cfg(feature = "h2")]
     pub(crate) http2: Option<hypertxt_h2::Config>,
+    /// The alternative services advertised, and their field value.
+    #[cfg(feature = "alt-svc")]
+    pub(crate) alt_svc: Option<(hypertxt_core::alt_svc::AltSvc, hypertxt_core::HeaderValue)>,
     on_upgrade: Option<UpgradeHook>,
 }
 
@@ -119,6 +122,8 @@ impl Default for Config {
             date_header: true,
             #[cfg(feature = "h2")]
             http2: Some(hypertxt_h2::Config::default()),
+            #[cfg(feature = "alt-svc")]
+            alt_svc: None,
             on_upgrade: None,
         }
     }
@@ -133,6 +138,8 @@ impl std::fmt::Debug for Config {
             .field("date_header", &self.date_header);
         #[cfg(feature = "h2")]
         f.field("http2", &self.http2);
+        #[cfg(feature = "alt-svc")]
+        f.field("alt_svc", &self.alt_svc.as_ref().map(|(a, _)| a));
         f.field("on_upgrade", &self.on_upgrade.is_some()).finish()
     }
 }
@@ -215,6 +222,29 @@ impl Builder {
             config.enable_connect_protocol = true;
             self.config.http2 = Some(config);
         }
+        self
+    }
+
+    /// Advertises alternative services (RFC 7838).
+    ///
+    /// Every response that carries no `Alt-Svc` field of its own gets the
+    /// advertisement, except 421 (Misdirected Request), whose field
+    /// clients ignore (§6), and the 2xx response to a plain `CONNECT`,
+    /// which opens a tunnel. HTTP/1.1 sends it as the field. HTTP/2 sends
+    /// an `ALTSVC` frame on the stream of the first response for each
+    /// authority of a connection, again once half the shortest `ma` has
+    /// passed so that clients keep it fresh, and falls back to the field
+    /// past 16 authorities.
+    ///
+    /// `None` (the default) or an empty list advertises nothing;
+    /// [`AltSvc::Clear`](hypertxt_core::alt_svc::AltSvc::Clear) asks
+    /// clients to forget earlier advertisements.
+    #[cfg(feature = "alt-svc")]
+    pub fn alt_svc(mut self, alt_svc: Option<hypertxt_core::alt_svc::AltSvc>) -> Self {
+        self.config.alt_svc = alt_svc.and_then(|a| {
+            let value = a.to_header_value().ok()?;
+            Some((a, value))
+        });
         self
     }
 

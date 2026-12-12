@@ -17,6 +17,10 @@
 //! stream. The connection closes after the idle timeout, or when the
 //! server sends `GOAWAY`. The HTTP/1.1 `Upgrade` to `h2c` is not used.
 //!
+//! With the `alt-svc` feature, the client keeps the alternative services
+//! that servers advertise (RFC 7838), which [`Client::alternatives`]
+//! returns; it does not connect to them, which needs TLS.
+//!
 //! With the `extended-connect` feature and HTTP/2, a `CONNECT` request
 //! with a [`RequestHead::protocol`], such as `websocket`, is an extended
 //! `CONNECT` (RFC 8441): it waits for the server's settings and fails with
@@ -43,6 +47,8 @@
 //! # }
 //! ```
 
+#[cfg(feature = "alt-svc")]
+mod alt_svc;
 mod exchange;
 #[cfg(feature = "h2")]
 mod h2;
@@ -73,6 +79,9 @@ struct Config {
     /// The HTTP/2 settings, when requests use `h2c` with prior knowledge.
     #[cfg(feature = "h2")]
     http2: Option<hypertxt_h2::Config>,
+    /// How many origins the cache of alternative services holds.
+    #[cfg(feature = "alt-svc")]
+    alt_svc_origins: usize,
 }
 
 impl Default for Config {
@@ -88,6 +97,8 @@ impl Default for Config {
             ))),
             #[cfg(feature = "h2")]
             http2: None,
+            #[cfg(feature = "alt-svc")]
+            alt_svc_origins: 256,
         }
     }
 }
@@ -159,6 +170,14 @@ impl Builder {
         self
     }
 
+    /// How many origins the client keeps the alternative services of
+    /// (RFC 7838, default 256; 0 keeps none). See [`Client::alternatives`].
+    #[cfg(feature = "alt-svc")]
+    pub fn alt_svc_origins(mut self, max: usize) -> Self {
+        self.config.alt_svc_origins = max;
+        self
+    }
+
     /// The client.
     pub fn build(self) -> Client {
         Client {
@@ -166,6 +185,8 @@ impl Builder {
                 pool: Pool::new(self.config.max_idle_per_host, self.config.idle_timeout),
                 #[cfg(feature = "h2")]
                 h2: h2::Connections::default(),
+                #[cfg(feature = "alt-svc")]
+                alt_svc: Arc::new(alt_svc::Known::new(self.config.alt_svc_origins)),
                 config: self.config,
             }),
         }
@@ -184,6 +205,8 @@ struct Inner {
     pool: Pool,
     #[cfg(feature = "h2")]
     h2: h2::Connections,
+    #[cfg(feature = "alt-svc")]
+    alt_svc: Arc<alt_svc::Known>,
 }
 
 impl Default for Client {
@@ -233,30 +256,72 @@ impl Client {
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
+        let response = self.send(&key, head, body).await;
+        #[cfg(feature = "alt-svc")]
+        if let Ok(response) = &response {
+            self.inner
+                .alt_svc
+                .record_response(&alt_svc::origin_of(&key), &response.head);
+        }
+        response
+    }
+
+    /// The fresh alternative services that the origin of `uri` advertised
+    /// (RFC 7838), the most preferred first: from the `Alt-Svc` field of
+    /// its responses other than 421 (Misdirected Request), and over HTTP/2
+    /// from `ALTSVC` frames for it. The client does not use them, since
+    /// that needs a TLS certificate valid for the origin (§2.1); they are
+    /// there for the application to see.
+    #[cfg(feature = "alt-svc")]
+    pub fn alternatives(&self, uri: &Uri) -> Vec<hypertxt_core::alt_svc::Alternative> {
+        match (uri.scheme(), uri.authority()) {
+            (Some(scheme), Some(authority)) => self
+                .inner
+                .alt_svc
+                .get(&hypertxt_core::alt_svc::origin(scheme, authority)),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Forgets the alternative services not marked `persist`, as a client
+    /// should when its network changes (RFC 7838 §2.2).
+    #[cfg(feature = "alt-svc")]
+    pub fn network_changed(&self) {
+        self.inner.alt_svc.network_changed();
+    }
+
+    async fn send(
+        &self,
+        key: &Key,
+        head: RequestHead,
+        body: Body,
+    ) -> Result<Response<Body>, Error> {
         #[cfg(feature = "h2")]
         if let Some(config) = &self.inner.config.http2 {
             let connector = h2::Connector {
                 connect_timeout: self.inner.config.connect_timeout,
                 config: config.clone(),
                 idle_timeout: self.inner.config.idle_timeout,
+                #[cfg(feature = "alt-svc")]
+                alt_svc: self.inner.alt_svc.clone(),
             };
-            return self.inner.h2.send(&key, head, body, &connector).await;
+            return self.inner.h2.send(key, head, body, &connector).await;
         }
         let retry = if head.method.is_idempotent() {
             body.try_clone()
         } else {
             None
         };
-        let (pooled, reused) = match self.inner.pool.take(&key) {
+        let (pooled, reused) = match self.inner.pool.take(key) {
             Some(pooled) => (pooled, true),
-            None => (self.connect(&key).await?, false),
+            None => (self.connect(key).await?, false),
         };
         let retry_head = retry.as_ref().map(|_| head.clone());
-        let result = exchange::run(pooled, Request::new(head, body), self.pool_slot(&key)).await;
+        let result = exchange::run(pooled, Request::new(head, body), self.pool_slot(key)).await;
         match (result, retry, retry_head) {
             (Err(error), Some(body), Some(head)) if reused && exchange::is_stale(&error) => {
-                let pooled = self.connect(&key).await?;
-                exchange::run(pooled, Request::new(head, body), self.pool_slot(&key)).await
+                let pooled = self.connect(key).await?;
+                exchange::run(pooled, Request::new(head, body), self.pool_slot(key)).await
             }
             (result, _, _) => result,
         }
