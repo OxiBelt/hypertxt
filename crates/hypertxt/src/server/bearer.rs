@@ -20,7 +20,8 @@ use crate::error::ErrorKind;
 /// (§2.2) and the URI query (§2.3) are read only after
 /// [`accept_form_body`](Self::accept_form_body) and
 /// [`accept_uri_query`](Self::accept_uri_query); a request that uses more
-/// than one of the accepted ways is refused.
+/// than one of the accepted ways is refused, except that the body of a
+/// request with a `Bearer` `Authorization` is not read for a second token.
 ///
 /// Refused requests get no content and a `Bearer` challenge in
 /// `WWW-Authenticate` with the wrapper's `realm` (and `scope`, if set),
@@ -100,8 +101,11 @@ impl<S, F> RequireBearer<S, F> {
         })
     }
 
-    /// The `scope` that the challenges of requests without a token
-    /// announce (§3): scope tokens separated by single spaces.
+    /// The `scope` that the wrapper's own challenges announce (§3):
+    /// scope tokens separated by single spaces. It goes in the challenges
+    /// of requests without a token and in those with
+    /// `error="invalid_request"` or `error="invalid_token"` that the
+    /// wrapper makes; a challenge the check returns keeps its own.
     pub fn scope(mut self, scope: impl Into<String>) -> Result<Self, bearer::Error> {
         self.challenge = self.challenge.with_scope(scope)?;
         Ok(self)
@@ -109,10 +113,20 @@ impl<S, F> RequireBearer<S, F> {
 
     /// Accepts the `access_token` of an
     /// `application/x-www-form-urlencoded` request body (§2.2), which
-    /// servers MAY support. The body of such a request without
-    /// `Content-Encoding` is read into memory before the check, up to
-    /// `max_len` octets (a longer one gets `413 (Content Too Large)`),
-    /// and handed to the service in memory, without its trailers.
+    /// servers MAY support.
+    ///
+    /// The body of such a request without `Content-Encoding` and without
+    /// `Bearer` credentials in `Authorization` is read into memory before
+    /// the check, up to `max_len` octets (a longer one gets `413 (Content
+    /// Too Large)`), and handed to the service in memory, without its
+    /// trailers. The head is passed on unchanged, so its fields still
+    /// describe the body as received (`Content-Length` or
+    /// `Transfer-Encoding: chunked`, for instance), while the body is now
+    /// whole. The bound and the buffering apply only to those requests:
+    /// the body of a request with a `Bearer` `Authorization` is not read
+    /// and streams to the service as usual, so a token that such a
+    /// request also carries in its body is neither used nor refused as a
+    /// second method (§2).
     pub fn accept_form_body(mut self, max_len: usize) -> Self {
         self.form_body = Some(max_len);
         self
@@ -123,7 +137,13 @@ impl<S, F> RequireBearer<S, F> {
     /// tokens there, since URIs end up in logs, histories and `Referer`:
     /// accept it only for clients that cannot be changed. Responses to
     /// requests with a token there get `Cache-Control: private`, as §2.3
-    /// asks.
+    /// asks: the directive is appended as a field line of its own, which
+    /// adds it to the list of any `Cache-Control` the service set (RFC
+    /// 9110 §5.3).
+    ///
+    /// The request reaches the service with its target unchanged, so the
+    /// token stays visible to it, to its logs and to anything it passes
+    /// the URI on to: keep such URIs out of logs.
     pub fn accept_uri_query(mut self, accept: bool) -> Self {
         self.uri_query = accept;
         self
@@ -163,13 +183,14 @@ impl<S, F> RequireBearer<S, F> {
         self.refuse(self.challenge.clone().with_error(code))
     }
 
-    /// Reads the form body of `request` if it is accepted and the request
+    /// Takes the form body of `request` if it is accepted and the request
     /// has one: `Ok(None)` if not, and the response to refuse the request
-    /// with if it is too large or cannot be read.
+    /// with if it is too large or cannot be read. The caller puts the
+    /// body back with [`FormBody::restore`].
     async fn read_form(
         &self,
         request: &mut Request<Body>,
-    ) -> Result<Option<Vec<u8>>, Response<Body>> {
+    ) -> Result<Option<FormBody>, Response<Body>> {
         let Some(max_len) = self.form_body else {
             return Ok(None);
         };
@@ -192,22 +213,35 @@ impl<S, F> RequireBearer<S, F> {
         }
         let informational = request.body.informational().cloned();
         let body = std::mem::take(&mut request.body);
-        let data = match body.collect_limited(max_len).await {
-            Ok(data) => data,
-            Err(e) if matches!(e.kind(), ErrorKind::BodyTooLarge) => return Err(too_large()),
-            Err(_) => {
-                return Err(Response::new(
-                    ResponseHead::new(StatusCode::BAD_REQUEST),
-                    Body::empty(),
-                ));
-            }
-        };
-        let mut body = Body::full(data.clone());
-        if let Some(informational) = informational {
+        match body.collect_limited(max_len).await {
+            Ok(data) => Ok(Some(FormBody {
+                data,
+                informational,
+            })),
+            Err(e) if matches!(e.kind(), ErrorKind::BodyTooLarge) => Err(too_large()),
+            Err(_) => Err(Response::new(
+                ResponseHead::new(StatusCode::BAD_REQUEST),
+                Body::empty(),
+            )),
+        }
+    }
+}
+
+/// A form body read into memory, with what the body it came from carried
+/// besides its content.
+struct FormBody {
+    data: Vec<u8>,
+    informational: Option<tokio::sync::mpsc::Sender<ResponseHead>>,
+}
+
+impl FormBody {
+    /// Puts the body back into `request`, in memory.
+    fn restore(self, request: &mut Request<Body>) {
+        let mut body = Body::full(self.data);
+        if let Some(informational) = self.informational {
             body.set_informational(informational);
         }
         request.body = body;
-        Ok(Some(data))
     }
 }
 
@@ -222,9 +256,18 @@ where
         let Ok(credentials) = auth::authorization(request.headers()) else {
             return self.refuse_with(ErrorCode::InvalidRequest);
         };
-        let form = match self.read_form(&mut request).await {
-            Ok(form) => form,
-            Err(response) => return response,
+        // A request with a token in `Authorization` keeps its body
+        // unread: buffering it would only look for a second token.
+        let has_bearer = credentials
+            .as_ref()
+            .is_some_and(|c| c.scheme_is(bearer::SCHEME));
+        let form = if has_bearer {
+            None
+        } else {
+            match self.read_form(&mut request).await {
+                Ok(form) => form,
+                Err(response) => return response,
+            }
         };
         let head = &request.head;
         let query = head
@@ -239,7 +282,7 @@ where
             .map_or(&[][..], HeaderValue::as_bytes);
         let mut sources = TokenSources::new().authorization(credentials.as_ref());
         if let Some(form) = &form {
-            sources = sources.form_body(&head.method, content_type, form);
+            sources = sources.form_body(&head.method, content_type, &form.data);
         }
         if let Some(query) = query {
             sources = sources.accept_uri_query(query);
@@ -260,11 +303,16 @@ where
                 return self.refuse_with(code);
             }
         };
+        if let Some(form) = form {
+            form.restore(&mut request);
+        }
         let mut response = match (self.check)(token).await {
             Ok(identity) => self.inner.call(request, identity).await,
             Err(challenge) => self.refuse(challenge),
         };
         if private {
+            // Appended as a field line of its own: the same as adding
+            // the directive to the list (RFC 9110 §5.3).
             response.headers_mut().append(
                 HeaderName::CACHE_CONTROL,
                 HeaderValue::from_static("private"),

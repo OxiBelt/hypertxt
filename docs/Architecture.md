@@ -770,9 +770,11 @@ With `h1`, the `basic` and `bearer` features of `hypertxt` add:
   token, and returns the identity or refuses. A refused `Basic` request
   gets `401` with the challenge (`charset="UTF-8"` by default) whatever
   was wrong. `RequireBearer` reads the token from `Authorization`, and
-  from the form body (read into memory up to a caller-given bound) or the
-  URI query only by opt-in, and answers `401`, `400` or `403` with the
-  `Bearer` challenge and error code of RFC 6750 §3.1.
+  from the form body or the URI query only by opt-in, and answers `401`,
+  `400` or `403` with the `Bearer` challenge and error code of RFC 6750
+  §3.1. The form body is read into memory, up to a caller-given bound,
+  only for requests without a `Bearer` `Authorization`; a token in the
+  query stays in the target that the service and its logs see.
 
 With `h1`, `digest-auth` adds `client::DigestAuthenticator` and
 `server::RequireDigest` in the same way:

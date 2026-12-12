@@ -215,6 +215,10 @@ fn refuses_what_basic_cannot_send() {
         BasicAuthenticator::new(space.clone(), "a", "c\n").unwrap_err(),
         basic::Error::ControlCharacter
     );
+    assert_eq!(
+        BasicAuthenticator::new(space.clone(), "a\u{85}", "c").unwrap_err(),
+        basic::Error::ControlCharacter
+    );
     let authenticator = BasicAuthenticator::new(space, "a", "secret").unwrap();
     assert!(!format!("{authenticator:?}").contains("secret"));
     let bad_realm = RequireBasic::new(

@@ -48,9 +48,12 @@ use crate::body::Body;
 /// let service = RequireBasic::new(
 ///     "admin area",
 ///     |login: BasicLogin| async move {
-///         // Look the user up; compare the password in constant time.
-///         let ok = login.user_id() == "aladdin" && login.password_matches("open sesame");
-///         ok.then(|| login.user_id().to_owned())
+///         // Look the user up and compare the password in constant time,
+///         // both every time: stopping at an unknown user-id would tell
+///         // by the timing which user-ids exist.
+///         let user_ok = login.user_id() == "aladdin";
+///         let pass_ok = login.password_matches("open sesame");
+///         (user_ok & pass_ok).then(|| login.user_id().to_owned())
 ///     },
 ///     |_request: Request<Body>, user: String| async move {
 ///         Response::new(ResponseHead::new(StatusCode::OK), Body::from(format!("hello {user}")))

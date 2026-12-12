@@ -261,14 +261,16 @@ async fn form_body_by_opt_in() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::CONTENT_TOO_LARGE);
-    // A token in the body and the header: two ways.
+    // With a token in the header, the body is not read for a second
+    // one: it reaches the service as sent.
     let both = with_header(
         form(Method::POST, &uri, body),
         HeaderName::AUTHORIZATION,
         "Bearer mF_9.B5f-4.1JqM",
     );
     let response = Client::new().request(both).await.unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(text(response).await, format!("client-1 POST {body}"));
     // Other content types are left alone.
     let other = with_header(
         request(Method::POST, &uri, body),
@@ -277,6 +279,27 @@ async fn form_body_by_opt_in() {
     );
     let response = Client::new().request(other).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn form_body_bound_spares_requests_with_authorization() {
+    let (base, checks) = start(Box::new(|s| s.accept_form_body(16))).await;
+    // 37 octets, over the bound, without `access_token`.
+    let body = "name=aladdin&lamp=0123456789abcdefghi";
+    assert_eq!(body.len(), 37);
+    let request = with_header(
+        with_header(
+            request(Method::POST, &format!("{base}/r"), body),
+            HeaderName::CONTENT_TYPE,
+            FORM,
+        ),
+        HeaderName::AUTHORIZATION,
+        "Bearer mF_9.B5f-4.1JqM",
+    );
+    let response = Client::new().request(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(text(response).await, format!("client-1 POST {body}"));
     assert_eq!(checks.load(Ordering::SeqCst), 1);
 }
 

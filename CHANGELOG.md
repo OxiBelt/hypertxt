@@ -34,10 +34,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
   refused requests with the scheme's challenge: `401` for `Basic`
   whatever was wrong, and `401`, `400` or `403` with the error code of
   RFC 6750 §3.1 for `Bearer`, whose token is read from `Authorization`
-  and, by opt-in only, from a bounded form body or the URI query (with
-  `Cache-Control: private`). The passwords and tokens of the
-  authenticators are cleared when dropped, which adds `zeroize` as a
-  dependency of `hypertxt` with `security`.
+  and, by opt-in only, from a bounded form body (read only for requests
+  without a `Bearer` `Authorization`) or the URI query (with
+  `Cache-Control: private`). The passwords of `Basic` are cleared when
+  dropped, which adds `zeroize` as a dependency of `hypertxt` with
+  `basic`.
 - Fuzzing: the `security` topic, with the fuzz project depending on
   `hypertxt-security` with every mechanism feature, and its targets
   `sec_precis` (the PRECIS profiles of RFC 8265), `sec_ece` (the
