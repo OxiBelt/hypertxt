@@ -16,8 +16,11 @@
 //!
 //! The peer is untrusted. Every limit of [`Config`] bounds what it can make
 //! this endpoint buffer or do, and abuse that RFC 9113 cannot forbid
-//! (floods of resets, pings, settings or empty frames) ends the connection
-//! with `ENHANCE_YOUR_CALM`.
+//! (floods of resets, of streams it makes this endpoint reset, or of empty
+//! frames, and pings or settings whose answers it does not read) ends the
+//! connection with `ENHANCE_YOUR_CALM`. Pings and settings whose answers
+//! the peer reads are answered without a count: an application that wants
+//! a rate limit applies it around the connection.
 
 #[cfg(feature = "alt-svc")]
 mod altsvc;
@@ -91,7 +94,8 @@ pub struct Config {
     pub max_encoder_table_size: usize,
     /// How many streams the peer may cancel beyond the ones completed,
     /// before the connection ends with `ENHANCE_YOUR_CALM` (the "rapid
-    /// reset" attack). Default 100.
+    /// reset" attack). Streams the peer makes this endpoint reset before
+    /// it answered them count too ("MadeYouReset"). Default 100.
     pub max_cancelled_streams: u32,
     /// How many streams this endpoint may reset because of errors of the
     /// peer, before the connection ends with `ENHANCE_YOUR_CALM`. Default
@@ -366,6 +370,10 @@ pub enum SendError {
     WrongRole,
     /// The head or trailers cannot be sent in HTTP/2.
     InvalidHead(&'static str),
+    /// The content sent would not match the message's `content-length`
+    /// (RFC 9113 §8.1.1): more data than it declares, or an end before
+    /// all of it.
+    ContentLength,
     /// An extended `CONNECT` request (a head with a `protocol`) needs the
     /// server's `SETTINGS_ENABLE_CONNECT_PROTOCOL` (RFC 8441 §3), which
     /// has not arrived: either the server's settings did not come yet
@@ -392,6 +400,7 @@ impl fmt::Display for SendError {
             Self::InvalidStream => f.write_str("HTTP/2 stream cannot send this now"),
             Self::WrongRole => f.write_str("wrong HTTP/2 role for this message"),
             Self::InvalidHead(why) => write!(f, "invalid HTTP/2 message head: {why}"),
+            Self::ContentLength => f.write_str("HTTP/2 content does not match content-length"),
             #[cfg(feature = "extended-connect")]
             Self::ExtendedConnectDisabled => {
                 f.write_str("the HTTP/2 server did not enable extended CONNECT")
@@ -828,6 +837,27 @@ impl Connection {
         }
     }
 
+    /// Counts a peer stream ended before this endpoint finished answering
+    /// it against [`Config::max_cancelled_streams`].
+    fn note_cancelled(&mut self, id: StreamId) -> Result<(), ConnectionError> {
+        let unanswered = self
+            .streams
+            .get(&id)
+            .is_some_and(|s| !s.reset && s.send != stream::Half::Closed);
+        if self.is_local(id) || !unanswered {
+            return Ok(());
+        }
+        self.cancelled_streams = self.cancelled_streams.saturating_add(1);
+        let budget = self
+            .config
+            .max_cancelled_streams
+            .saturating_add(self.completed_streams);
+        if self.cancelled_streams > budget {
+            return Err(self.fail(ErrorCode::ENHANCE_YOUR_CALM, "too many cancelled streams"));
+        }
+        Ok(())
+    }
+
     /// Resets a stream because of an error of the peer: queues `RST_STREAM`
     /// and reports it. Too many such resets end the connection.
     fn stream_error(&mut self, id: StreamId, code: ErrorCode) -> Result<(), ConnectionError> {
@@ -835,6 +865,10 @@ impl Connection {
         if self.error_resets > self.config.max_error_resets {
             return Err(self.fail(ErrorCode::ENHANCE_YOUR_CALM, "too many stream errors"));
         }
+        // A peer can make this endpoint reset a stream as surely as reset
+        // it itself ("MadeYouReset", CVE-2025-8671): such a stream counts
+        // as cancelled too.
+        self.note_cancelled(id)?;
         let before = self.send_buf.len();
         let _ = frame::encode_rst_stream(&mut self.send_buf, id, code);
         let n = self.send_buf.len() - before;

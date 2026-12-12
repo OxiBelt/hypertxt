@@ -3,6 +3,7 @@
 
 #[cfg(feature = "alt-svc")]
 mod altsvc;
+mod conformance;
 mod exchange;
 #[cfg(feature = "extended-connect")]
 mod extended_connect;

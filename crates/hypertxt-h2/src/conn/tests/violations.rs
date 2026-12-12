@@ -56,11 +56,12 @@ fn frames_on_idle_streams() {
     frame::encode_window_update(&mut p.out, sid(3), 1).unwrap();
     p.expect_goaway(ErrorCode::PROTOCOL_ERROR);
 
-    // A client stream id that goes backwards is closed, not new.
+    // A client stream id that goes backwards is unexpected (RFC 9113
+    // §5.1.1).
     let mut p = Peer::server(Config::default());
     p.request(5, true);
     p.request(3, true);
-    p.expect_goaway(ErrorCode::STREAM_CLOSED);
+    p.expect_goaway(ErrorCode::PROTOCOL_ERROR);
 
     // An even stream from a client.
     let mut p = Peer::server(Config::default());
@@ -402,6 +403,63 @@ fn rapid_reset_is_stopped() {
     p.request(id, false);
     frame::encode_rst_stream(&mut p.out, sid(id), ErrorCode::CANCEL).unwrap();
     p.expect_goaway(ErrorCode::ENHANCE_YOUR_CALM);
+}
+
+#[test]
+fn made_you_reset_is_stopped() {
+    // Streams that the peer makes this endpoint reset (here with a
+    // `WINDOW_UPDATE` of 0) count like its own cancellations
+    // (CVE-2025-8671).
+    let zero_window_update = |p: &mut Peer, id: u32| {
+        let header = FrameHeader {
+            length: 4,
+            frame_type: FrameType::WINDOW_UPDATE,
+            flags: 0,
+            stream_id: sid(id),
+        };
+        p.out.extend_from_slice(&header.encode());
+        p.out.extend_from_slice(&[0, 0, 0, 0]);
+    };
+    let mut p = Peer::server(Config::default());
+    let mut id = 1;
+    for _ in 0..100 {
+        p.request(id, false);
+        zero_window_update(&mut p, id);
+        id += 2;
+    }
+    p.flush().unwrap();
+    p.answer();
+    p.request(id, false);
+    zero_window_update(&mut p, id);
+    p.expect_goaway(ErrorCode::ENHANCE_YOUR_CALM);
+}
+
+#[test]
+fn errors_on_answered_streams_are_not_cancellations() {
+    let mut p = Peer::server(Config::default());
+    let mut id = 1;
+    for _ in 0..300 {
+        p.request(id, false);
+        p.flush().unwrap();
+        p.conn
+            .send_response(
+                sid(id),
+                &hypertxt_core::ResponseHead::new(hypertxt_core::StatusCode::OK),
+                true,
+            )
+            .unwrap();
+        let header = FrameHeader {
+            length: 4,
+            frame_type: FrameType::WINDOW_UPDATE,
+            flags: 0,
+            stream_id: sid(id),
+        };
+        p.out.extend_from_slice(&header.encode());
+        p.out.extend_from_slice(&[0, 0, 0, 0]);
+        p.flush().unwrap();
+        p.answer();
+        id += 2;
+    }
 }
 
 #[test]

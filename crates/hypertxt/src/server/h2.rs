@@ -165,7 +165,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             // connections, so the responses in progress are given up.
             self.conn.abort(ErrorCode::NO_ERROR, "peer closed");
         }
-        let closed = self.transport.close(&mut self.conn).await;
+        let closed = self.transport.close(&mut self.conn, true).await;
         match self.conn.error() {
             Some(error) if error.code != ErrorCode::NO_ERROR => Err(error.clone().into()),
             _ => closed,
@@ -449,6 +449,16 @@ fn send_head(
         head.headers.remove(HeaderName::CONTENT_LENGTH);
         head.headers.remove(HeaderName::TRANSFER_ENCODING);
     }
+    // A declared length that the body cannot match would make the
+    // response malformed (RFC 9113 §8.1.1): answer 500 instead.
+    if has_body
+        && !tunnel
+        && let Some(length) = length
+        && let Some(declared) = head.headers.get(HeaderName::CONTENT_LENGTH)
+        && declared_length(declared.as_bytes()).is_some_and(|declared| declared != length)
+    {
+        return internal_error(conn, id);
+    }
     if has_body
         && !tunnel
         && !head.headers.contains(HeaderName::CONTENT_LENGTH)
@@ -468,6 +478,24 @@ fn send_head(
         // The head cannot be sent in HTTP/2.
         Err(_) => internal_error(conn, id),
     }
+}
+
+/// The length a `content-length` value declares: digits, or a list of
+/// equal ones (RFC 9110 §8.6), as the connection reads it. `None` when it
+/// is not valid, which the connection refuses by itself.
+fn declared_length(value: &[u8]) -> Option<u64> {
+    let mut declared = None;
+    for part in value.split(|&b| b == b',') {
+        let part = part.trim_ascii();
+        if part.is_empty() || !part.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        let n = std::str::from_utf8(part).ok()?.parse::<u64>().ok()?;
+        if declared.replace(n).is_some_and(|d| d != n) {
+            return None;
+        }
+    }
+    declared
 }
 
 /// Answers with 500 and no content, or resets the stream when even that
