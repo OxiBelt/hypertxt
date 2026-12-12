@@ -145,6 +145,8 @@ header_names! {
     LINK = "link";
     /// `link-template` (RFC 9652 §2).
     LINK_TEMPLATE = "link-template";
+    /// `sunset` (RFC 8594 §3).
+    SUNSET = "sunset";
 }
 
 impl HeaderName {

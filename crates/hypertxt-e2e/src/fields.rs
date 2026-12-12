@@ -1,21 +1,23 @@
 //! The header-field scenarios of the Docker end-to-end tests.
 //!
-//! The peers' servers and the `hypertxt-e2e` server answer `GET` of
-//! [`PATH`] with the same response fields: `Link` (RFC 8288, with an RFC
-//! 8187 `title*`), `Link-Template` (RFC 9652), `Content-Disposition` (RFC
-//! 6266), `Accept-CH` (RFC 8942) and `Deprecation` (RFC 9745). The
-//! `fields` command fetches them and prints what the `hypertxt` parsers
-//! read from them, one line per item, which the harness compares with
-//! `FIELDS_SUMMARY` in `tests/e2e/e2e.py`; the harness compares the values
-//! that the `hypertxt-e2e` server writes with `FIELDS` there.
+//! The peers' servers and the `hypertxt-e2e` server answer `GET` of [`PATH`]
+//! with the same response fields: `Link` (RFC 8288, with an RFC 8187 `title*`),
+//! `Link-Template` (RFC 9652), `Content-Disposition` (RFC 6266), `Accept-CH`
+//! (RFC 8942), `Deprecation` (RFC 9745) and `Sunset` (RFC 8594). The `fields`
+//! command fetches them and prints what the `hypertxt` parsers read from them,
+//! one line per item, which the harness compares with `FIELDS_SUMMARY` in
+//! `tests/e2e/e2e.py`; the harness compares the values that the `hypertxt-e2e`
+//! server writes with `FIELDS` there.
 
 use std::fmt::Write as _;
 
 use hypertxt::client_hints::AcceptCh;
 use hypertxt::content_disposition::ContentDisposition;
+use hypertxt::date::HttpDate;
 use hypertxt::deprecation::Deprecation;
 use hypertxt::link::{self, Link};
 use hypertxt::link_template::{self, LinkTemplate};
+use hypertxt::sunset::Sunset;
 use hypertxt::uri_template::{UriTemplate, Variables};
 use hypertxt::{HeaderMap, HeaderName};
 
@@ -24,6 +26,9 @@ pub(crate) const PATH: &str = "/fields";
 
 /// The date of the `Deprecation` field: 2023-06-30T23:59:59Z.
 const DEPRECATION: i64 = 1_688_169_599;
+/// The date of the `Sunset` field: 2018-12-31T23:59:59Z, the example of
+/// RFC 8594 §3.
+const SUNSET: i64 = 1_546_300_799;
 
 /// Adds the response fields of [`PATH`], written by the `hypertxt`
 /// serializers.
@@ -70,6 +75,9 @@ pub(crate) fn add(headers: &mut HeaderMap) -> Result<(), String> {
 
     let deprecation = Deprecation::new(DEPRECATION).map_err(|e| format!("deprecation: {e}"))?;
     headers.append(HeaderName::DEPRECATION, deprecation.to_header_value());
+
+    let sunset = HttpDate::from_unix_secs(SUNSET).ok_or("sunset date")?;
+    headers.append(HeaderName::SUNSET, Sunset::new(sunset).to_header_value());
     Ok(())
 }
 
@@ -134,6 +142,10 @@ pub(crate) fn summary(headers: &HeaderMap) -> Result<String, String> {
     let deprecation = Deprecation::parse_lines(values(&HeaderName::DEPRECATION))
         .map_err(|e| format!("deprecation: {e}"))?;
     let _ = writeln!(out, "deprecation {}", deprecation.date());
+
+    let sunset =
+        Sunset::parse_lines(values(&HeaderName::SUNSET)).map_err(|e| format!("sunset: {e}"))?;
+    let _ = writeln!(out, "sunset {sunset}");
     Ok(out)
 }
 
@@ -143,7 +155,7 @@ mod tests {
     use hypertxt::{HeaderMap, HeaderName, HeaderValue};
 
     /// `FIELDS` in `tests/e2e/e2e.py`, which the suites' servers send.
-    const FIELDS: [(&str, &str); 5] = [
+    const FIELDS: [(&str, &str); 6] = [
         (
             "link",
             "</chapter2>; rel=\"next\"; title*=UTF-8'de'n%C3%A4chstes%20Kapitel, \
@@ -161,6 +173,7 @@ mod tests {
         ),
         ("accept-ch", "sec-ch-ua-platform, sec-ch-ua-model"),
         ("deprecation", "@1688169599"),
+        ("sunset", "Mon, 31 Dec 2018 23:59:59 GMT"),
     ];
 
     /// `FIELDS_SUMMARY` in `tests/e2e/e2e.py`.
@@ -173,7 +186,8 @@ mod tests {
         content-disposition attachment filename=\"€ rates.txt\" \
         safe=\"€ rates.txt\"\n\
         accept-ch sec-ch-ua-platform sec-ch-ua-model\n\
-        deprecation 1688169599\n";
+        deprecation 1688169599\n\
+        sunset Mon, 31 Dec 2018 23:59:59 GMT\n";
 
     #[test]
     fn the_server_writes_the_fields() {
