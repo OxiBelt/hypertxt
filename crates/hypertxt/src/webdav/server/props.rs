@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hypertxt_core::webdav::xml::{Element, Name};
 use hypertxt_core::webdav::{
-    Condition, Depth, MultiStatus, PropFind, PropPatch, PropStat, Response as DavResponse,
+    Condition, Depth, MultiStatus, PropFind, PropPatch, PropStat, Response as DavResponse, Write,
     condition, property,
 };
 
@@ -73,7 +73,8 @@ impl Inner {
 
     /// The response for one resource.
     fn describe(&self, path: &DavPath, metadata: &Metadata, request: &PropFind) -> DavResponse {
-        let live = live(metadata);
+        let mut live = live(metadata);
+        live.extend(self.lock_properties(path));
         let dead = self.dead();
         let collection = metadata.is_dir();
         let mut found = Vec::new();
@@ -123,7 +124,8 @@ impl Inner {
             return Err(status(StatusCode::NOT_FOUND));
         };
         let collection = metadata.is_dir();
-        self.check_if(&exchange).await?;
+        let submitted = self.check_if(&exchange).await?;
+        self.check_locks(submitted.as_ref(), &[(&exchange.path, Write::Content)])?;
         let path = exchange.path.clone();
         let body = self.xml_body(exchange.body).await?;
         let instructions =

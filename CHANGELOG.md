@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt` (`webdav`): `webdav::FileSystem` supports locking (RFC
+  4918 class 2): `LOCK` and `UNLOCK`, lock tokens in `If`, 423 for writes
+  without the tokens of the locks they change, `DAV:lockdiscovery` and
+  `DAV:supportedlock`, with limits on the lock count and timeout.
 - `hypertxt` (`webdav`): `webdav::FileSystem`, a class 1 WebDAV server
   `Service` over a directory (`GET`, `HEAD`, `PUT`, `DELETE`, `MKCOL`,
   `COPY`, `MOVE`, `PROPFIND`, `PROPPATCH` with in-memory dead properties

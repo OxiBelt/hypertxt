@@ -108,7 +108,7 @@ async fn files_and_collections() {
     let fx = start().await;
     assert_eq!(
         fx.dav.options(&fx.url("/")).await.unwrap(),
-        [ComplianceClass::ONE]
+        [ComplianceClass::ONE, ComplianceClass::TWO]
     );
     fx.dav.mkcol(&fx.url("/docs/"), None).await.unwrap();
     assert_eq!(fx.put("/docs/a.txt", b"hello").await, StatusCode::CREATED);

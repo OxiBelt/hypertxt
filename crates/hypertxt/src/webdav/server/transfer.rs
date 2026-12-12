@@ -3,7 +3,7 @@
 use std::io;
 
 use hypertxt_core::webdav::{
-    Depth, MultiStatus, Response as DavResponse, parse_destination, parse_overwrite,
+    Depth, MultiStatus, Response as DavResponse, Write, parse_destination, parse_overwrite,
 };
 
 use super::files::{remove, temporary_name};
@@ -71,7 +71,17 @@ impl Inner {
         if self.aliases(&from, &to, &source, &target).await? {
             return Err(status(StatusCode::FORBIDDEN));
         }
-        self.check_if(&exchange).await?;
+        let conditions = self.check_if(&exchange).await?;
+        let at_destination = if replaced {
+            Write::Remove
+        } else {
+            Write::Create
+        };
+        let mut writes = vec![(&to, at_destination)];
+        if moving {
+            writes.push((&from, Write::Remove));
+        }
+        self.check_locks(conditions.as_ref(), &writes)?;
         let failures = if moving {
             self.relocate(&from, &to, &source, &target).await?
         } else {
@@ -81,15 +91,23 @@ impl Inner {
             }
             if replaced {
                 // The destination is deleted first (§9.8.4).
-                remove(&to.file(&self.root), &target)
-                    .await
-                    .map_err(io_error)?;
+                let removed = remove(&to.file(&self.root), &target).await;
+                // Locks go with the path they were on (§6, rule 8),
+                // also when the removal stopped partway.
+                self.drop_locks(&to);
+                removed.map_err(io_error)?;
                 self.dead().remove_tree(&to);
             }
             let copied = self.copy_tree(&from, &to, deep).await;
             failed_root(&copied.failures, &to)?;
             self.copy_properties(&from, &to, deep, copied.failures)
         };
+        // Locks stay with paths: those of a moved source go (§9.9); a
+        // moved resource is covered by the depth infinity locks above
+        // its new path.
+        if moving && failures.is_empty() {
+            self.drop_locks(&from);
+        }
         if !failures.is_empty() {
             let responses = failures
                 .into_iter()
@@ -143,12 +161,15 @@ impl Inner {
         };
         if let Some(aside) = aside {
             if tokio::fs::symlink_metadata(&to_file).await.is_ok() {
-                // A hidden name nothing can reach; a failure only costs
-                // space.
+                // The destination was replaced, and its locks go with it
+                // (§9.9.3). The old one has a hidden name nothing can
+                // reach; a failure to remove it only costs space.
+                self.drop_locks(to);
                 let _ = remove(&aside, target).await;
             } else if tokio::fs::rename(&aside, &to_file).await.is_err() {
                 // The destination is gone from its name, which the
                 // answer must not hide.
+                self.drop_locks(to);
                 return Err(status(StatusCode::INTERNAL_SERVER_ERROR));
             }
         }
