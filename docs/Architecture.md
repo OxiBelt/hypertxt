@@ -634,6 +634,8 @@ on them.
 | `link` | `link` | Web Linking, the `Link` field (RFC 8288, which obsoletes RFC 5988): permissive parsing as in its Appendix B, building, common relation types; enables `ext-value` | Done |
 | `uri-template` | `uri_template` | URI Templates (RFC 6570), levels 1 to 4: parsing and expansion | Done |
 | `link-template` | `link_template` | The `Link-Template` field (RFC 9652): templated links in a Structured Field, expanded to `Link`s; enables `sf`, `uri-template` and `link` | Done |
+| `iri` | `iri` | Internationalized Resource Identifiers (RFC 3987): IRI references on `uri::Reference`, resolution, mapping to URIs and back | Done; no IDNA, Unicode normalization or bidirectional checks, which need Unicode tables |
+| `origin` | `origin` | The Web origin concept (RFC 6454): origins of URI references, comparison, ASCII serialization and the `Origin` field | Done; no IDNA and no Unicode serialization |
 | `client-hints` | `client_hints` | HTTP Client Hints (RFC 8942): the `Accept-CH` field; enables `sf` | Done; the per-origin opt-in store of the client needs secure transports and waits for TLS |
 | `deprecation` | `deprecation` | The `Deprecation` field (RFC 9745): a Structured Field Date, compared with a `Sunset` date; enables `sf` | Done |
 | `sunset` | `sunset` | The `Sunset` field (RFC 8594): an HTTP-date in any of its formats, written as an IMF-fixdate, compared with the current time and a `Deprecation` date | Done |

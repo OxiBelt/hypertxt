@@ -66,7 +66,7 @@ use in `hypertxt` where one is needed:
 | Links | RFC 8288 (`link`, obsoletes RFC 5988) | Done |
 | URI Templates | RFC 6570 (`uri-template`) | Done |
 | `Link-Template` | RFC 9652 (`link-template`) | Done |
-| IRIs and origins | RFC 3987, RFC 6454, on the RFC 3986 parser | Planned |
+| IRIs and origins | RFC 3987 (`iri`), RFC 6454 (`origin`), on the RFC 3986 parser; no IDNA | Done |
 | Client Hints | RFC 8942 (`client-hints`): `Accept-CH`; the client's opt-in store waits for TLS, since only secure transports may opt in | Done |
 | Deprecation and sunset | RFC 9745 (`deprecation`), RFC 8594 (`sunset`) | Done |
 | JSON | RFC 8259 (`json`), the base of the next row | Done |
