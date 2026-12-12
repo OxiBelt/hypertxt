@@ -249,6 +249,14 @@ impl Client {
     /// connection when a pooled connection turns out to be closed before
     /// any response arrives, if its method is idempotent (RFC 9110 §9.2.2):
     /// the server may have acted on the first attempt.
+    ///
+    /// A `CONNECT` request must have an empty body and no framing fields
+    /// (RFC 9110 §9.3.6). Over HTTP/1.1, protocol switches are not taken: a
+    /// 101 (Switching Protocols) response or a 2xx response to `CONNECT`
+    /// ends the exchange with an empty body and the connection is dropped,
+    /// so no data of another protocol is ever sent optimistically
+    /// (RFC 9931), and the connection of a refused `CONNECT` is not reused.
+    /// With HTTP/2 prior knowledge, `CONNECT` is not supported.
     pub async fn request(&self, request: Request<Body>) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
@@ -349,6 +357,19 @@ impl Client {
             && !head.headers.contains(HeaderName::USER_AGENT)
         {
             head.headers.append(HeaderName::USER_AGENT, agent.clone());
+        }
+        // A CONNECT request has no content (RFC 9110 §9.3.6); data meant for
+        // the tunnel waits for the 2xx response (RFC 9931 §8), which this
+        // client does not take: it is refused before any connection.
+        if head.method == Method::CONNECT
+            && (body.length() != Some(0)
+                || head.headers.contains(HeaderName::CONTENT_LENGTH)
+                || head.headers.contains(HeaderName::TRANSFER_ENCODING))
+        {
+            return Err(hypertxt_h1::Error::from(hypertxt_h1::ErrorKind::User(
+                hypertxt_h1::UserError::InvalidHead,
+            ))
+            .into());
         }
         if !head.headers.contains(HeaderName::CONTENT_LENGTH)
             && !head.headers.contains(HeaderName::TRANSFER_ENCODING)
