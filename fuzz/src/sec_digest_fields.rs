@@ -3,12 +3,13 @@
 //!
 //! The first byte chooses the mode.
 //!
-//! - Fields: a candidate selector, data to digest, then a field value,
-//!   also split at its first line feed into two field lines. Read as a
-//!   `Content-Digest` and as a `Want-Content-Digest` field, it holds one
-//!   entry per registered key of the Dictionary, with that member's value;
-//!   it writes back (whole, and split into two lines) to a value that
-//!   parses equal; the two lines parse as their combination. `verify`
+//! - Fields: a candidate selector, data to digest, then a field value;
+//!   one with a line feed never parses and is read instead as two field
+//!   lines, split at the first line feed, whose combination is the value
+//!   checked. Read as a `Content-Digest` and as a `Want-Content-Digest`
+//!   field, the value holds one entry per registered key of its
+//!   Dictionary, with that member's value; it writes back (whole, and
+//!   split into two lines) to a value that parses equal. `verify`
 //!   against digests of the data agrees with an oracle: a mismatch in any
 //!   supported algorithm fails, deprecated digests never match, and the
 //!   matched and unchecked algorithms are those of the field in order; a
@@ -83,9 +84,23 @@ fn fields(input: &mut Input<'_>) {
         .iter()
         .position(|&b| b == b'\n')
         .map(|i| (&text[..i], &text[i + 1..]));
-    let dict = Dictionary::parse(text);
-    digest_field(text, lines, dict.as_ref().ok(), data, selector);
-    want_field(text, lines, dict.as_ref().ok(), selector);
+    // Two field lines are checked as their combination (RFC 9110 §5.3).
+    let combined;
+    let value = match lines {
+        Some((a, b)) => {
+            assert!(matches!(
+                DigestField::parse(text),
+                Err(FieldError::Parse(_))
+            ));
+            assert!(matches!(WantDigest::parse(text), Err(FieldError::Parse(_))));
+            combined = [a, b", ", b].concat();
+            &combined[..]
+        }
+        None => text,
+    };
+    let dict = Dictionary::parse(value);
+    digest_field(value, lines, dict.as_ref().ok(), data, selector);
+    want_field(value, lines, dict.as_ref().ok(), selector);
 }
 
 /// The registered members of `dict`, in order.
@@ -95,23 +110,19 @@ fn registered(dict: &Dictionary) -> Vec<(Algorithm, &ListEntry)> {
         .collect()
 }
 
+/// Checks the `Content-Digest` field `value`, sent as `lines` when there
+/// are two, against its Dictionary `dict`.
 fn digest_field(
-    text: &[u8],
+    value: &[u8],
     lines: Option<(&[u8], &[u8])>,
     dict: Option<&Dictionary>,
     data: &[u8],
     selector: u8,
 ) {
-    let parsed = DigestField::parse(text);
-    if let Some((a, b)) = lines {
-        let mut combined = a.to_vec();
-        combined.extend_from_slice(b", ");
-        combined.extend_from_slice(b);
-        assert_eq!(
-            DigestField::parse_lines([a, b]),
-            DigestField::parse(&combined)
-        );
-    }
+    let parsed = match lines {
+        Some((a, b)) => DigestField::parse_lines([a, b]),
+        None => DigestField::parse(value),
+    };
     let Some(dict) = dict else {
         assert!(matches!(parsed, Err(FieldError::Parse(_))));
         return;
@@ -279,17 +290,18 @@ fn check_want(want: &WantDigest, selector: u8) {
     }
 }
 
-fn want_field(text: &[u8], lines: Option<(&[u8], &[u8])>, dict: Option<&Dictionary>, selector: u8) {
-    let parsed = WantDigest::parse(text);
-    if let Some((a, b)) = lines {
-        let mut combined = a.to_vec();
-        combined.extend_from_slice(b", ");
-        combined.extend_from_slice(b);
-        assert_eq!(
-            WantDigest::parse_lines([a, b]),
-            WantDigest::parse(&combined)
-        );
-    }
+/// Checks the `Want-*` field `value`, sent as `lines` when there are two,
+/// against its Dictionary `dict`.
+fn want_field(
+    value: &[u8],
+    lines: Option<(&[u8], &[u8])>,
+    dict: Option<&Dictionary>,
+    selector: u8,
+) {
+    let parsed = match lines {
+        Some((a, b)) => WantDigest::parse_lines([a, b]),
+        None => WantDigest::parse(value),
+    };
     let Some(dict) = dict else {
         assert!(matches!(parsed, Err(FieldError::Parse(_))));
         return;

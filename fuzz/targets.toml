@@ -255,4 +255,4 @@ sources = ["crates/hypertxt-security/src/digest_fields/**", "crates/hypertxt-cor
 
 [targets.sec_signatures]
 topic = "security"
-sources = ["crates/hypertxt-security/src/signatures/**", "crates/hypertxt-security/src/crypto/signature.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto/signature.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/hypertxt-core/src/sf/**"]
+sources = ["crates/hypertxt-security/src/signatures/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/signature.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto/signature.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/hypertxt-core/src/sf/**"]

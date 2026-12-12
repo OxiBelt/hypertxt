@@ -7,9 +7,9 @@
 //!   component, in order, each starting with the serialized identifier,
 //!   then the `@signature-params` line with the serialized parameters; it
 //!   is ASCII without CR, within the length limit, and each line is the
-//!   line of the base of that component alone. A base that cannot be built
-//!   fails with the error of its first failing component, a repeated
-//!   component or a limit.
+//!   line of the base of that component alone (without a length limit).
+//!   A base that cannot be built fails with the error of its first
+//!   failing component, a repeated component or a limit.
 //! - A signature of the fuzzed fields that verifies with the fuzzed key is
 //!   that key's signature of the base of its parameters.
 
@@ -137,10 +137,9 @@ pub(super) fn check_base(
 ) -> Result<String, Error> {
     let components = params.components();
     let result = signatures::signature_base(message, params, config);
-    // Each component alone, with the default length limit.
-    let alone_config = config
-        .clone()
-        .with_max_base_len(Config::DEFAULT_MAX_BASE_LEN);
+    // Each component alone, without a length limit: a line that fits in
+    // the whole base can exceed the limit with its own parameters line.
+    let alone_config = config.clone().with_max_base_len(usize::MAX);
     let alone = |id: &ComponentId| {
         signatures::signature_base(message, &SignatureParams::new([id.clone()]), &alone_config)
     };
