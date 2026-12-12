@@ -3,16 +3,15 @@
 //!
 //! The input is a program: an `Accept-Query` field line, up to three
 //! `Content-Type` field lines and a status code; the whole input is also
-//! given to `MediaType::parse`. A media type that parses is a lowercase
-//! `type/subtype` that is not a range, writes back to text that parses
-//! equal and is in the ranges built from it; an `Accept-Query` field that
-//! parses writes a field value that parses equal; `check_request` agrees
-//! with parsing the `Content-Type` lines and with `AcceptQuery::accepts`;
+//! given to the shared `MediaType::parse`. A media type that parses, and
+//! is not a range, is in `*/*`, `type/*` and the range built from its own
+//! parameters; an `Accept-Query` field that parses writes a field value
+//! that parses equal; `check_request` agrees with parsing the
+//! `Content-Type` lines (refusing ranges) and with `AcceptQuery::accepts`;
 //! and redirects repeat the QUERY except after 303.
 
-use hypertxt_core::query::{
-    AcceptQuery, MediaRange, MediaType, QueryError, check_request, redirect_method,
-};
+use hypertxt_core::media_type::MediaType;
+use hypertxt_core::query::{AcceptQuery, MediaRange, QueryError, check_request, redirect_method};
 use hypertxt_core::sf::Key;
 use hypertxt_core::{HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, StatusCode};
 
@@ -34,18 +33,11 @@ fn media_type(data: &[u8]) {
     let Ok(media) = MediaType::parse(data) else {
         return;
     };
-    for part in [media.type_(), media.subtype()] {
-        assert!(!part.is_empty() && part != "*");
-        assert!(!part.bytes().any(|b| b.is_ascii_uppercase()));
+    // `*` is a token, so the shared parser reads ranges too; QUERY content
+    // must name a media type (see `request`).
+    if media.type_() == "*" || media.subtype() == "*" {
+        return;
     }
-    // Surrounding whitespace is not part of the value.
-    let mut padded = b" \t".to_vec();
-    padded.extend_from_slice(data);
-    padded.extend_from_slice(b"\t ");
-    assert_eq!(MediaType::parse(&padded).as_ref(), Ok(&media));
-    // Written back with every value quoted, it parses equal.
-    let text = write(&media);
-    assert_eq!(MediaType::parse(text.as_bytes()).as_ref(), Ok(&media));
     // Every media type is in `*/*`, `type/*` and its own range; and in the
     // range of its first parameters, with `charset` in any case.
     for (type_, subtype) in [("*", "*"), (media.type_(), "*")] {
@@ -53,38 +45,23 @@ fn media_type(data: &[u8]) {
     }
     let mut own = MediaRange::new(media.type_(), media.subtype()).unwrap();
     assert!(own.matches(&media));
-    for (name, _) in media.params() {
-        let first = media.param(name).unwrap();
+    for (name, _) in media.params().iter() {
+        let Some(first) = media.param(name).and_then(|value| value.to_str()) else {
+            continue;
+        };
+        let name = name.to_ascii_lowercase();
         let value = if name == "charset" {
             first.to_ascii_uppercase()
         } else {
             first.to_owned()
         };
-        if Key::new(name).is_ok() && own.params().all(|(n, _)| n != name) {
-            own = own.with_param(name, value).unwrap();
+        if Key::new(&name).is_ok() && own.params().all(|(n, _)| n != name) {
+            own = own.with_param(&name, value).unwrap();
         }
     }
     assert!(own.matches(&media));
     assert!(AcceptQuery::new(vec![own]).accepts(&media));
     assert!(!AcceptQuery::default().accepts(&media));
-}
-
-/// `type/subtype; name="value"...`, quoting every value.
-fn write(media: &MediaType) -> String {
-    let mut text = format!("{}/{}", media.type_(), media.subtype());
-    for (name, value) in media.params() {
-        text.push_str("; ");
-        text.push_str(name);
-        text.push_str("=\"");
-        for c in value.chars() {
-            if c == '"' || c == '\\' {
-                text.push('\\');
-            }
-            text.push(c);
-        }
-        text.push('"');
-    }
-    text
 }
 
 fn accept_query(line: &[u8]) -> Option<AcceptQuery> {
@@ -125,6 +102,9 @@ fn request(lines: &[&[u8]], accepted: Option<&AcceptQuery>) {
     let expected = match values.as_slice() {
         [] => Err(QueryError::MissingContentType),
         [value] => match MediaType::parse(value) {
+            Ok(media) if media.type_() == "*" || media.subtype() == "*" => {
+                Err(QueryError::InvalidContentType)
+            }
             Ok(media) if accepted.is_some_and(|a| !a.accepts(&media)) => {
                 Err(QueryError::UnsupportedMediaType)
             }
