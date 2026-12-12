@@ -43,7 +43,8 @@ const OWN_PRECONDITIONS: [HeaderName; 6] = [
 /// 10008 §2.7) when [`CacheOptions::method`] makes it cacheable. A QUERY
 /// request is keyed on its content and on the fields that describe it
 /// (`Content-Type`, `Content-Encoding`, `Content-Language` and
-/// `Content-Location`), compared exactly; only content held in memory
+/// `Content-Location`), compared byte for byte and not normalized (so
+/// `Text/Plain` and `text/plain` are kept apart); only content held in memory
 /// ([`Body::full`]), without trailers and of at most
 /// [`max_body`](Self::max_body) bytes, is cached, and the key's copy of
 /// it counts towards the cache's size. Other methods go to the origin.
@@ -298,7 +299,7 @@ pub(super) async fn send(
         .iter()
         .any(|name| head.headers.contains(name));
     let mut key = CacheKey::new(&head).filter(|key| sent_as(key, &head));
-    if query {
+    if query && cacheable && !own {
         key = key.and_then(|key| with_content(key, &head, &body, cache.max_body));
     }
     let replay = body.try_clone();

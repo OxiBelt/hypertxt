@@ -18,7 +18,10 @@ use hypertxt::{
 
 /// Counts the requests that reach the server, and answers every request
 /// with a fresh response that echoes its method, `Content-Type` and
-/// content, or just `ok` for the query string `short`.
+/// content, or just `ok` for the query string `short`. For the query
+/// string `etag`, the response must be revalidated (`no-cache`, `ETag`),
+/// and the server answers `304` only to a revalidation that carries the
+/// content `abc`.
 async fn start(hits: Arc<AtomicUsize>) -> String {
     let server = Server::builder().bind("127.0.0.1:0").await.unwrap();
     let addr = server.local_addr().unwrap();
@@ -37,8 +40,27 @@ async fn start(hits: Arc<AtomicUsize>) -> String {
                 HeaderName::CACHE_CONTROL,
                 HeaderValue::from_static("max-age=60"),
             );
-            if head.path.as_ref().and_then(|path| path.query()) == Some("short") {
-                return Response::new(response, Body::from("ok"));
+            match head.path.as_ref().and_then(|path| path.query()) {
+                Some("short") => return Response::new(response, Body::from("ok")),
+                Some("etag") => {
+                    response.headers.insert(
+                        HeaderName::CACHE_CONTROL,
+                        HeaderValue::from_static("no-cache"),
+                    );
+                    response
+                        .headers
+                        .insert(HeaderName::ETAG, HeaderValue::from_static("\"v1\""));
+                    if head.headers.contains(&HeaderName::IF_NONE_MATCH) {
+                        response.status = if content == b"abc" {
+                            StatusCode::NOT_MODIFIED
+                        } else {
+                            StatusCode::BAD_REQUEST
+                        };
+                        return Response::new(response, Body::empty());
+                    }
+                    return Response::new(response, Body::from("tagged"));
+                }
+                _ => {}
             }
             let echo = format!(
                 "{} {content_type} {}",
@@ -69,6 +91,21 @@ async fn send(client: &Client, head: RequestHead, body: Body) -> String {
 
 async fn query(client: &Client, uri: &str, content_type: &'static str, content: &str) -> String {
     let head = head(Method::QUERY, uri, Some(content_type));
+    send(client, head, Body::from(content.to_owned())).await
+}
+
+/// A QUERY with `fields` besides `Content-Type: text/plain`.
+async fn query_with(
+    client: &Client,
+    uri: &str,
+    fields: &[(HeaderName, &'static str)],
+    content: &str,
+) -> String {
+    let mut head = head(Method::QUERY, uri, Some("text/plain"));
+    for (name, value) in fields {
+        head.headers
+            .append(name.clone(), HeaderValue::from_static(value));
+    }
     send(client, head, Body::from(content.to_owned())).await
 }
 
@@ -159,10 +196,69 @@ async fn streamed_or_large_query_content_is_not_cached() {
     assert_eq!(hits.load(Ordering::SeqCst), 4);
     assert!(cache.is_empty());
 
-    // Content within the limit is cached, and its copy in the key counts
-    // towards the cache's size.
+    // Content within the limit is cached.
     query(&client, &short, "text/plain", "small").await;
     query(&client, &short, "text/plain", "small").await;
     assert_eq!(hits.load(Ordering::SeqCst), 5);
     assert_eq!(cache.len(), 1);
+}
+
+#[tokio::test]
+async fn every_content_field_is_part_of_the_key() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let uri = format!("{}?short", start(hits.clone()).await);
+    let client = Client::builder().cache(query_cache()).build();
+
+    let variants: [&[(HeaderName, &'static str)]; 4] = [
+        &[],
+        &[(HeaderName::CONTENT_ENCODING, "identity")],
+        &[(HeaderName::CONTENT_LANGUAGE, "en")],
+        &[(HeaderName::CONTENT_LOCATION, "/q/1")],
+    ];
+    for fields in variants {
+        query_with(&client, &uri, fields, "same").await;
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 4);
+    for fields in variants {
+        query_with(&client, &uri, fields, "same").await;
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 4);
+
+    // The same bytes split differently between a field and the content
+    // are another request.
+    query_with(&client, &uri, &[(HeaderName::CONTENT_LANGUAGE, "a")], "b").await;
+    query_with(&client, &uri, &[], "ab").await;
+    assert_eq!(hits.load(Ordering::SeqCst), 6);
+}
+
+#[tokio::test]
+async fn revalidation_sends_the_content_again() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let uri = format!("{}?etag", start(hits.clone()).await);
+    let cache = query_cache();
+    let client = Client::builder().cache(cache.clone()).build();
+
+    assert_eq!(query(&client, &uri, "text/plain", "abc").await, "tagged");
+    // The server answers `304` only if the revalidation carries `abc`.
+    assert_eq!(query(&client, &uri, "text/plain", "abc").await, "tagged");
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    assert_eq!(cache.len(), 1);
+}
+
+#[tokio::test]
+async fn the_content_in_the_key_counts_towards_the_size() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let uri = format!("{}?short", start(hits.clone()).await);
+    // The response (`ok` and its head) fits; with a 2000-byte key it does
+    // not.
+    let cache = MemoryCache::new(1000)
+        .with_options(CacheOptions::private().method(Method::QUERY))
+        .max_body(4000);
+    let client = Client::builder().cache(cache.clone()).build();
+    query(&client, &uri, "text/plain", "small").await;
+    assert_eq!(cache.len(), 1);
+    cache.clear();
+    let large = "x".repeat(2000);
+    query(&client, &uri, "text/plain", &large).await;
+    assert!(cache.is_empty());
 }
