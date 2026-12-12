@@ -74,6 +74,8 @@ of each, not two. A newer push to a pull request cancels the runs of the
 older one (a `concurrency` group per workflow and pull request); runs on
 `main`, tags and schedules are never cancelled, and the release preflight
 needs the `push` runs of the tagged `main` commit.
+The fuzz workflow runs on pull requests, weekly and by hand, and cancels
+the runs of an older push to a pull request the same way.
 
 ## Dependencies
 
