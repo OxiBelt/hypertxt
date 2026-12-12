@@ -97,6 +97,8 @@ fn content_type_is_required() {
         (&["sql"][..], QueryError::InvalidContentType),
         (&[""][..], QueryError::InvalidContentType),
         (&["*/*"][..], QueryError::InvalidContentType),
+        (&["text/*"][..], QueryError::InvalidContentType),
+        (&["*/plain"][..], QueryError::InvalidContentType),
     ] {
         let got = check_request(&query(fields), None).unwrap_err();
         assert_eq!(got, error, "{fields:?}");
@@ -104,6 +106,24 @@ fn content_type_is_required() {
     }
     let media_type = check_request(&query(&["Application/SQL; charset=utf-8"]), None).unwrap();
     assert_eq!(media_type.subtype(), "sql");
+    // Only a whole `*` makes a range.
+    let media_type = check_request(&query(&["text/*x"]), None).unwrap();
+    assert_eq!(media_type.subtype(), "*x");
+}
+
+#[test]
+fn quoted_parameter_values_may_hold_obs_text() {
+    // RFC 9110 §5.6.4 allows obs-text in quoted strings; the value cannot
+    // match an `Accept-Query` range, whose values are ASCII.
+    let mut head = query(&[]);
+    head.headers.append(
+        HeaderName::CONTENT_TYPE,
+        HeaderValue::from_bytes(b"text/plain; charset=\"\xff\"").unwrap(),
+    );
+    assert!(check_request(&head, None).is_ok());
+    let accepted = AcceptQuery::parse(b"text/plain;charset=utf-8").unwrap();
+    let error = check_request(&head, Some(&accepted)).unwrap_err();
+    assert_eq!(error, QueryError::UnsupportedMediaType);
 }
 
 #[test]
