@@ -9,10 +9,16 @@
 //! share (dates in [`date`], media types in [`media_type`], entity tags in
 //! [`etag`]), and the RFC 4648 data [`encoding`]s that field values use
 //! for binary data.
-//! The protocol crates
-//! (`hypertxt-h1`, `hypertxt-h2` and later `hypertxt-h3`) map their wire
-//! formats onto these types, so code written against them does not depend
-//! on the negotiated HTTP version.
+//!
+//! Optional parts of the semantics are features, each a module:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
+//!
+//! The protocol crates (`hypertxt-h1`, `hypertxt-h2` and later
+//! `hypertxt-h3`) map their wire formats onto these types, so code written
+//! against them does not depend on the negotiated HTTP version.
 //!
 //! The types validate what they hold against the rules that every HTTP
 //! version shares; each protocol layer adds its own stricter wire rules.
@@ -79,6 +85,8 @@ compile_error!(
 
 #[cfg(feature = "alt-svc")]
 pub mod alt_svc;
+#[cfg(feature = "auth")]
+pub mod auth;
 #[cfg(feature = "client-hints")]
 pub mod client_hints;
 #[cfg(feature = "content-disposition")]

@@ -26,6 +26,7 @@ returns without panicking.
 
 | Target | Topic | Input | Checks |
 |---|---|---|---|
+| `core_auth` | core | a `WWW-Authenticate`, `Authorization` or `Authentication-Info` value | `hypertxt_core::auth`: challenges, credentials and parameters that parse write values that parse equal (each challenge alone and the list joined); schemes are tokens, parameter names unique lowercase tokens, `token68` data valid |
 | `core_encoding` | core | text to decode, bytes to encode | Every RFC 4648 encoding of `hypertxt_core::encoding`: a text that decodes is the canonical encoding of the result (base16 up to case); a failed decoding leaves the output unchanged; lenient decoding accepts a superset with equal results; any bytes encode to ASCII of the announced length and decode back |
 | `core_alt_svc` | core | clock and age selector, then a field value | `hypertxt_core::alt_svc`: a value that parses writes back to text that parses equal, alternatives have a protocol and a bounded `ma`, and a two-origin cache stays within its bounds, returns only fresh alternatives and keeps only persistent ones after a network change |
 | `core_field` | core | a field value | `hypertxt_core::field`: list elements (with and without comments) are non-empty, trimmed and in order; parameters write back and parse equal; quoted strings and comments consume nothing on error and their delimiters on success; anything written as a token or quoted string reads back; weights round-trip |
