@@ -328,7 +328,11 @@ impl ServerConnection {
             return Ok(());
         }
         // A 101 names the protocols it switches to (RFC 9110 §15.2.2).
-        if status == StatusCode::SWITCHING_PROTOCOLS && !head.headers.contains(HeaderName::UPGRADE)
+        if status == StatusCode::SWITCHING_PROTOCOLS
+            && !head
+                .headers
+                .get_all(HeaderName::UPGRADE)
+                .any(|value| !value.as_bytes().trim_ascii().is_empty())
         {
             return Err(Error::user(UserError::InvalidHead));
         }

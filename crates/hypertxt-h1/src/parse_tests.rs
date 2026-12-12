@@ -279,3 +279,35 @@ fn response_line_folding() {
         ErrorKind::Field
     );
 }
+
+#[test]
+fn request_line_limit_counts_the_line_only() {
+    let limits = Limits {
+        max_head_size: 32,
+        ..Limits::DEFAULT
+    };
+    // Empty lines fill the limit: 431, not 414.
+    let mut bytes = b"\r\n".repeat(15);
+    bytes.extend_from_slice(b"GE");
+    assert_eq!(
+        parse_request(&bytes, &limits).unwrap_err().kind(),
+        ErrorKind::HeadTooLarge
+    );
+    // An incomplete line under the limit waits for more.
+    assert_eq!(parse_request(b"GET /aaaa", &limits), Ok(None));
+}
+
+#[test]
+fn folded_lines_are_not_fields() {
+    let limits = Limits {
+        max_fields: 2,
+        ..Limits::DEFAULT
+    };
+    let bytes = b"HTTP/1.1 200 OK\r\nA: 1\r\n 2\r\n 3\r\nB: 4\r\n\r\n";
+    let (head, _) = parse_response(bytes, &limits).unwrap().unwrap();
+    assert_eq!(head.headers.get("a").unwrap().as_bytes(), b"1 2 3");
+    // A folded length is still checked as a whole.
+    let bytes = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n 5\r\n\r\n";
+    let (head, _) = parse_response(bytes, &Limits::DEFAULT).unwrap().unwrap();
+    assert!(crate::framing::response_framing(&Method::GET, &head).is_err());
+}

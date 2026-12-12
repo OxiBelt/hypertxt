@@ -587,3 +587,29 @@ async fn dropped_requests_do_not_wait_for_a_stuck_peer() {
         "the exchange still holds the request body"
     );
 }
+
+#[test]
+fn error_responses_need_no_timer() {
+    // Without timeouts the server uses no timer, which a runtime may lack.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let config = Server::builder()
+            .header_read_timeout(None)
+            .keep_alive_timeout(None)
+            .config();
+        let (mut client, server) = tokio::io::duplex(4096);
+        let serve = async {
+            let _ = hypertxt::server::serve_connection(server, &echo, &config).await;
+        };
+        let talk = async {
+            client.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+            let mut response = Vec::new();
+            client.read_to_end(&mut response).await.unwrap();
+            response
+        };
+        let ((), response) = tokio::join!(serve, talk);
+        assert!(response.starts_with(b"HTTP/1.1 400 Bad Request\r\n"));
+    });
+}

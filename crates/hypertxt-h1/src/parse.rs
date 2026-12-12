@@ -49,8 +49,10 @@ pub fn parse_request(buf: &[u8], limits: &Limits) -> Parsed<RequestHead> {
         // A request line that alone exceeds the limit: 414 rather than
         // 431 (RFC 9112 §3).
         Err(error) if error.kind() == ErrorKind::HeadTooLarge => {
+            // The request line fills most of the limit, not the empty
+            // lines before it.
             let window = &buf[skipped..buf.len().min(limits.max_head_size)];
-            if !window.contains(&b'\n') {
+            if !window.contains(&b'\n') && window.len() > skipped {
                 return Err(ErrorKind::RequestLineTooLong.into());
             }
             return Err(error);
@@ -263,6 +265,12 @@ fn parse_fields(bytes: &[u8], limits: &Limits) -> Result<HeaderMap, Error> {
 /// Parses the field lines of a response, where a user agent replaces
 /// obsolete line folding with SP rather than refusing it (RFC 9112 §5.2).
 fn parse_folded_fields(bytes: &[u8], limits: &Limits) -> Result<HeaderMap, Error> {
+    if !bytes
+        .windows(3)
+        .any(|w| matches!(w, [b'\r', b'\n', b' ' | b'\t']))
+    {
+        return parse_fields(bytes, limits);
+    }
     let mut lines: Vec<Vec<u8>> = Vec::new();
     for line in field_lines(bytes) {
         let line = line?;
