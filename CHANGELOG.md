@@ -115,6 +115,20 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `hypertxt-core`: API catalogs (RFC 9727) in the `api_catalog` module,
   behind the `api-catalog` feature (on by default in `hypertxt`): the
   well-known path, profile, catalog documents and `api-catalog` links.
+- Docker end-to-end tests: WebDAV and Early Hints scenarios. curl and the
+  hypertxt WebDAV client run the same requests (collections, files,
+  properties, `COPY`, `MOVE` and locks) against nginx's WebDAV module,
+  Apache httpd's mod_dav and the hypertxt file system server; curl and the
+  hypertxt client read 103 (Early Hints) from the hypertxt server and,
+  on HTTP/2, from httpd. The
+  httpd suite moves to the Debian httpd image, whose APR has the DBM
+  driver that mod_dav_fs needs for dead properties.
+- `hypertxt-core`: the `tcn` feature (passed on by `hypertxt`) with
+  `tcn`, transparent content negotiation (RFC 2295): `Negotiate`, `TCN`
+  and `Variant-Vary`, structured entity tags, list and choice responses,
+  506 (Variant Also Negotiates) for a variant that negotiates too, and
+  feature negotiation: feature sets, predicates, features attributes and
+  `Accept-Features`; and `Alternates` with its variant descriptions.
 - `hypertxt-core`: the `delta` feature (passed on by `hypertxt`) with
   `delta`, the negotiation of delta encoding (RFC 3229): `A-IM`, `IM`,
   `Delta-Base`, delta requests and the 226 (IM Used) and 406 heads,

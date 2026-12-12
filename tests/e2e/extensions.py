@@ -1,0 +1,293 @@
+"""Scenarios of HTTP extensions: WebDAV (RFC 4918) and Early Hints (RFC 8297).
+
+`e2e.py` adds them to every suite next to its plain scenarios, as
+`Scenario.extension`:
+
+- `webdav`: a client runs the steps of `STEPS` in a new collection of a
+  WebDAV server and checks every answer. curl runs them one request at a
+  time; `hypertxt-e2e dav-client` runs them with the hypertxt WebDAV
+  client and prints the name of each step that passed. The servers are
+  the suites' own (nginx's WebDAV module, Apache httpd's mod_dav, see
+  `peer/`) and `hypertxt-e2e dav-server`, the hypertxt file system server.
+  A server's profile says which steps it supports: nginx only has the
+  methods that change the namespace (`basic`); Apache httpd and hypertxt
+  also have properties and locks (`class2`, RFC 4918 compliance class 2);
+- `hints`: `GET HINTS_PATH` from a server that sends 103 (Early Hints)
+  with `HINTS_LINK` before its final response: the plain `hypertxt-e2e
+  server`, and Apache httpd on HTTP/2 (`H2EarlyHint`, `SUITE_HINTS`).
+  curl prints every response head it gets; `hypertxt-e2e hints` prints the
+  interim responses as `HINTS`, then the body and version as `client`.
+  nginx sends Early Hints only from a proxied backend, and httpd none on
+  HTTP/1.1, so those have no hints scenarios.
+
+This module only builds commands and checks outputs; `e2e.py` runs them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+# The body of the file the WebDAV steps write: the plain scenarios' body.
+CONTENT = "hypertxt-e2e\n"
+
+EXTENSIONS = ("webdav", "hints")
+
+# The WebDAV profiles: `class2` servers run all steps, `basic` ones those
+# without `Step.class2`.
+PROFILES = ("basic", "class2")
+# The profile of each suite's server, and of the hypertxt server.
+SUITE_PROFILES = {"nginx": "basic", "httpd": "class2"}
+HYPERTXT_PROFILE = "class2"
+
+# Where the collections of the scenarios go, by server: the suites' servers
+# serve WebDAV under `/dav/` (their other paths are read-only), the
+# hypertxt server from its root.
+PEER_DAV_PATH = "/dav/"
+HYPERTXT_DAV_PATH = "/"
+
+# The hypertxt WebDAV server: its port, and the empty directory it
+# serves, a tmpfs owned by the user of the image.
+HYPERTXT_DAV_PORT = 8080
+HYPERTXT_DAV_ROOT = "/srv"
+HYPERTXT_DAV_TMPFS = f"{HYPERTXT_DAV_ROOT}:uid=65532,gid=65532,mode=0700,size=16m"
+
+HINTS_PATH = "/hints"
+# The HTTP versions (`Protocol.version`) on which each suite's server sends
+# Early Hints for `HINTS_PATH`.
+SUITE_HINTS: dict[str, tuple[str, ...]] = {"nginx": (), "httpd": ("2",)}
+HINTS_LINK = "</style.css>; rel=preload; as=style"
+# What `hypertxt-e2e hints` prints for the interim responses.
+HINTS = f"103 {HINTS_LINK}\n"
+
+NAMESPACE = "urn:hypertxt-e2e"
+XML_TYPE = 'application/xml; charset="utf-8"'
+PROPFIND_ALL = (
+    '<?xml version="1.0" encoding="utf-8"?>'
+    '<D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>'
+)
+PROPPATCH_COLOR = (
+    '<?xml version="1.0" encoding="utf-8"?>'
+    f'<D:propertyupdate xmlns:D="DAV:" xmlns:E="{NAMESPACE}">'
+    "<D:set><D:prop><E:color>blue</E:color></D:prop></D:set>"
+    "</D:propertyupdate>"
+)
+PROPFIND_COLOR = (
+    '<?xml version="1.0" encoding="utf-8"?>'
+    f'<D:propfind xmlns:D="DAV:" xmlns:E="{NAMESPACE}">'
+    "<D:prop><E:color/></D:prop></D:propfind>"
+)
+LOCKINFO = (
+    '<?xml version="1.0" encoding="utf-8"?>'
+    '<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope>'
+    "<D:locktype><D:write/></D:locktype></D:lockinfo>"
+)
+
+
+@dataclass(frozen=True)
+class Step:
+    """One request of the WebDAV scenarios and what its answer must be."""
+
+    name: str
+    method: str
+    # The member of the collection the request is for; "" for the
+    # collection itself.
+    member: str
+    # The statuses that pass.
+    statuses: tuple[int, ...]
+    # Request fields; `{base}` is the collection's URL and `{token}` the
+    # lock token that the `lock` step got.
+    headers: tuple[str, ...] = ()
+    body: str | None = None
+    # Text the response body must contain.
+    contains: tuple[str, ...] = ()
+    # Whether only `class2` servers run the step: properties and locks.
+    class2: bool = False
+    # Whether the response body must be `CONTENT`.
+    content: bool = False
+    # The statuses that pass on a `basic` server, if they differ.
+    basic_statuses: tuple[int, ...] | None = None
+
+    def passes(self, profile: str, status: int) -> bool:
+        if profile == "basic" and self.basic_statuses is not None:
+            return status in self.basic_statuses
+        return status in self.statuses
+
+
+# nginx answers `COPY` and `MOVE` of a file with 204 (No Content) also when
+# the destination did not exist, where RFC 4918 §9.8.5 and §9.9.4 ask for
+# 201 (Created); the `basic` profile accepts either.
+NGINX_TRANSFER = (201, 204)
+
+
+STEPS: tuple[Step, ...] = (
+    Step("mkcol", "MKCOL", "", (201,)),
+    Step("options", "OPTIONS", "", (200, 204), class2=True),
+    Step("put", "PUT", "a.txt", (201,),
+         headers=("Content-Type: text/plain",), body=CONTENT),
+    Step("get", "GET", "a.txt", (200,), content=True),
+    Step("propfind", "PROPFIND", "", (207,),
+         headers=("Depth: 1", f"Content-Type: {XML_TYPE}"), body=PROPFIND_ALL,
+         contains=("a.txt<", f"getcontentlength>{len(CONTENT)}<"), class2=True),
+    Step("proppatch", "PROPPATCH", "a.txt", (207,),
+         headers=(f"Content-Type: {XML_TYPE}",), body=PROPPATCH_COLOR,
+         contains=(" 200 ",), class2=True),
+    Step("propfind-dead", "PROPFIND", "a.txt", (207,),
+         headers=("Depth: 0", f"Content-Type: {XML_TYPE}"), body=PROPFIND_COLOR,
+         contains=(">blue<",), class2=True),
+    Step("copy", "COPY", "a.txt", (201,),
+         headers=("Destination: {base}b.txt", "Overwrite: F"),
+         basic_statuses=NGINX_TRANSFER),
+    Step("move", "MOVE", "b.txt", (201,),
+         headers=("Destination: {base}c.txt", "Overwrite: F"),
+         basic_statuses=NGINX_TRANSFER),
+    Step("get-moved", "GET", "c.txt", (200,), content=True),
+    Step("get-source", "GET", "b.txt", (404,)),
+    Step("lock", "LOCK", "a.txt", (200,),
+         headers=("Depth: 0", "Timeout: Second-60", f"Content-Type: {XML_TYPE}"),
+         body=LOCKINFO, contains=("{token}",), class2=True),
+    Step("put-locked", "PUT", "a.txt", (423,),
+         headers=("Content-Type: text/plain",), body=CONTENT, class2=True),
+    Step("put-token", "PUT", "a.txt", (204,),
+         headers=("Content-Type: text/plain", "If: (<{token}>)"), body=CONTENT,
+         class2=True),
+    Step("unlock", "UNLOCK", "a.txt", (204,),
+         headers=("Lock-Token: <{token}>",), class2=True),
+    Step("delete", "DELETE", "", (204,)),
+    Step("get-deleted", "GET", "c.txt", (404,)),
+)
+
+
+def steps(profile: str) -> list[Step]:
+    """The steps a server of `profile` runs, in order."""
+    if profile not in PROFILES:
+        raise ValueError(f"unknown WebDAV profile {profile!r}")
+    return [step for step in STEPS if profile == "class2" or not step.class2]
+
+
+def collection(server_path: str, client: str, protocol: str) -> str:
+    """The path of a scenario's collection: one per client and protocol, so
+    the scenarios of a run never share one."""
+    return f"{server_path}{client}-{protocol}/"
+
+
+@dataclass
+class CurlSession:
+    """The state of the curl steps of one scenario."""
+
+    # The collection's URL, with its final `/`.
+    base: str
+    profile: str
+    # The HTTP version every answer must have, as curl's `%{http_version}`.
+    version: str
+    token: str | None = None
+    passed: list[str] = field(default_factory=list)
+
+    def arguments(self, step: Step) -> list[str]:
+        """curl's arguments for `step`, after the protocol's."""
+        arguments = ["--request", step.method]
+        for header in step.headers:
+            if "{token}" in header and self.token is None:
+                raise ValueError(f"step {step.name} needs the lock token")
+            value = header.replace("{base}", self.base)
+            arguments += ["--header", value.replace("{token}", self.token or "")]
+        if step.body is not None:
+            arguments += ["--data-binary", step.body]
+        # The status and the fields some steps check, after the body.
+        arguments += [
+            "--write-out",
+            "\n%{http_code}\n%{http_version}\n%header{lock-token}\n%header{dav}",
+            self.base + step.member,
+        ]
+        return arguments
+
+    def check(self, step: Step, status: int, output: str, errors: str) -> str | None:
+        """Check curl's result for `step`; return the failure, or None."""
+        if status != 0:
+            return f"curl exited with {status}: {errors.strip()}"
+        body, code, version, lock_token, dav = split_curl_output(output)
+        if code == 0:
+            return f"no status in curl's output {output!r}"
+        if version != self.version:
+            return f"HTTP/{version}, expected HTTP/{self.version}"
+        if not step.passes(self.profile, code):
+            return f"{step.method} answered {code}: {body!r}"
+        if step.content and body != CONTENT:
+            return f"body {body!r}, expected {CONTENT!r}"
+        if step.name == "options":
+            classes = {part.strip() for part in dav.split(",")}
+            if not {"1", "2"} <= classes:
+                return f"DAV: {dav!r}, expected classes 1 and 2"
+        if step.name == "lock":
+            token = lock_token.strip()
+            if not (token.startswith("<") and token.endswith(">") and len(token) > 2):
+                return f"Lock-Token: {lock_token!r}"
+            self.token = token[1:-1]
+        for text in step.contains:
+            text = text.replace("{token}", self.token or "")
+            if text not in body:
+                return f"no {text!r} in {body!r}"
+        self.passed.append(step.name)
+        return None
+
+
+def split_curl_output(output: str) -> tuple[str, int, str, str, str]:
+    """The body, status, HTTP version, `Lock-Token` and `DAV` of a curl
+    step's output; the status is 0 if the output has none."""
+    parts = output.rsplit("\n", 4)
+    if len(parts) != 5:
+        return output, 0, "", "", ""
+    body, code, version, lock_token, dav = parts
+    try:
+        status = int(code)
+    except ValueError:
+        status = 0
+    return body, status, version, lock_token, dav
+
+
+def check_webdav(
+    client: str, profile: str, status: int, output: str, errors: str
+) -> str | None:
+    """Check a WebDAV scenario: every step of `profile` passed, in order.
+    `output` names the steps that passed, one per line, as
+    `hypertxt-e2e dav-client` prints them and `e2e.py` collects them from
+    the curl steps."""
+    expected = [step.name for step in steps(profile)]
+    passed = output.split()
+    if status != 0 or passed != expected:
+        done = ", ".join(passed) or "no step"
+        return f"{client} exited with {status} after {done}: {errors.strip()}"
+    return None
+
+
+def curl_hints_arguments() -> list[str]:
+    """curl's arguments that print every response head, then the body and
+    the version."""
+    return ["--fail", "--dump-header", "-", "--write-out", "\n%{http_version}"]
+
+
+def check_hints(
+    client: str, version: str, status: int, output: str, errors: str
+) -> str | None:
+    """Check a client's result for `GET HINTS_PATH`."""
+    if status != 0:
+        return f"{client} exited with {status}: {errors.strip()}"
+    rest, _, negotiated = output.rpartition("\n")
+    if negotiated != version:
+        return f"HTTP/{negotiated}, expected HTTP/{version}"
+    if client == "hypertxt":
+        if rest != HINTS + CONTENT:
+            return f"read {rest!r}, expected {HINTS + CONTENT!r}"
+        return None
+    # curl: the heads, each ended by an empty line, then the body.
+    heads = rest.replace("\r\n", "\n").split("\n\n")
+    body = heads.pop()
+    if body != CONTENT or len(heads) != 2:
+        return f"read {rest!r}, expected a 103 and a final head, then {CONTENT!r}"
+    interim = heads[0].split("\n")
+    links = [line.split(":", 1)[1].strip() for line in interim[1:]
+             if line.lower().startswith("link:")]
+    if interim[0].split()[1:2] != ["103"] or links != [HINTS_LINK]:
+        return f"interim response {heads[0]!r}, expected 103 with Link {HINTS_LINK!r}"
+    if heads[1].split()[1:2] != ["200"]:
+        return f"final response {heads[1]!r}, expected 200"
+    return None

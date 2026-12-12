@@ -26,6 +26,8 @@ hypertxt = { path = "../hypertxt", default-features = false, features = [
     "redirect",
     "extended-connect",
     "ws",
+    # The WebDAV scenarios (src/webdav.rs).
+    "webdav",
     # The header-field scenarios (src/fields.rs).
     "client-hints",
     "content-disposition",

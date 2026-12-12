@@ -59,6 +59,7 @@
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
+//! | `tcn` | [`tcn`] | Transparent content negotiation (RFC 2295) |
 //!
 //! Without a feature, since it needs no more than a status code and a
 //! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers
@@ -171,8 +172,10 @@ pub mod sf;
 mod status;
 #[cfg(feature = "sunset")]
 pub mod sunset;
-#[cfg(any(feature = "patch", feature = "delta"))]
+#[cfg(any(feature = "patch", feature = "delta", feature = "tcn"))]
 mod syntax;
+#[cfg(feature = "tcn")]
+pub mod tcn;
 mod token;
 pub mod uri;
 #[cfg(feature = "uri-template")]
