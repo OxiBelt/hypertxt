@@ -81,6 +81,8 @@ pub const TARGETS: &[Target] = &[
     ("header_fields", crate::header_fields, header_fields),
     ("uri_templates", crate::uri_templates, uri_templates),
     ("json_formats", crate::json_formats, json_formats),
+    ("sec_precis", crate::sec_precis, crate::sec_precis::seeds),
+    ("sec_ece", crate::sec_ece, crate::sec_ece::seeds),
 ];
 
 /// Programs for `ws_conn`: a server and a client receiving fragments,

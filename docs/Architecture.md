@@ -27,8 +27,9 @@ which layers are implemented.
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
 The cargo-fuzz project in `fuzz/` is not a workspace member: it depends on
-`hypertxt-core`, `hypertxt-h1`, `hypertxt-h2` and `hypertxt-ws` by path and
-fuzzes their untrusted-input surfaces ([Fuzz targets](../fuzz/README.md)).
+`hypertxt-core`, `hypertxt-h1`, `hypertxt-h2`, `hypertxt-ws` and
+`hypertxt-security` by path and fuzzes their untrusted-input surfaces
+([Fuzz targets](../fuzz/README.md)).
 
 The dependency graph points one way: `hypertxt` depends on the protocol
 crates and re-exports `hypertxt-core` at its root, and each protocol crate
