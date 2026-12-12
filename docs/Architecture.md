@@ -644,6 +644,7 @@ on them.
 | `linkset` | `linkset` | Link sets (RFC 9264): `application/linkset` and `application/linkset+json`, converted to and from `Link`s; enables `link` and `json` | Done |
 | `api-catalog` | `api_catalog` | API catalogs (RFC 9727): the `/.well-known/api-catalog` path, the profile, catalog documents and `api-catalog` links; enables `linkset` | Done; serving the well-known URI is meant for HTTPS and waits for TLS |
 | `query` | `query` | The QUERY method (RFC 10008): `Accept-Query`, media types and ranges, request checks, redirect methods; needs `sf` | Done |
+| `incremental` | `incremental` | Incremental forwarding (RFC 10036): the `Incremental` field, `Proxy-Status` refusals (RFC 9209); needs `sf` | Done |
 
 `sf` parses exactly as RFC 9651 §4.2 says, without recursion and with
 allocations proportional to the input, so the field size limits of the
