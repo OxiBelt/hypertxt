@@ -365,6 +365,70 @@ mod rustcrypto {
     }
 
     #[test]
+    fn update_challenge_refuses_dropping_userhash() {
+        use rfc_3_9_1::*;
+        let stale = |userhash: bool| {
+            let mut value = CHALLENGE_SHA256.replace(NONCE, "new-nonce") + ", stale=true";
+            if userhash {
+                value.push_str(", userhash=true");
+            }
+            DigestChallenge::parse(&challenge(&value)).unwrap()
+        };
+        let hashed = format!("{CHALLENGE_SHA256}, userhash=true");
+        let mut session = client(&hashed, "Mufasa", "Circle of Life");
+        assert_eq!(
+            session.update_challenge(stale(false)).unwrap_err(),
+            Error::UserhashDowngrade
+        );
+        // The session is unchanged: same nonce, user name still hashed.
+        assert!(session.challenge().userhash());
+        assert_eq!(session.challenge().nonce(), NONCE.as_bytes());
+        session.update_challenge(stale(true)).unwrap();
+        let text = header(&session.authorize("GET", "/", None).unwrap());
+        assert!(text.contains("userhash=true"), "{text}");
+        // A session without userhash takes a challenge that adds it.
+        let mut plain = client(CHALLENGE_SHA256, "Mufasa", "Circle of Life");
+        plain.update_challenge(stale(false)).unwrap();
+        plain.update_challenge(stale(true)).unwrap();
+        assert!(plain.challenge().userhash());
+    }
+
+    #[test]
+    fn update_challenge_refuses_dropping_auth_int_once_used() {
+        use rfc_3_9_1::*;
+        let stale = |qop: &str| {
+            let value = CHALLENGE_SHA256
+                .replace(NONCE, "new-nonce")
+                .replace("auth, auth-int", qop)
+                + ", stale=true";
+            DigestChallenge::parse(&challenge(&value)).unwrap()
+        };
+        // Before any auth-int request, a challenge with auth only is
+        // taken.
+        let mut session = client(CHALLENGE_SHA256, "Mufasa", "Circle of Life");
+        session.authorize("GET", "/", None).unwrap();
+        session.update_challenge(stale("auth")).unwrap();
+        // Once a request used auth-int, the next challenge must offer it.
+        let mut session = client(CHALLENGE_SHA256, "Mufasa", "Circle of Life");
+        let entity = EntityDigest::compute(provider(), Algorithm::Sha256, b"body").unwrap();
+        let a = session.authorize("POST", "/", Some(&entity)).unwrap();
+        assert!(header(&a).contains("qop=auth-int"));
+        assert_eq!(
+            session.update_challenge(stale("auth")).unwrap_err(),
+            Error::QopDowngrade
+        );
+        assert_eq!(session.challenge().nonce(), NONCE.as_bytes());
+        assert_eq!(session.nonce_count(), 1);
+        session.update_challenge(stale("auth-int")).unwrap();
+        session.update_challenge(stale("auth, auth-int")).unwrap();
+        // It stays a requirement after a stale challenge.
+        assert_eq!(
+            session.update_challenge(stale("auth")).unwrap_err(),
+            Error::QopDowngrade
+        );
+    }
+
+    #[test]
     fn session_algorithms_keep_their_cnonce() {
         use rfc_3_9_1::*;
         let value = CHALLENGE_SHA256.replace("SHA-256", "SHA-256-sess");

@@ -12,9 +12,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `qop` `auth` and `auth-int` (with an incremental entity digest),
   `userhash`, `username*` (RFC 8187), the PRECIS profiles under
   `charset=UTF-8`, `stale`, `opaque` and `domain`. The client picks the
-  strongest challenge, refuses a new challenge with a weaker algorithm,
-  keeps the nonce count, checks the `rspauth` of `Authentication-Info` in
-  constant time, and takes its `nextnonce` only after a successful check;
+  strongest challenge, refuses a new challenge in the session with a
+  weaker algorithm, without the `userhash` it had or without the
+  `auth-int` it used, keeps the nonce count, checks the `rspauth` of
+  `Authentication-Info` in constant time, and takes its `nextnonce` only
+  after a successful check;
   the server builds challenges, verifies credentials against a password
   or a stored `H(A1)` with the same work for unknown users and a caller
   hook for nonce freshness and replays, builds `Authentication-Info`, and

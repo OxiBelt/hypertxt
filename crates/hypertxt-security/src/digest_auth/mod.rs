@@ -27,7 +27,12 @@
 //! server's order), a client takes the strongest challenge: `SHA-512-256`,
 //! then `SHA-256`, then `MD5`, and the server's order among equals. A
 //! session then refuses a new challenge (such as a `stale=true` one) with
-//! a weaker algorithm: [`DigestClient::update_challenge`].
+//! a weaker algorithm, without the `userhash` it had, or without the
+//! `auth-int` it used: [`DigestClient::update_challenge`]. A new session
+//! ([`DigestClient::new`]) takes whatever challenge it is given: a caller
+//! that builds one after a challenge without `stale=true` keeps its own
+//! minimum (such as the previous session's algorithm) and checks the new
+//! challenge against it.
 //!
 //! The quality of protection is `auth` or `auth-int` (§3.3). RFC 7616
 //! makes `qop` mandatory, so the `qop`-less computation of RFC 2069 and
@@ -312,6 +317,12 @@ pub enum Error {
     RealmMismatch,
     /// A new challenge whose algorithm is weaker than the session's.
     AlgorithmDowngrade,
+    /// A new challenge without `userhash=true` for a session whose
+    /// challenge had it, which would send the user name in the clear.
+    UserhashDowngrade,
+    /// A new challenge without `auth-int` for a session that used it,
+    /// which would leave request bodies without integrity protection.
+    QopDowngrade,
     /// `Authentication-Info` does not match the request it answers: its
     /// `qop`, `cnonce` or `nc` differ.
     AuthenticationInfoMismatch,
@@ -340,6 +351,8 @@ impl fmt::Display for Error {
             Self::NonceCountExhausted => f.write_str("Digest: nonce count exhausted"),
             Self::RealmMismatch => f.write_str("Digest: challenge for another realm"),
             Self::AlgorithmDowngrade => f.write_str("Digest: challenge with a weaker algorithm"),
+            Self::UserhashDowngrade => f.write_str("Digest: challenge without userhash"),
+            Self::QopDowngrade => f.write_str("Digest: challenge without auth-int"),
             Self::AuthenticationInfoMismatch => {
                 f.write_str("Digest: Authentication-Info does not match the request")
             }
