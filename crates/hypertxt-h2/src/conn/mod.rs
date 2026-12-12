@@ -98,6 +98,15 @@ pub struct Config {
     /// `CONTINUATION` frames without data or `END_HEADERS`, may arrive in a
     /// row. Default 100.
     pub max_empty_frames: u32,
+    /// Whether a server accepts extended `CONNECT` requests (RFC 8441):
+    /// it sends `SETTINGS_ENABLE_CONNECT_PROTOCOL` 1, and requests with a
+    /// `:protocol` pseudo-header field reach the application with
+    /// [`RequestHead::protocol`](hypertxt_core::RequestHead::protocol)
+    /// set. A client ignores it: whether it may send such requests is the
+    /// server's setting, see [`Connection::peer_enables_connect_protocol`].
+    /// Default off.
+    #[cfg(feature = "extended-connect")]
+    pub enable_connect_protocol: bool,
 }
 
 impl Default for Config {
@@ -115,6 +124,8 @@ impl Default for Config {
             max_error_resets: 1024,
             max_control_backlog: 64 << 10,
             max_empty_frames: 100,
+            #[cfg(feature = "extended-connect")]
+            enable_connect_protocol: false,
         }
     }
 }
@@ -154,7 +165,22 @@ impl Config {
         if role == Role::Client {
             settings.push(Setting::new(SettingId::ENABLE_PUSH, 0));
         }
+        #[cfg(feature = "extended-connect")]
+        if role == Role::Server && self.enable_connect_protocol {
+            settings.push(Setting::new(SettingId::ENABLE_CONNECT_PROTOCOL, 1));
+        }
         settings
+    }
+
+    /// Whether this endpoint accepts `:protocol` in requests it receives.
+    fn accepts_extended_connect(&self, role: Role) -> bool {
+        #[cfg(feature = "extended-connect")]
+        return role == Role::Server && self.enable_connect_protocol;
+        #[cfg(not(feature = "extended-connect"))]
+        {
+            let _ = role;
+            false
+        }
     }
 }
 
@@ -284,6 +310,13 @@ pub enum SendError {
     WrongRole,
     /// The head or trailers cannot be sent in HTTP/2.
     InvalidHead(&'static str),
+    /// An extended `CONNECT` request (a head with a `protocol`) needs the
+    /// server's `SETTINGS_ENABLE_CONNECT_PROTOCOL` (RFC 8441 §3), which
+    /// has not arrived: either the server's settings did not come yet
+    /// ([`Connection::peer_settings_received`]) or it does not support
+    /// extended `CONNECT`.
+    #[cfg(feature = "extended-connect")]
+    ExtendedConnectDisabled,
 }
 
 impl fmt::Display for SendError {
@@ -295,6 +328,10 @@ impl fmt::Display for SendError {
             Self::InvalidStream => f.write_str("HTTP/2 stream cannot send this now"),
             Self::WrongRole => f.write_str("wrong HTTP/2 role for this message"),
             Self::InvalidHead(why) => write!(f, "invalid HTTP/2 message head: {why}"),
+            #[cfg(feature = "extended-connect")]
+            Self::ExtendedConnectDisabled => {
+                f.write_str("the HTTP/2 server did not enable extended CONNECT")
+            }
         }
     }
 }
@@ -307,6 +344,9 @@ struct PeerSettings {
     max_concurrent_streams: u32,
     initial_window_size: u32,
     max_frame_size: u32,
+    /// `SETTINGS_ENABLE_CONNECT_PROTOCOL` (RFC 8441 §3).
+    #[cfg(feature = "extended-connect")]
+    enable_connect_protocol: bool,
 }
 
 /// A field block being received across `CONTINUATION` frames.
@@ -358,6 +398,8 @@ pub struct Connection {
     peer: PeerSettings,
     /// Whether the peer acknowledged our settings.
     settings_acked: bool,
+    /// Whether the peer's first `SETTINGS` frame arrived.
+    peer_settings_seen: bool,
     /// The initial stream window the peer applies to what it sends: until
     /// it acknowledges our settings, the larger of 65,535 and ours.
     recv_initial_window: u32,
@@ -442,8 +484,11 @@ impl Connection {
                 max_concurrent_streams: u32::MAX,
                 initial_window_size: DEFAULT_INITIAL_WINDOW_SIZE,
                 max_frame_size: DEFAULT_MAX_FRAME_SIZE,
+                #[cfg(feature = "extended-connect")]
+                enable_connect_protocol: false,
             },
             settings_acked: false,
+            peer_settings_seen: false,
             recv_initial_window,
             encoder,
             decoder,
@@ -575,6 +620,22 @@ impl Connection {
         self.state == State::Closed
             || ((self.goaway_sent.is_some() || self.goaway_received.is_some())
                 && self.streams.values().all(Stream::is_closed))
+    }
+
+    /// Whether the peer's first `SETTINGS` frame arrived. Until then the
+    /// peer's settings have their initial values.
+    pub fn peer_settings_received(&self) -> bool {
+        self.peer_settings_seen
+    }
+
+    /// Whether the peer, a server, allows extended `CONNECT` requests
+    /// (`SETTINGS_ENABLE_CONNECT_PROTOCOL` 1, RFC 8441 §3). A client must
+    /// not send them before; it can tell with
+    /// [`peer_settings_received`](Self::peer_settings_received) whether
+    /// the answer may still change.
+    #[cfg(feature = "extended-connect")]
+    pub fn peer_enables_connect_protocol(&self) -> bool {
+        self.peer.enable_connect_protocol
     }
 
     /// The peer's `SETTINGS_MAX_CONCURRENT_STREAMS` (`u32::MAX` until it

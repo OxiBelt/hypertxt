@@ -235,10 +235,12 @@ bytes.
   `HEAD` and 204 and 304 responses, which must have no data at all. A
   malformed message resets its stream with `PROTOCOL_ERROR`. A client keeps
   a complete response that the server follows with `RST_STREAM`, which a
-  server sends to stop a request body it does not need (§8.1). Extended
-  `CONNECT` (RFC 8441) is not supported. Outgoing heads get their
-  pseudo-header fields from the head, and connection-specific fields are
-  dropped.
+  server sends to stop a request body it does not need (§8.1). The data
+  of a `CONNECT` stream is the tunnel's: `content-length` does not
+  describe it (RFC 9110 §9.3.6). `:protocol` is accepted only as described
+  in [Extended CONNECT](#extended-connect-rfc-8441). Outgoing heads get
+  their pseudo-header fields from the head, and connection-specific fields
+  are dropped.
 - Limits (`conn::Config`): the field section size (`max_header_list_size`,
   answered with 431 by a server, with the HPACK state kept), the buffered
   field block (`max_field_block_size`, a connection error since the block
@@ -264,6 +266,51 @@ and other timers (the caller owns time). `HEADERS` on a lower client
 stream identifier that was never used is reported as `STREAM_CLOSED`, not
 `PROTOCOL_ERROR`, since skipped identifiers are not tracked; both end the
 connection.
+
+### Extensions
+
+HTTP extensions are cargo features of the crate that implements them, as
+in browntls: the sans-I/O part lives in `hypertxt-core` or the protocol
+crate behind the feature, and the `hypertxt` crate passes the feature
+through and adds the Tokio part, which lands after the sans-I/O part.
+Without its feature, an extension costs nothing and the protocol behaves
+as RFC 9113 alone says.
+
+| Extension | Feature | Sans-I/O | Tokio | Status |
+|---|---|---|---|---|
+| Extended `CONNECT` (RFC 8441) | `extended-connect` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Sans-I/O done |
+| Extensible priorities (RFC 9218) | `priority` | `hypertxt-h2` | `hypertxt` | Planned, on structured fields (RFC 9651) |
+| Alternative services (RFC 7838) | `alt-svc` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Planned |
+| `ORIGIN` frame (RFC 8336) | `origin-frame` | `hypertxt-h2` | waits for `h2` | Planned |
+
+#### Extended CONNECT (RFC 8441)
+
+`RequestHead::protocol` holds the `:protocol` pseudo-header field of an
+extended `CONNECT` request, such as `websocket`; HTTP/1.1 refuses to write
+a head that has one. With the `extended-connect` feature of `hypertxt-h2`:
+
+- a server with `Config::enable_connect_protocol` sends
+  `SETTINGS_ENABLE_CONNECT_PROTOCOL` 1 and accepts `CONNECT` requests with
+  `:protocol`, which must then have `:scheme` and `:path` like other
+  requests, and an authority from `:authority` or else `host` (RFC 8441
+  §4, RFC 9113 §8.3.1); `:protocol` on another method, or without the
+  setting, makes the request malformed (`PROTOCOL_ERROR`);
+- a client sends a head with a protocol only once the server's settings
+  enabled it (`Connection::peer_enables_connect_protocol`), and
+  `SendError::ExtendedConnectDisabled` otherwise, including before the
+  server's first `SETTINGS` (`Connection::peer_settings_received`);
+- a server that turns the setting back to 0 ends the connection with
+  `PROTOCOL_ERROR` (§3);
+- after a 2xx response, the `DATA` of the stream both ways is the tunnel,
+  and `END_STREAM` closes it; the WebSocket Protocol (RFC 6455) that runs
+  in it is not part of hypertxt.
+
+For every `CONNECT` stream, plain or extended (RFC 9110 §9.3.6, RFC 9113
+§8.5): a request with a `content-length` above 0 is malformed, a 2xx
+response cannot be sent with `content-length` or `transfer-encoding`, and a
+client ignores them in a received one; trailers are malformed in a request
+and after a 2xx response, and cannot be sent there. A plain `CONNECT`
+needs an authority with a port.
 
 ### Upgrade from HTTP/1.1
 

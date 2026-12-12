@@ -101,6 +101,7 @@ mod message;
 mod method;
 #[cfg(feature = "problem-details")]
 pub mod problem_details;
+mod protocol;
 #[cfg(feature = "sf")]
 pub mod sf;
 mod status;
@@ -114,6 +115,7 @@ mod version;
 pub use header::{HeaderMap, HeaderName, HeaderValue};
 pub use message::{Request, RequestHead, Response, ResponseHead};
 pub use method::{InvalidMethod, Method};
+pub use protocol::{InvalidProtocol, Protocol};
 pub use status::{InvalidStatusCode, StatusCode};
 #[doc(inline)]
 pub use uri::{Authority, PathAndQuery, Scheme, Uri};

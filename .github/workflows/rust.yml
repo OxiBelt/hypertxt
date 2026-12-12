@@ -44,9 +44,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
       # The workspace run above enables every feature. The `hypertxt` crate
-      # must also build with each protocol alone and with none.
-      - name: Clippy (hypertxt feature sets)
+      # must also build with each protocol alone and with none, and the
+      # protocol crates without their extension features.
+      - name: Clippy (feature sets)
         run: |
+          cargo clippy -p hypertxt-h2 --all-targets --no-default-features --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features h1 --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features h2 --locked -- -D warnings
@@ -147,8 +149,9 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features --locked
 
-      - name: Test the hypertxt feature sets
+      - name: Test the feature sets
         run: |
+          cargo test -p hypertxt-h2 --no-default-features --locked
           cargo test -p hypertxt --no-default-features --locked
           cargo test -p hypertxt --no-default-features --features h1 --locked
           cargo test -p hypertxt --no-default-features --features h2 --locked

@@ -18,6 +18,12 @@
 //!   mapping of messages onto `hypertxt-core` heads, for clients and
 //!   servers.
 //!
+//! Extensions of HTTP/2 are cargo features, off by default:
+//!
+//! | Feature | RFC | Adds |
+//! |---|---|---|
+//! | `extended-connect` | RFC 8441 | `Config::enable_connect_protocol`, `:protocol` in requests |
+//!
 //! See the
 //! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md).
 //! The high-level API of the `hypertxt` crate builds on this crate.

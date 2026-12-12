@@ -14,6 +14,15 @@ keywords = ["http", "http2", "h2", "h2c"]
 categories = ["network-programming", "web-programming::http-client", "web-programming::http-server"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# Extended CONNECT (RFC 8441): `Config::enable_connect_protocol`, the
+# `SETTINGS_ENABLE_CONNECT_PROTOCOL` setting and the `:protocol`
+# pseudo-header field, which bootstraps WebSockets over HTTP/2.
+extended-connect = []
+
 [dependencies]
 hypertxt-core.workspace = true
 
