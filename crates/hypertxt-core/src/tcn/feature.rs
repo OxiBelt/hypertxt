@@ -76,26 +76,9 @@ impl TagValue {
         number(&self.0)
     }
 
-    /// Reads an escaped value: `%` `HEX` `HEX` is one byte, any other
-    /// byte (a `%` without two hex digits included) is itself.
+    /// Reads an escaped value.
     fn decode(bytes: &[u8]) -> Self {
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut i = 0;
-        while i < bytes.len() {
-            let hex = |b: u8| char::from(b).to_digit(16);
-            if bytes[i] == b'%'
-                && let (Some(&high), Some(&low)) = (bytes.get(i + 1), bytes.get(i + 2))
-                && let (Some(high), Some(low)) = (hex(high), hex(low))
-            {
-                // Two hex digits make at most 0xff.
-                out.push(u8::try_from(high * 16 + low).unwrap_or(u8::MAX));
-                i += 3;
-                continue;
-            }
-            out.push(bytes[i]);
-            i += 1;
-        }
-        Self(out)
+        Self(percent_decode(bytes))
     }
 
     /// Writes the value as a token, escaping with `%` every byte that is
@@ -113,6 +96,28 @@ impl TagValue {
             }
         }
     }
+}
+
+/// Decodes `%` `HEX` `HEX` escapes: each is one byte, and any other byte
+/// (a `%` without two hex digits included) is itself.
+pub(crate) fn percent_decode(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| char::from(b).to_digit(16);
+        if bytes[i] == b'%'
+            && let (Some(&high), Some(&low)) = (bytes.get(i + 1), bytes.get(i + 2))
+            && let (Some(high), Some(low)) = (hex(high), hex(low))
+        {
+            // Two hex digits make at most 0xff.
+            out.push(u8::try_from(high * 16 + low).unwrap_or(u8::MAX));
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
 }
 
 /// `1*DIGIT` as a number, saturating at `u64::MAX`.

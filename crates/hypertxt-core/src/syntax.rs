@@ -3,8 +3,8 @@
 
 use alloc::vec::Vec;
 
-#[cfg(feature = "patch")]
-use crate::token::is_tchar;
+#[cfg(any(feature = "patch", feature = "tcn"))]
+use crate::token::{is_tchar, is_token};
 
 /// `bytes` without optional whitespace (spaces and tabs, RFC 9110
 /// §5.6.3) around it.
@@ -22,7 +22,7 @@ pub(crate) fn trim_ows(bytes: &[u8]) -> &[u8] {
 
 /// Reads an optional `parameter` (`token "=" ( token / quoted-string )`)
 /// at the start of `bytes` and returns what follows.
-#[cfg(feature = "patch")]
+#[cfg(any(feature = "patch", feature = "tcn"))]
 pub(crate) fn parameter(bytes: &[u8]) -> Option<&[u8]> {
     if bytes.is_empty() || bytes[0] == b';' {
         return Some(bytes);
@@ -86,7 +86,7 @@ pub(crate) fn split_list(value: &[u8]) -> Option<Vec<&[u8]>> {
 
 /// The weight of a `qvalue` (RFC 9110 §12.4.2) in thousandths: `0` to
 /// `1`, with at most three decimals.
-#[cfg(feature = "delta")]
+#[cfg(any(feature = "delta", feature = "tcn"))]
 pub(crate) fn qvalue(bytes: &[u8]) -> Option<u16> {
     let (whole, fraction) = match bytes.iter().position(|&b| b == b'.') {
         Some(dot) => (&bytes[..dot], &bytes[dot + 1..]),
@@ -108,7 +108,7 @@ pub(crate) fn qvalue(bytes: &[u8]) -> Option<u16> {
 }
 
 /// Writes a weight in thousandths as a `qvalue`.
-#[cfg(feature = "delta")]
+#[cfg(any(feature = "delta", feature = "tcn"))]
 pub(crate) fn write_qvalue(thousandths: u16, out: &mut alloc::string::String) {
     match thousandths {
         0 => out.push('0'),
@@ -157,4 +157,34 @@ pub(crate) fn split_entity_tags(value: &[u8]) -> Option<Vec<&[u8]>> {
     }
     items.push(&value[start..]);
     Some(items)
+}
+
+/// The type and subtype of a `media-type`, in lowercase, if `bytes` is
+/// one (RFC 9110 §8.3.1), with optional whitespace around it. Quoted
+/// strings with obs-text (bytes over 0x7F), which RFC 9110 keeps only
+/// for old senders, are refused.
+#[cfg(any(feature = "patch", feature = "tcn"))]
+pub(crate) fn media_type_essence(bytes: &[u8]) -> Option<alloc::string::String> {
+    let bytes = trim_ows(bytes);
+    let end = bytes.iter().position(|&b| b == b';').unwrap_or(bytes.len());
+    let (head, mut rest) = bytes.split_at(end);
+    let head = trim_ows(head);
+    let slash = head.iter().position(|&b| b == b'/')?;
+    let (kind, subtype) = (&head[..slash], &head[slash + 1..]);
+    if !is_token(kind) || !is_token(subtype) {
+        return None;
+    }
+    // Parameters: `*( OWS ";" OWS [ parameter ] )`.
+    while let Some(after) = rest.strip_prefix(b";") {
+        rest = trim_ows(parameter(trim_ows(after))?);
+    }
+    if !rest.is_empty() {
+        return None;
+    }
+    let mut out = alloc::string::String::with_capacity(head.len());
+    out.push_str(core::str::from_utf8(kind).ok()?);
+    out.push('/');
+    out.push_str(core::str::from_utf8(subtype).ok()?);
+    out.make_ascii_lowercase();
+    Some(out)
 }
