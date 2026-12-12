@@ -6,6 +6,7 @@
 | Shared types | `hypertxt-core`: RFC 9110 semantics | In progress |
 | HTTP/1.1 | `hypertxt-h1`: RFC 9112 low-level layer | Done over TCP, in the Docker end-to-end matrix; TLS waits for browntls |
 | HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | `h2c` done, in the Docker end-to-end matrix; `h2` waits for browntls |
+| Header fields | Optional field syntaxes of `hypertxt-core`: Structured Fields, links, content disposition, origins and related RFCs | In progress |
 | High-level API | `hypertxt`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
 | HTTP/3 | `hypertxt-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
@@ -48,6 +49,28 @@ waits for the TLS integration. The low-level layers of
 | Server | `h2c` in the high-level server: prior knowledge and `Upgrade` | Done |
 | Client | `h2c` in the high-level client, with prior knowledge | Done |
 | End-to-end | `h2c` both ways in the Docker matrix, against nginx, Apache httpd and curl | Done |
+
+## Header fields
+
+Field syntaxes land in `hypertxt-core` as optional modules
+([Architecture](Architecture.md#header-fields)), each with its high-level
+use in `hypertxt` where one is needed:
+
+| Step | Scope | Status |
+|---|---|---|
+| Structured Fields | RFC 9651 (`sf`) | Done |
+| Extended parameter values | RFC 8187 (`ext-value`) | Done |
+| Content disposition | RFC 6266 (`content-disposition`) | Done |
+| Links | RFC 8288 (`link`, obsoletes RFC 5988) | Done |
+| URI Templates | RFC 6570 (`uri-template`) | Done |
+| `Link-Template` | RFC 9652 (`link-template`) | Done |
+| IRIs and origins | RFC 3987, RFC 6454, on the RFC 3986 parser | Planned |
+| Client Hints | RFC 8942 (`client-hints`): `Accept-CH`; the client's opt-in store waits for TLS, since only secure transports may opt in | Done |
+| Deprecation and sunset | RFC 9745 (`deprecation`), RFC 8594 | `Deprecation` done; `Sunset` waits for the shared HTTP-date type |
+| JSON | RFC 8259 (`json`), the base of the next row | Done |
+| Problem details | RFC 9457 (`problem-details`), JSON format | Done |
+| Link sets | RFC 9264 (`linkset`) | Done |
+| API catalogs | RFC 9727 | Planned |
 
 ## HTTP/3
 
