@@ -20,6 +20,18 @@ sources = ["crates/hypertxt-core/src/encoding.rs", "crates/hypertxt-core/src/enc
 topic = "core"
 sources = ["crates/hypertxt-core/src/field.rs", "crates/hypertxt-core/src/field_tests.rs", "crates/hypertxt-core/src/token.rs"]
 
+[targets.core_query]
+topic = "core"
+sources = [
+  "crates/hypertxt-core/src/query/**",
+  "crates/hypertxt-core/src/sf/**",
+  "crates/hypertxt-core/src/token.rs",
+]
+
+[targets.core_incremental]
+topic = "core"
+sources = ["crates/hypertxt-core/src/incremental/**", "crates/hypertxt-core/src/sf/**"]
+
 [targets.core_semantics]
 topic = "core"
 sources = [
