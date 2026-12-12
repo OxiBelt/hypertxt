@@ -6,14 +6,24 @@ name: Docker E2E
 # scenarios and the checks; tests/e2e/README.md explains how to run them
 # locally. The hypertxt scenarios of a protocol run once hypertxt implements
 # it and are pending until then; the reference client checks the matrix
-# itself for every protocol.
+# itself for every protocol that a peer server answers (the WebSocket ones
+# go through a peer proxy to hypertxt, tests/e2e/README.md).
 
 on:
   push:
+    branches: [main]
+    tags: ['**']
   pull_request:
   schedule:
     - cron: '0 1 * * 1'
   workflow_dispatch:
+
+# A newer push to the same pull request replaces the run of the older
+# one; runs on main, tags and schedules are never cancelled. Branches
+# other than main are checked through their pull requests.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
