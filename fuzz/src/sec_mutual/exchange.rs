@@ -1,8 +1,9 @@
-//! The exchange mode of `sec_mutual`.
+//! The exchange mode of `sec_mutual_exchange`.
 //!
 //! The algorithm is `iso-kam3-ec-p256-sha256`: the group operations of
-//! the others are slower still (the elements mode checks P-521 elements;
-//! the other modes read the messages of every algorithm). The input: the
+//! the others are slower still (the elements mode of `sec_mutual` checks
+//! P-521 and MODP elements; its other modes read the messages of every
+//! algorithm). The input: the
 //! target, scope and validation method (with or without the TLS channel
 //! binding data it needs), the server's `nc-max`, `nc-window`, `sid`
 //! length, `time` and `path`, a realm, flags, a tamper selector, a
@@ -41,10 +42,10 @@ use super::session;
 use super::{wire_challenge, wire_credentials};
 use crate::input::{Input, put_short_field};
 use hypertxt_core::encoding::BASE64;
-use hypertxt_security::crypto::pake::KamGroup;
+use hypertxt_security::crypto::pake::{KamGroup, KamSecret};
 use hypertxt_security::crypto::{CryptoProvider, HashFunction};
 use hypertxt_security::mutual::{
-    Algorithm, AuthRealm, Client, Error, KexC1, Limits, MAX_NC_WINDOW, MutualChallenge,
+    Algorithm, AuthRealm, Client, Error, KexC1, KexS1, Limits, MAX_NC_WINDOW, MutualChallenge,
     MutualCredentials, Reason, Server, ServerConfig, ServerSession, SessionState, Sid,
     StoredCredentials, Target, Validation, VfyC,
 };
@@ -297,7 +298,17 @@ pub(super) fn exchange(input: &mut Input<'_>) {
     };
     let vk = |tag: u8, nc: u64| verifier(hash, tag, &kc1, &kex_s1.ks1, z, nc, &vh);
     oracle::provider(oracle::fnv(&key) ^ 1);
-    tamper_kex(&s, server, &message, &stored, group, fixed, share, hash);
+    let honest = Honest {
+        message: &message,
+        stored: &stored,
+        s_c1: &s_c1,
+        pi: &fixed.pis[pi],
+        other: &fixed.shares[(share + 1) % 4].1,
+        vh: &vh,
+        kex_s1,
+        session: &session,
+    };
+    tamper_kex(&s, server, group, hash, &honest);
     let mut run = session::Run {
         server,
         session,
@@ -366,70 +377,97 @@ fn received_elements(
     );
 }
 
+/// What the honest client of an exchange holds: its req-KEX-C1, the
+/// user's credentials, its secret `S_c1`, the user's right `pi`, a key
+/// share of another client, `vh`, and the server's honest 401-KEX-S1 and
+/// session.
+struct Honest<'a> {
+    message: &'a KexC1,
+    stored: &'a StoredCredentials,
+    s_c1: &'a KamSecret,
+    pi: &'a [u8],
+    other: &'a [u8],
+    vh: &'a [u8],
+    kex_s1: &'a KexS1,
+    session: &'a ServerSession,
+}
+
 /// Changed key shares on the way and an unknown user make the first
 /// req-VFY-C fail. Each costs several group operations: the tamper
 /// selector picks one, or none.
-#[allow(clippy::too_many_arguments)]
+///
+/// The client uses the user's right `pi` and the real `vh`, and its
+/// `vkc` hashes the `K_c1` and `K_s1` the server holds, so that only `z`
+/// differs from what the server computes: the client's `z` comes from the
+/// key shares it saw. A positive control first runs the same computation
+/// on the honest values, which the server must accept.
 fn tamper_kex(
     s: &Setup,
     server: &Server,
-    message: &KexC1,
-    stored: &StoredCredentials,
     group: &dyn KamGroup,
-    fixed: &oracle::Fixed,
-    share: usize,
     hash: &dyn HashFunction,
+    h: &Honest<'_>,
 ) {
     let space = server.space();
-    let (s_c1, kc1) = &fixed.shares[share];
-    let (_, other) = &fixed.shares[(share + 1) % 4];
-    // The client's `pi` does not matter: any `z` fails.
-    let pi = &fixed.pis[0];
-    let verify = |session: &mut ServerSession, vkc: Vec<u8>| {
+    let kc1 = &h.message.kc1;
+    // `z` of the client that sent `kc1` and received `ks1`, with the
+    // right `pi`; `None` when the group refuses `ks1`.
+    let z_seen = |ks1: &[u8]| {
+        let (t1, t2) = t1_t2(hash, kc1, ks1);
+        group
+            .client_secret(h.s_c1, h.pi, &t1, &t2, ks1)
+            .ok()
+            .map(|z| z.as_bytes().to_vec())
+    };
+    // `vkc` for `nc` 1 over the key shares the server holds.
+    let vkc = |kc1: &[u8], ks1: &[u8], z: &[u8]| verifier(hash, VKC, kc1, ks1, z, 1, h.vh);
+    let verify = |session: &mut ServerSession, vkc: Vec<u8>, accepted: bool| {
         let message = vfy_c(space, &session.sid().clone(), 1, vkc);
         let result = server.verify(session, &message);
-        assert_eq!(result.err(), Some(Error::AuthFailed));
-        assert_eq!(session.state(), SessionState::Rejected);
+        if accepted {
+            assert!(result.is_ok(), "{result:?}");
+            assert_eq!(session.state(), SessionState::Authenticated);
+        } else {
+            assert_eq!(result.err(), Some(Error::AuthFailed));
+            assert_eq!(session.state(), SessionState::Rejected);
+        }
+    };
+    let control = || {
+        let z = z_seen(&h.kex_s1.ks1).unwrap();
+        verify(&mut h.session.clone(), vkc(kc1, &h.kex_s1.ks1, &z), true);
     };
     match s.tamper % 16 {
         // An unknown user: a fake session that never authenticates.
         0 => {
-            let (kex_s1, mut fake) = server.key_exchange(message, None).unwrap();
-            let (t1, t2) = t1_t2(hash, kc1, &kex_s1.ks1);
-            if let Ok(z) = group.client_secret(s_c1, pi, &t1, &t2, &kex_s1.ks1) {
-                verify(
-                    &mut fake,
-                    verifier(hash, VKC, kc1, &kex_s1.ks1, z.as_bytes(), 1, b""),
-                );
+            let (kex_s1, mut fake) = server.key_exchange(h.message, None).unwrap();
+            if let Some(z) = z_seen(&kex_s1.ks1) {
+                verify(&mut fake, vkc(kc1, &kex_s1.ks1, &z), false);
             }
         }
         // The server receives another `K_c1`; the client finishes with
-        // the server's answer.
+        // the server's answer, and `vkc` hashes the `K_c1` the server
+        // received.
         1 => {
-            let mut forged = message.clone();
-            forged.kc1.clone_from(other);
-            let (kex_s1, mut session) = server.key_exchange(&forged, Some(stored)).unwrap();
-            let (t1, t2) = t1_t2(hash, kc1, &kex_s1.ks1);
-            if let Ok(z) = group.client_secret(s_c1, pi, &t1, &t2, &kex_s1.ks1) {
-                let vkc = verifier(hash, VKC, kc1, &kex_s1.ks1, z.as_bytes(), 1, b"");
-                verify(&mut session, vkc);
+            control();
+            let mut forged = h.message.clone();
+            forged.kc1 = h.other.to_vec();
+            let (kex_s1, mut session) = server.key_exchange(&forged, Some(h.stored)).unwrap();
+            if let Some(z) = z_seen(&kex_s1.ks1) {
+                verify(&mut session, vkc(&forged.kc1, &kex_s1.ks1, &z), false);
             }
         }
-        // The client receives another `K_s1`, or one that is not an
-        // element, which it refuses.
+        // The client receives another `K_s1`, and `vkc` hashes the
+        // server's; or one that is not an element, which it refuses.
         2 => {
-            let (_, mut session) = server.key_exchange(message, Some(stored)).unwrap();
-            let (t1, t2) = t1_t2(hash, kc1, other);
-            if let Ok(z) = group.client_secret(s_c1, pi, &t1, &t2, other) {
-                verify(
-                    &mut session,
-                    verifier(hash, VKC, kc1, other, z.as_bytes(), 1, b""),
-                );
+            control();
+            let mut session = h.session.clone();
+            if let Some(z) = z_seen(h.other) {
+                verify(&mut session, vkc(kc1, &h.kex_s1.ks1, &z), false);
             }
-            let mut bad = other.clone();
+            let mut bad = h.other.to_vec();
             flip(&mut bad, usize::from(s.tamper >> 3), 0x40);
             if group.check_element(&bad).is_err() {
-                assert!(group.client_secret(s_c1, pi, &t1, &t2, &bad).is_err());
+                assert!(z_seen(&bad).is_none());
             }
         }
         _ => {}
@@ -534,7 +572,7 @@ pub(super) fn seeds() -> Vec<Vec<u8>> {
         (0, 1, 2, 8, 16, 0x3f, 0, &[]),
         (0, 1, 2, 8, 16, 0x7f, 1, &[]),
     ] {
-        let mut seed = vec![7, 0, 1];
+        let mut seed = vec![2, 0, 1];
         seed.extend_from_slice(&8080u16.to_be_bytes());
         seed.push(validation);
         put_short_field(&mut seed, b"binding");

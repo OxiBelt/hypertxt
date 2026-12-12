@@ -1,5 +1,5 @@
-//! The session mode of `sec_mutual`, and the requests on a session that
-//! the exchange mode also runs.
+//! The session mode of `sec_mutual_exchange`, and the requests on a
+//! session that the exchange mode also runs.
 //!
 //! A server session that has authenticated a client is kept per
 //! `nc-window` and `nc-max` (computed once: building it takes the group
@@ -272,7 +272,7 @@ pub(super) fn seeds() -> Vec<Vec<u8>> {
             ],
         ),
     ] {
-        let mut seed = vec![4];
+        let mut seed = vec![0];
         seed.extend_from_slice(&window.to_be_bytes());
         seed.push(nc_max);
         seed.extend(program.concat());

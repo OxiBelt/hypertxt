@@ -1,7 +1,9 @@
-//! `sec_mutual`: Mutual authentication of `hypertxt_security::mutual`
-//! (RFC 8120) with the KAM3 algorithms of RFC 8121.
+//! `sec_mutual` and `sec_mutual_exchange`: Mutual authentication of
+//! `hypertxt_security::mutual` (RFC 8120) with the KAM3 algorithms of RFC
+//! 8121.
 //!
-//! The first byte chooses the mode.
+//! `sec_mutual` runs the modes that need no group operation in the hot
+//! path; its first byte chooses the mode.
 //!
 //! - Challenges, credentials and `Authentication-Info`: a limits selector,
 //!   then a `WWW-Authenticate` list, `Authorization` credentials or an
@@ -17,13 +19,20 @@
 //!   8120 §5 defines; the single-server, single-host and wildcard scopes
 //!   of a target cover it; a client refuses a scope that does not cover
 //!   its target, and a server is not built with one.
-//! - Elements: a curve, then octets received as a key share or a stored
+//! - Elements: a group, then octets received as a key share or a stored
 //!   credential. P-256 octets are an element exactly when another decoder
-//!   reads them as the point `P(p) = 2x + (y mod 2)` (RFC 8121 §3.3), and
-//!   a top octet that `2x + 1` cannot have is refused on P-521; a stored
-//!   credential is read exactly when it is an element; a server answers
-//!   a `K_c1` that is not one, and a client a `K_s1` that is not one, with
-//!   `InvalidElement` (RFC 8121 §3).
+//!   reads them as the point `P(p) = 2x + (y mod 2)` (RFC 8121 §3.3); a
+//!   top octet that `2x + 1` cannot have is refused on P-521; 2048-bit
+//!   MODP octets outside `1 < x < q - 1` or of another length are refused
+//!   (RFC 8121 §3.2), and so are always 0, 1, `q - 1`, `q` and a short
+//!   value, while the generator 2 is read; a stored credential is read
+//!   exactly when it is an element; a server answers a `K_c1` that is not
+//!   one, and a client a `K_s1` that is not one, with `InvalidElement`
+//!   (RFC 8121 §3).
+//!
+//! `sec_mutual_exchange` runs the modes whose group operations make each
+//! input slow; its first byte chooses the mode.
+//!
 //! - Session: requests on an authenticated server session, see
 //!   [`session`].
 //! - Exchange: a whole exchange, see [`exchange`].
@@ -42,13 +51,20 @@ use hypertxt_security::mutual::{
 /// The `sec_mutual` fuzz target.
 pub fn sec_mutual(data: &[u8]) {
     let mut input = Input::new(data);
-    match input.byte() % 8 {
+    match input.byte() % 5 {
         0 => challenges(&mut input),
         1 => credentials(&mut input),
         2 => info(&mut input),
         3 => scopes(&mut input),
-        4 | 5 => session::session(&mut input),
-        6 => elements(&mut input),
+        _ => elements(&mut input),
+    }
+}
+
+/// The `sec_mutual_exchange` fuzz target.
+pub fn sec_mutual_exchange(data: &[u8]) {
+    let mut input = Input::new(data);
+    match input.byte() % 3 {
+        0 | 1 => session::session(&mut input),
         _ => exchange::exchange(&mut input),
     }
 }
@@ -88,9 +104,10 @@ fn wire_credentials(
     MutualCredentials::parse(&credentials, limits)
 }
 
-/// Whether `name` (without a trailing `*`) is `prefix` and a number.
+/// Whether `name` is `prefix` and a number. The caller strips one
+/// trailing `*` (the RFC 8187 syntax), and only one: `kc1**` is no
+/// reserved name.
 fn numbered(name: &str, prefix: &str) -> bool {
-    let name = name.strip_suffix('*').unwrap_or(name);
     name.strip_prefix(prefix)
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
@@ -310,6 +327,7 @@ fn elements(input: &mut Input<'_>) {
     let algorithm = *input.pick(&[
         Algorithm::IsoKam3EcP256Sha256,
         Algorithm::IsoKam3EcP521Sha512,
+        Algorithm::IsoKam3Dl2048Sha256,
     ]);
     let element = input.rest();
     let len = algorithm.group().element_len();
@@ -319,10 +337,16 @@ fn elements(input: &mut Input<'_>) {
     let valid = group.check_element(element).is_ok();
     match algorithm {
         Algorithm::IsoKam3EcP256Sha256 => assert_eq!(valid, oracle::p256_valid(element)),
-        _ => {
+        Algorithm::IsoKam3EcP521Sha512 => {
             if element.len() != len || element[0] > 3 {
                 assert!(!valid);
             }
+        }
+        _ => {
+            if !oracle::dl2048_in_range(element) {
+                assert!(!valid);
+            }
+            dl2048_bounds(group);
         }
     }
     let stored = StoredCredentials::from_bytes(provider, algorithm, element);
@@ -353,10 +377,29 @@ fn elements(input: &mut Input<'_>) {
     );
 }
 
+/// The bounds of the 2048-bit MODP group (RFC 8121 §3.2): 0, 1, `q - 1`,
+/// `q` and a value one octet short are not elements, the generator 2 is.
+fn dl2048_bounds(group: &dyn hypertxt_security::crypto::pake::KamGroup) {
+    use hypertxt_security::crypto::CryptoError;
+    let q = oracle::dl2048_q().to_vec();
+    let mut q_minus_one = q.clone();
+    q_minus_one[255] -= 1;
+    let mut one = vec![0; 256];
+    one[255] = 1;
+    let mut two = vec![0; 256];
+    two[255] = 2;
+    for bad in [vec![0; 256], one, q_minus_one, q, two[1..].to_vec()] {
+        assert!(!oracle::dl2048_in_range(&bad));
+        assert_eq!(group.check_element(&bad), Err(CryptoError::InvalidElement));
+    }
+    assert!(oracle::dl2048_in_range(&two));
+    assert_eq!(group.check_element(&two), Ok(()));
+}
+
 /// Seeds: messages of RFC 8120 §4 written by the library and by hand, in
 /// the plain and RFC 8187 syntaxes, with small limits; scopes; and
-/// exchanges.
-pub(crate) fn seeds() -> Vec<Vec<u8>> {
+/// elements.
+pub(crate) fn sec_mutual_seeds() -> Vec<Vec<u8>> {
     let mut seeds = Vec::new();
     let p256 = "algorithm=iso-kam3-ec-p256-sha256, validation=host";
     let dl = "algorithm=iso-kam3-dl-2048-sha256, validation=tls-unique";
@@ -408,6 +451,12 @@ pub(crate) fn seeds() -> Vec<Vec<u8>> {
             0,
             0,
             format!("Mutual version=1, {p256}, realm=\"r\", reason=initial, kc1={kc1}"),
+        ),
+        // `kc1**` is no reserved name: an unknown parameter.
+        (
+            0,
+            0,
+            format!("Mutual version=1, {p256}, realm=\"r\", reason=initial, kc1**=x"),
         ),
         (
             1,
@@ -461,7 +510,8 @@ pub(crate) fn seeds() -> Vec<Vec<u8>> {
         seeds.push(seed);
     }
     // Elements: valid points, the identity's would-be encoding, an `x`
-    // with no point, the field prime, and the wrong length.
+    // with no point, the field prime, and the wrong length; on the MODP
+    // group a share, `q`, a value above it and the wrong length.
     let fixed = oracle::fixed(Algorithm::IsoKam3EcP256Sha256);
     let mut p = vec![0xffu8; 33];
     p[0] = 1;
@@ -478,12 +528,26 @@ pub(crate) fn seeds() -> Vec<Vec<u8>> {
                 .clone(),
         ),
         (1, vec![4; 66]),
+        (
+            2,
+            oracle::fixed(Algorithm::IsoKam3Dl2048Sha256).shares[0]
+                .1
+                .clone(),
+        ),
+        (2, oracle::dl2048_q().to_vec()),
+        (2, vec![0xff; 256]),
+        (2, vec![2; 255]),
     ] {
-        let mut seed = vec![6, curve];
+        let mut seed = vec![4, curve];
         seed.extend_from_slice(&element);
         seeds.push(seed);
     }
-    seeds.extend(session::seeds());
+    seeds
+}
+
+/// Seeds: session programs and exchanges.
+pub(crate) fn sec_mutual_exchange_seeds() -> Vec<Vec<u8>> {
+    let mut seeds = session::seeds();
     seeds.extend(exchange::seeds());
     seeds
 }

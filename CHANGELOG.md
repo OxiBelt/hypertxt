@@ -24,9 +24,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
   replays, `Authentication-Info` and downgrades), `sec_scram` (SCRAM of
   RFC 7804: its fields and messages, and exchanges with right and wrong
   passwords and tampered messages), `sec_hoba` (HOBA of RFC 7486: its
-  fields, origin normalization, and signed results with tampered fields)
-  and `sec_mutual` (Mutual authentication of RFC 8120 with KAM3 of RFC
-  8121: its messages, scopes, received key shares, the nonce window of a
+  fields, origin normalization, and signed results that verify once
+  without `max-age` and again until expiry with it, and fail with
+  tampered fields), `sec_mutual` (Mutual authentication of RFC 8120 with
+  KAM3 of RFC 8121: its messages, scopes and received key shares) and
+  `sec_mutual_exchange` (Mutual authentication: the nonce window of a
   session, and exchanges with tampered values).
 - `hypertxt-security`: Mutual authentication (RFC 8120) in the `mutual`
   module (feature `mutual`), with the KAM3 algorithms of RFC 8121

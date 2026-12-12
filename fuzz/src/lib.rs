@@ -82,6 +82,7 @@ pub use sec_digest_fields::sec_digest_fields;
 pub use sec_ece::sec_ece;
 pub use sec_hoba::sec_hoba;
 pub use sec_mutual::sec_mutual;
+pub use sec_mutual::sec_mutual_exchange;
 pub use sec_precis::sec_precis;
 pub use sec_scram::sec_scram;
 pub use sec_signatures::sec_signatures;

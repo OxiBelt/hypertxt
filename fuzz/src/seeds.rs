@@ -98,7 +98,16 @@ pub const TARGETS: &[Target] = &[
     ),
     ("sec_scram", crate::sec_scram, crate::sec_scram::seeds),
     ("sec_hoba", crate::sec_hoba, crate::sec_hoba::seeds),
-    ("sec_mutual", crate::sec_mutual, crate::sec_mutual::seeds),
+    (
+        "sec_mutual",
+        crate::sec_mutual,
+        crate::sec_mutual::sec_mutual_seeds,
+    ),
+    (
+        "sec_mutual_exchange",
+        crate::sec_mutual_exchange,
+        crate::sec_mutual::sec_mutual_exchange_seeds,
+    ),
 ];
 
 /// Programs for `ws_conn`: a server and a client receiving fragments,

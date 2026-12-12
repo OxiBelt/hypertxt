@@ -183,6 +183,41 @@ pub(super) fn p256_valid(element: &[u8]) -> bool {
         .is_ok()
 }
 
+/// The prime `q` of the 2048-bit MODP group (RFC 3526 §3, RFC 8121
+/// Appendix A), big-endian.
+pub(super) fn dl2048_q() -> &'static [u8] {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    const Q: &str = concat!(
+        "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74",
+        "020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437",
+        "4FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED",
+        "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF05",
+        "98DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB",
+        "9ED529077096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B",
+        "E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF695581718",
+        "3995497CEA956AE515D2261898FA051015728E5A8AACAA68FFFFFFFFFFFFFFFF",
+    );
+    BYTES.get_or_init(|| {
+        let digit = |b: u8| (b as char).to_digit(16).unwrap() as u8;
+        Q.as_bytes()
+            .chunks(2)
+            .map(|pair| digit(pair[0]) << 4 | digit(pair[1]))
+            .collect()
+    })
+}
+
+/// Whether `element` has the length of the 2048-bit MODP group and lies
+/// in `1 < x < q - 1` (RFC 8121 §3.2), compared as big-endian octets.
+pub(super) fn dl2048_in_range(element: &[u8]) -> bool {
+    let mut q_minus_one = dl2048_q().to_vec();
+    q_minus_one[255] -= 1;
+    let above_one = element[..element.len().saturating_sub(1)]
+        .iter()
+        .any(|&b| b != 0)
+        || element.last().is_some_and(|&b| b > 1);
+    element.len() == 256 && above_one && element < &q_minus_one[..]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

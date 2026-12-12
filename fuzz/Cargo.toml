@@ -341,3 +341,10 @@ path = "fuzz_targets/sec_mutual.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sec_mutual_exchange"
+path = "fuzz_targets/sec_mutual_exchange.rs"
+test = false
+doc = false
+bench = false
