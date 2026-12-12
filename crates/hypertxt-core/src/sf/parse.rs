@@ -7,8 +7,9 @@ use core::fmt;
 
 use super::{
     BareItem, Decimal, Dictionary, InnerList, Item, Key, List, ListEntry, Parameters, Token,
-    base64, is_key_char, is_key_start, is_token_char, is_token_start,
+    is_key_char, is_key_start, is_token_char, is_token_start,
 };
+use crate::encoding::BASE64;
 
 /// A field value that is not a valid Structured Field of the expected type
 /// (RFC 9651 §4.2). The whole field must then be ignored, or the message
@@ -415,10 +416,15 @@ impl Parser<'_> {
         };
         let content = &rest[..len];
         let start = self.pos;
-        let decoded = base64::decode_lenient(content).map_err(|offset| ParseError {
-            offset: start + offset,
-            reason: "invalid base64 in byte sequence",
-        })?;
+        // §4.2.7 lets a parser accept missing or extra `=` padding and
+        // non-zero pad bits: leave the padding out and decode leniently.
+        let data_len = content.len() - content.iter().rev().take_while(|&&b| b == b'=').count();
+        let decoded = BASE64
+            .decode_lenient(&content[..data_len])
+            .map_err(|e| ParseError {
+                offset: start + e.position(),
+                reason: "invalid base64 in byte sequence",
+            })?;
         self.pos += len + 1;
         Ok(decoded)
     }
