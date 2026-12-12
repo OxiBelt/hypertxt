@@ -102,6 +102,7 @@ sources = ["crates/hypertxt-h2/src/**", "crates/hypertxt-core/src/**"]
 topic = "fields"
 sources = [
   "crates/hypertxt-core/src/sf/**",
+  "crates/hypertxt-core/src/encoding.rs",
   "crates/hypertxt-core/src/ext_value.rs",
   "crates/hypertxt-core/src/content_disposition.rs",
   "crates/hypertxt-core/src/content_disposition/**",
