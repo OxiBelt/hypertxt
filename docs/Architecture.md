@@ -329,7 +329,7 @@ from the newest RFC where two disagree:
 | `bearer` | `Bearer` tokens (RFC 6750 as updated by RFC 9700): `Authorization`, the form body (only with methods whose content has defined semantics, ASCII only), the URI query by server opt-in only (RFC 9700 §4.3.2 forbids clients to send it), and `WWW-Authenticate` challenges with error codes | Done |
 | `digest_auth` | `Digest` access authentication (RFC 7616) with `Authentication-Info` (RFC 9110 §11.6.3, obsoleting RFC 7615): `MD5`, `SHA-256`, `SHA-512-256` and `-sess`, `auth` and `auth-int`, `userhash`, `username*`, client sessions with `rspauth` checks, server verification against a password or `H(A1)`, and stateless HMAC nonces | Done |
 | `scram` | SCRAM authentication (RFC 7804): SCRAM-SHA-256 and the legacy SCRAM-SHA-1, client and server, without channel binding | Done |
-| `hoba` | HTTP Origin-Bound Authentication (RFC 7486) | Planned |
+| `hoba` | HTTP Origin-Bound Authentication (RFC 7486): challenges, the to-be-signed blob, client results signed and verified with RSA-SHA256 or RSA-SHA1, `Hobareg`; not the registration and JavaScript flows | Done |
 | `mutual` | Mutual authentication (RFC 8120, RFC 8121) | Planned |
 | `ece` | The `aes128gcm` encrypted content coding (RFC 8188) | Done |
 | `digest_fields` | `Content-Digest`, `Repr-Digest` and `Want-*` (RFC 9530, obsoleting RFC 3230's `Digest` and `Want-Digest`, which are not implemented) | Done |

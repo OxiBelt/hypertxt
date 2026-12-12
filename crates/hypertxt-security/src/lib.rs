@@ -29,6 +29,8 @@
 //!   `Repr-Digest` and their `Want-*` fields (RFC 9530);
 //! - `ece` (feature `ece`): the `aes128gcm` encrypted content coding (RFC
 //!   8188);
+//! - `hoba` (feature `hoba`): HTTP Origin-Bound Authentication (RFC
+//!   7486), with RSA-SHA256 and RSA-SHA1 signatures;
 //! - `precis` (feature `precis`): the PRECIS username and password
 //!   profiles (RFC 8265, RFC 8264);
 //! - `scram` (feature `scram`): SCRAM authentication (RFC 7804), with
@@ -57,6 +59,8 @@ pub mod digest_auth;
 pub mod digest_fields;
 #[cfg(feature = "ece")]
 pub mod ece;
+#[cfg(feature = "hoba")]
+pub mod hoba;
 #[cfg(feature = "precis")]
 pub mod precis;
 #[cfg(feature = "scram")]
