@@ -19,7 +19,8 @@ const ACCESS_TOKEN: &[u8] = b"access_token";
 ///
 /// The `Authorization` field (§2.1) is always read when given. The form
 /// body (§2.2) is read only when given with
-/// [`form_body`](Self::form_body), and refused with `GET`. The URI
+/// [`form_body`](Self::form_body), and refused with a method whose
+/// content has no defined semantics, such as `GET`. The URI
 /// query (§2.3) is read only when given with
 /// [`accept_uri_query`](Self::accept_uri_query): RFC 9700 §4.3.2 says
 /// clients MUST NOT send tokens there, and RFC 6750 §2.3 already said
@@ -36,9 +37,9 @@ const ACCESS_TOKEN: &[u8] = b"access_token";
 /// let token = TokenSources::new().form_body(&post, content_type, body).extract()?;
 /// assert_eq!(token.unwrap().as_str(), "mF_9.B5f-4.1JqM");
 ///
-/// // §2.2: never with `GET`.
+/// // §2.2: never with `GET`, `HEAD`, `DELETE`, `TRACE` or `CONNECT`.
 /// let get = TokenSources::new().form_body(&Method::GET, content_type, body);
-/// assert_eq!(get.extract().unwrap_err(), Error::FormBodyWithGet);
+/// assert_eq!(get.extract().unwrap_err(), Error::FormBodyMethod);
 ///
 /// // The query is ignored unless the server opts in.
 /// let query = b"access_token=mF_9.B5f-4.1JqM";
@@ -74,7 +75,8 @@ impl<'a> TokenSources<'a> {
     /// Accepts the form-encoded body method (§2.2), with the request's
     /// method, `Content-Type` value and body: see
     /// [`BearerToken::from_form_body`] for what the caller passes and
-    /// for the refusal of `GET` and of a body that is not ASCII.
+    /// for the refusal of methods whose content has no defined semantics
+    /// and of a body that is not ASCII.
     pub fn form_body(mut self, method: &'a Method, content_type: &'a [u8], body: &'a [u8]) -> Self {
         self.form = Some((method, content_type, body));
         self
@@ -98,7 +100,7 @@ impl<'a> TokenSources<'a> {
     ///
     /// Fails with [`Error::MultipleMethods`] if more than one does (§2),
     /// [`Error::DuplicateToken`] if the body or query repeats
-    /// `access_token`, [`Error::FormBodyWithGet`] or
+    /// `access_token`, [`Error::FormBodyMethod`] or
     /// [`Error::NonAsciiFormBody`] for a form body that breaks §2.2, and
     /// [`Error::InvalidToken`] or
     /// [`Error::TokenTooLong`] for a malformed token;
@@ -159,14 +161,33 @@ pub(super) fn form_body(
         // apply.
         return Ok(None);
     }
-    // §2.2: the method MUST NOT be `GET`, and the body MUST be ASCII.
-    if *method == Method::GET {
-        return Err(Error::FormBodyWithGet);
+    // §2.2: the request content MUST have defined semantics for the
+    // method, and the body MUST be ASCII.
+    if !content_has_semantics(method) {
+        return Err(Error::FormBodyMethod);
     }
     if !body.is_ascii() {
         return Err(Error::NonAsciiFormBody);
     }
     found
+}
+
+/// Whether RFC 9110 gives request content defined semantics for
+/// `method`, as RFC 6750 §2.2 requires of the form body method. RFC 9110
+/// §9.3.1 (`GET`), §9.3.2 (`HEAD`) and §9.3.5 (`DELETE`) say that their
+/// content has no generally defined semantics, §9.3.6 that a `CONNECT`
+/// request has no content, and §9.3.8 that clients MUST NOT send content
+/// in `TRACE`. Other methods, extension methods included, are left to the
+/// server, which chose to accept the form body.
+fn content_has_semantics(method: &Method) -> bool {
+    ![
+        Method::GET,
+        Method::HEAD,
+        Method::DELETE,
+        Method::TRACE,
+        Method::CONNECT,
+    ]
+    .contains(method)
 }
 
 /// The `access_token` of `application/x-www-form-urlencoded` data.
