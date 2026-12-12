@@ -6,15 +6,16 @@ crates. Applications normally use them through the
 
 It holds `Method`, `StatusCode`, `Version`, the field types `HeaderName`,
 `HeaderValue` and `HeaderMap`, the target URI components `Scheme`,
-`Authority`, `PathAndQuery` and `Uri`, and the `RequestHead` and
-`ResponseHead` of a message. The types validate what every HTTP version
-shares; each protocol layer adds its own wire rules. Optional field
-syntaxes come by feature: `sf`, Structured Field Values (RFC 9651),
-`ext-value`, extended parameter values (RFC 8187),
-`content-disposition` (RFC 6266), `link` (RFC 8288), `uri-template`
-(RFC 6570), `link-template` (RFC 9652), `client-hints` (RFC 8942) and
-`deprecation` (RFC 9745). The crate is `no_std` (it needs `alloc`) and
-has no dependencies. See the
+`Authority`, `PathAndQuery` and `Uri`, the `RequestHead` and
+`ResponseHead` of a message, and the RFC 4648 data encodings (base64,
+base32, base16) that field values carry binary data in. The types validate
+what every HTTP version shares; each protocol layer adds its own wire
+rules. Optional field syntaxes come by feature: `sf`, Structured Field
+Values (RFC 9651), `ext-value`, extended parameter values (RFC 8187),
+`content-disposition` (RFC 6266), `link` (RFC 8288), `uri-template` (RFC
+6570), `link-template` (RFC 9652), `client-hints` (RFC 8942) and
+`deprecation` (RFC 9745). The crate is `no_std` (it needs `alloc`) and has
+no dependencies. See the
 [project README](https://github.com/OxiBelt/hypertxt#readme).
 
 On x86-64, the x86-64-v3 CPU level is required (AVX2, BMI2 and FMA, among
