@@ -49,6 +49,9 @@ ws = ["dep:hypertxt-ws"]
 # The authentication framework (RFC 9110 §11): `hypertxt::auth`, and
 # `client::Authenticator` for answering `401` challenges.
 auth = ["hypertxt-core/auth"]
+# Conditional requests (RFC 9110 §13): `hypertxt::conditional`, and
+# `server::check_preconditions`.
+conditional = ["hypertxt-core/conditional"]
 # Following redirects (RFC 9110 §15.4): `hypertxt::redirect`, and
 # `client::Builder::follow_redirects`.
 redirect = ["hypertxt-core/redirect"]

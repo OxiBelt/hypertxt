@@ -14,6 +14,11 @@ pub type Target = (&'static str, fn(&[u8]), fn() -> Vec<Vec<u8>>);
 pub const TARGETS: &[Target] = &[
     ("core_types", crate::core_types, core_types),
     ("core_auth", crate::core_auth, core_auth),
+    (
+        "core_conditional",
+        crate::core_conditional,
+        core_conditional,
+    ),
     ("core_encoding", crate::core_encoding, core_encoding),
     ("core_alt_svc", crate::core_alt_svc, core_alt_svc),
     ("core_field", crate::core_field, core_field),
@@ -154,6 +159,32 @@ fn core_auth() -> Vec<Vec<u8>> {
     ]
     .iter()
     .map(|s| s.to_vec())
+    .collect()
+}
+
+fn core_conditional() -> Vec<Vec<u8>> {
+    [
+        (0x24, &b"if-none-match: W/\"v\", \"x\""[..]),
+        (
+            0x06,
+            b"if-match: *\nif-unmodified-since: Sun, 06 Nov 1994 08:49:37 GMT",
+        ),
+        (0x30, b"if-match: \"v\"\nif-none-match: *"),
+        (
+            0x20,
+            b"if-modified-since: Sunday, 06-Nov-94 08:49:37 GMT\netag: \"v\"",
+        ),
+        (
+            0x04,
+            b"if-range: \"v\"\nvary: accept\ncontent-type: text/plain",
+        ),
+    ]
+    .iter()
+    .map(|&(selector, rest)| {
+        let mut input = vec![selector];
+        input.extend_from_slice(rest);
+        input
+    })
     .collect()
 }
 

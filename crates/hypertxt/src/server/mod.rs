@@ -44,6 +44,8 @@
 //! # }
 //! ```
 
+#[cfg(feature = "conditional")]
+mod conditional;
 mod conn;
 #[cfg(feature = "h2")]
 mod h2;
@@ -60,6 +62,8 @@ use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 
 use crate::body::Body;
 
+#[cfg(feature = "conditional")]
+pub use conditional::check_preconditions;
 pub use conn::serve_connection;
 
 /// Answers requests.
