@@ -2,7 +2,7 @@
 //! values from arbitrary bytes, and the digests of §3.4 computed
 //! independently of the library.
 
-use hypertxt_core::auth::{Challenge, Credentials};
+use hypertxt_core::auth::{AuthData, Challenge, Credentials};
 use hypertxt_core::encoding::BASE64;
 use hypertxt_core::ext_value::ExtValue;
 use hypertxt_core::field;
@@ -111,18 +111,44 @@ pub(super) fn expected_check(issued: u64, now: u64, max_age: u64, skew: u64) -> 
     }
 }
 
-/// Field values: whether to allow MD5, a time, a maximum age and a clock
-/// skew for nonces, then bytes read as a `WWW-Authenticate` value, an
+/// Field values: flags (whether to allow MD5, whether to grow a parameter
+/// past `MAX_PARAM_LEN`), a time, a maximum age and a clock skew for
+/// nonces, then bytes read as a `WWW-Authenticate` value, an
 /// `Authorization` value and a nonce.
 pub(super) fn parse(input: &mut Input<'_>) {
-    let allow_md5 = input.bool();
+    let flags = input.byte();
+    let allow_md5 = flags & 1 != 0;
     let now = u64::from(input.u32()) << 32 | u64::from(input.u32());
     let max_age = u64::from(input.u32());
     let skew = u64::from(input.byte());
     let data = input.rest();
-    challenges(data, allow_md5);
-    credentials(data);
+    let padded;
+    let fields = if flags & 2 != 0 {
+        padded = pad(data);
+        padded.as_slice()
+    } else {
+        data
+    };
+    challenges(fields, allow_md5);
+    credentials(fields);
     nonce(data, now, max_age, skew);
+}
+
+/// `data` with a parameter value longer than `MAX_PARAM_LEN`: the first
+/// quoted value grown by that many octets, or a new parameter appended.
+fn pad(data: &[u8]) -> Vec<u8> {
+    let filler = [b'a'; MAX_PARAM_LEN + 1];
+    match data.windows(2).position(|w| w == b"=\"") {
+        Some(i) => [&data[..i + 2], &filler, &data[i + 2..]].concat(),
+        None => [data, b", x-pad=\"", &filler, b"\""].concat(),
+    }
+}
+
+/// Whether `data` holds more than `MAX_PARAMS` parameters or a value
+/// longer than `MAX_PARAM_LEN`, which the module refuses with `TooLarge`.
+fn too_large(data: &AuthData) -> bool {
+    matches!(data, AuthData::Params(params)
+        if params.len() > MAX_PARAMS || params.iter().any(|p| p.value().len() > MAX_PARAM_LEN))
 }
 
 /// Whether `value` is the flag `true`, in any case.
@@ -138,13 +164,16 @@ fn challenges(data: &[u8], allow_md5: bool) {
     for challenge in &list {
         let result = DigestChallenge::parse(challenge);
         assert_eq!(result.is_ok(), challenge_is_valid(challenge));
+        if challenge.scheme_is("Digest") && too_large(challenge.data()) {
+            assert_eq!(result.as_ref().err(), Some(&Error::TooLarge));
+        }
         match result {
             Ok(digest) => {
                 parsed_challenge(challenge, &digest);
                 parsed.push(digest);
             }
             Err(Error::NotDigest) => {
-                let params = matches!(challenge.data(), hypertxt_core::auth::AuthData::Params(_));
+                let params = matches!(challenge.data(), AuthData::Params(_));
                 assert!(!challenge.scheme_is("Digest") || !params);
             }
             Err(_) => {}
@@ -167,7 +196,7 @@ fn challenges(data: &[u8], allow_md5: bool) {
 
 /// Whether RFC 7616 §3.3 and the limits of the module allow `challenge`.
 fn challenge_is_valid(challenge: &Challenge) -> bool {
-    let hypertxt_core::auth::AuthData::Params(params) = challenge.data() else {
+    let AuthData::Params(params) = challenge.data() else {
         return false;
     };
     let param = |name| challenge.param(name);
@@ -224,7 +253,11 @@ fn credentials(data: &[u8]) {
     let Ok(credentials) = Credentials::parse(data) else {
         return;
     };
-    let Ok(digest) = DigestCredentials::parse(&credentials) else {
+    let result = DigestCredentials::parse(&credentials);
+    if credentials.scheme_is("Digest") && too_large(credentials.data()) {
+        assert_eq!(result.as_ref().err(), Some(&Error::TooLarge));
+    }
+    let Ok(digest) = result else {
         return;
     };
     let param = |name| credentials.param(name);
@@ -417,11 +450,15 @@ pub(super) fn seeds() -> Vec<Vec<u8>> {
         .as_bytes(),
     ];
     for (i, value) in values.iter().enumerate() {
-        let mut seed = vec![0, u8::try_from(i % 2).unwrap()];
-        put_u64(&mut seed, 0);
-        seed.extend_from_slice(&[0; 5]);
-        seed.extend_from_slice(value);
-        seeds.push(seed);
+        // Every third value also with a parameter grown past the limit.
+        let pads: &[u8] = if i % 3 == 0 { &[0, 2] } else { &[0] };
+        for pad in pads {
+            let mut seed = vec![0, u8::try_from(i % 2).unwrap() | pad];
+            put_u64(&mut seed, 0);
+            seed.extend_from_slice(&[0; 5]);
+            seed.extend_from_slice(value);
+            seeds.push(seed);
+        }
     }
     // Nonces issued by the key, checked at various times.
     let key = NonceKey::new(rustcrypto::provider(), &NONCE_SECRET).unwrap();

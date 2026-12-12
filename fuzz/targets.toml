@@ -243,7 +243,7 @@ sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/conn.rs", "c
 
 [targets.sec_precis]
 topic = "security"
-sources = ["crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/lib.rs"]
+sources = ["crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/crypto/mod.rs"]
 
 [targets.sec_ece]
 topic = "security"
@@ -255,17 +255,17 @@ sources = ["crates/hypertxt-security/src/digest_fields/**", "crates/hypertxt-cor
 
 [targets.sec_signatures]
 topic = "security"
-sources = ["crates/hypertxt-security/src/signatures/**", "crates/hypertxt-security/src/crypto/signature.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto/signature.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/hypertxt-core/src/sf/**"]
+sources = ["crates/hypertxt-security/src/signatures/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/signature.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto/signature.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/hypertxt-core/src/sf/**"]
 
 [targets.sec_basic_bearer]
 topic = "security"
 harness = ["fuzz/src/sec_auth.rs", "fuzz/src/sec_auth/**"]
-sources = ["crates/hypertxt-security/src/basic/**", "crates/hypertxt-security/src/bearer/**", "crates/hypertxt-security/src/userpass.rs", "crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-core/src/auth.rs", "crates/hypertxt-core/src/media_type.rs"]
+sources = ["crates/hypertxt-security/src/basic/**", "crates/hypertxt-security/src/bearer/**", "crates/hypertxt-security/src/userpass.rs", "crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-core/src/auth.rs", "crates/hypertxt-core/src/encoding.rs", "crates/hypertxt-core/src/field.rs", "crates/hypertxt-core/src/media_type.rs", "crates/hypertxt-core/src/method.rs"]
 
 [targets.sec_digest_auth]
 topic = "security"
 harness = ["fuzz/src/sec_auth.rs", "fuzz/src/sec_auth/**"]
-sources = ["crates/hypertxt-security/src/digest_auth/**", "crates/hypertxt-security/src/userpass.rs", "crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/hypertxt-core/src/auth.rs", "crates/hypertxt-core/src/ext_value*.rs"]
+sources = ["crates/hypertxt-security/src/digest_auth/**", "crates/hypertxt-security/src/userpass.rs", "crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/hypertxt-core/src/auth.rs", "crates/hypertxt-core/src/encoding.rs", "crates/hypertxt-core/src/ext_value*.rs", "crates/hypertxt-core/src/field.rs"]
 
 [targets.sec_scram]
 topic = "security"

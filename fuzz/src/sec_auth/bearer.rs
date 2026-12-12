@@ -129,6 +129,100 @@ pub(super) fn token(input: &mut Input<'_>) {
     let back = BearerToken::from_credentials(&received).unwrap();
     assert_eq!(back.as_str(), string);
     sent_in_body(string, flags, &received);
+    if flags & 32 != 0 {
+        at_limit(string, flags);
+    }
+}
+
+/// A valid token grown to `MAX_TOKEN_LEN` octets and to one more, its
+/// characters repeated before its `=` padding: at the limit every source
+/// gives it, past the limit every source fails with `TokenTooLong`, and
+/// a form body with `GET` still with `FormBodyMethod` (§2.2).
+fn at_limit(token: &str, flags: u8) {
+    let chars = token.trim_end_matches('=');
+    let padding = &token[chars.len()..];
+    for len in [MAX_TOKEN_LEN, MAX_TOKEN_LEN + 1] {
+        let mut long: String = chars.chars().cycle().take(len - padding.len()).collect();
+        long.push_str(padding);
+        assert_eq!(long.len(), len);
+        assert!(grammar(long.as_bytes()));
+        let expected: Found = if len <= MAX_TOKEN_LEN {
+            Ok(Some(long.clone()))
+        } else {
+            Err(Error::TokenTooLong)
+        };
+        assert_eq!(found(BearerToken::new(long.as_str()).map(Some)), expected);
+        let value = [b"Bearer ", long.as_bytes()].concat();
+        let credentials = Credentials::parse(&value).unwrap();
+        let result = BearerToken::from_credentials(&credentials).map(Some);
+        assert_eq!(found(result), expected);
+        let sources = TokenSources::new().authorization(Some(&credentials));
+        assert_eq!(found(sources.extract()), expected);
+
+        let mut body = b"access_token=".to_vec();
+        body.extend_from_slice(&form_encode(&long, flags & 4 != 0, flags & 8 != 0));
+        assert_eq!(form_token(&body), expected);
+        let result = BearerToken::from_form_body(&Method::POST, FORM, &body);
+        assert_eq!(found(result), expected);
+        let result = BearerToken::from_form_body(&Method::GET, FORM, &body);
+        assert_eq!(found(result), Err(Error::FormBodyMethod));
+        let query = TokenSources::new().accept_uri_query(&body).extract();
+        assert_eq!(found(query), expected);
+    }
+}
+
+/// The `access_token` of `application/x-www-form-urlencoded` data, by
+/// the form decoding of the WHATWG URL Standard that §2.2 refers to:
+/// pairs split at `&`, name and value at the first `=`, `+` a space and
+/// `%` with two hexadecimal digits an octet. A second `access_token` is
+/// `DuplicateToken`; a value longer than `MAX_TOKEN_LEN` once decoded is
+/// `TokenTooLong`, and one that is not a `b64token` `InvalidToken`.
+fn form_token(data: &[u8]) -> Found {
+    let mut token = None;
+    for pair in data.split(|&b| b == b'&') {
+        let (name, value) = match pair.iter().position(|&b| b == b'=') {
+            Some(i) => (&pair[..i], &pair[i + 1..]),
+            None => (pair, &[][..]),
+        };
+        if form_decode(name) != b"access_token" {
+            continue;
+        }
+        if token.is_some() {
+            return Err(Error::DuplicateToken);
+        }
+        let value = form_decode(value);
+        if value.len() > MAX_TOKEN_LEN {
+            return Err(Error::TokenTooLong);
+        }
+        if !grammar(&value) {
+            return Err(Error::InvalidToken);
+        }
+        token = Some(value.iter().map(|&b| char::from(b)).collect());
+    }
+    Ok(token)
+}
+
+/// Form-decoded octets: `+` is a space, `%` with two hexadecimal digits
+/// the octet they give, and any other octet itself.
+fn form_decode(input: &[u8]) -> Vec<u8> {
+    let hex = |b: Option<&u8>| b.and_then(|&b| char::from(b).to_digit(16));
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(&b) = input.get(i) {
+        i += 1;
+        out.push(match b {
+            b'+' => b' ',
+            b'%' => match (hex(input.get(i)), hex(input.get(i + 1))) {
+                (Some(high), Some(low)) => {
+                    i += 2;
+                    u8::try_from(high << 4 | low).unwrap()
+                }
+                _ => b'%',
+            },
+            b => b,
+        });
+    }
+    out
 }
 
 /// Percent-encodes `token` for a form body: `+` and `/` always (§2.2),
@@ -168,6 +262,7 @@ fn sent_in_body(token: &str, flags: u8, authorization: &Credentials) {
         body.extend_from_slice(b"&state=%zz");
     }
     let expected: Found = Ok(Some(String::from(token)));
+    assert_eq!(form_token(&body), expected);
     for method in [Method::POST, Method::PUT, Method::PATCH, Method::OPTIONS] {
         let result = BearerToken::from_form_body(&method, FORM, &body);
         assert_eq!(found(result), expected);
@@ -239,7 +334,10 @@ pub(super) fn sources(input: &mut Input<'_>) {
 
     let is_form =
         MediaType::parse(content_type).is_ok_and(|m| m.is(MediaType::APPLICATION_FORM_URLENCODED));
-    let in_body = found(TokenSources::new().accept_uri_query(body).extract());
+    // The form body and the query, read by an independent decoder.
+    let in_body = form_token(body);
+    let query_parser = TokenSources::new().accept_uri_query(body).extract();
+    assert_eq!(found(query_parser), in_body);
     let post = found(BearerToken::from_form_body(
         &Method::POST,
         content_type,
@@ -272,6 +370,7 @@ pub(super) fn sources(input: &mut Input<'_>) {
         Some(result) => found(result.map(Some)),
     };
     let from_query = found(TokenSources::new().accept_uri_query(query).extract());
+    assert_eq!(from_query, form_token(query));
     let sources = TokenSources::new()
         .authorization(authorization.as_ref())
         .form_body(&method, content_type, body);
@@ -478,6 +577,8 @@ pub(super) fn seeds() -> Vec<Vec<u8>> {
         (0u8, &b"mF_9.B5f-4.1JqM"[..]),
         (0x1f, b"abc/+=="),
         (0x06, b"A-._~+/9"),
+        (0x20, b"mF_9.B5f-4.1JqM"),
+        (0x2c, b"a/b+=="),
         (0, b"Bearer mF_9.B5f-4.1JqM"),
         (0, b"bearer a=b"),
         (0, b"Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="),
