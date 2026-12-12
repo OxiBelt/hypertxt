@@ -85,7 +85,9 @@ mod tests {
         );
         assert_eq!(MIN.to_string(), "Sat, 01 Jan 0000 00:00:00 GMT");
         assert_eq!(MAX.to_string(), "Fri, 31 Dec 9999 23:59:59 GMT");
-        assert_eq!(at(u64::MAX / 2), MAX);
+        // After 9999 but within every platform's `SystemTime` (Windows
+        // stops in the year 30828).
+        assert_eq!(at(300_000_000_000), MAX);
         for secs in [-86_400, 0, 1_796_947_199] {
             let date = HttpDate::from_unix_secs(secs).unwrap();
             assert_eq!(from_system_time(to_system_time(date).unwrap()), date);
