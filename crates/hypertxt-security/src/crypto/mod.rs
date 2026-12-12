@@ -10,7 +10,9 @@
 //! hashes: [`HmacKey`] (RFC 2104), [`hkdf_extract`] and [`hkdf_expand`]
 //! (RFC 5869), [`pbkdf2_hmac`] (RFC 8018 §5.2) and [`constant_time_eq`].
 //! Digital signatures are the provider's own: a [`SignatureScheme`] loads
-//! [`SigningKey`]s and [`VerifyingKey`]s.
+//! [`SigningKey`]s and [`VerifyingKey`]s. So are the group operations of
+//! the KAM3 key exchange of Mutual authentication (RFC 8121): a
+//! [`KamGroup`](pake::KamGroup) of the [`pake`] module.
 
 use alloc::boxed::Box;
 use core::fmt;
@@ -19,6 +21,7 @@ use zeroize::Zeroize;
 
 mod hmac;
 mod kdf;
+pub mod pake;
 #[cfg(feature = "rustcrypto")]
 pub mod rustcrypto;
 mod signature;
@@ -244,6 +247,8 @@ pub struct CryptoProvider {
     pub aeads: &'static [&'static dyn Aead],
     /// The digital signature algorithms.
     pub signatures: &'static [&'static dyn SignatureScheme],
+    /// The groups of the KAM3 key exchange (RFC 8121).
+    pub kam_groups: &'static [&'static dyn pake::KamGroup],
     /// The source of random bytes.
     pub random: &'static dyn SecureRandom,
 }
@@ -278,6 +283,18 @@ impl CryptoProvider {
             .find(|s| s.algorithm() == algorithm)
             .ok_or(CryptoError::Unsupported)
     }
+
+    /// The provider's implementation of the KAM3 group `id`.
+    pub fn kam_group(
+        &self,
+        id: pake::KamGroupId,
+    ) -> Result<&'static dyn pake::KamGroup, CryptoError> {
+        self.kam_groups
+            .iter()
+            .copied()
+            .find(|g| g.id() == id)
+            .ok_or(CryptoError::Unsupported)
+    }
 }
 
 /// An error of a cryptographic operation.
@@ -298,6 +315,9 @@ pub enum CryptoError {
     /// A signature does not verify: the signature, the message or the key
     /// is wrong.
     BadSignature,
+    /// A received group element is not an element of the group, or a
+    /// computed one is the identity (RFC 8121 §3).
+    InvalidElement,
 }
 
 impl fmt::Display for CryptoError {
@@ -309,6 +329,7 @@ impl fmt::Display for CryptoError {
             Self::Decrypt => "decryption failed",
             Self::Random => "random number generation failed",
             Self::BadSignature => "signature verification failed",
+            Self::InvalidElement => "invalid group element",
         })
     }
 }

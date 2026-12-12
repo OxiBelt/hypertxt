@@ -9,8 +9,9 @@
 //! The cryptography sits behind a provider interface, as in browntls:
 //!
 //! - [`crypto`]: the [`crypto::CryptoProvider`] interface (hashes, AEADs,
-//!   signature algorithms, random numbers), and HMAC (RFC 2104), HKDF (RFC
-//!   5869), PBKDF2 (RFC 8018) and constant-time comparison built on it;
+//!   signature algorithms, the groups of the KAM3 key exchange, random
+//!   numbers), and HMAC (RFC 2104), HKDF (RFC 5869), PBKDF2 (RFC 8018)
+//!   and constant-time comparison built on it;
 //! - `crypto::rustcrypto` (feature `rustcrypto`, on by default): a
 //!   provider built on the RustCrypto crates.
 //!
@@ -31,6 +32,9 @@
 //!   8188);
 //! - `hoba` (feature `hoba`): HTTP Origin-Bound Authentication (RFC
 //!   7486), with RSA-SHA256 and RSA-SHA1 signatures;
+//! - `mutual` (feature `mutual`): Mutual authentication (RFC 8120) with
+//!   the KAM3 algorithms of RFC 8121 over MODP groups and P-256 and
+//!   P-521, for clients and servers;
 //! - `precis` (feature `precis`): the PRECIS username and password
 //!   profiles (RFC 8265, RFC 8264);
 //! - `scram` (feature `scram`): SCRAM authentication (RFC 7804), with
@@ -61,6 +65,8 @@ pub mod digest_fields;
 pub mod ece;
 #[cfg(feature = "hoba")]
 pub mod hoba;
+#[cfg(feature = "mutual")]
+pub mod mutual;
 #[cfg(feature = "precis")]
 pub mod precis;
 #[cfg(feature = "scram")]

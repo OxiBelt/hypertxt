@@ -313,7 +313,10 @@ The signature table lists `SignatureScheme`s (RSASSA-PSS, RSASSA-PKCS1-v1_5,
 ECDSA P-256 and P-384, Ed25519), which load private keys from PKCS #8 and
 other encodings and public keys from SPKI and others, and sign and verify
 with them; ECDSA signatures are the fixed-length `r || s` that RFC 9421
-uses. The `rustcrypto` feature (on by default) provides
+uses. The KAM3 group table lists `KamGroup`s (the MODP groups of RFC 3526
+and P-256 and P-521) with the operations of the key exchange of Mutual
+authentication (RFC 8121), which check every received element. The
+`rustcrypto` feature (on by default) provides
 `crypto::rustcrypto::provider()`, built on the RustCrypto crates. A
 provider built on browntls's own primitives can follow once browntls is
 released ([dependencies](Maintenance.md#dependencies)).
@@ -330,7 +333,7 @@ from the newest RFC where two disagree:
 | `digest_auth` | `Digest` access authentication (RFC 7616) with `Authentication-Info` (RFC 9110 §11.6.3, obsoleting RFC 7615): `MD5`, `SHA-256`, `SHA-512-256` and `-sess`, `auth` and `auth-int`, `userhash`, `username*`, client sessions with `rspauth` checks, server verification against a password or `H(A1)`, and stateless HMAC nonces | Done |
 | `scram` | SCRAM authentication (RFC 7804): SCRAM-SHA-256 and the legacy SCRAM-SHA-1, client and server, without channel binding | Done |
 | `hoba` | HTTP Origin-Bound Authentication (RFC 7486): challenges, the to-be-signed blob, client results signed and verified with RSA-SHA256 or RSA-SHA1, `Hobareg`; not the registration and JavaScript flows | Done |
-| `mutual` | Mutual authentication (RFC 8120, RFC 8121) | Planned |
+| `mutual` | Mutual authentication (RFC 8120) with the KAM3 algorithms of RFC 8121 (2048- and 4096-bit MODP groups, P-256, P-521) through the provider's KAM3 groups: every message and parameter of §4 with strict value parsing and bounds, `Optional-WWW-Authenticate` (RFC 8053), client and server state machines, stored `J(pi)` credentials, fake sessions for unknown users, a bounded `nc` window, `host` validation; `tls-server-end-point` and `tls-unique` only with caller-given channel binding data until the TLS integration | Done |
 | `ece` | The `aes128gcm` encrypted content coding (RFC 8188) | Done |
 | `digest_fields` | `Content-Digest`, `Repr-Digest` and `Want-*` (RFC 9530, obsoleting RFC 3230's `Digest` and `Want-Digest`, which are not implemented) | Done |
 | `signatures` | HTTP Message Signatures (RFC 9421): component values, signature bases, `Signature-Input`, `Signature`, `Accept-Signature`, signing and verification with a caller-given policy and time | Done |

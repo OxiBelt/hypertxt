@@ -394,6 +394,7 @@ name = "hypertxt-security"
 version = "0.0.0-dev"
 dependencies = [
  "aes-gcm",
+ "crypto-bigint",
  "ed25519-dalek",
  "getrandom",
  "hmac",
@@ -401,6 +402,7 @@ dependencies = [
  "md-5",
  "p256",
  "p384",
+ "p521",
  "rsa",
  "sha1",
  "sha2",
@@ -477,6 +479,18 @@ dependencies = [
  "primefield",
  "primeorder",
  "sha2",
+]
+
+[[package]]
+name = "p521"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e6634cd83c1e13e476d1ffefb06c9c070ec60c3f556cd6f5191fe495759dc08"
+dependencies = [
+ "base16ct",
+ "elliptic-curve",
+ "primefield",
+ "primeorder",
 ]
 
 [[package]]
