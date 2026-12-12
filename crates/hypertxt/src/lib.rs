@@ -90,8 +90,8 @@
 //! The `security` feature adds the HTTP security mechanisms of
 //! `hypertxt-security` as `hypertxt::security`, with the cryptography
 //! provider of the `rustcrypto` feature (on by default). Each mechanism is
-//! a feature of the same name that turns `security` on: `ece` and
-//! `precis`.
+//! a feature of the same name that turns `security` on: `digest-fields`,
+//! `ece` and `precis`.
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]

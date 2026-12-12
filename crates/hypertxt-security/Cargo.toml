@@ -28,6 +28,8 @@ rustcrypto = ["dep:md-5", "dep:sha1", "dep:sha2", "dep:aes-gcm", "dep:getrandom"
 precis = []
 # The `aes128gcm` encrypted content coding (RFC 8188): `ece`.
 ece = []
+# Digest Fields (RFC 9530): `digest_fields`, over Structured Fields.
+digest-fields = ["hypertxt-core/sf"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
