@@ -32,9 +32,22 @@ pub enum Framing {
 }
 
 /// The framing of a received request (RFC 9112 §6.3).
+///
+/// A `CONNECT` request has no content (RFC 9110 §9.3.6): one with
+/// `Transfer-Encoding` or a non-zero `Content-Length` is refused, so that
+/// the bytes after its head are never split between a body and a tunnel
+/// differently from another implementation (RFC 9931).
 pub fn request_framing(head: &RequestHead) -> Result<Framing, Error> {
     let chunked = transfer_encoding(&head.headers, head.version)?;
     let length = content_length(&head.headers)?;
+    if head.method == Method::CONNECT {
+        if chunked {
+            return Err(ErrorKind::TransferEncoding.into());
+        }
+        if length.is_some_and(|n| n > 0) {
+            return Err(ErrorKind::ContentLength.into());
+        }
+    }
     match (chunked, length) {
         (true, Some(_)) => Err(ErrorKind::TransferEncoding.into()),
         (true, None) => Ok(Framing::Chunked),
@@ -154,6 +167,25 @@ mod tests {
 
     fn framing(fields: &[(&'static str, &'static str)]) -> Result<Framing, ErrorKind> {
         request_framing(&request(Version::Http11, fields)).map_err(|e| e.kind())
+    }
+
+    #[test]
+    fn connect_requests_have_no_content() {
+        let connect = |fields: &[(&'static str, &'static str)]| {
+            let mut head = request(Version::Http11, fields);
+            head.method = Method::CONNECT;
+            request_framing(&head).map_err(|e| e.kind())
+        };
+        assert_eq!(connect(&[]), Ok(Framing::Empty));
+        assert_eq!(connect(&[("content-length", "0")]), Ok(Framing::Empty));
+        assert_eq!(
+            connect(&[("content-length", "5")]),
+            Err(ErrorKind::ContentLength)
+        );
+        assert_eq!(
+            connect(&[("transfer-encoding", "chunked")]),
+            Err(ErrorKind::TransferEncoding)
+        );
     }
 
     #[test]
