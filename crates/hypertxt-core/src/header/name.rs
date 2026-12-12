@@ -136,6 +136,16 @@ header_names! {
 // disposition, origins and related RFCs), kept apart from the RFC 9110
 // list.
 header_names! {
+    /// `accept-ch` (RFC 8942 §3.1).
+    ACCEPT_CH = "accept-ch";
+    /// `content-disposition` (RFC 6266 §4).
+    CONTENT_DISPOSITION = "content-disposition";
+    /// `deprecation` (RFC 9745 §2).
+    DEPRECATION = "deprecation";
+    /// `link` (RFC 8288 §3).
+    LINK = "link";
+    /// `link-template` (RFC 9652 §2).
+    LINK_TEMPLATE = "link-template";
     /// `origin` (RFC 6454 §7).
     ORIGIN = "origin";
 }
