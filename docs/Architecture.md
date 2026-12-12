@@ -782,10 +782,15 @@ With `h1`, `digest-auth` adds `client::DigestAuthenticator` and
 - The authenticator answers the strongest `Digest` challenge of its
   protection space (`MD5` only by opt-in) with `qop=auth`, since it does not
   see the request body. It keeps one `DigestClient` session per realm (at
-  most 8) behind a lock, so that a challenge with a nonce it already used
-  continues the nonce count instead of replaying it, `stale=true` renews the
-  nonce, and a new challenge of the realm with a weaker algorithm or
-  without `userhash` is refused. The client has no hook that shows
+  most 8) behind a lock, so that the same challenge again continues the
+  nonce count instead of replaying it, `stale=true` renews the nonce, and
+  any other challenge starts a new session. Against forged challenges, it
+  refuses a challenge of a realm with a weaker algorithm or without the
+  `userhash` of the realm's session, and a challenge of a realm without a
+  session that is below the strongest algorithm, or without the
+  `userhash`, the authenticator has used; such a refusal lasts until the
+  server offers what it expects or the caller resets the authenticator
+  (`DigestAuthenticator::reset`). The client has no hook that shows
   responses to an authenticator, so `rspauth` and `nextnonce` of
   `Authentication-Info` are not used yet.
 - The wrapper drives the caller's `DigestServer` with `qop=auth` only
@@ -793,9 +798,16 @@ With `h1`, `digest-auth` adds `client::DigestAuthenticator` and
   the response head). Nonces come from the caller's `NonceKey`, bound to
   the realm and valid for a set lifetime. The nonce counts of verified
   requests go into a bounded in-memory store (a window of 64 counts per
-  nonce, at most 16384 nonces by default, each forgotten once it would be
-  stale anyway); when it is full of valid nonces, new nonces are answered
-  as stale rather than accepted without replay protection. Expired nonces
+  nonce, at most 16384 nonces by default). A nonce is forgotten once it is
+  stale anyway, or, when a newer nonce needs room in a full store, the
+  oldest by issue time (from `NonceKey::check_issued`) makes way. The store
+  keeps the issue time of the latest nonce it forgot and answers any nonce
+  it does not hold that was issued then or before as stale, so no request
+  it saw or refused can be replayed later: a full store forces clients to
+  answer new challenges, without refusing them for want of room. A client
+  that can authenticate can make the store forget other clients' nonces
+  that way, so servers whose users do not trust each other size the store
+  and limit requests per identity. Expired nonces
   get `stale=true`, other failures a new challenge or `400`, and verified
   requests `Authentication-Info` with `rspauth`. The lookup of passwords
   or `H(A1)` is synchronous, as `DigestServer::verify` calls it between

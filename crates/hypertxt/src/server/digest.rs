@@ -1,6 +1,6 @@
 //! A service that requires Digest credentials (RFC 7616).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -21,8 +21,11 @@ const DEFAULT_NONCE_LIFETIME: Duration = Duration::from_secs(300);
 /// How many nonces the replay store holds by default: 16384.
 pub const DEFAULT_MAX_NONCES: usize = 16_384;
 
-/// How far below the highest nonce count of a nonce a count may be and
-/// still be accepted once: 64.
+/// How many nonce counts of a nonce the replay store tells apart: 64.
+///
+/// The window spans 64 counts, the highest seen included, so counts that
+/// arrive out of order are each accepted once while they are less than 64
+/// below the highest; a lower count is refused as a replay.
 pub const NONCE_COUNT_WINDOW: u32 = 64;
 
 /// Wraps an [`AuthenticatedService`] so that only requests with Digest
@@ -71,18 +74,40 @@ pub const NONCE_COUNT_WINDOW: u32 = 64;
 ///
 /// The nonce counts of verified requests go into an in-memory store, so
 /// that a replayed request is refused (§3.3, §5.5): per nonce, the
-/// highest count and which of the [`NONCE_COUNT_WINDOW`] counts below it
-/// were seen, so that concurrent requests may arrive out of order. A
-/// nonce is forgotten once it would be stale anyway (its lifetime and the
-/// key's clock skew after it was first seen). The store holds at most
-/// [`max_nonces`](Self::max_nonces) nonces ([`DEFAULT_MAX_NONCES`] by
-/// default, a few hundred octets each); when it is full of nonces that
-/// are still valid, a request on a new nonce is answered as stale until
-/// room frees up, rather than accepted without replay protection. Size it
-/// for the authenticated requests per nonce lifetime: the client of this
-/// crate uses a new nonce for every request. Each server keeps its own
-/// store, so a request replayed to another server that shares the key is
-/// not detected.
+/// highest count and which of the [`NONCE_COUNT_WINDOW`] counts up to it
+/// were seen, so that concurrent requests may arrive out of order. The
+/// store holds at most [`max_nonces`](Self::max_nonces) nonces
+/// ([`DEFAULT_MAX_NONCES`] by default, a few hundred octets each), and
+/// forgets a nonce in two ways:
+///
+/// - once it is older than the lifetime, when the nonce is stale anyway;
+/// - when a new nonce needs room in a full store: the nonce issued first
+///   (the oldest by its timestamp, whatever its use) makes way.
+///
+/// The store keeps the issue time of the latest nonce it forgot, and
+/// takes any nonce issued then or before that it does not hold for stale.
+/// So a forgotten nonce, and a request on it that the store refused, can
+/// never be replayed: the client gets `stale=true` and answers a fresh
+/// challenge without asking the user. A request on a new nonce no older
+/// than what the store holds is never refused for want of room; the cost
+/// of a full store is extra challenges for the clients of the nonces it
+/// forgets, and for nonces issued in the same second as the latest
+/// forgotten one.
+///
+/// Size the store for the authenticated nonces per nonce lifetime: the
+/// client of this crate uses a new nonce for every request. A client
+/// that can authenticate, and so make the server verify requests on
+/// fresh nonces, can fill the store and make it forget other clients'
+/// nonces, forcing re-challenges on them (not refusals). Servers with
+/// many users that do not trust each other should raise `max_nonces`
+/// with the number of requests they expect, and limit the rate of
+/// requests per identity in the service or in front of the server. Each
+/// server keeps its own store, so a request replayed to another server
+/// that shares the key is not detected.
+///
+/// The store assumes that the system clock does not go back by more than
+/// the lifetime: after such a step, the nonces issued until the clock is
+/// back where it was are taken as stale.
 ///
 /// The server speaks only `http` until the TLS integration: Digest
 /// protects the password but not the messages (RFC 7616 §5).
@@ -158,18 +183,24 @@ impl<S, F> RequireDigest<S, F> {
 
     /// How long a nonce is valid, in whole seconds (default 300 s). A
     /// request on an older one gets `stale=true`.
+    ///
+    /// The fraction of a second is dropped: under 1 s, a nonce is valid
+    /// only in the second it was issued in, so most clients get a stale
+    /// nonce on their first answer and fail if the next challenge is
+    /// late too. Keep it to several seconds at least.
     pub fn nonce_lifetime(mut self, lifetime: Duration) -> Self {
         self.lifetime = lifetime.as_secs();
         self
     }
 
     /// The most nonces the replay store holds (default
-    /// [`DEFAULT_MAX_NONCES`]).
+    /// [`DEFAULT_MAX_NONCES`]); `0` is taken as 1, since the store must
+    /// hold the nonce of a request to accept it.
     pub fn max_nonces(mut self, max: usize) -> Self {
         self.counts
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
-            .max = max;
+            .max = max.max(1);
         self
     }
 
@@ -195,16 +226,15 @@ impl<S, F> RequireDigest<S, F> {
     fn check_nonce(&self, nonce: &NonceUse<'_>, now: u64) -> NonceCheck {
         match self
             .nonces
-            .check(nonce.nonce, now, self.lifetime, &self.realm)
+            .check_issued(nonce.nonce, now, self.lifetime, &self.realm)
         {
-            NonceCheck::Valid => {
-                let forget_after = self.lifetime.saturating_add(self.nonces.clock_skew());
-                self.counts
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .record(nonce.nonce, nonce.nc, now, forget_after)
-            }
-            other => other,
+            (NonceCheck::Valid, Some(issued)) => self
+                .counts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .record(nonce.nonce, issued, nonce.nc, now, self.lifetime),
+            (NonceCheck::Valid, None) => NonceCheck::Invalid,
+            (other, _) => other,
         }
     }
 }
@@ -289,10 +319,17 @@ impl<S: fmt::Debug, F> fmt::Debug for RequireDigest<S, F> {
 }
 
 /// The nonce counts seen per nonce, for refusing replays.
+///
+/// Every nonce that the store forgets, for its age or to make room, is
+/// issued at or before `floor`; a nonce it does not hold that was issued
+/// then or before may have been seen, so it is stale.
 struct NonceCounts {
-    windows: HashMap<Vec<u8>, Window>,
-    /// The nonces in the order they were first seen, with that time.
-    order: VecDeque<(u64, Vec<u8>)>,
+    /// The counts and issue time of each nonce held.
+    windows: HashMap<Vec<u8>, (u64, Window)>,
+    /// The nonces held, by issue time, the oldest first.
+    by_issue: BTreeSet<(u64, Vec<u8>)>,
+    /// The issue time of the latest nonce forgotten, if any.
+    floor: Option<u64>,
     max: usize,
 }
 
@@ -300,37 +337,72 @@ impl NonceCounts {
     fn new(max: usize) -> Self {
         Self {
             windows: HashMap::new(),
-            order: VecDeque::new(),
-            max,
+            by_issue: BTreeSet::new(),
+            floor: None,
+            max: max.max(1),
         }
     }
 
-    /// Records `nc` on `nonce` at `now`: [`NonceCheck::Invalid`] if it was
-    /// seen (or is too far below the highest count),
-    /// [`NonceCheck::Stale`] if the store is full, and
-    /// [`NonceCheck::Valid`] otherwise. Nonces first seen more than
-    /// `forget_after` before `now` are forgotten first.
-    fn record(&mut self, nonce: &[u8], nc: u32, now: u64, forget_after: u64) -> NonceCheck {
-        while let Some((seen, _)) = self.order.front()
-            && now.saturating_sub(*seen) > forget_after
+    /// Records `nc` on `nonce`, issued at `issued`, at `now`:
+    /// [`NonceCheck::Invalid`] if it was seen (or is below the window of
+    /// the highest count), [`NonceCheck::Stale`] if the nonce is older
+    /// than `lifetime` or not held and issued no later than a forgotten
+    /// one, and [`NonceCheck::Valid`] otherwise. Nonces older than
+    /// `lifetime` are forgotten first; when the store is full, the
+    /// oldest nonce makes room for a newer one.
+    fn record(
+        &mut self,
+        nonce: &[u8],
+        issued: u64,
+        nc: u32,
+        now: u64,
+        lifetime: u64,
+    ) -> NonceCheck {
+        while let Some((oldest, _)) = self.by_issue.first()
+            && now.saturating_sub(*oldest) > lifetime
         {
-            if let Some((_, old)) = self.order.pop_front() {
-                self.windows.remove(&old);
-            }
+            self.forget_oldest();
         }
-        if let Some(window) = self.windows.get_mut(nonce) {
+        if now.saturating_sub(issued) > lifetime {
+            return NonceCheck::Stale;
+        }
+        if let Some((_, window)) = self.windows.get_mut(nonce) {
             return if window.accept(nc) {
                 NonceCheck::Valid
             } else {
                 NonceCheck::Invalid
             };
         }
-        if self.windows.len() >= self.max {
+        if self.floor.is_some_and(|floor| issued <= floor) {
             return NonceCheck::Stale;
         }
-        self.windows.insert(nonce.to_vec(), Window::new(nc));
-        self.order.push_back((now, nonce.to_vec()));
+        if self.windows.len() >= self.max {
+            match self.by_issue.first() {
+                Some((oldest, _)) if *oldest < issued => self.forget_oldest(),
+                // Older than all the store holds: refused, and so
+                // forgotten at once.
+                _ => {
+                    self.raise_floor(issued);
+                    return NonceCheck::Stale;
+                }
+            }
+        }
+        self.windows
+            .insert(nonce.to_vec(), (issued, Window::new(nc)));
+        self.by_issue.insert((issued, nonce.to_vec()));
         NonceCheck::Valid
+    }
+
+    /// Forgets the nonce issued first.
+    fn forget_oldest(&mut self) {
+        if let Some((issued, nonce)) = self.by_issue.pop_first() {
+            self.windows.remove(&nonce);
+            self.raise_floor(issued);
+        }
+    }
+
+    fn raise_floor(&mut self, issued: u64) {
+        self.floor = Some(self.floor.map_or(issued, |floor| floor.max(issued)));
     }
 }
 
@@ -390,17 +462,55 @@ mod tests {
     #[test]
     fn counts_are_bounded_and_forgotten() {
         let mut counts = NonceCounts::new(2);
-        assert_eq!(counts.record(b"a", 1, 100, 10), NonceCheck::Valid);
-        assert_eq!(counts.record(b"a", 1, 100, 10), NonceCheck::Invalid);
-        assert_eq!(counts.record(b"b", 1, 105, 10), NonceCheck::Valid);
-        // Full of nonces that are still valid.
-        assert_eq!(counts.record(b"c", 1, 110, 10), NonceCheck::Stale);
-        assert_eq!(counts.record(b"a", 2, 110, 10), NonceCheck::Valid);
-        // `a` is forgotten after 10 s, which makes room.
-        assert_eq!(counts.record(b"c", 1, 111, 10), NonceCheck::Valid);
-        assert_eq!(counts.windows.len(), 2);
-        assert_eq!(counts.order.len(), 2);
-        assert_eq!(counts.record(b"x", 1, 1000, 10), NonceCheck::Valid);
+        assert_eq!(counts.record(b"a", 100, 1, 100, 10), NonceCheck::Valid);
+        assert_eq!(counts.record(b"a", 100, 1, 100, 10), NonceCheck::Invalid);
+        assert_eq!(counts.record(b"b", 105, 1, 105, 10), NonceCheck::Valid);
+        // Full: the oldest, `a`, makes room for a newer nonce.
+        assert_eq!(counts.record(b"c", 106, 1, 106, 10), NonceCheck::Valid);
+        assert_eq!(counts.floor, Some(100));
+        // `a` is forgotten, so any use of it is stale now.
+        assert_eq!(counts.record(b"a", 100, 2, 106, 10), NonceCheck::Stale);
+        assert_eq!(counts.record(b"z", 100, 1, 106, 10), NonceCheck::Stale);
+        assert_eq!(counts.record(b"b", 105, 2, 106, 10), NonceCheck::Valid);
+        // Older than all the store holds: stale, and never accepted later.
+        assert_eq!(counts.record(b"d", 101, 1, 106, 10), NonceCheck::Stale);
+        assert_eq!(counts.floor, Some(101));
+        // Too old under the store's clock.
+        assert_eq!(counts.record(b"e", 95, 1, 106, 10), NonceCheck::Stale);
+        // Nonces older than the lifetime are forgotten, raising the floor.
+        assert_eq!(counts.record(b"f", 117, 1, 117, 10), NonceCheck::Valid);
         assert_eq!(counts.windows.len(), 1);
+        assert_eq!(counts.by_issue.len(), 1);
+        assert_eq!(counts.floor, Some(106));
+        // A request computed before that, on a nonce forgotten since, is
+        // stale rather than new.
+        assert_eq!(counts.record(b"c", 106, 2, 115, 10), NonceCheck::Stale);
+        assert_eq!(counts.record(b"x", 1000, 1, 1000, 10), NonceCheck::Valid);
+        assert_eq!(counts.windows.len(), 1);
+    }
+
+    #[test]
+    fn a_refused_request_is_never_accepted_later() {
+        // The review's case: one nonce held; a request on a newer one
+        // makes room rather than being refused, and a replay of either is
+        // refused for as long as the nonce is valid.
+        let mut counts = NonceCounts::new(1);
+        assert_eq!(counts.record(b"n1", 0, 1, 0, 3), NonceCheck::Valid);
+        assert_eq!(counts.record(b"n2", 1, 1, 1, 3), NonceCheck::Valid);
+        for now in 1..=4 {
+            assert_ne!(counts.record(b"n1", 0, 1, now, 3), NonceCheck::Valid);
+            assert_ne!(counts.record(b"n2", 1, 1, now, 3), NonceCheck::Valid);
+        }
+        // A nonce of the same second as a forgotten one is stale.
+        let mut counts = NonceCounts::new(1);
+        assert_eq!(counts.record(b"n1", 0, 1, 0, 3), NonceCheck::Valid);
+        assert_eq!(counts.record(b"n2", 0, 1, 0, 3), NonceCheck::Stale);
+        assert_eq!(counts.record(b"n2", 0, 1, 2, 3), NonceCheck::Stale);
+        assert_eq!(counts.record(b"n1", 0, 2, 2, 3), NonceCheck::Valid);
+        // At least one nonce is held.
+        assert_eq!(
+            NonceCounts::new(0).record(b"n", 0, 1, 0, 3),
+            NonceCheck::Valid
+        );
     }
 }

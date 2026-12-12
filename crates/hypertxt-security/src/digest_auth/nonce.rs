@@ -156,32 +156,69 @@ impl NonceKey {
     /// otherwise. Nonce counts are not checked: see the type's
     /// documentation.
     pub fn check(&self, nonce: &[u8], now: u64, max_age: u64, context: &[u8]) -> NonceCheck {
+        self.check_issued(nonce, now, max_age, context).0
+    }
+
+    /// [`check`](Self::check), with the time the nonce was issued at (its
+    /// timestamp, in the unit of `now`) when it is [`NonceCheck::Valid`]
+    /// or [`NonceCheck::Stale`], and `None` when it is
+    /// [`NonceCheck::Invalid`].
+    ///
+    /// A server that keeps the nonce counts it has seen in a bounded store
+    /// needs the issue time to forget nonces safely: once it drops the
+    /// counts of a nonce issued at `t` to make room, it must take every
+    /// nonce issued at `t` or before that it does not hold for stale, or
+    /// a request it saw on such a nonce could be replayed.
+    ///
+    /// ```
+    /// # #[cfg(feature = "rustcrypto")]
+    /// # {
+    /// use hypertxt_security::crypto::rustcrypto::provider;
+    /// use hypertxt_security::digest_auth::{NonceCheck, NonceKey};
+    ///
+    /// let key = NonceKey::new(provider(), &[7; 32])?;
+    /// let nonce = key.issue(1000, b"realm")?;
+    /// let n = nonce.as_bytes();
+    /// assert_eq!(key.check_issued(n, 1030, 60, b"realm"), (NonceCheck::Valid, Some(1000)));
+    /// assert_eq!(key.check_issued(n, 1061, 60, b"realm"), (NonceCheck::Stale, Some(1000)));
+    /// assert_eq!(key.check_issued(n, 1030, 60, b"other"), (NonceCheck::Invalid, None));
+    /// # }
+    /// # Ok::<(), hypertxt_security::digest_auth::Error>(())
+    /// ```
+    pub fn check_issued(
+        &self,
+        nonce: &[u8],
+        now: u64,
+        max_age: u64,
+        context: &[u8],
+    ) -> (NonceCheck, Option<u64>) {
+        const INVALID: (NonceCheck, Option<u64>) = (NonceCheck::Invalid, None);
         if nonce.len() != BASE64.encoded_len(NONCE_LEN).unwrap_or(0) {
-            return NonceCheck::Invalid;
+            return INVALID;
         }
         let Ok(decoded) = BASE64.decode(nonce) else {
-            return NonceCheck::Invalid;
+            return INVALID;
         };
         let (Some(timestamp), Some(salt), Some(tag)) = (
             decoded.get(..TIMESTAMP_LEN),
             decoded.get(TIMESTAMP_LEN..TIMESTAMP_LEN + SALT_LEN),
             decoded.get(TIMESTAMP_LEN + SALT_LEN..),
         ) else {
-            return NonceCheck::Invalid;
+            return INVALID;
         };
         let expected = self.tag(timestamp, salt, context);
         if !crate::crypto::constant_time_eq(expected.as_bytes(), tag) {
-            return NonceCheck::Invalid;
+            return INVALID;
         }
         let mut be = [0u8; TIMESTAMP_LEN];
         be.copy_from_slice(timestamp);
         let issued = u64::from_be_bytes(be);
         match now.checked_sub(issued) {
-            Some(age) if age > max_age => NonceCheck::Stale,
-            Some(_) => NonceCheck::Valid,
+            Some(age) if age > max_age => (NonceCheck::Stale, Some(issued)),
+            Some(_) => (NonceCheck::Valid, Some(issued)),
             // From the future: within the skew, of age zero.
-            None if issued - now <= self.clock_skew => NonceCheck::Valid,
-            None => NonceCheck::Invalid,
+            None if issued - now <= self.clock_skew => (NonceCheck::Valid, Some(issued)),
+            None => INVALID,
         }
     }
 

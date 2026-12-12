@@ -11,8 +11,8 @@ use zeroize::Zeroizing;
 use super::auth::{Authenticator, Unauthorized};
 use super::space::ProtectionSpace;
 
-/// The most realms of the origin whose sessions are kept; the oldest is
-/// dropped for a new one.
+/// The most realms of the origin whose sessions are kept; that of the
+/// realm seen first is dropped for a new one.
 const MAX_SESSIONS: usize = 8;
 
 /// Answers `Digest` challenges (RFC 7616) of one [`ProtectionSpace`] with
@@ -29,14 +29,39 @@ const MAX_SESSIONS: usize = 8;
 /// protection is `auth`: the authenticator does not see the request body,
 /// so it cannot answer a server that takes `auth-int` only.
 ///
-/// It keeps one session per realm (up to 8, the oldest dropped first),
-/// shared by every request and guarded by a lock: a challenge with the
-/// nonce of a session continues its nonce count rather than starting it
-/// again, which the server would take for a replay, and one with
-/// `stale=true` renews the nonce of the session. A session refuses a new
-/// challenge of its realm with a weaker algorithm or without the
-/// `userhash` it had, so that a forged challenge cannot move it to `MD5`
-/// or expose the user name; such a challenge is not answered.
+/// It keeps one session per realm (up to 8; that of the realm seen first
+/// is dropped for a new realm), shared by every request and guarded by a
+/// lock: the same challenge again (the same nonce, algorithm, `opaque`
+/// and other parameters) continues the session's nonce count rather than
+/// starting it again, which the server would take for a replay; one with
+/// `stale=true` renews the nonce of the session; any other starts a new
+/// session for the realm.
+///
+/// # Downgrades
+///
+/// A forged challenge must not move the authenticator to `MD5` or make it
+/// send the user name in the clear. So it does not answer:
+///
+/// - a new challenge of a realm with a session, `stale=true` or not, with
+///   a weaker algorithm than the session's or without the `userhash` the
+///   session had;
+/// - a challenge of a realm without a session (a new realm, or one whose
+///   session was dropped) with a weaker algorithm than the strongest the
+///   authenticator has used, or without `userhash` once it has used
+///   `userhash`.
+///
+/// The second rule holds when the space has no realm, where a forged
+/// challenge could name a new realm, and after challenges of other realms
+/// dropped a session. Its cost is that the realms of an origin are held to
+/// the strongest algorithm any of them used: limit the space to one realm
+/// ([`ProtectionSpace::with_realm`]) when the realms differ.
+///
+/// A refused challenge stays refused: the `401` goes back to the caller,
+/// and so does every later one until the server offers what the
+/// authenticator expects. If the server really changed (a new
+/// configuration that no longer offers `SHA-512-256`, say), call
+/// [`reset`](Self::reset), or build a new authenticator, once the change
+/// is confirmed by other means.
 ///
 /// The client sends a request without credentials first and answers the
 /// `401` once, so each request costs a challenge. The server's proof in
@@ -77,8 +102,39 @@ pub struct DigestAuthenticator {
     password: Zeroizing<String>,
     allow_insecure_http: bool,
     allow_md5: bool,
-    /// The sessions, the most recently created last.
-    sessions: Mutex<Vec<DigestClient>>,
+    sessions: Mutex<Sessions>,
+}
+
+/// The sessions of a [`DigestAuthenticator`] and the floor of their
+/// challenges.
+#[derive(Default)]
+struct Sessions {
+    /// One per realm, in the order the realms were first seen.
+    list: Vec<DigestClient>,
+    /// The strongest algorithm used, and whether `userhash` was used.
+    floor: Option<(u8, bool)>,
+}
+
+impl Sessions {
+    /// Whether `challenge` is below the floor.
+    fn refuses(&self, challenge: &DigestChallenge) -> bool {
+        self.floor.is_some_and(|(strongest, userhash)| {
+            strength(challenge.algorithm()) < strongest || (userhash && !challenge.userhash())
+        })
+    }
+
+    /// Raises the floor to the challenge of session `i`.
+    fn raise(&mut self, i: usize) {
+        let Some(session) = self.list.get(i) else {
+            return;
+        };
+        let challenge = session.challenge();
+        let (strongest, userhash) = self.floor.unwrap_or((0, false));
+        self.floor = Some((
+            strongest.max(strength(challenge.algorithm())),
+            userhash || challenge.userhash(),
+        ));
+    }
 }
 
 impl DigestAuthenticator {
@@ -86,8 +142,13 @@ impl DigestAuthenticator {
     /// with the hashes of `provider`.
     ///
     /// Fails if the user name holds a colon or either holds a control
-    /// character (RFC 7616 §3.4), or the provider lacks `SHA-256`, which
-    /// RFC 7616 makes mandatory (§3.7).
+    /// character (RFC 7616 §3.4); if they do not conform to the PRECIS
+    /// profiles that a server's `charset=UTF-8` applies (§4:
+    /// UsernameCasePreserved for each space-separated part of the user
+    /// name, OpaqueString for the password, which must not be empty), so
+    /// that such a name fails here rather than at the first challenge; or
+    /// if the provider lacks `SHA-256`, which RFC 7616 makes mandatory
+    /// (§3.7).
     pub fn new(
         provider: &'static CryptoProvider,
         space: ProtectionSpace,
@@ -97,7 +158,13 @@ impl DigestAuthenticator {
         let username = Zeroizing::new(username.into());
         let password = Zeroizing::new(password.into());
         let probe = DigestChallenge::new("r", "n", Algorithm::Sha256, &[Qop::Auth])?;
-        DigestClient::new(provider, probe, &username, &password)?;
+        DigestClient::new(provider, probe.clone(), &username, &password)?;
+        DigestClient::new(
+            provider,
+            probe.with_charset_utf8(true),
+            &username,
+            &password,
+        )?;
         Ok(Self {
             provider,
             space,
@@ -105,7 +172,7 @@ impl DigestAuthenticator {
             password,
             allow_insecure_http: false,
             allow_md5: false,
-            sessions: Mutex::new(Vec::new()),
+            sessions: Mutex::new(Sessions::default()),
         })
     }
 
@@ -130,6 +197,33 @@ impl DigestAuthenticator {
         &self.space
     }
 
+    /// Forgets the sessions and the strongest algorithm and `userhash`
+    /// used, so that the next challenge is answered as if it were the
+    /// first, whatever its algorithm.
+    ///
+    /// It undoes the protection against downgrades: call it only once
+    /// the server's change is confirmed by other means, not because a
+    /// challenge was refused.
+    ///
+    /// ```
+    /// # #[cfg(feature = "rustcrypto")]
+    /// # {
+    /// use hypertxt::client::{DigestAuthenticator, ProtectionSpace};
+    /// use hypertxt::security::crypto::rustcrypto::provider;
+    ///
+    /// let space = ProtectionSpace::new("https://api.example.org")?;
+    /// let authenticator = DigestAuthenticator::new(provider(), space, "Mufasa", "Circle of Life")?;
+    /// // The server moved from SHA-512-256 to SHA-256, as its operators
+    /// // announced.
+    /// authenticator.reset();
+    /// # }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn reset(&self) {
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        *sessions = Sessions::default();
+    }
+
     /// The `Authorization` for `method` and `target` on `challenge`, with
     /// the session of its realm.
     fn authorize(
@@ -142,13 +236,14 @@ impl DigestAuthenticator {
         // session is changed by one call of `DigestClient`.
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         let found = sessions
+            .list
             .iter()
             .position(|s| s.challenge().realm() == challenge.realm());
-        let session = match found {
+        let i = match found {
             Some(i) => {
-                let session = sessions.get_mut(i)?;
+                let session = sessions.list.get_mut(i)?;
                 let current = session.challenge();
-                if current.nonce() != challenge.nonce() {
+                if !same_challenge(current, &challenge) {
                     if challenge.stale() {
                         session.update_challenge(challenge).ok()?;
                     } else if strength(challenge.algorithm()) < strength(current.algorithm())
@@ -159,18 +254,24 @@ impl DigestAuthenticator {
                         *session = self.session(challenge)?;
                     }
                 }
-                session
+                i
             }
             None => {
-                let session = self.session(challenge)?;
-                if sessions.len() >= MAX_SESSIONS {
-                    sessions.remove(0);
+                if sessions.refuses(&challenge) {
+                    return None;
                 }
-                sessions.push(session);
-                sessions.last_mut()?
+                let session = self.session(challenge)?;
+                if sessions.list.len() >= MAX_SESSIONS {
+                    sessions.list.remove(0);
+                }
+                sessions.list.push(session);
+                sessions.list.len() - 1
             }
         };
-        session
+        sessions.raise(i);
+        sessions
+            .list
+            .get_mut(i)?
             .authorize(method, target, None)
             .ok()
             .map(|a| a.credentials)
@@ -179,6 +280,13 @@ impl DigestAuthenticator {
     fn session(&self, challenge: DigestChallenge) -> Option<DigestClient> {
         DigestClient::new(self.provider, challenge, &self.username, &self.password).ok()
     }
+}
+
+/// Whether `challenge` is the challenge of `current` again, but for
+/// `stale`: then the session goes on with its nonce count.
+fn same_challenge(current: &DigestChallenge, challenge: &DigestChallenge) -> bool {
+    current.nonce() == challenge.nonce()
+        && challenge.clone().with_stale(current.stale()) == *current
 }
 
 /// The client's preference among the hashes, as

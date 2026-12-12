@@ -6,12 +6,12 @@
 // Test helpers outside `#[test]` functions fail loudly too.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hypertxt::auth::{Challenge, Credentials};
-use hypertxt::client::{Client, DigestAuthenticator, ProtectionSpace};
+use hypertxt::client::{Authenticator, Client, DigestAuthenticator, ProtectionSpace, Unauthorized};
 use hypertxt::security::crypto::rustcrypto::provider;
 use hypertxt::security::digest_auth::{
     Algorithm, DigestChallenge, DigestClient, DigestServer, MutualAuth, NonceKey, StoredSecret,
@@ -31,6 +31,8 @@ struct Setup {
     algorithms: &'static [Algorithm],
     userhash: bool,
     lifetime: Duration,
+    max_nonces: usize,
+    clock_skew: u64,
 }
 
 impl Default for Setup {
@@ -39,6 +41,8 @@ impl Default for Setup {
             algorithms: &[Algorithm::Sha256, Algorithm::Sha512_256],
             userhash: false,
             lifetime: Duration::from_secs(300),
+            max_nonces: hypertxt::server::DEFAULT_MAX_NONCES,
+            clock_skew: 5,
         }
     }
 }
@@ -70,7 +74,9 @@ async fn start(setup: Setup) -> (String, Arc<AtomicUsize>) {
             (identity, StoredSecret::password("Mufasa", "Circle of Life"))
         })
     };
-    let nonces = NonceKey::new(provider(), &SECRET).unwrap();
+    let nonces = NonceKey::new(provider(), &SECRET)
+        .unwrap()
+        .with_clock_skew(setup.clock_skew);
     let service = RequireDigest::new(
         server,
         nonces,
@@ -83,7 +89,8 @@ async fn start(setup: Setup) -> (String, Arc<AtomicUsize>) {
         },
     )
     .unwrap()
-    .nonce_lifetime(setup.lifetime);
+    .nonce_lifetime(setup.lifetime)
+    .max_nonces(setup.max_nonces);
     let listener = Server::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(listener.serve(service));
@@ -319,6 +326,55 @@ async fn replays_and_stale_nonces() {
     assert!(renewed.stale());
 }
 
+/// Whether `response` is a `401` with `stale=true`.
+fn is_stale(response: &Response<Body>) -> bool {
+    response.status() == StatusCode::UNAUTHORIZED
+        && DigestChallenge::parse(&challenges(response)[0])
+            .unwrap()
+            .stale()
+}
+
+#[tokio::test]
+async fn a_full_replay_store_forgets_without_reopening_replays() {
+    // One nonce held, valid for 3 s, none from the future.
+    let setup = Setup {
+        lifetime: Duration::from_secs(3),
+        max_nonces: 1,
+        clock_skew: 0,
+        ..Setup::default()
+    };
+    let (base, _) = start(setup).await;
+    let uri = format!("{base}/r");
+    let first = session(&uri)
+        .await
+        .authorize("GET", "/r", None)
+        .unwrap()
+        .credentials;
+    assert_eq!(send_with(&uri, &first).await.status(), StatusCode::OK);
+    // A later nonce: the store forgets the first to hold it, rather than
+    // refusing the request.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let later = session(&uri)
+        .await
+        .authorize("GET", "/r", None)
+        .unwrap()
+        .credentials;
+    assert_eq!(send_with(&uri, &later).await.status(), StatusCode::OK);
+    // The forgotten nonce is stale, not open to replays.
+    assert!(is_stale(&send_with(&uri, &first).await));
+    // Once older nonces would have aged out, the later request still
+    // cannot be replayed.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        send_with(&uri, &later).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send_with(&uri, &first).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
 #[tokio::test]
 async fn improper_credentials_are_bad_requests() {
     let (base, lookups) = start(Setup::default()).await;
@@ -364,34 +420,26 @@ async fn improper_credentials_are_bad_requests() {
     assert_eq!(lookups.load(Ordering::SeqCst), 0);
 }
 
-/// A server that challenges with a fixed nonce, `n1` with `SHA-512-256`
-/// or, once `weaker` is set, `n2` with `SHA-256`, and answers a request
-/// with credentials with their `nc` and `algorithm`.
-async fn fixed_nonce_server(weaker: Arc<AtomicBool>) -> String {
+/// A server that challenges with `challenge` and answers a request with
+/// credentials with their `nc`, `algorithm`, `realm` and `opaque`.
+async fn fixed_nonce_server(challenge: Arc<Mutex<DigestChallenge>>) -> String {
     let listener = Server::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(listener.serve(move |request: Request<Body>| {
-        let weaker = weaker.load(Ordering::SeqCst);
+        let challenge = challenge.lock().unwrap().clone();
         async move {
             if let Some(value) = request.headers().get(HeaderName::AUTHORIZATION) {
                 let credentials = Credentials::parse(value.as_bytes()).unwrap();
-                let nc = credentials.param("nc").unwrap().to_vec();
-                let algorithm = credentials.param("algorithm").unwrap().to_vec();
-                let body = [nc, b" ".to_vec(), algorithm].concat();
+                let param = |name| credentials.param(name).unwrap_or_default().to_vec();
+                let body = [
+                    param("nc"),
+                    param("algorithm"),
+                    param("realm"),
+                    param("opaque"),
+                ]
+                .join(&b' ');
                 return Response::new(ResponseHead::new(StatusCode::OK), Body::from(body));
             }
-            let (nonce, algorithm) = if weaker {
-                ("n2", Algorithm::Sha256)
-            } else {
-                ("n1", Algorithm::Sha512_256)
-            };
-            let challenge = DigestChallenge::new(
-                REALM,
-                nonce,
-                algorithm,
-                &[hypertxt::security::digest_auth::Qop::Auth],
-            )
-            .unwrap();
             let mut head = ResponseHead::new(StatusCode::UNAUTHORIZED);
             head.headers.append(
                 HeaderName::WWW_AUTHENTICATE,
@@ -403,29 +451,73 @@ async fn fixed_nonce_server(weaker: Arc<AtomicBool>) -> String {
     format!("http://{addr}")
 }
 
+fn fixed(realm: &str, nonce: &str, algorithm: Algorithm) -> DigestChallenge {
+    DigestChallenge::new(
+        realm,
+        nonce,
+        algorithm,
+        &[hypertxt::security::digest_auth::Qop::Auth],
+    )
+    .unwrap()
+}
+
 #[tokio::test]
 async fn sessions_keep_counts_and_refuse_downgrades() {
-    let weaker = Arc::new(AtomicBool::new(false));
-    let base = fixed_nonce_server(weaker.clone()).await;
+    let challenge = Arc::new(Mutex::new(fixed(REALM, "n1", Algorithm::Sha512_256)));
+    let base = fixed_nonce_server(challenge.clone()).await;
     let uri = format!("{base}/r");
     let space = ProtectionSpace::new(&base).unwrap();
-    let client = client(authenticator(space, "Circle of Life"));
-    // The same nonce: the count goes on rather than replaying 1.
-    for nc in ["00000001", "00000002", "00000003"] {
+    let shared = Arc::new(authenticator(space, "Circle of Life").allow_insecure_http(true));
+    let answering = shared.clone();
+    let client = Client::builder()
+        .authenticator(move |u: &Unauthorized<'_>| answering.respond(u))
+        .build();
+    let get = async || {
         let response = client
             .request(request(Method::GET, &uri, ""))
             .await
             .unwrap();
-        assert_eq!(text(response).await, format!("{nc} SHA-512-256"));
+        match response.status() {
+            StatusCode::OK => text(response).await,
+            status => status.to_string(),
+        }
+    };
+    let set = |c: DigestChallenge| *challenge.lock().unwrap() = c;
+    // The same challenge: the count goes on rather than replaying 1.
+    for nc in ["00000001", "00000002", "00000003"] {
+        assert_eq!(get().await, format!("{nc} SHA-512-256 {REALM} "));
     }
-    // A new challenge of the realm with a weaker algorithm is not
-    // answered.
-    weaker.store(true, Ordering::SeqCst);
-    let response = client
-        .request(request(Method::GET, &uri, ""))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    // The same nonce with another `opaque`: a new session, which sends
+    // it.
+    set(fixed(REALM, "n1", Algorithm::Sha512_256)
+        .with_opaque("o2")
+        .unwrap());
+    assert_eq!(get().await, format!("00000001 SHA-512-256 {REALM} o2"));
+    assert_eq!(get().await, format!("00000002 SHA-512-256 {REALM} o2"));
+    // The same nonce with a weaker algorithm: not the session's
+    // parameters, and not answered.
+    set(fixed(REALM, "n1", Algorithm::Sha256));
+    assert_eq!(get().await, "401 Unauthorized");
+    // A new challenge of the realm with a weaker algorithm, with
+    // `stale=true` or not, is not answered.
+    set(fixed(REALM, "n2", Algorithm::Sha256));
+    assert_eq!(get().await, "401 Unauthorized");
+    set(fixed(REALM, "n2", Algorithm::Sha256).with_stale(true));
+    assert_eq!(get().await, "401 Unauthorized");
+    // Nor is a new realm below the strongest algorithm used, since the
+    // space has no realm.
+    set(fixed("other", "n3", Algorithm::Sha256));
+    assert_eq!(get().await, "401 Unauthorized");
+    // Even once its sessions made way for other realms.
+    for i in 0..8 {
+        set(fixed(&format!("r{i}"), "n4", Algorithm::Sha512_256));
+        assert_eq!(get().await, format!("00000001 SHA-512-256 r{i} "));
+    }
+    set(fixed(REALM, "n5", Algorithm::Sha256));
+    assert_eq!(get().await, "401 Unauthorized");
+    // After a reset, the weaker challenge is answered.
+    shared.reset();
+    assert_eq!(get().await, format!("00000001 SHA-256 {REALM} "));
 }
 
 #[test]
@@ -433,6 +525,14 @@ fn configuration_errors_and_debug() {
     let space = ProtectionSpace::new("http://127.0.0.1:1").unwrap();
     assert!(DigestAuthenticator::new(provider(), space.clone(), "a:b", "c").is_err());
     assert!(DigestAuthenticator::new(provider(), space.clone(), "a", "c\n").is_err());
+    // Names and passwords that `charset=UTF-8` could not send fail early.
+    for (user, password) in [("", "c"), (" a", "c"), ("a", ""), ("a\u{1F600}", "c")] {
+        assert!(
+            DigestAuthenticator::new(provider(), space.clone(), user, password).is_err(),
+            "{user:?} {password:?}"
+        );
+    }
+    assert!(DigestAuthenticator::new(provider(), space.clone(), "Mufasa Lion", "c").is_ok());
     let authenticator = DigestAuthenticator::new(provider(), space, "a", "secret").unwrap();
     assert!(!format!("{authenticator:?}").contains("secret"));
 }

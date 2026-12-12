@@ -609,7 +609,28 @@ mod rustcrypto {
         }
         for bad in [&b""[..], b"abc", &n[..75], b"!!!!"] {
             assert_eq!(key.check(bad, 1000, 60, b"realm"), NonceCheck::Invalid);
+            assert_eq!(
+                key.check_issued(bad, 1000, 60, b"realm"),
+                (NonceCheck::Invalid, None)
+            );
         }
+        // The issue time, for valid and stale nonces only.
+        let issued = |now, context: &[u8]| key.check_issued(n, now, 60, context);
+        assert_eq!(issued(1000, b"realm"), (NonceCheck::Valid, Some(1000)));
+        assert_eq!(issued(995, b"realm"), (NonceCheck::Valid, Some(1000)));
+        assert_eq!(issued(1061, b"realm"), (NonceCheck::Stale, Some(1000)));
+        assert_eq!(issued(u64::MAX, b"realm"), (NonceCheck::Stale, Some(1000)));
+        assert_eq!(issued(994, b"realm"), (NonceCheck::Invalid, None));
+        assert_eq!(issued(1000, b"other"), (NonceCheck::Invalid, None));
+        assert_eq!(
+            other_key.check_issued(n, 1000, 60, b"realm"),
+            (NonceCheck::Invalid, None)
+        );
+        let late = key.issue(u64::MAX, b"realm").unwrap();
+        assert_eq!(
+            key.check_issued(late.as_bytes(), u64::MAX, 0, b"realm"),
+            (NonceCheck::Valid, Some(u64::MAX))
+        );
         // Salts make nonces unique; a fixed salt is deterministic.
         assert_ne!(key.issue(1000, b"realm").unwrap(), nonce);
         let salt = [1; 16];
