@@ -72,6 +72,15 @@ use in `hypertxt` where one is needed:
 | Link sets | RFC 9264 (`linkset`) | Done |
 | API catalogs | RFC 9727 | Planned |
 
+## HTTP extensions
+
+| Step | Scope | Status |
+|---|---|---|
+| Optimistic protocol transitions | RFC 9931: refused `CONNECT` closes, no optimistic switch in the client, `hypertxt-h1` and `hypertxt` | Done |
+| QUERY method | RFC 10008: `Method::QUERY`, `query` module (sans-I/O) | Done |
+| QUERY in the high-level API | RFC 10008: client and server helpers, end-to-end scenarios | Planned |
+| Incremental forwarding | RFC 10036: `Incremental` field, sans-I/O and high-level | Planned |
+
 ## HTTP/3
 
 HTTP/3 runs over QUIC. It will be implemented once the project's own QUIC

@@ -46,6 +46,9 @@ problem-details = ["json"]
 linkset = ["link", "json"]
 # The `Deprecation` field (RFC 9745): `hypertxt_core::deprecation`.
 deprecation = ["sf"]
+# The QUERY method (RFC 10008): `hypertxt_core::query`, with the
+# `Accept-Query` Structured Field.
+query = ["sf"]
 
 [[test]]
 name = "sf_suite"

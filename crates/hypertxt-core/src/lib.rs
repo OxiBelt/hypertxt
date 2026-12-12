@@ -34,6 +34,7 @@
 //! | `json` | [`json`] | JSON (RFC 8259), strict, with the I-JSON rules |
 //! | `problem-details` | [`problem_details`] | Problem Details for HTTP APIs (RFC 9457); enables `json` |
 //! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
+//! | `query` | [`query`] | The QUERY method's fields and checks (RFC 10008) |
 
 #![no_std]
 
@@ -101,6 +102,8 @@ mod message;
 mod method;
 #[cfg(feature = "problem-details")]
 pub mod problem_details;
+#[cfg(feature = "query")]
+pub mod query;
 #[cfg(feature = "sf")]
 pub mod sf;
 mod status;

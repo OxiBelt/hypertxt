@@ -314,6 +314,7 @@ on them.
 | `json` | `json` | JSON (RFC 8259) for problem details and link sets: strict parsing with the I-JSON rules (RFC 7493) and a nesting limit, numbers kept as text, compact serialization | Done |
 | `problem-details` | `problem_details` | Problem Details for HTTP APIs (RFC 9457, which obsoletes RFC 7807): `application/problem+json`, members of the wrong type ignored, extensions kept; enables `json` | Done; the XML format is not supported |
 | `linkset` | `linkset` | Link sets (RFC 9264): `application/linkset` and `application/linkset+json`, converted to and from `Link`s; enables `link` and `json` | Done |
+| `query` | `query` | The QUERY method (RFC 10008): `Accept-Query`, media types and ranges, request checks, redirect methods; needs `sf` | Done |
 
 `sf` parses exactly as RFC 9651 §4.2 says, without recursion and with
 allocations proportional to the input, so the field size limits of the
@@ -323,6 +324,10 @@ pad bits, which §4.2.7 asks parsers not to refuse. The HTTP working
 group's structured-field-tests run in its tests, as the uritemplate-test
 suite does for `uri-template`. It is on by default in
 `hypertxt`.
+
+`Method::QUERY` is not behind `query`: a registered method's safety and
+idempotence (RFC 9110 §16.1) do not depend on the features of a build, so
+the client retries a QUERY request like any idempotent one in every build.
 
 ## Open design questions
 
