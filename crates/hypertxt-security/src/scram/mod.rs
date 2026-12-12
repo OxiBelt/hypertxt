@@ -29,7 +29,9 @@
 //! - server: [`ClientFirst`] reads the first message and names the user,
 //!   whose [`StoredCredentials`] the caller looks up; [`ServerFirst`] is the
 //!   state to keep under the `sid` until the client-final-message, which it
-//!   verifies into a [`ServerFinal`];
+//!   verifies into a [`ServerFinal`]. Verifying spends the session, so a
+//!   server first checks with [`ServerFirst::check_session`], which
+//!   borrows it, that the credentials are the session's;
 //! - fields: [`ScramChallenge`], [`ScramCredentials`] and [`ScramInfo`]
 //!   read and write the `WWW-Authenticate`, `Authorization` and
 //!   `Authentication-Info` parameters (`realm`, `sid`, `data`, `sr`,

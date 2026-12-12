@@ -296,6 +296,31 @@ fn verify_credentials_checks_the_session() {
 }
 
 #[test]
+fn check_session_keeps_the_session_on_a_mismatch() {
+    let (server, good) = rfc7677_server();
+    let credentials = |mechanism, sid: Option<&str>| ScramCredentials {
+        sid: sid.map(String::from),
+        ..ScramCredentials::new(mechanism, good.clone().into_bytes())
+    };
+    // Credentials of another session are refused without spending this
+    // one, which the client of the session can still complete.
+    for wrong in [
+        credentials(Mechanism::ScramSha1, Some("sid")),
+        credentials(Mechanism::ScramSha256, Some("other")),
+        credentials(Mechanism::ScramSha256, None),
+    ] {
+        assert_eq!(
+            server.check_session(&wrong).unwrap_err(),
+            Error::SessionMismatch
+        );
+    }
+    let right = credentials(Mechanism::ScramSha256, Some("sid"));
+    server.check_session(&right).unwrap();
+    let done = server.verify_credentials(&right).unwrap();
+    assert_eq!(done.sid(), "sid");
+}
+
+#[test]
 fn server_refuses_bad_proofs() {
     let (server, good) = rfc7677_server();
     assert!(server.verify_client_final(good.as_bytes()).is_ok());
