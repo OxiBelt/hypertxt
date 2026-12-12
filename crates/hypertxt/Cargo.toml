@@ -20,7 +20,7 @@ all-features = true
 # Each protocol is a feature that adds its low-level crate as a module
 # (docs/Architecture.md).
 [features]
-default = ["h1", "h2"]
+default = ["h1", "h2", "iri", "origin"]
 # HTTP/1.1: `hypertxt::h1` (`hypertxt-h1`).
 h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
@@ -47,6 +47,11 @@ range = ["hypertxt-core/range", "conditional"]
 # Following redirects (RFC 9110 §15.4): `hypertxt::redirect`, and
 # `client::Builder::follow_redirects`.
 redirect = ["hypertxt-core/redirect"]
+# Internationalized Resource Identifiers (RFC 3987): `hypertxt::iri`.
+iri = ["hypertxt-core/iri"]
+# The Web origin concept and the `Origin` field (RFC 6454):
+# `hypertxt::origin`.
+origin = ["hypertxt-core/origin"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
