@@ -24,6 +24,7 @@ pub const TARGETS: &[Target] = &[
     ("core_redirect", crate::core_redirect, core_redirect),
     ("core_semantics", crate::core_semantics, core_semantics),
     ("core_uri", crate::core_uri, core_uri),
+    ("iri_origin", crate::iri_origin, iri_origin),
     ("h1_request_head", crate::h1_request_head, h1_request_head),
     (
         "h1_response_head",
@@ -137,6 +138,25 @@ fn core_semantics() -> Vec<Vec<u8>> {
     ]
     .iter()
     .map(|s| s.to_vec())
+    .collect()
+}
+
+fn iri_origin() -> Vec<Vec<u8>> {
+    [
+        "http://r\u{e9}sum\u{e9}.example.org/\u{3c0}?\u{e000}#\u{1f600}",
+        "http://\u{e1}/b/c/d;p?q\n../\u{3c0}/./g?y#s",
+        "http://www.example.org/D%C3%BCrst%FC%e2%80%ae",
+        "x:/a/b\n..//\u{3c0}",
+        "https://Example.COM:8443",
+        "https://a.example http://[::1]:81",
+        "null",
+        "foo://h:1",
+        "http://%31.2.3.4/%D8%9C",
+        "http://[V1.A]:80",
+        "Ws://M:84403",
+    ]
+    .iter()
+    .map(|s| s.as_bytes().to_vec())
     .collect()
 }
 
