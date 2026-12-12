@@ -314,6 +314,7 @@ on them.
 | `json` | `json` | JSON (RFC 8259) for problem details and link sets: strict parsing with the I-JSON rules (RFC 7493) and a nesting limit, numbers kept as text, compact serialization | Done |
 | `problem-details` | `problem_details` | Problem Details for HTTP APIs (RFC 9457, which obsoletes RFC 7807): `application/problem+json`, members of the wrong type ignored, extensions kept; enables `json` | Done; the XML format is not supported |
 | `linkset` | `linkset` | Link sets (RFC 9264): `application/linkset` and `application/linkset+json`, converted to and from `Link`s; enables `link` and `json` | Done |
+| `api-catalog` | `api_catalog` | API catalogs (RFC 9727): the `/.well-known/api-catalog` path, the profile, catalog documents and `api-catalog` links; enables `linkset` | Done; serving the well-known URI is meant for HTTPS and waits for TLS |
 
 `sf` parses exactly as RFC 9651 §4.2 says, without recursion and with
 allocations proportional to the input, so the field size limits of the

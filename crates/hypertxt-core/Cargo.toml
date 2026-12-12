@@ -44,6 +44,8 @@ json = []
 problem-details = ["json"]
 # Link sets (RFC 9264): `hypertxt_core::linkset`.
 linkset = ["link", "json"]
+# API catalogs (RFC 9727): `hypertxt_core::api_catalog`.
+api-catalog = ["linkset"]
 # The `Deprecation` field (RFC 9745): `hypertxt_core::deprecation`.
 deprecation = ["sf"]
 
