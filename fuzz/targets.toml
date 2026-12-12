@@ -34,6 +34,10 @@ sources = [
 topic = "core"
 sources = ["crates/hypertxt-core/src/encoding.rs", "crates/hypertxt-core/src/encoding_tests.rs"]
 
+[targets.core_alt_svc]
+topic = "core"
+sources = ["crates/hypertxt-core/src/alt_svc.rs", "crates/hypertxt-core/src/alt_svc_tests.rs", "crates/hypertxt-core/src/field.rs", "crates/hypertxt-core/src/uri.rs"]
+
 [targets.core_field]
 topic = "core"
 sources = ["crates/hypertxt-core/src/field.rs", "crates/hypertxt-core/src/field_tests.rs", "crates/hypertxt-core/src/token.rs"]
@@ -156,3 +160,15 @@ sources = ["crates/hypertxt-h2/src/**", "crates/hypertxt-core/src/**"]
 harness = ["fuzz/src/h2_conn.rs", "fuzz/src/h2_conn/**"]
 topic = "h2"
 sources = ["crates/hypertxt-h2/src/**", "crates/hypertxt-core/src/**"]
+
+[targets.ws_frame]
+topic = "ws"
+sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/frame.rs", "crates/hypertxt-ws/src/frame_tests.rs"]
+
+[targets.ws_handshake]
+topic = "ws"
+sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/handshake.rs", "crates/hypertxt-ws/src/handshake_tests.rs", "crates/hypertxt-ws/src/sha1.rs", "crates/hypertxt-core/src/field.rs", "crates/hypertxt-core/src/encoding.rs", "crates/hypertxt-core/src/token.rs", "crates/hypertxt-core/src/header/**", "crates/hypertxt-h1/src/parse.rs"]
+
+[targets.ws_conn]
+topic = "ws"
+sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/conn.rs", "crates/hypertxt-ws/src/conn_tests.rs", "crates/hypertxt-ws/src/frame.rs"]

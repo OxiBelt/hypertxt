@@ -33,8 +33,8 @@ pub enum ErrorKind {
     Http2Send(hypertxt_h2::SendError),
     /// The target URI is invalid or has no authority.
     InvalidUri,
-    /// The URI scheme is not supported: only `http` is, until TLS support
-    /// arrives.
+    /// The URI scheme is not supported: only `http` (and `ws` for
+    /// WebSocket) is, until TLS support arrives.
     UnsupportedScheme,
     /// A configured time limit passed.
     Timeout,
@@ -43,8 +43,25 @@ pub enum ErrorKind {
     BodyIncomplete,
     /// A body is larger than the limit given to collect it.
     BodyTooLarge,
-    /// The connection closed before the response was received.
+    /// The connection closed before the response was received, or a
+    /// WebSocket connection closed without the closing handshake (status
+    /// 1006, RFC 6455 §7.1.5).
     ConnectionClosed,
+    /// The WebSocket opening handshake failed: the server refused it (the
+    /// status is in [`HandshakeError::Status`]) or broke RFC 6455 §4.1,
+    /// or the subprotocols to offer are invalid.
+    ///
+    /// [`HandshakeError::Status`]: hypertxt_ws::handshake::HandshakeError::Status
+    #[cfg(feature = "ws")]
+    WebSocketHandshake(hypertxt_ws::handshake::HandshakeError),
+    /// The WebSocket peer broke the protocol, and the connection failed
+    /// with this close code (RFC 6455 §7.1.7).
+    #[cfg(feature = "ws")]
+    WebSocket(hypertxt_ws::conn::Error),
+    /// A WebSocket message cannot be sent: the connection is closing or
+    /// closed, or a control frame is invalid.
+    #[cfg(feature = "ws")]
+    WebSocketSend(hypertxt_ws::conn::SendError),
 }
 
 impl Error {
@@ -96,6 +113,27 @@ impl From<hypertxt_h2::SendError> for Error {
     }
 }
 
+#[cfg(feature = "ws")]
+impl From<hypertxt_ws::handshake::HandshakeError> for Error {
+    fn from(error: hypertxt_ws::handshake::HandshakeError) -> Self {
+        Self::new(ErrorKind::WebSocketHandshake(error))
+    }
+}
+
+#[cfg(feature = "ws")]
+impl From<hypertxt_ws::conn::Error> for Error {
+    fn from(error: hypertxt_ws::conn::Error) -> Self {
+        Self::new(ErrorKind::WebSocket(error))
+    }
+}
+
+#[cfg(feature = "ws")]
+impl From<hypertxt_ws::conn::SendError> for Error {
+    fn from(error: hypertxt_ws::conn::SendError) -> Self {
+        Self::new(ErrorKind::WebSocketSend(error))
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
@@ -113,9 +151,15 @@ impl fmt::Display for Error {
             ErrorKind::Timeout => f.write_str("timed out"),
             ErrorKind::BodyIncomplete => f.write_str("body ended before it was complete"),
             ErrorKind::BodyTooLarge => f.write_str("body larger than the limit"),
-            ErrorKind::ConnectionClosed => {
-                f.write_str("connection closed before the response was received")
+            ErrorKind::ConnectionClosed => f.write_str("connection closed unexpectedly"),
+            #[cfg(feature = "ws")]
+            ErrorKind::WebSocketHandshake(error) => {
+                write!(f, "WebSocket handshake failed: {error}")
             }
+            #[cfg(feature = "ws")]
+            ErrorKind::WebSocket(error) => error.fmt(f),
+            #[cfg(feature = "ws")]
+            ErrorKind::WebSocketSend(error) => error.fmt(f),
         }
     }
 }
@@ -130,6 +174,12 @@ impl std::error::Error for Error {
             ErrorKind::Http2(error) => Some(error),
             #[cfg(feature = "h2")]
             ErrorKind::Http2Send(error) => Some(error),
+            #[cfg(feature = "ws")]
+            ErrorKind::WebSocketHandshake(error) => Some(error),
+            #[cfg(feature = "ws")]
+            ErrorKind::WebSocket(error) => Some(error),
+            #[cfg(feature = "ws")]
+            ErrorKind::WebSocketSend(error) => Some(error),
             _ => None,
         }
     }

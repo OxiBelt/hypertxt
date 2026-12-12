@@ -35,6 +35,7 @@ use hypertxt_h2::frame::{
     self, DEFAULT_INITIAL_WINDOW_SIZE, ErrorCode, MAX_MAX_FRAME_SIZE, MAX_WINDOW_SIZE, PREFACE,
     StreamId,
 };
+use hypertxt_h2::origin::OriginSet;
 use hypertxt_h2::{Config, Connection, Event, Role};
 
 use crate::input::Input;
@@ -111,11 +112,15 @@ pub fn h2_client_conn(data: &[u8]) {
 }
 
 /// A configuration chosen by the next bytes: the default for a zero
-/// selector, small limits otherwise.
+/// selector, the default with an initial origin (`ORIGIN` frames
+/// processed, as on an `h2` client) for 2, small limits otherwise.
 fn config(input: &mut Input<'_>) -> Config {
     let mut config = Config::default();
     let selector = input.byte();
-    if selector == 0 {
+    if selector == 0 || selector == 2 {
+        if selector == 2 {
+            config.initial_origin = Some("https://example.com".into());
+        }
         return config;
     }
     config.header_table_size = u32::from(input.u16());
@@ -130,6 +135,10 @@ fn config(input: &mut Input<'_>) -> Config {
     config.max_error_resets = u32::from(input.byte() % 8);
     config.max_control_backlog = *input.pick(&[0, 9, 100, 4096, 64 << 10]);
     config.max_empty_frames = u32::from(input.byte() % 8);
+    // A client on an `h2` connection processes `ORIGIN` frames.
+    if input.byte() & 1 == 1 {
+        config.initial_origin = Some("https://example.com".into());
+    }
     config
 }
 
@@ -207,6 +216,11 @@ impl Driver {
         }
         self.poll();
         self.transmit(usize::MAX);
+        if let Some(set) = self.conn.origin_set() {
+            assert_eq!(self.role, Role::Client);
+            assert!(set.origins().count() <= OriginSet::MAX_ORIGINS);
+            assert!(set.origins().all(|o| o.starts_with("http")));
+        }
     }
 
     fn step(&mut self, input: &mut Input<'_>) {
@@ -367,6 +381,27 @@ impl Driver {
             }
             Event::Reset { stream_id, .. } => {
                 self.unreleased.remove(&stream_id);
+            }
+            Event::AltSvc {
+                stream_id,
+                origin,
+                alt_svc,
+            } => {
+                assert_eq!(self.role, Role::Client);
+                if stream_id.is_zero() {
+                    assert!(origin.is_some_and(|o| o.starts_with("http")));
+                } else {
+                    assert!(origin.is_none());
+                    assert!(self.streams.contains(&stream_id));
+                }
+                if let hypertxt_core::alt_svc::AltSvc::Alternatives(list) = alt_svc {
+                    assert!(!list.is_empty());
+                    assert!(list.len() <= hypertxt_core::alt_svc::Cache::MAX_ALTERNATIVES);
+                }
+            }
+            Event::PriorityUpdate { stream_id, .. } => {
+                assert_eq!(self.role, Role::Server);
+                assert!(self.streams.contains(&stream_id));
             }
             _ => {}
         }

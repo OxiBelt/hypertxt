@@ -24,6 +24,11 @@ for applications that drive the I/O themselves:
 |---|---|---|---|
 | `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
 | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
+| `ws` | `hypertxt::ws` | `hypertxt-ws` | WebSocket (RFC 6455) |
+
+With `ws` and `h1`, `hypertxt::websocket` adds WebSocket connections to the
+client (`ws://`) and the server, over HTTP/1.1 and, with `extended-connect`,
+over `h2c` (RFC 8441).
 
 See the [project README](https://github.com/OxiBelt/hypertxt#readme).
 
