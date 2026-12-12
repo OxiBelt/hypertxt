@@ -15,9 +15,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   content digest) and `invalidated` for unsafe methods.
 - `hypertxt`: the `cache` feature, passing the policy through, and a
   private client cache: `client::Builder::cache` with an in-memory
-  `client::MemoryCache` (size limit, least recently used eviction,
-  revalidation, stale responses on errors, invalidation by unsafe
-  methods).
+  `client::MemoryCache` for `GET` and `HEAD` (size limit, least
+  recently used eviction, revalidation, stale responses on errors,
+  invalidation by unsafe methods).
 - `hypertxt-core`: content negotiation of RFC 9110 §12 (`negotiation`,
   feature `negotiation`): `Accept` media ranges with specificity,
   `Accept-Charset`, `Accept-Encoding` (with the implicit `identity`) and

@@ -7,10 +7,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use hypertxt::cache::CacheOptions;
 use hypertxt::client::{Client, MemoryCache};
 use hypertxt::server::Server;
 use hypertxt::{
-    Body, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
+    Body, Frame, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
     StatusCode, Uri,
 };
 
@@ -182,12 +183,6 @@ async fn honours_storage_limits() {
     // Only the 404 is heuristically cacheable and small.
     assert_eq!(cache.len(), 1);
 
-    // A body that is not read to the end is not stored.
-    let response = client.get(&format!("{base}/fresh")).await.unwrap();
-    drop(response);
-    tokio::task::yield_now().await;
-    assert_eq!(cache.len(), 1);
-
     // only-if-cached without a stored response.
     let (response, _) = send(
         &client,
@@ -199,6 +194,22 @@ async fn honours_storage_limits() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    // Also when the request would bypass the cache.
+    let before = hits.load(Ordering::SeqCst);
+    let (response, _) = send(
+        &client,
+        head(
+            Method::GET,
+            &format!("{base}/fresh"),
+            &[
+                (HeaderName::CACHE_CONTROL, "only-if-cached"),
+                (HeaderName::RANGE, "bytes=0-1"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(hits.load(Ordering::SeqCst), before);
 
     // A full cache drops the least recently used response.
     let small = MemoryCache::new(300);
@@ -223,4 +234,67 @@ async fn keeps_variants_apart() {
     assert_eq!(send(&client, en()).await.1, b"lang en");
     assert_eq!(hits.load(Ordering::SeqCst), 2);
     assert_eq!(cache.len(), 2);
+}
+
+#[tokio::test]
+async fn caches_only_get_at_the_target_sent() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let base = start(hits.clone()).await;
+    let options = CacheOptions::private().method(Method::POST);
+    let cache = MemoryCache::new(1 << 20).with_options(options);
+    let client = setup(cache.clone());
+    let uri = format!("{base}/fresh");
+
+    // POST is not answered from the cache, and invalidates the URI.
+    get(&client, &uri).await;
+    send(&client, head(Method::POST, &uri, &[])).await;
+    send(&client, head(Method::POST, &uri, &[])).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
+    assert!(cache.is_empty());
+
+    // A target that normalizes to another is neither stored nor served
+    // for that other target.
+    get(&client, &format!("{base}/x/%2e%2e/fresh")).await;
+    assert!(cache.is_empty());
+    get(&client, &uri).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 5);
+}
+
+#[tokio::test]
+async fn releases_the_connection_when_the_body_is_dropped() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = [0; 4096];
+        let _ = socket.read(&mut buf).await.unwrap();
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\n\
+                  Content-Length: 100\r\n\r\n0123456789",
+            )
+            .await
+            .unwrap();
+        // The server stalls; the client must close once its caller
+        // drops the body.
+        loop {
+            match socket.read(&mut buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+        }
+    });
+    let cache = MemoryCache::new(1 << 20);
+    let client = setup(cache.clone());
+    let mut response = client.get(&format!("http://{addr}/")).await.unwrap();
+    let frame = response.body.frame().await.unwrap().unwrap();
+    assert!(matches!(frame, Frame::Data(_)));
+    drop(response);
+    tokio::time::timeout(std::time::Duration::from_secs(5), server)
+        .await
+        .expect("the connection stays open")
+        .unwrap();
+    assert!(cache.is_empty());
 }

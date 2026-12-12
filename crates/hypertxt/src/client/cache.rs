@@ -8,7 +8,9 @@ use hypertxt_core::cache::{
 };
 use hypertxt_core::date::HttpDate;
 use hypertxt_core::uri::Reference;
-use hypertxt_core::{HeaderName, Method, Request, RequestHead, Response, ResponseHead, StatusCode};
+use hypertxt_core::{
+    HeaderName, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri,
+};
 
 use super::Client;
 use crate::body::{Body, Frame};
@@ -32,16 +34,26 @@ const OWN_PRECONDITIONS: [HeaderName; 6] = [
 /// The client answers a request from the cache while the stored response
 /// is fresh (or stale within the request's `max-stale`), revalidates it
 /// with a conditional request when it is stale, and stores the responses
-/// that [`CachePolicy::is_storable`] allows, as their bodies are read:
-/// a body is stored once it has been read to its end, and not if it is
-/// larger than [`max_body`](Self::max_body) or is not read to the end.
-/// Responses to other methods invalidate what they change (§4.4).
+/// that [`CachePolicy::is_storable`] allows. The cache reads such a body
+/// a few frames ahead of the caller and stores it once it has received
+/// it whole; it does not store a body larger than
+/// [`max_body`](Self::max_body), or one whose reader dropped it first.
+///
+/// Only `GET` and `HEAD` are answered from the cache: other methods
+/// (even those that [`CacheOptions`] makes cacheable, such as `QUERY`)
+/// go to the origin, as their keys would need the request content.
+/// Responses to unsafe methods invalidate what they change (§4.4).
 /// Requests with their own preconditions or `Range` go to the origin
-/// untouched, and a request with `only-if-cached` that the cache cannot
+/// untouched, and so do targets that normalization would change (such as
+/// `/a/%2e%2e/b`), so that a response is only stored under the target it
+/// was sent to. A request with `only-if-cached` that the cache cannot
 /// answer gets a `504 Gateway Timeout` (§5.2.1.7).
 ///
-/// When the cache holds more than its size, the least recently used
-/// responses are dropped. Cloning a cache shares it.
+/// A private cache serves stored responses whatever the request's
+/// credentials: do not share one between users. When the cache holds
+/// more than its size, the least recently used responses are dropped.
+/// Each response being stored also buffers up to `max_body` bytes until
+/// it is complete. Cloning a cache shares it.
 #[derive(Clone, Debug)]
 pub struct MemoryCache {
     store: Arc<Mutex<Store>>,
@@ -91,10 +103,11 @@ impl MemoryCache {
         }
     }
 
-    /// This cache with `options` (such as more cacheable methods). A
+    /// This cache with `options` (such as heuristic freshness). A
     /// client's cache serves one user: keep it private
     /// ([`CacheOptions::private`]) unless the client serves many users,
-    /// as a proxy does.
+    /// as a proxy does. Methods other than `GET` and `HEAD` are not
+    /// cached by the client, whatever `options` allow.
     pub fn with_options(mut self, options: CacheOptions) -> Self {
         self.options = options;
         self
@@ -178,12 +191,7 @@ impl MemoryCache {
             size,
             used: clock,
         });
-        while store.bytes > store.max_bytes {
-            let Some(oldest) = store.entries.iter().min_by_key(|e| e.used).map(|e| e.id) else {
-                break;
-            };
-            store.remove_where(|entry| entry.id == oldest);
-        }
+        store.evict();
     }
 
     /// Replaces the policy of the stored response `id` (after a `304`).
@@ -197,6 +205,7 @@ impl MemoryCache {
             entry.policy = policy;
         }
         store.bytes = store.bytes.saturating_add_signed(grown);
+        store.evict();
     }
 
     fn remove(&self, id: u64) {
@@ -211,6 +220,17 @@ impl MemoryCache {
 }
 
 impl Store {
+    /// Drops the least recently used responses while the store is too
+    /// large.
+    fn evict(&mut self) {
+        while self.bytes > self.max_bytes {
+            let Some(oldest) = self.entries.iter().min_by_key(|e| e.used).map(|e| e.id) else {
+                break;
+            };
+            self.remove_where(|entry| entry.id == oldest);
+        }
+    }
+
     fn remove_where(&mut self, mut remove: impl FnMut(&Entry) -> bool) {
         let mut freed = 0;
         self.entries.retain(|entry| {
@@ -253,19 +273,24 @@ pub(super) async fn send(
     request: Request<Body>,
 ) -> Result<Response<Body>, Error> {
     let (head, body) = request.into_parts();
-    let options = &cache.options;
-    let cacheable = options.methods().contains(&head.method) || head.method == Method::HEAD;
+    let control = CacheControl::from_headers(&head.headers).ok();
+    let only_if_cached = control
+        .as_ref()
+        .is_some_and(|control| control.contains("only-if-cached"));
+    // Other methods would need the request content in their keys.
+    let cacheable = head.method == Method::GET || head.method == Method::HEAD;
     let own = OWN_PRECONDITIONS
         .iter()
         .any(|name| head.headers.contains(name));
-    let key = CacheKey::new(&head);
+    let key = CacheKey::new(&head).filter(|key| sent_as(key, &head));
     let replay = body.try_clone();
     let (Some(key), Some(replay), true, false) = (key, replay, cacheable, own) else {
+        if only_if_cached {
+            return Ok(gateway_timeout());
+        }
         return forward(client, cache, head, body).await;
     };
 
-    let only_if_cached = CacheControl::from_headers(&head.headers)
-        .is_ok_and(|control| control.contains("only-if-cached"));
     let now = clock::now();
     let Some(hit) = cache.lookup(&key, &head, now) else {
         if only_if_cached {
@@ -307,7 +332,13 @@ pub(super) async fn send(
     {
         Revalidation::NotModified(updated) => {
             let served = hit.response(&updated, received, &head.method);
-            if updated.is_storable() {
+            let no_store = control
+                .as_ref()
+                .is_some_and(|control| control.contains("no-store"));
+            if no_store {
+                // Nothing of a response to this request is stored
+                // (§5.2.1.5): the stored response stays as it was.
+            } else if updated.is_storable() {
                 cache.update(hit.id, updated);
             } else {
                 cache.remove(hit.id);
@@ -322,6 +353,17 @@ pub(super) async fn send(
             fetch(client, cache, key, head, replay).await
         }
     }
+}
+
+/// Whether `key` names the target that `head` is sent with, so that a
+/// response is never stored under a target its origin did not see.
+fn sent_as(key: &CacheKey, head: &RequestHead) -> bool {
+    let (Some(scheme), Some(authority), Some(path)) = (&head.scheme, &head.authority, &head.path)
+    else {
+        return false;
+    };
+    let uri = Uri::from_parts(Some(scheme.clone()), Some(authority.clone()), path.clone());
+    Reference::from(&uri) == *key.uri()
 }
 
 /// Sends a request that the cache does not answer, then drops what its
@@ -384,7 +426,16 @@ fn store(
     let request = request.clone();
     tokio::spawn(async move {
         let mut copy = Some(Vec::new());
-        while let Some(frame) = body.frame().await {
+        loop {
+            // Stop reading, and so release the connection, once the
+            // reader dropped the body.
+            let frame = tokio::select! {
+                frame = body.frame() => frame,
+                () = tx.channel_sender().closed() => return,
+            };
+            let Some(frame) = frame else {
+                break;
+            };
             match frame {
                 Ok(Frame::Data(data)) => {
                     if let Some(kept) = &mut copy {
