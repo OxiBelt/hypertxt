@@ -241,6 +241,18 @@ sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/handshake.rs
 topic = "ws"
 sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/conn.rs", "crates/hypertxt-ws/src/conn_tests.rs", "crates/hypertxt-ws/src/frame.rs"]
 
+[targets.webdav_xml]
+topic = "extensions"
+sources = ["crates/hypertxt-core/src/**"]
+
+[targets.webdav_fields]
+topic = "extensions"
+sources = ["crates/hypertxt-core/src/**"]
+
+[targets.negotiation_fields]
+topic = "extensions"
+sources = ["crates/hypertxt-core/src/**"]
+
 [targets.sec_precis]
 topic = "security"
 sources = ["crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/crypto/mod.rs"]
