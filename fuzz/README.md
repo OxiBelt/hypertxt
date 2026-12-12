@@ -19,6 +19,7 @@ returns without panicking.
 
 | Target | Topic | Input | Checks |
 |---|---|---|---|
+| `core_encoding` | core | text to decode, bytes to encode | Every RFC 4648 encoding of `hypertxt_core::encoding`: a text that decodes is the canonical encoding of the result (base16 up to case); a failed decoding leaves the output unchanged; lenient decoding accepts a superset with equal results; any bytes encode to ASCII of the announced length and decode back |
 | `core_types` | core | bytes given to every parser | `Method`, `StatusCode`, `Scheme`, `Authority`, `PathAndQuery`, `Uri`, `HeaderName` and `HeaderValue`: what is accepted reads back through `as_str`, `as_bytes` or `Display` as the input (or its normal form) and parses again to an equal value; the strict and folding name parsers agree; values are refused exactly for NUL, CR and LF |
 | `h1_request_head` | h1 | limits selector, then a request | `parse_request` takes the same head from exactly the bytes it consumed; `write_request_head` writes it back so that it parses to the same head (with the `Host` the writer adds); the framing never accepts both `Content-Length` and `Transfer-Encoding` and never delimits a request by closing |
 | `h1_response_head` | h1 | limits selector, then a response | Likewise with `parse_response`, `write_response_head` and `response_framing` for `GET`, `HEAD`, `CONNECT` and `POST` |
