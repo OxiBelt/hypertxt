@@ -8,6 +8,7 @@ use crate::frame::{
     MAX_WINDOW_SIZE, PREFACE, Ping, RstStream, SettingId, SettingsFrame, StreamId, WindowUpdate,
 };
 use crate::hpack::DecodeError;
+use hypertxt_core::Method;
 
 /// What a received frame's stream identifier refers to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,7 +143,11 @@ impl Connection {
             Frame::Data(d) => self.on_data(d),
             Frame::Headers(h) => self.on_headers(h),
             // Priority signals are ignored (RFC 9113 §5.3.2).
-            Frame::Priority(_) | Frame::Unknown(_) => Ok(()),
+            Frame::Priority(_) => Ok(()),
+            #[cfg(any(feature = "priority", feature = "alt-svc", feature = "origin-frame"))]
+            Frame::Unknown(u) => self.on_extension_frame(u),
+            #[cfg(not(any(feature = "priority", feature = "alt-svc", feature = "origin-frame")))]
+            Frame::Unknown(_) => Ok(()),
             Frame::RstStream(r) => self.on_rst_stream(r),
             Frame::Settings(s) => self.on_settings(s),
             Frame::PushPromise(_) => Err(self.fail(
@@ -377,6 +382,8 @@ impl Connection {
             return Err(self.fail(ErrorCode::PROTOCOL_ERROR, "server opened a stream"));
         }
         self.last_peer_id = id;
+        #[cfg(feature = "priority")]
+        let update = self.take_idle_priority(id);
         // After GOAWAY, newer streams are ignored (RFC 9113 §6.8).
         if self.goaway_sent.is_some() {
             return Ok(());
@@ -402,23 +409,33 @@ impl Connection {
             self.streams.insert(id, stream);
             return self.refuse_too_large(id);
         };
-        let parsed = fields::request_head(fields)
+        let extended = self.config.accepts_extended_connect(self.role);
+        let parsed = fields::request_head(fields, extended)
             .and_then(|head| Ok((fields::content_length(&head.headers)?, head)));
         let Ok((expected, head)) = parsed else {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         };
-        if p.end_stream && expected.is_some_and(|n| n > 0) {
+        // The data of a CONNECT stream is the tunnel's (RFC 9113 §8.5), not
+        // content that content-length could describe.
+        // content-length in a CONNECT request would describe content it
+        // cannot have (RFC 9110 §9.3.6), and a gateway might forward it.
+        let tunnel = head.method == Method::CONNECT;
+        if expected.is_some_and(|n| n > 0) && (p.end_stream || tunnel) {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
-        stream.expected_len = expected;
-        stream.head_request = head.method == hypertxt_core::Method::HEAD;
-        stream.connect_request = head.method == hypertxt_core::Method::CONNECT;
+        stream.expected_len = if tunnel { None } else { expected };
+        stream.connect = tunnel;
+        stream.head_request = head.method == Method::HEAD;
         self.streams.insert(id, stream);
+        #[cfg(feature = "priority")]
+        let field = hypertxt_core::priority::Priority::of_request(&head.headers);
         self.push_event(Event::Request {
             stream_id: id,
             head,
             end_stream: p.end_stream,
         });
+        #[cfg(feature = "priority")]
+        self.init_priority(id, field, update);
         Ok(())
     }
 
@@ -473,10 +490,18 @@ impl Connection {
             Err(_) => return self.stream_error(id, ErrorCode::PROTOCOL_ERROR),
         };
         let no_content = s.no_content || matches!(head.status.as_u16(), 204 | 304);
+        // A client ignores content-length in a 2xx response to CONNECT: the
+        // data that follows is the tunnel's (RFC 9110 §9.3.6).
+        let expected = if s.connect && head.status.is_success() {
+            None
+        } else {
+            expected
+        };
         if end_stream && !no_content && expected.is_some_and(|n| n > 0) {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
         s.final_response = true;
+        s.tunnel = s.connect && head.status.is_success();
         s.expected_len = expected;
         s.no_content |= no_content;
         s.recv = if end_stream { Half::Closed } else { Half::Open };
@@ -501,7 +526,10 @@ impl Connection {
             return Ok(());
         };
         let length_ok = s.no_content || s.expected_len.is_none_or(|n| n == s.received_len);
-        if !end_stream || !length_ok {
+        // A tunnel carries DATA only (RFC 9113 §8.5); a CONNECT request
+        // never has trailers.
+        let tunnel = s.tunnel || (self.role == Role::Server && s.connect);
+        if !end_stream || !length_ok || tunnel {
             return self.stream_error(id, ErrorCode::PROTOCOL_ERROR);
         }
         let Ok(trailers) = fields::trailers(fields) else {
@@ -562,6 +590,9 @@ impl Connection {
             return Ok(());
         }
         self.apply_peer_settings(s)?;
+        #[cfg(feature = "priority")]
+        self.settle_no_rfc7540_priorities();
+        self.peer_settings_seen = true;
         frame::encode_settings_ack(&mut self.send_buf);
         if self.state == State::AwaitingSettings {
             self.state = State::Open;
@@ -601,6 +632,19 @@ impl Connection {
                     }
                 }
                 SettingId::MAX_FRAME_SIZE => self.peer.max_frame_size = setting.value,
+                #[cfg(feature = "priority")]
+                SettingId::NO_RFC7540_PRIORITIES => self.on_no_rfc7540_priorities(setting.value)?,
+                #[cfg(feature = "extended-connect")]
+                SettingId::ENABLE_CONNECT_PROTOCOL => {
+                    // RFC 8441 §3: once 1, the setting must stay 1.
+                    if self.peer.enable_connect_protocol && setting.value == 0 {
+                        return Err(self.fail(
+                            ErrorCode::PROTOCOL_ERROR,
+                            "SETTINGS_ENABLE_CONNECT_PROTOCOL turned off",
+                        ));
+                    }
+                    self.peer.enable_connect_protocol = setting.value == 1;
+                }
                 _ => {}
             }
         }

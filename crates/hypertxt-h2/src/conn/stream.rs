@@ -49,9 +49,6 @@ pub(super) struct Stream {
     /// On a server stream, whether the request was `HEAD`, so that the
     /// response has no content.
     pub(super) head_request: bool,
-    /// On a server stream, whether the request was `CONNECT`, whose 2xx
-    /// response opens a tunnel.
-    pub(super) connect_request: bool,
     /// On a server stream, whether the application took the request.
     pub(super) request_taken: bool,
     /// Whether this endpoint answered or refused the stream by itself
@@ -59,6 +56,18 @@ pub(super) struct Stream {
     pub(super) refused: bool,
     /// On a client stream, whether a final (non-1xx) response arrived.
     pub(super) final_response: bool,
+    /// Whether the stream carries a `CONNECT` request, plain or extended,
+    /// whose data after a 2xx response is the tunnel's.
+    pub(super) connect: bool,
+    /// Whether a 2xx response to `CONNECT` was sent or received: from
+    /// then on the stream carries the tunnel's data only.
+    pub(super) tunnel: bool,
+    /// On a server stream, the priority of the response (RFC 9218).
+    #[cfg(feature = "priority")]
+    pub(super) priority: hypertxt_core::priority::Priority,
+    /// Whether an `Event::PriorityUpdate` of the stream is queued.
+    #[cfg(feature = "priority")]
+    pub(super) priority_queued: bool,
 }
 
 impl Stream {
@@ -77,10 +86,15 @@ impl Stream {
             no_content: false,
             send_remaining: None,
             head_request: false,
-            connect_request: false,
             request_taken: false,
             refused: false,
             final_response: false,
+            connect: false,
+            tunnel: false,
+            #[cfg(feature = "priority")]
+            priority: hypertxt_core::priority::Priority::DEFAULT,
+            #[cfg(feature = "priority")]
+            priority_queued: false,
         }
     }
 

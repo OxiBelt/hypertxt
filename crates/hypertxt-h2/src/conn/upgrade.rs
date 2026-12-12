@@ -118,6 +118,12 @@ impl Connection {
         stream.head_request = head.method == Method::HEAD;
         conn.streams.insert(UPGRADE_STREAM, stream);
         conn.last_peer_id = UPGRADE_STREAM;
+        #[cfg(feature = "priority")]
+        conn.init_priority(
+            UPGRADE_STREAM,
+            hypertxt_core::priority::Priority::of_request(&head.headers),
+            None,
+        );
         conn.push_event(Event::Request {
             stream_id: UPGRADE_STREAM,
             head,
