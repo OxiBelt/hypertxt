@@ -137,3 +137,45 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - Docker end-to-end tests: `hypertxt-e2e` also runs `h2c` with prior
   knowledge as a client against nginx and Apache httpd and as a server
   for curl.
+- Extended `CONNECT` (RFC 8441), feature `extended-connect`:
+  `RequestHead::protocol` in `hypertxt-core`,
+  `SETTINGS_ENABLE_CONNECT_PROTOCOL` and `:protocol` in `hypertxt-h2`,
+  and tunnels such as WebSockets in the bodies of the `h2c` client and
+  server of `hypertxt` (`server::Builder::extended_connect`). `CONNECT`
+  streams refuse content lengths and trailers where RFC 9110 and RFC 9113
+  forbid them, and a plain `CONNECT` needs an authority with a port.
+- Extensible priorities (RFC 9218), feature `priority`: the `Priority`
+  field in `hypertxt_core::priority`, `PRIORITY_UPDATE`,
+  `SETTINGS_NO_RFC7540_PRIORITIES` and a response `Scheduler` in
+  `hypertxt-h2`, and the `h2c` server of `hypertxt` sends responses in
+  the order of their priorities.
+- Alternative services (RFC 7838), feature `alt-svc`: the `Alt-Svc`
+  field and a bounded cache of advertised alternatives in
+  `hypertxt_core::alt_svc`, re-exported as `hypertxt::alt_svc`, and the
+  `ALTSVC` frame in `hypertxt-h2` (`Event::AltSvc`,
+  `Connection::send_altsvc`); the server advertises alternatives
+  (`server::Builder::alt_svc`) and the client keeps what servers advertise
+  (`Client::alternatives`, `Client::network_changed`) without connecting
+  to them.
+- The WebSocket Protocol (RFC 6455) in the new crate `hypertxt-ws`, without
+  I/O: the opening handshake over HTTP/1.1 and over an HTTP/2 extended
+  `CONNECT` (`handshake::ClientHandshake`, `handshake::ServerHandshake`),
+  frame headers, masking and close payloads (`frame`), and the connection
+  state machine (`conn::Connection`): messages, fragments, control
+  frames, UTF-8 checks, a message size limit and the closing handshake.
+- WebSocket connections on Tokio, feature `ws` of `hypertxt` (which also
+  re-exports `hypertxt-ws` as `hypertxt::ws`): `websocket::WebSocket`
+  with its `Sender` and `Receiver` halves, `Client::websocket` and
+  `Client::websocket_with` for `ws://` URIs, and `websocket::Accept` and
+  `websocket::Upgrade` for services, over HTTP/1.1 `Upgrade` and, with
+  `extended-connect`, over `h2c` (RFC 8441). `server::Upgraded::deliver`
+  hands a connection over for callers of `serve_connection`, and
+  `server::Upgraded` is now `#[non_exhaustive]`; new error kinds
+  `WebSocketHandshake`, `WebSocket` and `WebSocketSend`.
+- The `ORIGIN` frame (RFC 8336), feature `origin-frame` of `hypertxt-h2`
+  and `hypertxt`: `frame::OriginFrame`, `frame::encode_origin`, the
+  bounded `origin::OriginSet`, `Config::initial_origin`,
+  `Connection::origin_set`, `Connection::origin_misdirected`,
+  `Connection::send_origin` and `SendError::InvalidOrigin`, for `h2`
+  connections; without an initial origin, as over `h2c` (the `hypertxt`
+  client clears it), the frame is ignored.

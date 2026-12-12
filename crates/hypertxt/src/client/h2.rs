@@ -58,6 +58,9 @@ pub(super) struct Connector {
     pub(super) connect_timeout: Option<Duration>,
     pub(super) config: hypertxt_h2::Config,
     pub(super) idle_timeout: Duration,
+    /// Where alternative services that `ALTSVC` frames advertise go.
+    #[cfg(feature = "alt-svc")]
+    pub(super) alt_svc: std::sync::Arc<super::alt_svc::Known>,
 }
 
 /// The HTTP/2 connections of a client, one per host.
@@ -175,6 +178,8 @@ async fn start(key: Key, connector: Connector, mut commands: mpsc::Receiver<Comm
     };
     let _ = io.set_nodelay(true);
     let mut driver = Driver {
+        #[cfg(feature = "alt-svc")]
+        alt_svc: (connector.alt_svc, super::alt_svc::origin_of(&key)),
         transport: Transport::new(io),
         conn: Connection::client(connector.config),
         commands,
@@ -224,6 +229,9 @@ struct Exchange {
     pump: Option<Pump>,
     /// Whether the response has no content whatever it says.
     no_content: bool,
+    /// Whether the request is a `CONNECT`, whose 2xx response carries a
+    /// tunnel rather than content.
+    connect: bool,
     /// Why the request body failed, for `advance` to act on.
     failed: Option<Error>,
 }
@@ -239,6 +247,10 @@ struct Driver {
     idle: Option<Pin<Box<Sleep>>>,
     /// Whether new requests are refused: the connection is closing.
     closing: bool,
+    /// The client's alternative services, and the origin of this
+    /// connection.
+    #[cfg(feature = "alt-svc")]
+    alt_svc: (std::sync::Arc<super::alt_svc::Known>, String),
 }
 
 impl Driver {
@@ -357,6 +369,20 @@ impl Driver {
                 } => self.on_reset(stream_id, error_code),
                 // New requests go to a new connection.
                 Event::GoAway { .. } => self.stop_taking(),
+                // On a stream, the frame is for the origin of its request,
+                // which is the connection's. On stream 0, only the
+                // connection's origin is taken, the one origin this
+                // cleartext connection is authoritative for (RFC 7838 §4,
+                // RFC 9110 §4.3.2).
+                #[cfg(feature = "alt-svc")]
+                Event::AltSvc {
+                    origin, alt_svc, ..
+                } => {
+                    let (known, own) = &self.alt_svc;
+                    if origin.as_ref().is_none_or(|origin| origin == own) {
+                        known.record(own, &alt_svc);
+                    }
+                }
                 _ => {}
             }
         }
@@ -369,6 +395,9 @@ impl Driver {
         let status = head.status.as_u16();
         let length = if end_stream || exchange.no_content || status == 204 || status == 304 {
             Some(0)
+        } else if exchange.connect && head.status.is_success() {
+            // The tunnel's data has no length (RFC 9110 §9.3.6).
+            None
         } else {
             // The HTTP/2 layer checked the value.
             head.headers
@@ -402,10 +431,17 @@ impl Driver {
 
     /// Opens streams for waiting requests while the server allows.
     fn open_streams(&mut self) {
+        // Extended CONNECT requests wait for the server's settings, which
+        // tell whether it accepts them (RFC 8441 §3).
+        let mut held = VecDeque::new();
         while !self.closing {
             let Some(command) = self.waiting.pop_front() else {
                 break;
             };
+            if command.head.protocol.is_some() && !self.conn.peer_settings_received() {
+                held.push_back(command);
+                continue;
+            }
             let Command {
                 head,
                 mut body,
@@ -447,9 +483,17 @@ impl Driver {
                     body: outbox,
                     pump,
                     no_content: head.method == Method::HEAD,
+                    connect: head.method == Method::CONNECT,
                     failed: None,
                 },
             );
+        }
+        while let Some(command) = held.pop_back() {
+            self.waiting.push_front(command);
+        }
+        if self.closing {
+            // What waits goes to another connection.
+            self.stop_taking();
         }
     }
 

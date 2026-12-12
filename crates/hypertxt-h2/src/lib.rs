@@ -18,6 +18,15 @@
 //!   mapping of messages onto `hypertxt-core` heads, for clients and
 //!   servers.
 //!
+//! Extensions of HTTP/2 are cargo features, off by default:
+//!
+//! | Feature | RFC | Adds |
+//! |---|---|---|
+//! | `extended-connect` | RFC 8441 | `Config::enable_connect_protocol`, `:protocol` in requests |
+//! | `priority` | RFC 9218 | `PRIORITY_UPDATE`, stream priorities, the `priority` scheduler |
+//! | `alt-svc` | RFC 7838 | The `ALTSVC` frame: `Event::AltSvc`, `Connection::send_altsvc` |
+//! | `origin-frame` | RFC 8336 | The `ORIGIN` frame and `origin::OriginSet`, for `h2` connections only |
+//!
 //! See the
 //! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md).
 //! The high-level API of the `hypertxt` crate builds on this crate.
@@ -25,5 +34,9 @@
 pub mod conn;
 pub mod frame;
 pub mod hpack;
+#[cfg(any(feature = "alt-svc", feature = "origin-frame"))]
+pub mod origin;
+#[cfg(feature = "priority")]
+pub mod priority;
 
 pub use conn::{Config, Connection, ConnectionError, Event, Role, SendError, UpgradeError};

@@ -16,6 +16,15 @@
 //!   `port` with [`BODY`] until it is stopped. With `http/1.1` the server
 //!   speaks HTTP/1.1 only; with `h2c` it also accepts the HTTP/2 preface
 //!   and `Upgrade: h2c`.
+//!
+//! The WebSocket capabilities are `ws` (RFC 6455 over HTTP/1.1) and
+//! `ws-h2c` (RFC 8441 over `h2c` with prior knowledge). Their client takes
+//! a `ws://` URL and prints the server's greeting in the same shape, the
+//! HTTP version being that of the handshake's response; their server also
+//! accepts WebSocket handshakes, as [`websocket`] describes, and answers
+//! other requests like the `http/1.1` or `h2c` server.
+
+mod websocket;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -27,11 +36,18 @@ use hypertxt::{
 };
 
 /// Protocols this peer can run, in the harness's names (`http/1.1` over
-/// TCP, `h2c`, and the TLS ones `http/1.1-tls` and `h2`).
-const CAPABILITIES: &[&str] = &["http/1.1", "h2c"];
+/// TCP, `h2c`, the WebSocket ones `ws` and `ws-h2c`, and the TLS ones
+/// `http/1.1-tls` and `h2`).
+const CAPABILITIES: &[&str] = &["http/1.1", "h2c", "ws", "ws-h2c"];
 
 /// The capability of HTTP/2 over cleartext TCP.
 const H2C: &str = "h2c";
+
+/// The capability of WebSockets over HTTP/1.1 (RFC 6455).
+const WS: &str = "ws";
+
+/// The capability of WebSockets over `h2c` (RFC 8441).
+const WS_H2C: &str = "ws-h2c";
 
 /// The body the server answers with, the same as the harness's peers.
 const BODY: &str = "hypertxt-e2e\n";
@@ -60,6 +76,9 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["client", protocol, url] => match check_protocol(protocol) {
+            Ok(()) if [WS, WS_H2C].contains(protocol) => {
+                runtime(websocket::client(*protocol == WS_H2C, url))
+            }
             Ok(()) => runtime(client(protocol, url)),
             Err(code) => code,
         },
@@ -139,7 +158,8 @@ async fn client(protocol: &str, url: &str) -> ExitCode {
 
 async fn server(protocol: &str, port: u16) -> ExitCode {
     let server = Server::builder()
-        .http2(protocol == H2C)
+        .http2(protocol == H2C || protocol == WS_H2C)
+        .extended_connect(protocol == WS_H2C)
         .bind(("0.0.0.0", port))
         .await;
     let server = match server {
@@ -150,7 +170,12 @@ async fn server(protocol: &str, port: u16) -> ExitCode {
         }
     };
     eprintln!("listening on port {port} ({protocol})");
-    match server.serve(answer).await {
+    let served = if protocol == WS || protocol == WS_H2C {
+        server.serve(websocket::answer).await
+    } else {
+        server.serve(answer).await
+    };
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("server failed: {error}");

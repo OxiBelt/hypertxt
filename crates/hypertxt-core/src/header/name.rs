@@ -147,6 +147,16 @@ header_names! {
     LINK_TEMPLATE = "link-template";
 }
 
+// HTTP extensions: RFC 9218 and RFC 7838.
+header_names! {
+    /// `priority` (RFC 9218 §5).
+    PRIORITY = "priority";
+    /// `alt-svc` (RFC 7838 §3).
+    ALT_SVC = "alt-svc";
+    /// `alt-used` (RFC 7838 §5).
+    ALT_USED = "alt-used";
+}
+
 impl HeaderName {
     /// A name from a static string, for constants.
     ///

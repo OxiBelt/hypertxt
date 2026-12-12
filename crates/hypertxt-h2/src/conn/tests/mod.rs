@@ -1,7 +1,15 @@
 //! Tests of the connection state machine: a client and a server talking
 //! to each other, and a scripted peer sending raw frames.
 
+#[cfg(feature = "alt-svc")]
+mod altsvc;
 mod exchange;
+#[cfg(feature = "extended-connect")]
+mod extended_connect;
+#[cfg(feature = "origin-frame")]
+mod origin;
+#[cfg(feature = "priority")]
+mod priority;
 mod upgrade;
 mod violations;
 

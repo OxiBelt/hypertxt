@@ -25,6 +25,24 @@ default = ["h1", "h2", "sf", "ext-value", "content-disposition", "link", "uri-te
 h1 = ["dep:hypertxt-h1"]
 # HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
 h2 = ["dep:hypertxt-h2"]
+# Extended CONNECT (RFC 8441) over `h2c`: `hypertxt::h2` gets it, and with
+# `h1` (which the client and server need) `server::Builder::extended_connect`
+# and requests with `RequestHead::protocol` in the client, which carry a
+# tunnel such as a WebSocket in the bodies.
+extended-connect = ["h2", "hypertxt-h2/extended-connect"]
+# Extensible priorities (RFC 9218): `hypertxt::priority` and the
+# `hypertxt::h2` part, and with `h1` the `h2c` server sends responses in the
+# order of their priorities.
+priority = ["h2", "hypertxt-core/priority", "hypertxt-h2/priority"]
+# The `ORIGIN` frame (RFC 8336): `hypertxt::h2` gets the frame and the
+# Origin Set of a connection. They apply to `h2` only, so the `h2c` client
+# and server leave them off until TLS support.
+origin-frame = ["h2", "hypertxt-h2/origin-frame"]
+# The WebSocket Protocol (RFC 6455): `hypertxt::ws` (`hypertxt-ws`), and
+# with `h1` `hypertxt::websocket`, WebSocket connections of the client
+# (`ws://`) and the server over HTTP/1.1 `Upgrade`, and over `h2c` with
+# `extended-connect` (RFC 8441).
+ws = ["dep:hypertxt-ws"]
 
 # Optional HTTP semantics: the sans-I/O module of `hypertxt-core` with the
 # same name, plus what the client and server do with it.
@@ -55,17 +73,24 @@ json = ["hypertxt-core/json"]
 problem-details = ["json", "hypertxt-core/problem-details"]
 # Link sets (RFC 9264): `hypertxt::linkset`.
 linkset = ["link", "json", "hypertxt-core/linkset"]
+# Alternative services (RFC 7838): `hypertxt::alt_svc`, the `Alt-Svc`
+# field and a cache of advertised alternatives, and with `h2` the `ALTSVC`
+# frame in `hypertxt::h2`. With `h1`, the client keeps what servers
+# advertise (`Client::alternatives`) and the server advertises
+# (`server::Builder::alt_svc`); nothing connects to alternatives.
+alt-svc = ["hypertxt-core/alt-svc", "hypertxt-h2?/alt-svc"]
 
 [dependencies]
 hypertxt-core = { workspace = true }
 hypertxt-h1 = { workspace = true, optional = true }
 hypertxt-h2 = { workspace = true, optional = true }
+hypertxt-ws = { workspace = true, optional = true }
 # The asynchronous runtime of the high-level API: TCP sockets, I/O traits,
 # tasks, channels and timers. The application starts the runtime.
 tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time", "macros"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "test-util"] }
 
 [lints]
 workspace = true
