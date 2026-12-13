@@ -84,10 +84,12 @@ const MAX_SESSIONS: usize = 8;
 /// `nextnonce` replaces the session's nonce for the requests that follow.
 /// A response without `rspauth` proves nothing about the server; it is
 /// accepted, unless [`require_server_proof`](Self::require_server_proof)
-/// says otherwise. A `401` and a response that the client's cache
-/// answered are not checked. The proof covers the response's status and
-/// fields as little as its body: it shows that the server knew the
-/// password, not that nobody changed the response on the way (§5.8).
+/// says otherwise. A `401` is not checked, nor a response that the
+/// client's cache answered on its own; when the server confirmed a stored
+/// response with a `304`, the `304` is checked. The proof covers the
+/// response's status and fields as little as its body: it shows that the
+/// server knew the password, not that nobody changed the response on the
+/// way (§5.8).
 ///
 /// The password does not travel in clear text, but a server or
 /// eavesdropper can try passwords against what it sees, and nothing
@@ -133,6 +135,10 @@ pub struct DigestAuthenticator {
 struct Sessions {
     /// One per realm, in the order the realms were first seen.
     list: Vec<DigestClient>,
+    /// The realms whose session the server accepted: a response other
+    /// than `401` came back to credentials of the session. Only those
+    /// answer before a challenge.
+    accepted: Vec<Vec<u8>>,
     /// The strongest algorithm used, and whether `userhash` was used.
     floor: Option<(u8, bool)>,
 }
@@ -219,7 +225,9 @@ impl DigestAuthenticator {
     /// Whether a response to an authenticated request must prove that the
     /// server knows the password with `rspauth` in `Authentication-Info`
     /// (default `false`): with it, a response other than `401` without
-    /// that proof fails the request with `ErrorKind::Authentication`.
+    /// that proof (or, for a stored response that the server confirmed,
+    /// a `304` without it) fails the request with
+    /// `ErrorKind::Authentication`, and its `nextnonce` is not taken.
     ///
     /// RFC 7616 §3.5 makes the proof optional for the server, so turn it
     /// on only for servers that send it. Without it, an attacker on the
@@ -233,9 +241,15 @@ impl DigestAuthenticator {
     /// Whether a request is sent with credentials before any challenge
     /// when a session can answer for it (default `false`), saving the
     /// round trip of the challenge: the session of the space's realm, or
-    /// the only session if the space has no realm, if the request goes to
-    /// the space's origin and to a URI of the session challenge's
-    /// `domain` (the whole origin without one, RFC 7616 §3.3).
+    /// the only session if the space has no realm, if the server accepted
+    /// its credentials before and the request goes to the space's origin
+    /// and to a URI of the session challenge's `domain` (the whole origin
+    /// without one, RFC 7616 §3.3).
+    ///
+    /// When the server answers such a request with a challenge of the
+    /// realm without `stale=true` (it forgot the nonce, say), the request
+    /// answers it once, and the realm answers before a challenge again
+    /// only once the server accepts its credentials.
     ///
     /// It is what makes the server's `nextnonce` useful: the next request
     /// goes out with it. The server may still find the nonce stale, and
@@ -287,7 +301,8 @@ impl DigestAuthenticator {
     ) -> Option<Authorization> {
         // The lock guards no invariant that a panic could break: each
         // session is changed by one call of `DigestClient`.
-        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let sessions = &mut *guard;
         let found = sessions
             .list
             .iter()
@@ -305,6 +320,8 @@ impl DigestAuthenticator {
                         return None;
                     } else {
                         *session = self.session(challenge)?;
+                        let realm = session.challenge().realm();
+                        sessions.accepted.retain(|r| r != realm);
                     }
                 }
                 i
@@ -315,7 +332,9 @@ impl DigestAuthenticator {
                 }
                 let session = self.session(challenge)?;
                 if sessions.list.len() >= MAX_SESSIONS {
-                    sessions.list.remove(0);
+                    let dropped = sessions.list.remove(0);
+                    let realm = dropped.challenge().realm();
+                    sessions.accepted.retain(|r| r != realm);
                 }
                 sessions.list.push(session);
                 sessions.list.len() - 1
@@ -336,11 +355,15 @@ impl DigestAuthenticator {
             return None;
         }
         let target = request.path.as_ref()?.as_str();
-        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let sessions = &mut *guard;
+        let accepted = &sessions.accepted;
         let mut matching = sessions.list.iter_mut().filter(|s| {
             let challenge = s.challenge();
-            self.space
-                .admits(request, Some(challenge.realm()), self.allow_insecure_http)
+            accepted.iter().any(|r| r == challenge.realm())
+                && self
+                    .space
+                    .admits(request, Some(challenge.realm()), self.allow_insecure_http)
                 && in_domain(request, challenge.domain())
         });
         let session = matching.next()?;
@@ -388,13 +411,19 @@ impl DigestAuthenticator {
 
     /// Checks the `Authentication-Info` value of the response to the
     /// request of `check`, with the session of `realm` if it is still the
-    /// one that made the request, so that its `nextnonce` is taken.
+    /// one that made the request, so that its `nextnonce` is taken. When
+    /// the proof is required, a value without it changes nothing.
     fn verify(
         &self,
         realm: &[u8],
         check: &ResponseCheck,
         value: &[u8],
     ) -> Result<MutualAuth, digest_auth::Error> {
+        if self.require_server_proof
+            && check.verify(self.provider, value, None)? == MutualAuth::NotProvided
+        {
+            return Ok(MutualAuth::NotProvided);
+        }
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         match sessions
             .list
@@ -403,6 +432,17 @@ impl DigestAuthenticator {
         {
             Some(session) => session.verify_authentication_info(check, value, None),
             None => check.verify(self.provider, value, None),
+        }
+    }
+
+    /// Marks the session of `realm` as accepted by the server, or not.
+    fn accept(&self, realm: &[u8], accepted: bool) {
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = sessions.accepted.iter().any(|r| r == realm);
+        if accepted && !known && sessions.list.iter().any(|s| s.challenge().realm() == realm) {
+            sessions.accepted.push(realm.to_vec());
+        } else if !accepted && known {
+            sessions.accepted.retain(|r| r != realm);
         }
     }
 
@@ -422,7 +462,8 @@ fn same_challenge(current: &DigestChallenge, challenge: &DigestChallenge) -> boo
 /// challenge (RFC 7616 §3.3): every URI of the origin when it is empty, or
 /// one that has a URI of the list as a prefix, a path being relative to
 /// the origin. An absolute URI is compared as written, so one whose
-/// scheme or host differs in case only does not match.
+/// scheme or host differs in case only does not match; a target with a
+/// dot segment (`.` or `..`) matches nothing but an empty list.
 fn in_domain(request: &RequestHead, domain: &[String]) -> bool {
     if domain.is_empty() {
         return true;
@@ -433,6 +474,10 @@ fn in_domain(request: &RequestHead, domain: &[String]) -> bool {
         return false;
     };
     let path = path.as_str();
+    if has_dot_segment(path) {
+        // Its prefix may not be the path the server resolves.
+        return false;
+    }
     let absolute = format!("{}://{}{path}", scheme.as_str(), authority.as_str());
     domain.iter().any(|uri| {
         if uri.starts_with('/') {
@@ -440,6 +485,16 @@ fn in_domain(request: &RequestHead, domain: &[String]) -> bool {
         } else {
             absolute.starts_with(uri.as_str())
         }
+    })
+}
+
+/// Whether the path of `target` (before any query) has a `.` or `..`
+/// segment, percent-encoded or not.
+fn has_dot_segment(target: &str) -> bool {
+    let path = target.split(['?', '#']).next().unwrap_or_default();
+    path.split('/').any(|segment| {
+        let segment = segment.to_ascii_lowercase().replace("%2e", ".");
+        segment == "." || segment == ".."
     })
 }
 
@@ -467,6 +522,7 @@ impl Authenticator for DigestAuthenticator {
             authenticator: self,
             answers: 0,
             last: None,
+            preempted: false,
         }))
     }
 }
@@ -481,12 +537,16 @@ struct DigestSession<'a> {
     answers: u8,
     /// The realm and the check of the last `Authorization` sent.
     last: Option<(Vec<u8>, ResponseCheck)>,
+    /// Whether the first attempt went with credentials, before any
+    /// challenge.
+    preempted: bool,
 }
 
 impl AuthSession for DigestSession<'_> {
     fn initial(&mut self, request: &RequestHead) -> Option<Credentials> {
         let (realm, authorization) = self.authenticator.preempt(request)?;
         self.last = Some((realm, authorization.check));
+        self.preempted = true;
         Some(authorization.credentials)
     }
 
@@ -499,9 +559,17 @@ impl AuthSession for DigestSession<'_> {
             && challenge.realm() == realm.as_slice()
             && !challenge.stale()
         {
-            // The server refused the credentials of the realm: another
-            // answer would be another guess of the password.
-            return None;
+            if !(self.preempted && self.answers == 0) {
+                // The server refused the credentials of the realm: another
+                // answer would be another guess of the password.
+                return None;
+            }
+            // Credentials sent before the challenge went on a nonce of an
+            // earlier exchange, which the server may have forgotten (a
+            // restart, a new key) rather than found stale: they get one
+            // answer, and the realm no longer answers before a challenge
+            // until the server accepts its credentials again.
+            self.authenticator.accept(realm, false);
         }
         let (realm, authorization) = self.authenticator.answer(unauthorized.request, challenge)?;
         self.answers += 1;
@@ -513,15 +581,17 @@ impl AuthSession for DigestSession<'_> {
         let Some((realm, check)) = &self.last else {
             return Ok(());
         };
-        if completed.from_cache || completed.response.status == StatusCode::UNAUTHORIZED {
+        // The server's own answer to the credentials: the response, or the
+        // `304` that confirmed a stored one.
+        let response = match (completed.from_cache, completed.revalidated) {
+            (false, _) => completed.response,
+            (true, Some(confirmation)) => confirmation,
+            (true, None) => return Ok(()),
+        };
+        if response.status == StatusCode::UNAUTHORIZED {
             return Ok(());
         }
-        let info = join(
-            completed
-                .response
-                .headers
-                .get_all(HeaderName::AUTHENTICATION_INFO),
-        );
+        let info = join(response.headers.get_all(HeaderName::AUTHENTICATION_INFO));
         let proved = match info {
             Some(info) => self.authenticator.verify(realm, check, &info)?,
             None => MutualAuth::NotProvided,
@@ -529,6 +599,7 @@ impl AuthSession for DigestSession<'_> {
         if proved == MutualAuth::NotProvided && self.authenticator.require_server_proof {
             return Err(digest_auth::Error::MissingParameter("rspauth").into());
         }
+        self.authenticator.accept(realm, true);
         Ok(())
     }
 }
@@ -586,6 +657,21 @@ mod tests {
         assert!(!domain(&["http://example.com/api"]));
         assert!(!domain(&["https://example.com:8080/api"]));
         assert!(!domain(&["http://example.org:8080/"]));
+        for dotted in ["/a/../api/x", "/api/./x", "/api/%2E%2e/x", "/api/x/.."] {
+            assert!(!in_domain(
+                &head(&format!("http://example.com:8080{dotted}")),
+                &["/".to_owned()]
+            ));
+            assert!(in_domain(
+                &head(&format!("http://example.com:8080{dotted}")),
+                &[]
+            ));
+        }
+        assert!(domain(&["/api/v1/x?y"]));
+        assert!(in_domain(
+            &head("http://example.com:8080/a?b=/../"),
+            &["/a".to_owned()]
+        ));
         let mut no_path = request.clone();
         no_path.path = None;
         assert!(!in_domain(&no_path, &["/".to_owned()]));

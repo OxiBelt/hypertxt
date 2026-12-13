@@ -10,7 +10,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hypertxt::auth::Credentials;
+use hypertxt::auth::{Challenge, Credentials};
 use hypertxt::client::{Client, DigestAuthenticator, ProtectionSpace};
 use hypertxt::security::crypto::rustcrypto::provider;
 use hypertxt::security::digest_auth::{
@@ -38,6 +38,17 @@ enum Mode {
     /// The first request with credentials gets a challenge with a fresh
     /// nonce and `stale=true`; the others go through.
     StaleOnce,
+    /// The same without `stale=true`, as from a server that forgot the
+    /// nonce.
+    ForgetOnce,
+    /// Every request with credentials gets a challenge with `stale=true`.
+    AlwaysStale,
+    /// `Authentication-Info` in one field line per parameter.
+    Split,
+    /// `Authentication-Info` with a `nextnonce` but no `rspauth`.
+    NextNonceOnly,
+    /// Challenges limited to this `domain`.
+    Domain(&'static str),
 }
 
 /// The `Authorization` of each request the server got.
@@ -72,20 +83,23 @@ impl<S: Service> Service for Tamper<S> {
         let authorized = credentials.is_some();
         self.seen.lock().unwrap().push(credentials);
         let mode = *self.mode.lock().unwrap();
-        if mode == Mode::StaleOnce && authorized {
-            *self.mode.lock().unwrap() = Mode::Keep;
-            let challenge =
-                DigestChallenge::new(REALM, fresh_nonce(), Algorithm::Sha256, &[Qop::Auth])
-                    .unwrap()
-                    .with_stale(true);
-            let mut head = ResponseHead::new(StatusCode::UNAUTHORIZED);
-            head.headers.append(
-                HeaderName::WWW_AUTHENTICATE,
-                challenge.to_challenge().to_header_value(),
-            );
-            return Response::new(head, Body::empty());
+        let stale = match mode {
+            Mode::StaleOnce | Mode::AlwaysStale => Some(true),
+            Mode::ForgetOnce => Some(false),
+            _ => None,
+        };
+        if let Some(stale) = stale
+            && authorized
+        {
+            if mode != Mode::AlwaysStale {
+                *self.mode.lock().unwrap() = Mode::Keep;
+            }
+            return challenge(stale);
         }
         let mut response = self.inner.call(request).await;
+        if let Mode::Domain(domain) = mode {
+            limit(&mut response, domain);
+        }
         let info = response
             .headers()
             .get(HeaderName::AUTHENTICATION_INFO)
@@ -100,18 +114,84 @@ impl<S: Service> Service for Tamper<S> {
             (Mode::NextNonce, Some(info)) => {
                 Some(format!("{info}, nextnonce=\"{}\"", fresh_nonce()))
             }
+            (Mode::NextNonceOnly, Some(_)) => Some(format!("nextnonce=\"{}\"", fresh_nonce())),
             (_, info) => info,
         };
         let headers = response.headers_mut();
         headers.remove(HeaderName::AUTHENTICATION_INFO);
         if let Some(info) = changed {
-            headers.insert(
-                HeaderName::AUTHENTICATION_INFO,
-                HeaderValue::from_bytes(info.as_bytes()).unwrap(),
-            );
+            let lines: Vec<&str> = if mode == Mode::Split {
+                info.split(", ").collect()
+            } else {
+                vec![info.as_str()]
+            };
+            for line in lines {
+                headers.append(
+                    HeaderName::AUTHENTICATION_INFO,
+                    HeaderValue::from_bytes(line.as_bytes()).unwrap(),
+                );
+            }
         }
         response
     }
+}
+
+/// A `401` with a challenge of a fresh nonce.
+fn challenge(stale: bool) -> Response<Body> {
+    let challenge = DigestChallenge::new(REALM, fresh_nonce(), Algorithm::Sha256, &[Qop::Auth])
+        .unwrap()
+        .with_stale(stale);
+    let mut head = ResponseHead::new(StatusCode::UNAUTHORIZED);
+    head.headers.append(
+        HeaderName::WWW_AUTHENTICATE,
+        challenge.to_challenge().to_header_value(),
+    );
+    Response::new(head, Body::empty())
+}
+
+/// Limits the challenges of `response` to `domain`.
+fn limit(response: &mut Response<Body>, domain: &str) {
+    let challenges: Vec<HeaderValue> = response
+        .headers()
+        .get_all(HeaderName::WWW_AUTHENTICATE)
+        .flat_map(|v| Challenge::parse_list(v.as_bytes()).unwrap())
+        .map(|c| {
+            let digest = DigestChallenge::parse(&c).unwrap();
+            let limited = digest.with_domain(&[domain]).unwrap();
+            limited.to_challenge().to_header_value()
+        })
+        .collect();
+    let headers = response.headers_mut();
+    headers.remove(HeaderName::WWW_AUTHENTICATE);
+    for challenge in challenges {
+        headers.append(HeaderName::WWW_AUTHENTICATE, challenge);
+    }
+}
+
+/// A resource to revalidate: stored, but checked with the server before
+/// each use.
+async fn resource(request: Request<Body>, (): ()) -> Response<Body> {
+    let fresh = request.headers().contains(HeaderName::IF_NONE_MATCH);
+    let status = if fresh {
+        StatusCode::NOT_MODIFIED
+    } else {
+        StatusCode::OK
+    };
+    let mut head = ResponseHead::new(status);
+    head.headers.insert(
+        HeaderName::ETAG,
+        HeaderValue::from_bytes(b"\"v1\"").unwrap(),
+    );
+    head.headers.insert(
+        HeaderName::CACHE_CONTROL,
+        HeaderValue::from_bytes(b"no-cache").unwrap(),
+    );
+    let body = if fresh {
+        Body::empty()
+    } else {
+        Body::from("ok")
+    };
+    Response::new(head, body)
 }
 
 /// A server for `REALM` that knows `Mufasa` with `Circle of Life`, whose
@@ -126,10 +206,7 @@ async fn start(mode: Mode) -> (String, Arc<Mutex<Mode>>, Seen) {
             .then(|| ((), StoredSecret::password("Mufasa", "Circle of Life")))
     };
     let nonces = NonceKey::new(provider(), &SECRET).unwrap();
-    let inner = RequireDigest::new(server, nonces, lookup, |_: Request<Body>, (): ()| async {
-        Response::new(ResponseHead::new(StatusCode::OK), Body::from("ok"))
-    })
-    .unwrap();
+    let inner = RequireDigest::new(server, nonces, lookup, resource).unwrap();
     let mode = Arc::new(Mutex::new(mode));
     let seen = Seen::default();
     let service = Tamper {
@@ -302,9 +379,136 @@ async fn refused_credentials_are_not_tried_again() {
         let response = client.get(&format!("{base}/a")).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
-    // One try of the password per request: after the challenge, then
-    // before it.
+    // One try of the password per request, after the challenge: refused
+    // credentials do not go out before one.
     let seen = seen.lock().unwrap();
     let tries: Vec<bool> = seen.iter().map(Option::is_some).collect();
-    assert_eq!(tries, [false, true, true]);
+    assert_eq!(tries, [false, true, false, true]);
+}
+
+#[tokio::test]
+async fn a_forgotten_nonce_is_answered_once_after_preemption() {
+    let (base, mode, seen) = start(Mode::Keep).await;
+    let client = client(authenticator(&base).preemptive(true));
+    for (path, forget) in [("/a", false), ("/b", true), ("/c", false)] {
+        if forget {
+            *mode.lock().unwrap() = Mode::ForgetOnce;
+        }
+        let response = client.get(&format!("{base}{path}")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+    let seen = seen.lock().unwrap();
+    // `/a`: challenged. `/b`: preempted on the forgotten nonce, then
+    // answered. `/c`: preempted on the new nonce.
+    let tries: Vec<bool> = seen.iter().map(Option::is_some).collect();
+    assert_eq!(tries, [false, true, true, true, true]);
+    let nonce = |i: usize| param(seen[i].as_ref().unwrap(), "nonce");
+    assert_eq!(nonce(2), nonce(1));
+    assert_ne!(nonce(3), nonce(2));
+    assert_eq!(nonce(4), nonce(3));
+}
+
+#[tokio::test]
+async fn endless_stale_challenges_end() {
+    let (base, mode, seen) = start(Mode::Keep).await;
+    let client = client(authenticator(&base).preemptive(true));
+    let response = client.get(&format!("{base}/a")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    *mode.lock().unwrap() = Mode::AlwaysStale;
+    let response = client.get(&format!("{base}/b")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    // The preemptive try and two answers.
+    assert_eq!(seen.lock().unwrap().len(), 2 + 3);
+}
+
+#[tokio::test]
+async fn the_proof_may_span_field_lines() {
+    let (base, _, _) = start(Mode::Split).await;
+    let client = client(authenticator(&base).require_server_proof(true));
+    let response = client.get(&format!("{base}/a")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_required_proof_is_not_replaced_by_a_nextnonce() {
+    let (base, _, _) = start(Mode::NextNonceOnly).await;
+    let client = client(authenticator(&base).require_server_proof(true));
+    let error = client.get(&format!("{base}/a")).await.unwrap_err();
+    assert!(
+        matches!(error.kind(), ErrorKind::Authentication(_)),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_unproven_nextnonce_is_taken_when_no_proof_is_required() {
+    let (base, mode, seen) = start(Mode::NextNonceOnly).await;
+    let client = client(authenticator(&base).preemptive(true));
+    let response = client.get(&format!("{base}/a")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    *mode.lock().unwrap() = Mode::Keep;
+    let response = client.get(&format!("{base}/b")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert_ne!(
+        param(seen[1].as_ref().unwrap(), "nonce"),
+        param(seen[2].as_ref().unwrap(), "nonce")
+    );
+}
+
+#[tokio::test]
+async fn preemption_stays_in_the_domain() {
+    let (base, _, seen) = start(Mode::Domain("/a/")).await;
+    let client = client(authenticator(&base).preemptive(true));
+    for path in ["/a/x", "/a/y", "/b", "/a/../b"] {
+        let response = client.get(&format!("{base}{path}")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+    let seen = seen.lock().unwrap();
+    let tries: Vec<bool> = seen.iter().map(Option::is_some).collect();
+    // `/a/x` challenged, `/a/y` preempted, `/b` and `/a/../b` challenged.
+    assert_eq!(tries, [false, true, true, false, true, false, true]);
+}
+
+#[cfg(feature = "cache")]
+mod revalidation {
+    use super::*;
+    use hypertxt::client::MemoryCache;
+
+    fn cached(authenticator: DigestAuthenticator) -> Client {
+        Client::builder()
+            .authenticator(authenticator)
+            .cache(MemoryCache::new(1 << 20))
+            .build()
+    }
+
+    async fn get(client: &Client, uri: &str) -> Result<StatusCode, hypertxt::Error> {
+        let response = client.get(uri).await?;
+        let status = response.status();
+        response.body.collect().await?;
+        Ok(status)
+    }
+
+    #[tokio::test]
+    async fn the_proof_of_a_304_is_checked() {
+        let (base, mode, seen) = start(Mode::Keep).await;
+        let uri = format!("{base}/r");
+        let authenticator = authenticator(&base)
+            .preemptive(true)
+            .require_server_proof(true);
+        let client = cached(authenticator);
+        assert_eq!(get(&client, &uri).await.unwrap(), StatusCode::OK);
+        assert_eq!(get(&client, &uri).await.unwrap(), StatusCode::OK);
+        let revalidated = seen.lock().unwrap().last().unwrap().clone();
+        assert!(revalidated.is_some(), "the revalidation was authenticated");
+        for forged in [Mode::Corrupt, Mode::Strip] {
+            *mode.lock().unwrap() = forged;
+            let error = get(&client, &uri).await.unwrap_err();
+            assert!(
+                matches!(error.kind(), ErrorKind::Authentication(_)),
+                "{error:?}"
+            );
+        }
+    }
 }

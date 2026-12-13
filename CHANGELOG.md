@@ -12,15 +12,18 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `client::AuthSession` for each request: it may send credentials before
   any challenge (`initial`), answers each `401` (`respond`) and checks the
   response that the client returns (`finish`, given as
-  `client::Completed`, which says whether the cache answered). A refused
+  `client::Completed`, which says whether the cache answered and gives the
+  `304` with which the server confirmed a stored response). A refused
   response fails the request with the new `ErrorKind::Authentication`.
   The client sends a request again at most `client::MAX_ROUNDS` (4) times,
   only while its body is in memory. `client::DigestAuthenticator` now
   uses a session: it checks `rspauth` in `Authentication-Info` (a wrong
   proof fails the request; a missing one only with
-  `require_server_proof`), takes `nextnonce`, answers a stale nonce
-  within the request, and with `preemptive` sends credentials before any
-  challenge to a request in the challenge's `domain`.
+  `require_server_proof`, which then also refuses its `nextnonce`; a
+  `304` revalidation is checked too), takes `nextnonce`, answers a stale
+  nonce within the request but not a refusal of its credentials, and with
+  `preemptive` sends credentials before any challenge to a request in the
+  challenge's `domain` once the server accepted the realm's credentials.
   `hypertxt-security`: `digest_auth::ResponseCheck::verify` checks
   `Authentication-Info` without a session.
 - `hypertxt`: Digest access authentication (RFC 7616) in the Tokio client

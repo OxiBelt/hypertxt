@@ -807,11 +807,17 @@ With `h1`, `digest-auth` adds `client::DigestAuthenticator` and
   after a stale nonce) and checks the response: a `rspauth` in
   `Authentication-Info` must prove the password, or the request fails with
   `ErrorKind::Authentication`; a missing one fails only with
-  `require_server_proof`. Its `nextnonce` replaces the realm session's
-  nonce. With `preemptive`, a request to the challenge's `domain` (the
-  whole origin without one) goes out with credentials of the only
-  matching session before any challenge, which saves a round trip and
-  puts `nextnonce` to use.
+  `require_server_proof` (which then also refuses its `nextnonce`). Its
+  `nextnonce` replaces the realm session's nonce. When the cache answers
+  with a stored response that the server confirmed, the `304` is
+  checked. A challenge of the realm without `stale=true` after an answer
+  is a refusal and goes to the caller. With `preemptive`, a request to the
+  challenge's `domain` (the whole origin without one; a target with a dot
+  segment matches no list) goes out with credentials of the only matching
+  session that the server accepted before, without a challenge, which
+  saves a round trip and puts `nextnonce` to use; a refusal of such
+  credentials gets one answer, since the server may only have forgotten
+  the nonce, and stops the realm's preemption until it accepts again.
 - The wrapper drives the caller's `DigestServer` with `qop=auth` only
   (`auth-int` would need whole bodies before the service runs and before
   the response head). Nonces come from the caller's `NonceKey`, bound to

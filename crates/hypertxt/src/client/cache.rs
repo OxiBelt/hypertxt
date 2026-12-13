@@ -12,7 +12,7 @@ use hypertxt_core::{
     HeaderName, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri,
 };
 
-use super::{Client, OnInformational};
+use super::{Client, OnInformational, Source};
 use crate::body::{Body, Frame};
 use crate::clock;
 use crate::error::Error;
@@ -279,15 +279,13 @@ impl Hit {
     }
 }
 
-/// Sends `request` through `cache`, with whether the cache answered: with
-/// a stored response, one the server confirmed with a `304`, or a `504`
-/// for `only-if-cached`.
+/// Sends `request` through `cache`, with where the response came from.
 pub(super) async fn send(
     client: &Client,
     cache: &MemoryCache,
     request: Request<Body>,
     on_informational: Option<&OnInformational>,
-) -> Result<(Response<Body>, bool), Error> {
+) -> Result<(Response<Body>, Source), Error> {
     let (head, body) = request.into_parts();
     let control = CacheControl::from_headers(&head.headers).ok();
     let only_if_cached = control
@@ -307,7 +305,7 @@ pub(super) async fn send(
     let replay = body.try_clone();
     let (Some(key), Some(replay), true, false) = (key, replay, cacheable, own) else {
         if only_if_cached {
-            return Ok((gateway_timeout(), true));
+            return Ok((gateway_timeout(), Source::Stored));
         }
         return forward(client, cache, head, body, on_informational)
             .await
@@ -317,7 +315,7 @@ pub(super) async fn send(
     let now = clock::now();
     let Some(hit) = cache.lookup(&key, &head, now) else {
         if only_if_cached {
-            return Ok((gateway_timeout(), true));
+            return Ok((gateway_timeout(), Source::Stored));
         }
         return fetch(client, cache, key, head, body, on_informational)
             .await
@@ -325,9 +323,9 @@ pub(super) async fn send(
     };
     match hit.decision {
         BeforeRequest::Fresh | BeforeRequest::Stale => {
-            return Ok((hit.response(&hit.policy, now, &head.method), true));
+            return Ok((hit.response(&hit.policy, now, &head.method), Source::Stored));
         }
-        _ if only_if_cached => return Ok((gateway_timeout(), true)),
+        _ if only_if_cached => return Ok((gateway_timeout(), Source::Stored)),
         _ => {}
     }
 
@@ -342,14 +340,17 @@ pub(super) async fn send(
         Err(error) => {
             let now = clock::now();
             if hit.policy.serves_stale_on_error(&head, now) {
-                return Ok((hit.response(&hit.policy, now, &head.method), true));
+                return Ok((hit.response(&hit.policy, now, &head.method), Source::Stored));
             }
             return Err(error);
         }
     };
     let received = clock::now();
     if response.status().is_server_error() && hit.policy.serves_stale_on_error(&head, received) {
-        return Ok((hit.response(&hit.policy, received, &head.method), true));
+        return Ok((
+            hit.response(&hit.policy, received, &head.method),
+            Source::Stored,
+        ));
     }
     match hit
         .policy
@@ -357,6 +358,7 @@ pub(super) async fn send(
     {
         Revalidation::NotModified(updated) => {
             let served = hit.response(&updated, received, &head.method);
+            let confirmation = response.head.clone();
             let no_store = control
                 .as_ref()
                 .is_some_and(|control| control.contains("no-store"));
@@ -368,9 +370,11 @@ pub(super) async fn send(
             } else {
                 cache.remove(hit.id);
             }
-            Ok((served, true))
+            Ok((served, Source::Revalidated(confirmation)))
         }
-        Revalidation::Modified(policy) => Ok((store(cache, key, &head, policy, response), false)),
+        Revalidation::Modified(policy) => {
+            Ok((store(cache, key, &head, policy, response), Source::Network))
+        }
         // A `304` for another response: ask again without preconditions.
         _ => {
             cache.remove(hit.id);
@@ -383,8 +387,8 @@ pub(super) async fn send(
 }
 
 /// A response from the server, not the cache.
-fn network(response: Response<Body>) -> (Response<Body>, bool) {
-    (response, false)
+fn network(response: Response<Body>) -> (Response<Body>, Source) {
+    (response, Source::Network)
 }
 
 /// The fields that describe request content (RFC 9110 §8), which the key

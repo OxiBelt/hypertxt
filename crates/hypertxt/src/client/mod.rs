@@ -125,6 +125,22 @@ pub use space::ProtectionSpace;
 /// interim responses.
 type OnInformational = Arc<dyn Fn(ResponseHead) + Send + Sync>;
 
+/// Where the response to a request came from.
+#[cfg_attr(
+    not(all(feature = "cache", feature = "auth")),
+    allow(dead_code, reason = "only the cache answers, and only sessions ask")
+)]
+enum Source {
+    /// The server.
+    Network,
+    /// The cache, on its own: a stored response, or a `504` for
+    /// `only-if-cached`.
+    Stored,
+    /// The cache, with a stored response that the server confirmed with
+    /// this `304`.
+    Revalidated(ResponseHead),
+}
+
 /// Client settings.
 #[derive(Clone, Debug)]
 struct Config {
@@ -490,20 +506,20 @@ impl Client {
             .map(|(response, _)| response)
     }
 
-    /// Sends `request` through the cache, if there is one, with whether
-    /// the cache answered.
+    /// Sends `request` through the cache, if there is one, with where the
+    /// response came from.
     async fn send(
         &self,
         request: Request<Body>,
         on_informational: Option<&OnInformational>,
-    ) -> Result<(Response<Body>, bool), Error> {
+    ) -> Result<(Response<Body>, Source), Error> {
         #[cfg(feature = "cache")]
         if let Some(cache) = &self.inner.config.cache {
             return cache::send(self, cache, request, on_informational).await;
         }
         self.transmit(request, on_informational)
             .await
-            .map(|response| (response, false))
+            .map(|response| (response, Source::Network))
     }
 
     /// Sends `request` to the server.

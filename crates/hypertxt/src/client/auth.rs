@@ -8,7 +8,7 @@ use hypertxt_core::{
     HeaderMap, HeaderName, Request, RequestHead, Response, ResponseHead, StatusCode,
 };
 
-use super::{Client, OnInformational};
+use super::{Client, OnInformational, Source};
 use crate::body::Body;
 use crate::error::{Error, ErrorKind};
 
@@ -142,9 +142,14 @@ pub struct Completed<'a> {
     /// Whether the client's cache answered (feature `cache`), with a
     /// stored response or a stored one that the server confirmed with a
     /// `304`: then the response's fields, `Authentication-Info` among
-    /// them, are those of an earlier exchange, and prove nothing about
+    /// them, may be those of an earlier exchange, and prove nothing about
     /// this one.
     pub from_cache: bool,
+    /// The `304` with which the server confirmed the stored response that
+    /// the cache answered with, if it did: the server's own answer to
+    /// this request, whose fields (`Authentication-Info` among them) are
+    /// this exchange's.
+    pub revalidated: Option<&'a ResponseHead>,
 }
 
 /// What an [`Authenticator`] answers: a `401` response to a request.
@@ -204,7 +209,7 @@ pub(super) async fn exchange(
             None
         };
         let sent = head.clone();
-        let (response, from_cache) = client
+        let (response, source) = client
             .send(Request::new(head, body), on_informational)
             .await?;
         if let Some(replay) = replay
@@ -230,7 +235,11 @@ pub(super) async fn exchange(
         let completed = Completed {
             request: &sent,
             response: &response.head,
-            from_cache,
+            from_cache: !matches!(source, Source::Network),
+            revalidated: match &source {
+                Source::Revalidated(confirmation) => Some(confirmation),
+                _ => None,
+            },
         };
         session
             .finish(&completed)
