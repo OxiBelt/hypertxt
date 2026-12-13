@@ -144,13 +144,13 @@ The hypertxt `Digest` client answers `MD5` too, for httpd, and requires
 the server's proof of the password (`rspauth` in `Authentication-Info`),
 which httpd and the hypertxt server both send.
 
-Every scenario runs twice: with the right secret, where the response must
-be 200 with the plain scenarios' body, and with a wrong one, where it must
-be 401 (curl also checks the scheme of `WWW-Authenticate`). The hypertxt
-client answers the challenges with its authenticator, so its requests
-start without credentials; curl sends them on the first request. The
-credentials are test values: `allow_insecure_http` lets the hypertxt
-client send them over `http` on the run's own network until the TLS
+Every scenario runs twice: with the right secret, where the response must be 200
+with the plain scenarios' body, and with a wrong one, where it must be 401 (curl
+also checks the scheme of `WWW-Authenticate`). The hypertxt client answers the
+challenges with its authenticator, so its requests start without credentials;
+curl sends `Basic` and `Bearer` credentials on the first request and answers the
+`Digest` challenge. The credentials are test values: `allow_insecure_http` lets
+the hypertxt client send them over `http` on the run's own network until the TLS
 integration.
 
 The peer's commands are `auth-server <protocol> <port>` and
