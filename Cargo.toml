@@ -21,7 +21,7 @@ edition = "2024"
 # The MSRV. rust-toolchain.toml pins the same version.
 rust-version = "1.100.0"
 license = "Apache-2.0"
-repository = "https://github.com/OxiBelt/hypertxt"
+repository = "https://github.com/OxiBelt/whitetext"
 # Nothing is published from the development tree; the release tooling sets
 # `publish = ["crates-io"]` on the released crates when it stages a release.
 publish = false

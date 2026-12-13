@@ -11,7 +11,7 @@ frame headers, masking and close frames (`frame`), and runs a connection
 after the handshake (`conn`): messages, fragments, control frames, UTF-8
 checks, limits and the closing handshake. `wss` waits for TLS
 support, and no extension (such as compression) is negotiated. See the
-[project README](https://github.com/OxiBelt/hypertxt#readme).
+[project README](https://github.com/OxiBelt/whitetext#readme).
 
 On x86-64, the x86-64-v3 CPU level is required (AVX2, BMI2 and FMA, among
 others; Intel Haswell, AMD Excavator and later): the crates do not compile
@@ -24,4 +24,4 @@ rustflags = ["-C", "target-cpu=x86-64-v3"]
 ```
 
 Rust 1.100.0 or newer is required. Licensed under
-[Apache-2.0](https://github.com/OxiBelt/hypertxt/blob/main/LICENSE).
+[Apache-2.0](https://github.com/OxiBelt/whitetext/blob/main/LICENSE).

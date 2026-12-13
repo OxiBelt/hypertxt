@@ -51,7 +51,7 @@ meaningful findings.
 ## Private reporting
 
 Use [GitHub private vulnerability
-reporting](https://github.com/OxiBelt/hypertxt/security/advisories/new). Do
+reporting](https://github.com/OxiBelt/whitetext/security/advisories/new). Do
 not disclose an unpatched vulnerability in public issues, discussions, pull
 requests, commits, or CI artifacts. If private reporting is unavailable, do
 not substitute a public channel containing vulnerability details; wait for

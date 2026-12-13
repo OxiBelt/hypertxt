@@ -120,9 +120,9 @@
 //! ```
 //!
 //! See the
-//! [architecture](https://github.com/OxiBelt/hypertxt/blob/main/docs/Architecture.md)
+//! [architecture](https://github.com/OxiBelt/whitetext/blob/main/docs/Architecture.md)
 //! and the
-//! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md).
+//! [roadmap](https://github.com/OxiBelt/whitetext/blob/main/docs/Roadmap.md).
 
 mod body;
 #[cfg(feature = "h1")]

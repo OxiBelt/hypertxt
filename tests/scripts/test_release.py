@@ -63,7 +63,7 @@ class ReleaseSectionTest(unittest.TestCase):
                     contract.release_section(version, changelog)
 
     def test_rejects_another_event_ref(self) -> None:
-        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "OxiBelt/hypertxt",
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "OxiBelt/whitetext",
                                      "GITHUB_REF": "refs/heads/main"}):
             with self.assertRaisesRegex(ValueError, "exact tag ref"):
                 contract.validate("1.2.3", "a" * 40)

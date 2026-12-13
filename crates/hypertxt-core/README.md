@@ -20,7 +20,7 @@ Values (RFC 9651), `ext-value`, extended parameter values (RFC 8187),
 `Priority` field (RFC 9218); and `alt-svc`, the `Alt-Svc` field and a
 cache of alternative services (RFC 7838). The crate is `no_std` (it needs
 `alloc`) and has no dependencies. See the
-[project README](https://github.com/OxiBelt/hypertxt#readme).
+[project README](https://github.com/OxiBelt/whitetext#readme).
 
 On x86-64, the x86-64-v3 CPU level is required (AVX2, BMI2 and FMA, among
 others; Intel Haswell, AMD Excavator and later): the crates do not compile
@@ -33,4 +33,4 @@ rustflags = ["-C", "target-cpu=x86-64-v3"]
 ```
 
 Rust 1.100.0 or newer is required. Licensed under
-[Apache-2.0](https://github.com/OxiBelt/hypertxt/blob/main/LICENSE).
+[Apache-2.0](https://github.com/OxiBelt/whitetext/blob/main/LICENSE).
