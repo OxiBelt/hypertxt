@@ -8,7 +8,7 @@ members = [
   "crates/whitetext-security",
   "crates/whitetext-ws",
   "crates/whitetext",
-  "crates/hypertxt-e2e",
+  "crates/whitetext-e2e",
 ]
 # The cargo-fuzz project has its own workspace and lockfile (fuzz/README.md).
 exclude = ["fuzz"]

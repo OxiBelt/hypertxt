@@ -6,7 +6,7 @@ hypertxt has a Cargo workspace (`whitetext-core`, `whitetext-h1`,
 `whitetext-h2`, `whitetext-security`, `whitetext-ws`, the unpublished
 placeholder `whitetext-h3`, the crate
 applications depend on, `whitetext`, and the unpublished end-to-end peer
-`hypertxt-e2e`) described in
+`whitetext-e2e`) described in
 [Architecture](Architecture.md), with no published releases. The
 [contributor guide](../CONTRIBUTING.md) owns workflow and commit rules; the
 [security policy](../SECURITY.md) owns disclosure and support.
@@ -171,7 +171,7 @@ between the workspace crates are `=0.0.0-dev`, and nothing is published
 in publication order in `RELEASE_CRATES` of
 `scripts/release/release_contract.py`: `whitetext-core`, `whitetext-h1`,
 `whitetext-h2`, `whitetext-security`, `whitetext-ws`, then `whitetext`.
-`whitetext-h3` and `hypertxt-e2e` are not released. The repository checks
+`whitetext-h3` and `whitetext-e2e` are not released. The repository checks
 run `release_contract.py check-dev` on every change, and the Rust
 workflow's package job runs `release_contract.py package-check`, which
 stages HEAD as version `0.0.0` and packages and builds the released crates.

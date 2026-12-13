@@ -256,7 +256,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   the current time and, with `deprecation`, a `Deprecation` date; and
   `HeaderName::SUNSET`.
 - Docker end-to-end tests: header-field scenarios (`GET /fields`) in both
-  directions for HTTP/1.1 and `h2c`; `hypertxt-e2e` parses the `Link`,
+  directions for HTTP/1.1 and `h2c`; `whitetext-e2e` parses the `Link`,
   `Link-Template`, `Content-Disposition`, `Accept-CH`, `Deprecation` and
   `Sunset` fields that nginx and Apache httpd send and sends them to curl.
 - `whitetext-core`: API catalogs (RFC 9727) in the `api_catalog` module,
@@ -597,7 +597,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   a connection pool, `server::Server` and `server::serve_connection` with
   `server::Service`, streamed `Body`, time limits against idle and slow
   peers, and an upgrade hook.
-- Docker end-to-end tests: `hypertxt-e2e` runs HTTP/1.1 as a client
+- Docker end-to-end tests: `whitetext-e2e` runs HTTP/1.1 as a client
   against nginx and Apache httpd and as a server for curl.
 - `whitetext-h2`: the HTTP/2 framing layer (`frame`): decoding and encoding
   of every RFC 9113 frame type with the checks a frame needs on its own.
@@ -627,7 +627,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   changed targets on pull requests and every target weekly, sealing
   findings to the maintainers' certificate; and a stable-toolchain check
   of the harnesses in the Rust workflow.
-- Docker end-to-end tests: `hypertxt-e2e` also runs `h2c` with prior
+- Docker end-to-end tests: `whitetext-e2e` also runs `h2c` with prior
   knowledge as a client against nginx and Apache httpd and as a server
   for curl.
 - Extended `CONNECT` (RFC 8441), feature `extended-connect`:

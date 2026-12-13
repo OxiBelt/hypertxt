@@ -22,7 +22,7 @@ use crate::{BODY, CLIENT_TIMEOUT};
 
 /// The message the client sends, unlike the greeting so that the echo
 /// shows which way each went.
-const MESSAGE: &str = "hypertxt-e2e client\n";
+const MESSAGE: &str = "whitetext-e2e client\n";
 
 /// The path on which the server closes right after its greeting.
 pub(crate) const GREETING_PATH: &str = "/greeting";

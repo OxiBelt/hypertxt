@@ -1,10 +1,10 @@
-//! The hypertxt peer of the Docker end-to-end tests (`tests/e2e/`).
+//! The whitetext peer of the Docker end-to-end tests (`tests/e2e/`).
 //!
 //! The harness runs this binary in a container as an HTTP client or server
 //! against other implementations:
 //!
 //! - `capabilities`: the protocols the peer can run, one per line, in the
-//!   harness's names. The harness runs the hypertxt scenarios of these
+//!   harness's names. The harness runs the whitetext scenarios of these
 //!   protocols and keeps the others pending (`tests/e2e/README.md`);
 //! - `version`: the peer's version;
 //! - `client <protocol> <url>`: sends `GET <url>` and prints the body of a
@@ -79,7 +79,7 @@ const WS: &str = "ws";
 const WS_H2C: &str = "ws-h2c";
 
 /// The body the server answers with, the same as the harness's peers.
-const BODY: &str = "hypertxt-e2e\n";
+const BODY: &str = "whitetext-e2e\n";
 
 /// The longest response body the client reads.
 const MAX_BODY: usize = 1 << 20;
@@ -91,7 +91,7 @@ const QUERY_TYPE: &str = "text/plain";
 /// How long the client waits for the whole exchange.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 
-const USAGE: &str = "usage: hypertxt-e2e <capabilities | version | \
+const USAGE: &str = "usage: whitetext-e2e <capabilities | version | \
                      client <protocol> <url> | query <protocol> <url> | \
                      incremental <protocol> <url> | \
                      fields <protocol> <url> | \
@@ -112,7 +112,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["version"] => {
-            println!("hypertxt-e2e {}", env!("CARGO_PKG_VERSION"));
+            println!("whitetext-e2e {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         ["client", protocol, url] => match check_protocol(protocol) {

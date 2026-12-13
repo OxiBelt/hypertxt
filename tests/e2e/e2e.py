@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Docker end-to-end test matrix of hypertxt.
+"""Docker end-to-end test matrix of whitetext.
 
 Every scenario runs an HTTP client and an HTTP server in separate containers
 on a Docker network created for the run. The matrix is the product of the
@@ -11,21 +11,21 @@ Two kinds of plain scenario exist:
 - baseline scenarios run the suite's reference client (curl) against its
   server. They check the matrix itself: images, network, test PKI, ports
   and the negotiated protocol version;
-- hypertxt scenarios put the `hypertxt-e2e` peer on one side: as the
+- whitetext scenarios put the `whitetext-e2e` peer on one side: as the
   client against the suite's server, and as the server for curl. They stay
-  pending until `hypertxt-e2e capabilities` reports their protocol; the run
+  pending until `whitetext-e2e capabilities` reports their protocol; the run
   fails when the binary reports a protocol the harness does not know.
 
 The scenarios of HTTP semantics and caching (conditional requests, ranges,
 redirects, negotiation, HTTP/1.0 and the client cache) run after them;
 `semantics.py` defines their checks. Scenarios of HTTP extensions (WebDAV
 and Early Hints) run the same way as the plain ones, for the HTTP protocols
-hypertxt has; `extensions.py` defines their requests and checks.
+whitetext has; `extensions.py` defines their requests and checks.
 
 The WebSocket protocols have no server among the peers: the suite's server
-is a proxy to a `hypertxt-e2e` server, so their curl scenario through the
-proxy needs hypertxt too. curl cannot speak WebSocket over HTTP/2, so a
-`hypertxt-e2e` client checks the server of `ws-h2c`.
+is a proxy to a `whitetext-e2e` server, so their curl scenario through the
+proxy needs whitetext too. curl cannot speak WebSocket over HTTP/2, so a
+`whitetext-e2e` client checks the server of `ws-h2c`.
 
 Commands (tests/e2e/README.md describes them):
 
@@ -58,13 +58,13 @@ E2E_DIR = ROOT / "tests" / "e2e"
 PEER_DIR = E2E_DIR / "peer"
 
 # The body every peer server returns, and its path on each server.
-BODY = "hypertxt-e2e\n"
+BODY = "whitetext-e2e\n"
 
-# The header-field scenarios: every server (the suites' and hypertxt's)
+# The header-field scenarios: every server (the suites' and whitetext's)
 # answers `GET FIELDS_PATH` with `FIELDS`, which the suites' servers send
 # as configured (peer/nginx-fields.conf, peer/httpd.conf) and the
-# hypertxt server writes with its serializers. `FIELDS_SUMMARY` is what
-# the hypertxt parsers read from them (`hypertxt-e2e fields`).
+# whitetext server writes with its serializers. `FIELDS_SUMMARY` is what
+# the whitetext parsers read from them (`whitetext-e2e fields`).
 FIELDS_PATH = "/fields"
 FIELDS = {
     "link": '</chapter2>; rel="next"; title*=UTF-8\'de\'n%C3%A4chstes%20Kapitel, '
@@ -85,7 +85,7 @@ FIELDS_SUMMARY = (
     "deprecation 1688169599\n"
     "sunset Mon, 31 Dec 2018 23:59:59 GMT\n"
 )
-LABEL = "hypertxt-e2e.run"
+LABEL = "whitetext-e2e.run"
 
 
 @dataclass(frozen=True)
@@ -114,14 +114,14 @@ class Protocol:
     # `%{http_version}` as curl reports it (of the handshake's response for
     # a WebSocket).
     version: str
-    # The `hypertxt-e2e capabilities` name that enables the hypertxt
-    # scenarios of this protocol, or None when hypertxt has none.
+    # The `whitetext-e2e capabilities` name that enables the whitetext
+    # scenarios of this protocol, or None when whitetext has none.
     capability: str | None
     # A WebSocket: the clients use `WS_ECHO_PATH`, or `WS_GREETING_PATH`
     # for curl, which cannot send messages.
     websocket: bool = False
-    # The protocol of the `hypertxt-e2e` server that the suite's server
-    # proxies to, as `hypertxt-<backend>`, or None when it answers itself.
+    # The protocol of the `whitetext-e2e` server that the suite's server
+    # proxies to, as `whitetext-<backend>`, or None when it answers itself.
     backend: str | None = None
     # The protocol whose curl request shows that a server is ready, when
     # it is not this one.
@@ -151,7 +151,7 @@ PROTOCOLS: dict[str, Protocol] = {
     ),
 }
 
-# The paths of the `hypertxt-e2e` WebSocket server: it greets with `BODY`
+# The paths of the `whitetext-e2e` WebSocket server: it greets with `BODY`
 # and then echoes messages, or closes right after the greeting.
 WS_ECHO_PATH = "/"
 WS_GREETING_PATH = "/greeting"
@@ -184,24 +184,24 @@ SUITES: dict[str, Suite] = {
     ),
 }
 
-# The port and path of the `hypertxt-e2e` server; it answers any path.
-HYPERTXT_PORT = 8080
-HYPERTXT_PATH = "/"
+# The port and path of the `whitetext-e2e` server; it answers any path.
+WHITETEXT_PORT = 8080
+WHITETEXT_PATH = "/"
 
 CLIENT_DOCKERFILE = "curl.Dockerfile"
-CLIENT_IMAGE = "hypertxt-e2e-peer:curl"
+CLIENT_IMAGE = "whitetext-e2e-peer:curl"
 
 
 # The request methods of the scenarios: `GET` of the suite's body; the
 # QUERY method of RFC 10008, whose `text/plain` content is `BODY` and which
-# the hypertxt server answers with the content it received; and a `POST`
-# marked `Incremental: ?1` (RFC 10036), whose content the hypertxt server
-# echoes piece by piece while the request is still open. The hypertxt
+# the whitetext server answers with the content it received; and a `POST`
+# marked `Incremental: ?1` (RFC 10036), whose content the whitetext server
+# echoes piece by piece while the request is still open. The whitetext
 # client sends `BODY` in two pieces and waits for the first echo before it
 # sends the second.
 METHODS = ("GET", "QUERY", "POST")
 
-# The scenario label and `hypertxt-e2e` client command of each method.
+# The scenario label and `whitetext-e2e` client command of each method.
 METHOD_LABELS = {"GET": "", "QUERY": ", QUERY", "POST": ", incremental POST"}
 METHOD_COMMANDS = {"GET": "client", "QUERY": "query", "POST": "incremental"}
 
@@ -210,28 +210,28 @@ METHOD_COMMANDS = {"GET": "client", "QUERY": "query", "POST": "incremental"}
 class Scenario:
     name: str
     protocol: str
-    # "curl" or "hypertxt".
+    # "curl" or "whitetext".
     client: str
-    # "peer" or "hypertxt".
+    # "peer" or "whitetext".
     server: str
     # A header-field scenario: `GET FIELDS_PATH`, checked against `FIELDS`
-    # (curl) or `FIELDS_SUMMARY` (hypertxt).
+    # (curl) or `FIELDS_SUMMARY` (whitetext).
     fields: bool = False
     # The extension the scenario tests (`extensions.EXTENSIONS`), or None
     # for a plain `GET`.
     extension: str | None = None
     # The WebDAV profile of the server (`extensions.PROFILES`).
     profile: str = ""
-    # One of METHODS; QUERY and POST scenarios run between hypertxt and
-    # curl or hypertxt only, since the suites' servers serve static files.
+    # One of METHODS; QUERY and POST scenarios run between whitetext and
+    # curl or whitetext only, since the suites' servers serve static files.
     method: str = "GET"
 
     @property
     def capabilities(self) -> set[str]:
-        """The `hypertxt-e2e` capabilities the scenario needs."""
+        """The `whitetext-e2e` capabilities the scenario needs."""
         spec = PROTOCOLS[self.protocol]
         needed = set()
-        if "hypertxt" in (self.client, self.server) and spec.capability:
+        if "whitetext" in (self.client, self.server) and spec.capability:
             needed.add(spec.capability)
         if self.server == "peer" and spec.backend is not None:
             backend = PROTOCOLS[spec.backend].capability
@@ -240,16 +240,16 @@ class Scenario:
         return needed
 
     @property
-    def needs_hypertxt(self) -> bool:
+    def needs_whitetext(self) -> bool:
         return bool(self.capabilities)
 
 
 def scenarios(suite: str) -> list[Scenario]:
     """The scenarios of a suite: curl against its server first, then the
-    hypertxt client against it and curl (or, for a protocol curl cannot
-    speak, the hypertxt client) against the hypertxt server."""
+    whitetext client against it and curl (or, for a protocol curl cannot
+    speak, the whitetext client) against the whitetext server."""
     def peer(name: str) -> str:
-        return f"{suite} -> hypertxt" if PROTOCOLS[name].backend else suite
+        return f"{suite} -> whitetext" if PROTOCOLS[name].backend else suite
 
     ports = SUITES[suite].ports
     result = [
@@ -261,11 +261,11 @@ def scenarios(suite: str) -> list[Scenario]:
         spec = PROTOCOLS[name]
         if spec.capability is None:
             continue
-        result.append(Scenario(f"hypertxt -> {peer(name)} ({name})", name, "hypertxt", "peer"))
-        client = "curl" if spec.curl_flags is not None else "hypertxt"
-        result.append(Scenario(f"{client} -> hypertxt ({name})", name, client, "hypertxt"))
+        result.append(Scenario(f"whitetext -> {peer(name)} ({name})", name, "whitetext", "peer"))
+        client = "curl" if spec.curl_flags is not None else "whitetext"
+        result.append(Scenario(f"{client} -> whitetext ({name})", name, client, "whitetext"))
     # The header-field scenarios (`FIELDS_PATH`) of the protocols that are
-    # not WebSockets: curl against the suite's server, then both hypertxt
+    # not WebSockets: curl against the suite's server, then both whitetext
     # directions.
     fields = [name for name in ports if not PROTOCOLS[name].websocket]
     result += [
@@ -277,32 +277,32 @@ def scenarios(suite: str) -> list[Scenario]:
         if PROTOCOLS[name].capability is None:
             continue
         result.append(Scenario(
-            f"hypertxt -> {suite} ({name}, fields)", name, "hypertxt", "peer", True
+            f"whitetext -> {suite} ({name}, fields)", name, "whitetext", "peer", True
         ))
         result.append(Scenario(
-            f"curl -> hypertxt ({name}, fields)", name, "curl", "hypertxt", True
+            f"curl -> whitetext ({name}, fields)", name, "curl", "whitetext", True
         ))
     # The QUERY and incremental POST scenarios of the protocols that are not
-    # WebSockets, against the hypertxt server.
+    # WebSockets, against the whitetext server.
     for name in fields:
         if PROTOCOLS[name].capability is None:
             continue
         for method in METHODS[1:]:
-            for client in ("curl", "hypertxt"):
+            for client in ("curl", "whitetext"):
                 result.append(Scenario(
-                    f"{client} -> hypertxt ({name}{METHOD_LABELS[method]})",
-                    name, client, "hypertxt", method=method,
+                    f"{client} -> whitetext ({name}{METHOD_LABELS[method]})",
+                    name, client, "whitetext", method=method,
                 ))
     return result + extension_scenarios(suite)
 
 
 def extension_scenarios(suite: str) -> list[Scenario]:
     """The WebDAV and Early Hints scenarios of a suite, for the HTTP
-    protocols hypertxt has or will have (not the WebSocket ones). curl also
+    protocols whitetext has or will have (not the WebSocket ones). curl also
     runs them against the suite's server, which checks its configuration;
     these baselines run for every such protocol."""
     peer_profile = extensions.SUITE_PROFILES[suite]
-    dav = extensions.HYPERTXT_PROFILE
+    dav = extensions.WHITETEXT_PROFILE
     result = []
     for name in SUITES[suite].ports:
         spec = PROTOCOLS[name]
@@ -310,20 +310,20 @@ def extension_scenarios(suite: str) -> list[Scenario]:
             continue
         for client, server, profile in (
             ("curl", "peer", peer_profile),
-            ("hypertxt", "peer", peer_profile),
-            ("curl", "hypertxt", dav),
-            ("hypertxt", "hypertxt", dav),
+            ("whitetext", "peer", peer_profile),
+            ("curl", "whitetext", dav),
+            ("whitetext", "whitetext", dav),
         ):
-            target = suite if server == "peer" else "hypertxt"
+            target = suite if server == "peer" else "whitetext"
             result.append(Scenario(
                 f"{client} -> {target} ({name}, webdav)", name, client, server,
                 extension="webdav", profile=profile,
             ))
-        hints = [("curl", "hypertxt"), ("hypertxt", "hypertxt")]
+        hints = [("curl", "whitetext"), ("whitetext", "whitetext")]
         if spec.version in extensions.SUITE_HINTS[suite]:
-            hints = [("curl", "peer"), ("hypertxt", "peer"), *hints]
+            hints = [("curl", "peer"), ("whitetext", "peer"), *hints]
         for client, server in hints:
-            target = suite if server == "peer" else "hypertxt"
+            target = suite if server == "peer" else "whitetext"
             result.append(Scenario(
                 f"{client} -> {target} ({name}, hints)", name, client, server,
                 extension="hints",
@@ -347,12 +347,12 @@ def matrix() -> dict[str, list[dict[str, str]]]:
     return {"include": include}
 
 
-def hypertxt_image(arch: str) -> str:
-    return f"hypertxt-e2e:{arch}"
+def whitetext_image(arch: str) -> str:
+    return f"whitetext-e2e:{arch}"
 
 
 def peer_image(suite: str) -> str:
-    return f"hypertxt-e2e-peer:{suite}"
+    return f"whitetext-e2e-peer:{suite}"
 
 
 def log(message: str) -> None:
@@ -370,23 +370,23 @@ def docker(*args: str, check: bool = True, capture: bool = False) -> subprocess.
 
 
 def build(arch_name: str) -> None:
-    """Build the static `hypertxt-e2e` binary and its scratch image."""
+    """Build the static `whitetext-e2e` binary and its scratch image."""
     arch = ARCHES[arch_name]
     subprocess.run(
         [
             "cargo", "build", "--release", "--locked",
-            "-p", "hypertxt-e2e", "--target", arch.rust_target,
+            "-p", "whitetext-e2e", "--target", arch.rust_target,
         ],
         check=True,
         cwd=ROOT,
     )
-    binary = ROOT / "target" / arch.rust_target / "release" / "hypertxt-e2e"
-    with tempfile.TemporaryDirectory(prefix="hypertxt-e2e-image.") as context:
-        shutil.copy2(binary, Path(context) / "hypertxt-e2e")
+    binary = ROOT / "target" / arch.rust_target / "release" / "whitetext-e2e"
+    with tempfile.TemporaryDirectory(prefix="whitetext-e2e-image.") as context:
+        shutil.copy2(binary, Path(context) / "whitetext-e2e")
         shutil.copy2(E2E_DIR / "Dockerfile", Path(context) / "Dockerfile")
         docker(
             "build", "--platform", arch.platform,
-            "--tag", hypertxt_image(arch_name), context,
+            "--tag", whitetext_image(arch_name), context,
         )
 
 
@@ -405,7 +405,7 @@ class Run:
     def __init__(self, arch: str, suite: str) -> None:
         self.arch = arch
         self.suite = suite
-        self.id = f"hypertxt-e2e-{suite}-{arch}-{secrets.token_hex(4)}"
+        self.id = f"whitetext-e2e-{suite}-{arch}-{secrets.token_hex(4)}"
         self.network = self.id
         self.volume = f"{self.id}-pki"
         self.containers: list[str] = []
@@ -429,7 +429,7 @@ class Run:
         `docker cp` into a stopped container works with a remote daemon,
         where a bind mount of a host directory would not.
         """
-        with tempfile.TemporaryDirectory(prefix="hypertxt-e2e-pki.") as pki:
+        with tempfile.TemporaryDirectory(prefix="whitetext-e2e-pki.") as pki:
             subprocess.run(["sh", str(E2E_DIR / "gen-pki.sh"), pki], check=True)
             name = f"{self.id}-pki"
             self.containers.append(name)
@@ -475,19 +475,19 @@ class Run:
             "--cacert", "/pki/ca.crt", *flags, *args,
         )
 
-    def start_hypertxt_dav_server(self, protocol: str) -> str:
-        """Start the `hypertxt-e2e` WebDAV server of `protocol` on an empty
+    def start_whitetext_dav_server(self, protocol: str) -> str:
+        """Start the `whitetext-e2e` WebDAV server of `protocol` on an empty
         tmpfs; return its host."""
         spec = PROTOCOLS[protocol]
         assert spec.capability is not None
-        alias = f"hypertxt-dav-{protocol}"
+        alias = f"whitetext-dav-{protocol}"
         self.start_server(
-            hypertxt_image(self.arch), alias,
-            "dav-server", spec.capability, str(extensions.HYPERTXT_DAV_PORT),
-            extensions.HYPERTXT_DAV_ROOT,
-            options=("--tmpfs", extensions.HYPERTXT_DAV_TMPFS),
+            whitetext_image(self.arch), alias,
+            "dav-server", spec.capability, str(extensions.WHITETEXT_DAV_PORT),
+            extensions.WHITETEXT_DAV_ROOT,
+            options=("--tmpfs", extensions.WHITETEXT_DAV_TMPFS),
         )
-        wait_ready(self, protocol, extensions.HYPERTXT_DAV_PORT, "/", alias)
+        wait_ready(self, protocol, extensions.WHITETEXT_DAV_PORT, "/", alias)
         return alias
 
     def curl(
@@ -534,24 +534,24 @@ class Run:
         )
         return result.returncode, result.stdout, result.stderr
 
-    def hypertxt_fields(self, protocol: str, port: int) -> tuple[int, str, str]:
-        """Run `hypertxt-e2e fields` against the suite's server."""
+    def whitetext_fields(self, protocol: str, port: int) -> tuple[int, str, str]:
+        """Run `whitetext-e2e fields` against the suite's server."""
         spec = PROTOCOLS[protocol]
         assert spec.capability is not None
         url = f"{spec.scheme}://server:{port}{FIELDS_PATH}"
         result = docker(
             "run", "--rm", "--network", self.network,
             "--volume", f"{self.volume}:/pki:ro",
-            hypertxt_image(self.arch), "fields", spec.capability, url,
+            whitetext_image(self.arch), "fields", spec.capability, url,
             check=False, capture=True,
         )
         return result.returncode, result.stdout, result.stderr
 
-    def hypertxt_client(
+    def whitetext_client(
         self, protocol: str, port: int, path: str, host: str = "server",
         method: str = "GET",
     ) -> tuple[int, str, str]:
-        """Run the `hypertxt-e2e` client.
+        """Run the `whitetext-e2e` client.
 
         Its output has the shape of `curl()`'s: the body (the echo, for a
         WebSocket), a newline and the HTTP version. `QUERY` sends `BODY` as
@@ -565,21 +565,21 @@ class Run:
         result = docker(
             "run", "--rm", "--network", self.network,
             "--volume", f"{self.volume}:/pki:ro",
-            hypertxt_image(self.arch), command, spec.capability, url,
+            whitetext_image(self.arch), command, spec.capability, url,
             check=False, capture=True,
         )
         return result.returncode, result.stdout, result.stderr
 
-    def start_hypertxt_server(self, protocol: str) -> str:
-        """Start the `hypertxt-e2e` server of `protocol`; return its host."""
+    def start_whitetext_server(self, protocol: str) -> str:
+        """Start the `whitetext-e2e` server of `protocol`; return its host."""
         spec = PROTOCOLS[protocol]
         assert spec.capability is not None
-        alias = f"hypertxt-{protocol}"
+        alias = f"whitetext-{protocol}"
         self.start_server(
-            hypertxt_image(self.arch), alias,
-            "server", spec.capability, str(HYPERTXT_PORT),
+            whitetext_image(self.arch), alias,
+            "server", spec.capability, str(WHITETEXT_PORT),
         )
-        wait_ready(self, spec.probe or protocol, HYPERTXT_PORT, HYPERTXT_PATH, alias)
+        wait_ready(self, spec.probe or protocol, WHITETEXT_PORT, WHITETEXT_PATH, alias)
         return alias
 
     def save_logs(self, artifact_dir: Path | None) -> None:
@@ -607,8 +607,8 @@ def wait_ready(
         time.sleep(1)
 
 
-def hypertxt_capabilities(arch: str) -> set[str]:
-    result = docker("run", "--rm", hypertxt_image(arch), "capabilities", capture=True)
+def whitetext_capabilities(arch: str) -> set[str]:
+    result = docker("run", "--rm", whitetext_image(arch), "capabilities", capture=True)
     return {line.strip() for line in result.stdout.splitlines() if line.strip()}
 
 
@@ -647,7 +647,7 @@ def check_fields_output(
     if status != 0:
         return f"{scenario.client} exited with {status}: {errors.strip()}"
     spec = PROTOCOLS[scenario.protocol]
-    if scenario.client == "hypertxt":
+    if scenario.client == "whitetext":
         # The summary, then the body and the version as `client` prints.
         summary = output[:len(FIELDS_SUMMARY)]
         if summary != FIELDS_SUMMARY:
@@ -677,7 +677,7 @@ def run_scenario(
 ) -> tuple[int, str, str]:
     """Run one scenario's client; return its status, output and errors.
 
-    `servers` maps the protocols whose hypertxt server was started to its
+    `servers` maps the protocols whose whitetext server was started to its
     host, or to None when it did not start, and gains the servers this
     call starts: the scenario's own, or the one the suite's server proxies
     to. Raises RuntimeError when that server is not running.
@@ -686,44 +686,44 @@ def run_scenario(
     spec = PROTOCOLS[protocol]
     if scenario.extension is not None:
         return run_extension(current, suite, scenario, servers)
-    if scenario.server == "hypertxt":
-        host = hypertxt_server(current, protocol, servers)
-        port, path = HYPERTXT_PORT, HYPERTXT_PATH
+    if scenario.server == "whitetext":
+        host = whitetext_server(current, protocol, servers)
+        port, path = WHITETEXT_PORT, WHITETEXT_PATH
     else:
         if spec.backend is not None:
-            hypertxt_server(current, spec.backend, servers)
+            whitetext_server(current, spec.backend, servers)
         host, port, path = "server", suite.ports[protocol], suite.path
     if spec.websocket:
         path = WS_GREETING_PATH if scenario.client == "curl" else WS_ECHO_PATH
-    if scenario.fields and scenario.client == "hypertxt":
-        return current.hypertxt_fields(protocol, port)
+    if scenario.fields and scenario.client == "whitetext":
+        return current.whitetext_fields(protocol, port)
     if scenario.fields:
         return current.curl_fields(protocol, port, host)
     if scenario.method != "GET":
-        if scenario.client == "hypertxt":
-            return current.hypertxt_client(protocol, port, path, host, method=scenario.method)
+        if scenario.client == "whitetext":
+            return current.whitetext_client(protocol, port, path, host, method=scenario.method)
         return current.curl(protocol, port, path, host, method=scenario.method)
-    if scenario.client == "hypertxt":
-        return current.hypertxt_client(protocol, port, path, host)
+    if scenario.client == "whitetext":
+        return current.whitetext_client(protocol, port, path, host)
     return current.curl(protocol, port, path, host)
 
 
-def hypertxt_server(
+def whitetext_server(
     current: Run, protocol: str, servers: dict[str, str | None], dav: bool = False
 ) -> str:
-    """The host of the hypertxt server (or WebDAV server) of `protocol`,
+    """The host of the whitetext server (or WebDAV server) of `protocol`,
     started at the first call; see `run_scenario`."""
     key = f"dav:{protocol}" if dav else protocol
     if key not in servers:
         servers[key] = None
-        start = current.start_hypertxt_dav_server if dav else current.start_hypertxt_server
+        start = current.start_whitetext_dav_server if dav else current.start_whitetext_server
         try:
             servers[key] = start(protocol)
         except subprocess.CalledProcessError as error:
-            raise RuntimeError(f"the hypertxt server did not start: {error}") from error
+            raise RuntimeError(f"the whitetext server did not start: {error}") from error
     host = servers[key]
     if host is None:
-        raise RuntimeError(f"the hypertxt server of {key} did not start")
+        raise RuntimeError(f"the whitetext server of {key} did not start")
     return host
 
 
@@ -735,24 +735,24 @@ def run_extension(
     spec = PROTOCOLS[protocol]
     capability = spec.capability or ""
     if scenario.extension == "hints":
-        if scenario.server == "hypertxt":
-            host, port = hypertxt_server(current, protocol, servers), HYPERTXT_PORT
+        if scenario.server == "whitetext":
+            host, port = whitetext_server(current, protocol, servers), WHITETEXT_PORT
         else:
             host, port = "server", suite.ports[protocol]
         url = f"{spec.scheme}://{host}:{port}{extensions.HINTS_PATH}"
-        if scenario.client == "hypertxt":
-            return current.client(hypertxt_image(current.arch), "hints", capability, url)
+        if scenario.client == "whitetext":
+            return current.client(whitetext_image(current.arch), "hints", capability, url)
         return current.curl_with(protocol, *extensions.curl_hints_arguments(), url)
-    if scenario.server == "hypertxt":
-        host = hypertxt_server(current, protocol, servers, dav=True)
-        port, path = extensions.HYPERTXT_DAV_PORT, extensions.HYPERTXT_DAV_PATH
+    if scenario.server == "whitetext":
+        host = whitetext_server(current, protocol, servers, dav=True)
+        port, path = extensions.WHITETEXT_DAV_PORT, extensions.WHITETEXT_DAV_PATH
     else:
         host, port, path = "server", suite.ports[protocol], extensions.PEER_DAV_PATH
     collection = extensions.collection(path, scenario.client, protocol)
     base = f"{spec.scheme}://{host}:{port}{collection}"
-    if scenario.client == "hypertxt":
+    if scenario.client == "whitetext":
         return current.client(
-            hypertxt_image(current.arch), "dav-client", capability, base, scenario.profile
+            whitetext_image(current.arch), "dav-client", capability, base, scenario.profile
         )
     session = extensions.CurlSession(base, scenario.profile, spec.version)
     for step in extensions.steps(scenario.profile):
@@ -781,13 +781,13 @@ def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None)
     failures = 0
     with Run(arch, suite_name) as current:
         try:
-            version = docker("run", "--rm", hypertxt_image(arch), "version", capture=True)
+            version = docker("run", "--rm", whitetext_image(arch), "version", capture=True)
             log(f"image: {version.stdout.strip()} ({ARCHES[arch].platform})")
-            capabilities = hypertxt_capabilities(arch)
-            log(f"hypertxt capabilities: {', '.join(sorted(capabilities)) or 'none'}")
+            capabilities = whitetext_capabilities(arch)
+            log(f"whitetext capabilities: {', '.join(sorted(capabilities)) or 'none'}")
 
             for name in sorted(unknown_capabilities(capabilities)):
-                log(f"FAIL hypertxt-e2e reports `{name}`, which no protocol "
+                log(f"FAIL whitetext-e2e reports `{name}`, which no protocol "
                     "of the harness has; add its scenarios to tests/e2e/e2e.py")
                 failures += 1
 
@@ -804,7 +804,7 @@ def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None)
                     names = ", ".join(sorted(
                         p.description for p in PROTOCOLS.values() if p.capability in missing
                     ))
-                    log(f"PENDING {scenario.name}: hypertxt does not implement "
+                    log(f"PENDING {scenario.name}: whitetext does not implement "
                         f"{names} yet")
                     continue
                 try:
@@ -822,7 +822,7 @@ def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None)
 
             failures += semantics.run(
                 current, suite_name, suite.ports, capabilities, PROTOCOLS,
-                hypertxt_image(arch), CLIENT_IMAGE, log,
+                whitetext_image(arch), CLIENT_IMAGE, log,
             )
         except (subprocess.CalledProcessError, RuntimeError) as error:
             log(f"ERROR {error}")
@@ -834,10 +834,10 @@ def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="hypertxt Docker end-to-end tests")
+    parser = argparse.ArgumentParser(description="whitetext Docker end-to-end tests")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("matrix", help="print the CI job matrix as JSON")
-    build_parser = commands.add_parser("build", help="build the hypertxt-e2e image")
+    build_parser = commands.add_parser("build", help="build the whitetext-e2e image")
     build_parser.add_argument("--arch", choices=ARCHES, required=True)
     peer_parser = commands.add_parser("build-peer", help="build a suite's peer images")
     peer_parser.add_argument("--suite", choices=SUITES, required=True)
