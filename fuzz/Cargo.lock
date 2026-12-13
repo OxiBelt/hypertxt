@@ -367,18 +367,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hypertxt-fuzz"
-version = "0.0.0"
-dependencies = [
- "libfuzzer-sys",
- "whitetext-core",
- "whitetext-h1",
- "whitetext-h2",
- "whitetext-security",
- "whitetext-ws",
-]
-
-[[package]]
 name = "inout"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -767,6 +755,18 @@ dependencies = [
 [[package]]
 name = "whitetext-core"
 version = "0.0.0-dev"
+
+[[package]]
+name = "whitetext-fuzz"
+version = "0.0.0"
+dependencies = [
+ "libfuzzer-sys",
+ "whitetext-core",
+ "whitetext-h1",
+ "whitetext-h2",
+ "whitetext-security",
+ "whitetext-ws",
+]
 
 [[package]]
 name = "whitetext-h1"
