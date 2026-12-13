@@ -141,6 +141,10 @@ mod server {
         assert_eq!(bad(|c| c.nc_max = 0), Error::Malformed);
         assert_eq!(bad(|c| c.sid_len = 0), Error::Malformed);
         assert_eq!(bad(|c| c.path = Some("/a\n/b".into())), Error::Malformed);
+        assert_eq!(
+            bad(|c| c.path = Some("\u{feff}/a".into())),
+            Error::Malformed
+        );
         // At most 2048 octets of value, as clients count them.
         let fits = |path: String| {
             let mut config = ServerConfig::new(space());

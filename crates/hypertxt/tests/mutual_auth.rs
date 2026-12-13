@@ -720,8 +720,14 @@ async fn a_request_in_another_realm_keeps_the_session() {
     // Two sessions cover `/b/1` now: it goes without credentials, and
     // the 401-INIT of `b` gets `b`'s session.
     assert_eq!(get("/b/1").await, [Try::Plain, Try::Vfy(b.clone(), 2)]);
-    // Both sessions stay in use.
-    assert_eq!(get("/a/3").await, [Try::Vfy(a, 4)]);
+    // A path that only `a`'s `path` covers, in realm `b`: the 401-INIT
+    // of `b` gets `b`'s kept session, and both sessions stay in use.
+    assert_eq!(
+        get("/b/2").await,
+        [Try::Vfy(a.clone(), 4), Try::Vfy(b.clone(), 3)]
+    );
+    assert_eq!(get("/a/3").await, [Try::Vfy(a, 5)]);
+    assert_eq!(get("/b/2").await, [Try::Plain, Try::Vfy(b, 4)]);
 }
 
 #[tokio::test]

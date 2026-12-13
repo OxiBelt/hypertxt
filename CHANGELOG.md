@@ -34,17 +34,18 @@ published crate of the workspace (docs/Maintenance.md#releases).
   (`server::DEFAULT_MAX_MUTUAL_SESSIONS`, 4096, and the configuration's `time`,
   at least 60 s, by default; when it is full, the oldest session still in its
   key exchange makes room, and the oldest verified one only when there is none,
-  so that replayed or unauthenticated key exchanges cannot push out verified
-  sessions), then the service's response with `vks` once `vkc` verified;
-  401-STALE for an unknown or expired session and a repeated or out-of-window
-  `nc`, 401-INIT with `auth-failed` for a wrong verifier, the same for unknown
-  users through the module's fake sessions, and `400` for malformed credentials.
-  A `path` that a challenge cannot hold or clients would refuse is refused when
-  the wrapper is built (`mutual::Server::new` now checks it). The caller's
-  synchronous lookup gives the stored credentials at the key exchange and the
-  identity at each verified request. `hypertxt-security`:
-  `mutual::ClientSession::target` and `mutual::ClientSession::covers`, which
-  tells whether the `path` of the 401-KEX-S1 covers a request path.
+  so that replayed or unauthenticated key exchanges push out a verified session
+  only when every session held is verified), then the service's response with
+  `vks` once `vkc` verified; 401-STALE for an unknown or expired session and a
+  repeated or out-of-window `nc`, 401-INIT with `auth-failed` for a wrong
+  verifier, the same for unknown users through the module's fake sessions, and
+  `400` for malformed credentials. A `path` that a challenge cannot hold or
+  clients would refuse is refused when the wrapper is built
+  (`mutual::Server::new` now checks it). The caller's synchronous lookup gives
+  the stored credentials at the key exchange and the identity at each verified
+  request. `hypertxt-security`: `mutual::ClientSession::target` and
+  `mutual::ClientSession::covers`, which tells whether the `path` of the
+  401-KEX-S1 covers a request path.
 - `hypertxt`: SCRAM authentication (RFC 7804, SCRAM-SHA-256 of RFC 7677
   over the messages of RFC 5802) in the Tokio client and server, with `h1` and
   the `scram` feature (which now turns `auth` on, and takes `zeroize` for the

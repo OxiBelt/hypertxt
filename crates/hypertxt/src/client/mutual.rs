@@ -116,14 +116,15 @@ const MAX_PATHS: usize = 16;
 /// every request to the server goes with a req-VFY-C, and the requests
 /// for its public resources fail.
 ///
-/// When the server answers a 401-INIT to a request without credentials
-/// for the realm of a kept session, the request answers with a req-VFY-C
-/// of that session (§10.2, steps 7 and 8). A `401` to a req-VFY-C of a
-/// kept session discards the session (§10.1), unless it holds only
-/// 401-INIT challenges of other realms: the request was then in another
-/// realm than the session's, which stays. On a 401-STALE, the request
-/// runs one new key exchange. A session whose nonce numbers ran out
-/// (`nc-max`) or whose response failed its check is discarded too.
+/// When the server answers a 401-INIT to a request without credentials for the
+/// realm of a kept session, the request answers with a req-VFY-C of that
+/// session (§10.2, steps 7 and 8). A `401` to a req-VFY-C of a kept session
+/// discards the session (§10.1), unless it holds only 401-INIT challenges of
+/// other realms: the request was then in another realm than the session's,
+/// which stays (once per request: a second such `401`, to the session the
+/// request then reused, discards that one). On a 401-STALE, the request runs
+/// one new key exchange. A session whose nonce numbers ran out (`nc-max`) or
+/// whose response failed its check is discarded too.
 ///
 /// # Transport
 ///

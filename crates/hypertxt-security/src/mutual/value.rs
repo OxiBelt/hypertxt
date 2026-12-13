@@ -187,7 +187,7 @@ impl<'a> Params<'a> {
 const BOM: &[u8] = "\u{feff}".as_bytes();
 
 /// A string without a leading byte order mark (RFC 8120 §3.2.2).
-fn checked_string(value: &str) -> Result<String, Error> {
+pub(super) fn checked_string(value: &str) -> Result<String, Error> {
     if value.starts_with('\u{feff}') {
         return Err(Error::Malformed);
     }
