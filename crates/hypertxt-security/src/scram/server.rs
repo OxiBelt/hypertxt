@@ -5,10 +5,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use hypertxt_core::HeaderValue;
-use hypertxt_core::auth::Challenge;
-use hypertxt_core::encoding::{BASE64, BASE64URL_NOPAD};
-use hypertxt_core::field::is_token;
+use whitetext_core::HeaderValue;
+use whitetext_core::auth::Challenge;
+use whitetext_core::encoding::{BASE64, BASE64URL_NOPAD};
+use whitetext_core::field::is_token;
 
 use super::message;
 use super::{

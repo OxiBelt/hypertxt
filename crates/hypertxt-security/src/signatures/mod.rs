@@ -27,12 +27,12 @@
 //!
 //! The signer and the verifier must see the same component values, so
 //! they build the base from the same view of the message: a
-//! [`RequestContext`] over a [`RequestHead`](hypertxt_core::RequestHead),
+//! [`RequestContext`] over a [`RequestHead`](whitetext_core::RequestHead),
 //! with the scheme and authority as the signer or verifier knows them
 //! (a TLS-terminating proxy knows the scheme, not the request), the
 //! trailers if any, and the request target for an absolute-form request;
 //! or a [`ResponseContext`] over a
-//! [`ResponseHead`](hypertxt_core::ResponseHead), with the request that
+//! [`ResponseHead`](whitetext_core::ResponseHead), with the request that
 //! the `req` parameter refers to (RFC 9421 §2.4). The values follow RFC
 //! 9421 §2.1 and §2.2:
 //!
@@ -68,8 +68,8 @@
 //!
 //! ```
 //! # #[cfg(feature = "rustcrypto")] {
-//! use hypertxt_core::{Method, RequestHead, Uri};
-//! use hypertxt_core::sf::Key;
+//! use whitetext_core::{Method, RequestHead, Uri};
+//! use whitetext_core::sf::Key;
 //! use hypertxt_security::crypto::rustcrypto::provider;
 //! use hypertxt_security::crypto::{PrivateKeyFormat, SignatureAlgorithm};
 //! use hypertxt_security::signatures::{
@@ -114,8 +114,8 @@
 use alloc::string::String;
 use core::fmt;
 
-use hypertxt_core::header::HeaderName;
-use hypertxt_core::sf::{ParseError, SerializeError};
+use whitetext_core::header::HeaderName;
+use whitetext_core::sf::{ParseError, SerializeError};
 
 use crate::crypto::{CryptoError, SignatureAlgorithm};
 

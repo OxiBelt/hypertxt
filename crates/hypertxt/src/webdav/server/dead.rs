@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use hypertxt_core::webdav::xml::{Element, Name};
+use whitetext_core::webdav::xml::{Element, Name};
 
 use super::path::DavPath;
 

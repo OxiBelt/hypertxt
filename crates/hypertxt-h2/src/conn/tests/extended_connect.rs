@@ -1,7 +1,7 @@
 //! Extended `CONNECT` (RFC 8441): the setting, the `:protocol`
 //! pseudo-header field and the tunnel that follows a 2xx response.
 
-use hypertxt_core::{HeaderMap, Method, Protocol, ResponseHead, StatusCode};
+use whitetext_core::{HeaderMap, Method, Protocol, ResponseHead, StatusCode};
 
 use super::*;
 use crate::conn::SendError;

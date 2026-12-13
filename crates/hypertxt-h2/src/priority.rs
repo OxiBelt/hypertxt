@@ -1,5 +1,5 @@
 //! Extensible priorities (RFC 9218) in HTTP/2: the priority types of
-//! `hypertxt-core` and a [`Scheduler`] that orders responses by them.
+//! `whitetext-core` and a [`Scheduler`] that orders responses by them.
 //!
 //! The connection layer tracks the priority of each request a server
 //! receives, which
@@ -10,7 +10,7 @@
 //! order that follows the recommendations of RFC 9218 §10.
 
 use crate::frame::StreamId;
-pub use hypertxt_core::priority::{Priority, PriorityParams};
+pub use whitetext_core::priority::{Priority, PriorityParams};
 
 /// Orders the responses that have data to send (RFC 9218 §10):
 ///

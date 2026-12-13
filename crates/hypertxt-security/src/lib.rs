@@ -48,9 +48,9 @@
 
 extern crate alloc;
 
-// Every hypertxt crate depends on `hypertxt-core`, which holds the x86-64
+// Every hypertxt crate depends on `whitetext-core`, which holds the x86-64
 // CPU baseline (docs/Maintenance.md#cpu-baseline).
-use hypertxt_core as _;
+use whitetext_core as _;
 
 #[cfg(feature = "basic")]
 pub mod basic;

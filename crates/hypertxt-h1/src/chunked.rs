@@ -1,6 +1,6 @@
 //! The chunked transfer coding (RFC 9112 §7.1).
 
-use hypertxt_core::{HeaderMap, HeaderName};
+use whitetext_core::{HeaderMap, HeaderName};
 
 use crate::error::{Error, ErrorKind};
 use crate::limits::Limits;
@@ -306,14 +306,14 @@ mod tests {
         let mut trailers = HeaderMap::new();
         trailers.append(
             HeaderName::from_static("x-t"),
-            hypertxt_core::HeaderValue::from_static("1"),
+            whitetext_core::HeaderValue::from_static("1"),
         );
         encode_end(&trailers, &mut out).unwrap();
         assert_eq!(out, b"10\r\nhello world, hi!\r\n0\r\nx-t: 1\r\n\r\n");
         let mut framing = HeaderMap::new();
         framing.append(
             HeaderName::CONTENT_LENGTH,
-            hypertxt_core::HeaderValue::from_u64(5),
+            whitetext_core::HeaderValue::from_u64(5),
         );
         let mut refused = Vec::new();
         assert!(encode_end(&framing, &mut refused).is_err());

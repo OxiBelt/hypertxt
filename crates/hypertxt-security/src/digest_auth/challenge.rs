@@ -4,8 +4,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hypertxt_core::auth::{AuthData, AuthParam, Challenge};
-use hypertxt_core::field;
+use whitetext_core::auth::{AuthData, AuthParam, Challenge};
+use whitetext_core::field;
 
 use super::{
     Algorithm, Error, MAX_DOMAIN_URIS, MAX_PARAM_LEN, Qop, SCHEME, checked_params, is_true, param,

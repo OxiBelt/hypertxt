@@ -32,8 +32,8 @@
 //!
 //! ```
 //! # #[cfg(feature = "rustcrypto")] {
-//! use hypertxt_core::auth::Credentials;
-//! use hypertxt_core::encoding::BASE64URL_NOPAD;
+//! use whitetext_core::auth::Credentials;
+//! use whitetext_core::encoding::BASE64URL_NOPAD;
 //! use hypertxt_security::crypto::rustcrypto::provider;
 //! use hypertxt_security::crypto::{PublicKeyFormat, SignatureAlgorithm};
 //! use hypertxt_security::hoba::{ClientResult, HobaChallenge, IssuedChallenge};
@@ -137,7 +137,7 @@ use alloc::string::String;
 use core::fmt;
 use core::net::Ipv6Addr;
 
-use hypertxt_core::header::HeaderName;
+use whitetext_core::header::HeaderName;
 
 use crate::crypto::{CryptoError, SignatureAlgorithm};
 
@@ -288,7 +288,7 @@ impl Hobareg {
     /// §6.1.1 says. Registration has succeeded only on `regok` in a 2xx
     /// response, which the caller checks.
     pub fn parse(value: &[u8]) -> Self {
-        let value = hypertxt_core::field::trim_ows(value);
+        let value = whitetext_core::field::trim_ows(value);
         if value.eq_ignore_ascii_case(b"regok") {
             Self::RegOk
         } else {

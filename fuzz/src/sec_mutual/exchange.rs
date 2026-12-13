@@ -41,7 +41,6 @@ use super::oracle::{self, cached, p256_valid, t1_t2, verifier};
 use super::session;
 use super::{wire_challenge, wire_credentials};
 use crate::input::{Input, put_short_field};
-use hypertxt_core::encoding::BASE64;
 use hypertxt_security::crypto::pake::{KamGroup, KamSecret};
 use hypertxt_security::crypto::{CryptoProvider, HashFunction};
 use hypertxt_security::mutual::{
@@ -50,6 +49,7 @@ use hypertxt_security::mutual::{
     StoredCredentials, Target, Validation, VfyC,
 };
 use hypertxt_security::precis::OpaqueString;
+use whitetext_core::encoding::BASE64;
 
 /// `VK_c` starts with octet 4, `VK_s` with octet 3 (RFC 8120 §12.2).
 pub(super) const VKC: u8 = 4;
@@ -150,7 +150,7 @@ fn template(algorithm: Algorithm, extra: &str) -> MutualCredentials {
         "Mutual version=1, algorithm={}, validation=host, realm=\"\", {extra}",
         algorithm.token()
     );
-    let credentials = hypertxt_core::auth::Credentials::parse(text.as_bytes()).unwrap();
+    let credentials = whitetext_core::auth::Credentials::parse(text.as_bytes()).unwrap();
     MutualCredentials::parse(&credentials, &Limits::DEFAULT).unwrap()
 }
 
@@ -333,7 +333,8 @@ fn check_init(server: &Server) {
         };
         assert_eq!(read, init);
         assert_eq!(&read.space, server.space());
-        let list = hypertxt_core::auth::Challenge::parse_list(written.to_header_value().as_bytes());
+        let list =
+            whitetext_core::auth::Challenge::parse_list(written.to_header_value().as_bytes());
         let optional = MutualChallenge::parse_optional(&list.unwrap()[0], &Limits::DEFAULT);
         assert_eq!(optional.is_ok(), reason == Reason::Initial);
     }

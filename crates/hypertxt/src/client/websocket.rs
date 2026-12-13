@@ -1,9 +1,9 @@
 //! Opening WebSocket connections (RFC 6455, RFC 8441).
 
-use hypertxt_core::{HeaderMap, Method, RequestHead, ResponseHead, Scheme, Uri};
 use hypertxt_h1::conn::ClientEvent;
 use hypertxt_ws::handshake::ClientHandshake;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use whitetext_core::{HeaderMap, Method, RequestHead, ResponseHead, Scheme, Uri};
 
 use super::Client;
 use crate::body::Body;
@@ -64,7 +64,7 @@ impl Client {
             handshake.apply(&mut head);
             let (sender, body) = Body::channel(TUNNEL_CHANNEL);
             let response = self
-                .request(hypertxt_core::Request::new(head, body))
+                .request(whitetext_core::Request::new(head, body))
                 .await?;
             let (head, incoming) = response.into_parts();
             let protocol = handshake.check(&head)?;

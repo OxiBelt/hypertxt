@@ -13,8 +13,8 @@ and HTTPS and `h2` wait for the TLS integration.
   high-level client and server API and re-exports the low-level protocol
   crates as `hypertxt::h1` and `hypertxt::h2` (features `h1` and `h2`, both
   on by default) ([README](crates/hypertxt/README.md)).
-- `crates/hypertxt-core`: protocol-independent HTTP types shared by every
-  layer ([README](crates/hypertxt-core/README.md)).
+- `crates/whitetext-core`: protocol-independent HTTP types shared by every
+  layer ([README](crates/whitetext-core/README.md)).
 - `crates/hypertxt-h1`: the HTTP/1.1 low-level connection layer
   ([README](crates/hypertxt-h1/README.md)).
 - `crates/hypertxt-h2`: the HTTP/2 low-level connection layer, for `h2` and

@@ -4,9 +4,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use hypertxt_core::Method;
-use hypertxt_core::auth::Credentials;
-use hypertxt_core::media_type::MediaType;
+use whitetext_core::Method;
+use whitetext_core::auth::Credentials;
+use whitetext_core::media_type::MediaType;
 use zeroize::Zeroizing;
 
 use super::{BearerToken, Error, MAX_TOKEN_LEN};
@@ -28,7 +28,7 @@ const ACCESS_TOKEN: &[u8] = b"access_token";
 /// to, for clients it cannot change.
 ///
 /// ```
-/// use hypertxt_core::Method;
+/// use whitetext_core::Method;
 /// use hypertxt_security::bearer::{Error, TokenSources};
 ///
 /// let body = b"access_token=mF_9.B5f-4.1JqM&p=q";

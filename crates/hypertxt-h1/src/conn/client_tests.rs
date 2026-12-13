@@ -1,5 +1,5 @@
 use super::*;
-use hypertxt_core::{HeaderValue, Uri};
+use whitetext_core::{HeaderValue, Uri};
 
 fn get(target: &str) -> RequestHead {
     RequestHead::from_uri(Method::GET, Uri::from_bytes(target.as_bytes()).unwrap())
@@ -178,9 +178,9 @@ fn upgrade_and_connect() {
     assert_eq!(upgraded.input, b"\x81\x00");
 
     let mut conn = ClientConnection::new();
-    let mut head = RequestHead::new(Method::CONNECT, hypertxt_core::PathAndQuery::ROOT);
+    let mut head = RequestHead::new(Method::CONNECT, whitetext_core::PathAndQuery::ROOT);
     head.path = None;
-    head.authority = Some(hypertxt_core::Authority::from_bytes(b"h:443").unwrap());
+    head.authority = Some(whitetext_core::Authority::from_bytes(b"h:443").unwrap());
     conn.send_request(head).unwrap();
     conn.finish(&HeaderMap::new()).unwrap();
     assert_eq!(
@@ -313,9 +313,9 @@ fn http10_upgrade_is_not_requested() {
 }
 
 fn connect(authority: &str) -> RequestHead {
-    let mut head = RequestHead::new(Method::CONNECT, hypertxt_core::PathAndQuery::ROOT);
+    let mut head = RequestHead::new(Method::CONNECT, whitetext_core::PathAndQuery::ROOT);
     head.path = None;
-    head.authority = Some(hypertxt_core::Authority::from_bytes(authority.as_bytes()).unwrap());
+    head.authority = Some(whitetext_core::Authority::from_bytes(authority.as_bytes()).unwrap());
     head
 }
 

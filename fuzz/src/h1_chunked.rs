@@ -9,9 +9,9 @@
 //! `encode_chunk` and `encode_end`, must decode to the same data and
 //! trailers.
 
-use hypertxt_core::HeaderMap;
 use hypertxt_h1::Limits;
 use hypertxt_h1::chunked::{ChunkedDecoder, Decoded, encode_chunk, encode_end};
+use whitetext_core::HeaderMap;
 
 use crate::input::Input;
 use crate::{h1_limits, split};

@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use hypertxt_core::encoding::BASE64;
+use whitetext_core::encoding::BASE64;
 use zeroize::Zeroizing;
 
 use super::Error;

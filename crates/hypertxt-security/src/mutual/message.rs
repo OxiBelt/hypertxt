@@ -11,8 +11,8 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use hypertxt_core::HeaderValue;
-use hypertxt_core::auth::{
+use whitetext_core::HeaderValue;
+use whitetext_core::auth::{
     AuthData, AuthParam, Challenge, Credentials, params_to_header_value, parse_params,
 };
 

@@ -3,8 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
-use hypertxt_core::redirect::{Redirect, request_target};
-use hypertxt_core::{Request, RequestHead, Response, ResponseHead};
+use whitetext_core::redirect::{Redirect, request_target};
+use whitetext_core::{Request, RequestHead, Response, ResponseHead};
 
 use super::Client;
 use crate::body::Body;

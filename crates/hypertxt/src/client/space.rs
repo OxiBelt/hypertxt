@@ -1,7 +1,7 @@
 //! The protection space that the authenticators of the client scope their
 //! credentials to (RFC 9110 §11.5).
 
-use hypertxt_core::{RequestHead, Scheme, Uri};
+use whitetext_core::{RequestHead, Scheme, Uri};
 
 use crate::error::{Error, ErrorKind};
 
@@ -111,7 +111,7 @@ impl ProtectionSpace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hypertxt_core::Method;
+    use whitetext_core::Method;
 
     fn head(uri: &str) -> RequestHead {
         RequestHead::from_uri(Method::GET, Uri::from_bytes(uri.as_bytes()).unwrap())

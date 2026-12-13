@@ -6,14 +6,14 @@ use std::fmt;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use hypertxt_core::auth::Challenge;
-use hypertxt_core::{HeaderName, Request, Response, ResponseHead, StatusCode};
 use hypertxt_security::crypto::CryptoProvider;
 use hypertxt_security::precis::UsernameCaseMapped;
 use hypertxt_security::scram::{
     self, ClientFirst, Limits, Mechanism, ScramChallenge, ScramCredentials, ServerFirst,
     StoredCredentials,
 };
+use whitetext_core::auth::Challenge;
+use whitetext_core::{HeaderName, Request, Response, ResponseHead, StatusCode};
 use zeroize::Zeroizing;
 
 use super::Service;

@@ -3,8 +3,8 @@
 use std::fs::Metadata;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hypertxt_core::webdav::xml::{Element, Name};
-use hypertxt_core::webdav::{
+use whitetext_core::webdav::xml::{Element, Name};
+use whitetext_core::webdav::{
     Condition, Depth, MultiStatus, PropFind, PropPatch, PropStat, Response as DavResponse, Write,
     condition, property,
 };

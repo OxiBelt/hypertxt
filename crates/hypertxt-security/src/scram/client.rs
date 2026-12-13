@@ -4,8 +4,8 @@ use alloc::format;
 use alloc::string::String;
 use core::fmt;
 
-use hypertxt_core::auth::Credentials;
-use hypertxt_core::encoding::BASE64;
+use whitetext_core::auth::Credentials;
+use whitetext_core::encoding::BASE64;
 use zeroize::Zeroizing;
 
 use super::message::{self, ServerFinalMessage};

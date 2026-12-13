@@ -1,5 +1,5 @@
 //! `header_fields`: the field parsers of the header-field modules of
-//! `hypertxt-core`: Structured Fields (RFC 9651), extended parameter values
+//! `whitetext-core`: Structured Fields (RFC 9651), extended parameter values
 //! (RFC 8187), `Content-Disposition` (RFC 6266), `Link` (RFC 8288),
 //! `Accept-CH` (RFC 8942), `Deprecation` (RFC 9745) and `Sunset` (RFC
 //! 8594).
@@ -7,14 +7,14 @@
 //! The whole input is given to every parser. What a parser accepts must
 //! serialize to a valid field value that parses again to an equal value.
 
-use hypertxt_core::client_hints::AcceptCh;
-use hypertxt_core::content_disposition::{ContentDisposition, ParamValue};
-use hypertxt_core::date::HttpDate;
-use hypertxt_core::deprecation::Deprecation;
-use hypertxt_core::ext_value::{Charset, ExtValue};
-use hypertxt_core::link::{self, Link};
-use hypertxt_core::sf::{Dictionary, Item, List};
-use hypertxt_core::sunset::Sunset;
+use whitetext_core::client_hints::AcceptCh;
+use whitetext_core::content_disposition::{ContentDisposition, ParamValue};
+use whitetext_core::date::HttpDate;
+use whitetext_core::deprecation::Deprecation;
+use whitetext_core::ext_value::{Charset, ExtValue};
+use whitetext_core::link::{self, Link};
+use whitetext_core::sf::{Dictionary, Item, List};
+use whitetext_core::sunset::Sunset;
 
 /// The `header_fields` fuzz target.
 pub fn header_fields(data: &[u8]) {

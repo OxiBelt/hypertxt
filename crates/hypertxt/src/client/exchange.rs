@@ -1,10 +1,10 @@
 //! One request and its response, driven in a task.
 
-use hypertxt_core::{HeaderMap, Method, Request, Response, StatusCode};
 use hypertxt_h1::conn::ClientEvent;
 use hypertxt_h1::framing::{Framing, response_framing};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
+use whitetext_core::{HeaderMap, Method, Request, Response, StatusCode};
 
 use super::OnInformational;
 use super::pool::{Pooled, Slot};

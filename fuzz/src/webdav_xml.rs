@@ -7,8 +7,8 @@
 //! Every body reader given the tree either refuses it or reads a value
 //! whose element, written and read again, gives the same value.
 
-use hypertxt_core::webdav::xml::{self, Element, Limits};
-use hypertxt_core::webdav::{
+use whitetext_core::webdav::xml::{self, Element, Limits};
+use whitetext_core::webdav::{
     Bind, Condition, LockDiscovery, LockInfo, MultiStatus, PropFind, PropPatch, SupportedLock,
     parse_unbind, unbind_element,
 };

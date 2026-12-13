@@ -8,8 +8,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hypertxt_core::auth::{Challenge, Credentials};
-use hypertxt_core::encoding::BASE64;
+use whitetext_core::auth::{Challenge, Credentials};
+use whitetext_core::encoding::BASE64;
 
 use super::*;
 use crate::crypto::rustcrypto::provider;

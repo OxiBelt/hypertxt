@@ -127,8 +127,8 @@ class RegistryTest(unittest.TestCase):
 
     def test_check_skips_identical_and_rejects_conflicts(self) -> None:
         digest = "a" * 64
-        digests = [("hypertxt-core", "1.2.3", digest), ("hypertxt", "1.2.3", digest)]
-        existing = {"name": "hypertxt-core", "vers": "1.2.3", "yanked": False, "cksum": digest}
+        digests = [("whitetext-core", "1.2.3", digest), ("hypertxt", "1.2.3", digest)]
+        existing = {"name": "whitetext-core", "vers": "1.2.3", "yanked": False, "cksum": digest}
         with patch.object(registry, "find", side_effect=[existing, None]):
             self.assertEqual(registry.check(digests), ["hypertxt"])
         for conflict in ({**existing, "cksum": "b" * 64}, {**existing, "yanked": True}):

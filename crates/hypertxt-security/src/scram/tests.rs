@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use hypertxt_core::auth::{Challenge, Credentials};
+use whitetext_core::auth::{Challenge, Credentials};
 
 use super::message::{
     ServerFinalMessage, parse_client_final, parse_client_first, parse_server_final,

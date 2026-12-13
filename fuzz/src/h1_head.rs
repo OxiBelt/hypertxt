@@ -9,11 +9,11 @@
 //! must never let `Content-Length` and `Transfer-Encoding` both frame the
 //! body (request smuggling, RFC 9112 §6.3).
 
-use hypertxt_core::{HeaderMap, HeaderName, HeaderValue, Method, RequestHead, ResponseHead};
 use hypertxt_h1::framing::{Framing, request_framing, response_framing, response_has_body};
 use hypertxt_h1::parse::{parse_request, parse_response};
 use hypertxt_h1::write::{TargetForm, write_request_head, write_response_head};
 use hypertxt_h1::{Error, Limits};
+use whitetext_core::{HeaderMap, HeaderName, HeaderValue, Method, RequestHead, ResponseHead};
 
 use crate::h1_limits;
 

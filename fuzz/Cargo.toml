@@ -17,7 +17,7 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-hypertxt-core = { path = "../crates/hypertxt-core", features = [
+whitetext-core = { path = "../crates/whitetext-core", features = [
   "alt-svc",
   "api-catalog",
   "auth",

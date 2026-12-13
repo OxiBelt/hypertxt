@@ -3,8 +3,8 @@
 
 use std::future::Future;
 
-use hypertxt_core::auth::{Challenge, Credentials};
-use hypertxt_core::{HeaderMap, HeaderName, Request, Response, ResponseHead, StatusCode};
+use whitetext_core::auth::{Challenge, Credentials};
+use whitetext_core::{HeaderMap, HeaderName, Request, Response, ResponseHead, StatusCode};
 
 use crate::body::Body;
 

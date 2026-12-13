@@ -7,8 +7,8 @@
 use alloc::boxed::Box;
 use alloc::format;
 
-use hypertxt_core::auth::Credentials;
-use hypertxt_core::encoding::{BASE64, BASE64URL_NOPAD};
+use whitetext_core::auth::Credentials;
+use whitetext_core::encoding::{BASE64, BASE64URL_NOPAD};
 
 use super::*;
 use crate::crypto::rustcrypto::provider;
@@ -234,7 +234,7 @@ fn random_round_trip() {
     // The challenge goes through `WWW-Authenticate`.
     let header = challenge.to_challenge().unwrap().to_header_value();
     let received = HobaChallenge::parse(
-        &hypertxt_core::auth::Challenge::parse_list(header.as_bytes()).unwrap()[0],
+        &whitetext_core::auth::Challenge::parse_list(header.as_bytes()).unwrap()[0],
     )
     .unwrap();
     assert_eq!(received, challenge);

@@ -3,7 +3,7 @@
 //! HTTP/3 will follow once the QUIC library it builds on exists.
 //!
 //! This is the crate an application depends on. Its root holds the
-//! protocol-independent types of `hypertxt-core` ([`Method`],
+//! protocol-independent types of `whitetext-core` ([`Method`],
 //! [`StatusCode`], [`HeaderMap`], [`Request`], [`Response`] and the
 //! others) and the high-level API on Tokio:
 //!
@@ -27,7 +27,7 @@
 //! | `ws` | `hypertxt::ws` | `hypertxt-ws` | WebSocket (RFC 6455) |
 //!
 //! Optional HTTP semantics are features too, each the sans-I/O module of
-//! `hypertxt-core` with the same name plus what the client and server do
+//! `whitetext-core` with the same name plus what the client and server do
 //! with it:
 //!
 //! | Feature | Module | Client and server |
@@ -41,7 +41,7 @@
 //! | `iri` | `hypertxt::iri` (RFC 3987) | |
 //! | `origin` | `hypertxt::origin` (RFC 6454) | |
 //!
-//! The optional field syntaxes of `hypertxt-core` are features of the same
+//! The optional field syntaxes of `whitetext-core` are features of the same
 //! name, re-exported at the root with the other shared types:
 //!
 //! | Feature | Module | Specification |
@@ -73,7 +73,7 @@
 //! | `origin-frame` | RFC 8336 | None yet: `hypertxt::h2` only, since the frame applies to `h2` over TLS |
 //! | `ws` | RFC 6455 | With `h1`, `hypertxt::websocket`: `ws://` in the client and the server, over `h2c` with `extended-connect` |
 //!
-//! The optional field syntaxes of `hypertxt-core` are features of the same
+//! The optional field syntaxes of `whitetext-core` are features of the same
 //! name, re-exported at the root with the other shared types:
 //!
 //! | Feature | Module | Specification |
@@ -141,7 +141,7 @@ pub mod websocket;
 pub use body::{Body, BodySender, Frame};
 pub use error::{Error, ErrorKind};
 #[doc(inline)]
-pub use hypertxt_core::*;
+pub use whitetext_core::*;
 
 #[cfg(feature = "h1")]
 #[doc(inline)]

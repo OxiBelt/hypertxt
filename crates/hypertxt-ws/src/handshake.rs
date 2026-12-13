@@ -16,9 +16,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use hypertxt_core::encoding::BASE64;
-use hypertxt_core::field;
-use hypertxt_core::{
+use whitetext_core::encoding::BASE64;
+use whitetext_core::field;
+use whitetext_core::{
     HeaderMap, HeaderName, HeaderValue, Method, Protocol, RequestHead, ResponseHead, Scheme,
     StatusCode, Version,
 };

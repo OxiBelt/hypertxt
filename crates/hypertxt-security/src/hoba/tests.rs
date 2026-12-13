@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 
-use hypertxt_core::auth::{Challenge, Credentials};
+use whitetext_core::auth::{Challenge, Credentials};
 
 use super::*;
 

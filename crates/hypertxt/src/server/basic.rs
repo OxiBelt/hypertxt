@@ -3,9 +3,9 @@
 use std::fmt;
 use std::future::Future;
 
-use hypertxt_core::auth::Credentials;
-use hypertxt_core::{Request, Response, StatusCode};
 use hypertxt_security::basic::{self, BasicChallenge, Charset, UserPass};
+use whitetext_core::auth::Credentials;
+use whitetext_core::{Request, Response, StatusCode};
 use zeroize::Zeroizing;
 
 use super::Service;

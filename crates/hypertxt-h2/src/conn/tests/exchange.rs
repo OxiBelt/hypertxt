@@ -1,6 +1,6 @@
 //! A client and a server of this crate talking to each other.
 
-use hypertxt_core::{HeaderMap, Method, ResponseHead, StatusCode, Version};
+use whitetext_core::{HeaderMap, Method, ResponseHead, StatusCode, Version};
 
 use super::*;
 use crate::conn::SendError;
@@ -305,7 +305,7 @@ fn roles_and_heads_are_checked() {
     {
         let mut extended = get("/");
         extended.method = Method::CONNECT;
-        extended.protocol = Some(hypertxt_core::Protocol::WEBSOCKET);
+        extended.protocol = Some(whitetext_core::Protocol::WEBSOCKET);
         assert!(matches!(
             c.send_request(&extended, false),
             Err(SendError::InvalidHead(_))

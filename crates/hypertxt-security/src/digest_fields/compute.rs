@@ -6,8 +6,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use hypertxt_core::header::HeaderValue;
-use hypertxt_core::sf::Dictionary;
+use whitetext_core::header::HeaderValue;
+use whitetext_core::sf::Dictionary;
 
 use super::field::digest_dictionary;
 use super::{Algorithm, DigestField, Error};

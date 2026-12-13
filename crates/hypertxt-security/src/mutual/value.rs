@@ -6,9 +6,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use hypertxt_core::auth::{AuthData, AuthParam};
-use hypertxt_core::encoding::BASE64;
-use hypertxt_core::ext_value::{Charset, ExtValue};
+use whitetext_core::auth::{AuthData, AuthParam};
+use whitetext_core::encoding::BASE64;
+use whitetext_core::ext_value::{Charset, ExtValue};
 
 use super::{Algorithm, Error, Limits};
 use crate::crypto::CryptoProvider;

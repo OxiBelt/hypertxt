@@ -15,7 +15,7 @@ categories = ["network-programming", "web-programming::http-client", "web-progra
 include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 
 [dependencies]
-hypertxt-core = { workspace = true }
+whitetext-core = { workspace = true }
 
 [lints]
 workspace = true

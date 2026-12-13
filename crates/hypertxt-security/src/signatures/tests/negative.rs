@@ -7,8 +7,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hypertxt_core::sf::Key;
-use hypertxt_core::{HeaderName, HeaderValue, Method, PathAndQuery, RequestHead};
+use whitetext_core::sf::Key;
+use whitetext_core::{HeaderName, HeaderValue, Method, PathAndQuery, RequestHead};
 
 use super::super::*;
 use super::rfc::{NOW, RfcKeys, ecc_p256, ed25519};
@@ -661,7 +661,7 @@ fn unknown_members_do_not_block_others() {
 }
 
 fn set_appended(head: &mut RequestHead, name: &'static str, value: &str) {
-    let name = hypertxt_core::HeaderName::from_static(name);
+    let name = whitetext_core::HeaderName::from_static(name);
     let value: HeaderValue = value.parse().unwrap();
     head.headers.append(name, value);
 }

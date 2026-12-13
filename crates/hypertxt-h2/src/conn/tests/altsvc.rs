@@ -1,8 +1,8 @@
 //! Alternative services (RFC 7838): `ALTSVC` frames between a server that
 //! sends them and a client that reports them.
 
-use hypertxt_core::alt_svc::{AltSvc, Alternative};
-use hypertxt_core::{ResponseHead, StatusCode};
+use whitetext_core::alt_svc::{AltSvc, Alternative};
+use whitetext_core::{ResponseHead, StatusCode};
 
 use super::*;
 use crate::conn::SendError;
@@ -230,8 +230,8 @@ fn events_keep_as_many_alternatives_as_a_cache() {
     else {
         panic!("{events:?}");
     };
-    assert_eq!(list.len(), hypertxt_core::alt_svc::Cache::MAX_ALTERNATIVES);
-    assert!(list.capacity() <= hypertxt_core::alt_svc::Cache::MAX_ALTERNATIVES);
+    assert_eq!(list.len(), whitetext_core::alt_svc::Cache::MAX_ALTERNATIVES);
+    assert!(list.capacity() <= whitetext_core::alt_svc::Cache::MAX_ALTERNATIVES);
     assert_eq!(list[0].port(), 1);
 }
 

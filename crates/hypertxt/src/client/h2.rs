@@ -14,12 +14,12 @@ use std::sync::Mutex;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use hypertxt_core::{HeaderMap, HeaderName, Method, RequestHead, Response, ResponseHead};
 use hypertxt_h2::frame::{ErrorCode, StreamId};
 use hypertxt_h2::{Connection, Event, SendError};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, Sleep, sleep_until};
+use whitetext_core::{HeaderMap, HeaderName, Method, RequestHead, Response, ResponseHead};
 
 use super::OnInformational;
 use super::pool::Key;

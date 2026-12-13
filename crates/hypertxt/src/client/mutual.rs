@@ -4,13 +4,13 @@ use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hypertxt_core::auth::Credentials;
-use hypertxt_core::{HeaderName, RequestHead, ResponseHead, StatusCode};
 use hypertxt_security::crypto::CryptoProvider;
 use hypertxt_security::mutual::{
     self, AuthRealm, Client as MutualClient, ClientKex, ClientSession, Limits, MutualChallenge,
     PendingVfy, Sid, Target, Validation, VfyS,
 };
+use whitetext_core::auth::Credentials;
+use whitetext_core::{HeaderName, RequestHead, ResponseHead, StatusCode};
 use zeroize::Zeroizing;
 
 use super::auth::{AuthError, AuthSession, Authenticator, Completed, Unauthorized, join};

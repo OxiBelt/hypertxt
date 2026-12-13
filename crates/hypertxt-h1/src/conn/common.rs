@@ -1,6 +1,6 @@
 //! Pieces shared by the client and server connections.
 
-use hypertxt_core::{HeaderMap, HeaderName, HeaderValue, Version};
+use whitetext_core::{HeaderMap, HeaderName, HeaderValue, Version};
 
 use crate::chunked::{ChunkedDecoder, Decoded, encode_chunk, encode_end};
 use crate::error::{Error, ErrorKind, UserError};

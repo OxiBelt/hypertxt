@@ -2,7 +2,7 @@
 //! them and a client that processes them only when given an initial
 //! origin, as on an `h2` connection.
 
-use hypertxt_core::{ResponseHead, StatusCode};
+use whitetext_core::{ResponseHead, StatusCode};
 
 use super::*;
 use crate::conn::SendError;

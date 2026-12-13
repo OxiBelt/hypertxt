@@ -31,9 +31,6 @@
 //!   without being spent, and verifying spends it (by value).
 
 use crate::input::{Input, put_short_field};
-use hypertxt_core::auth::{Challenge, Credentials};
-use hypertxt_core::encoding::BASE64;
-use hypertxt_core::field::is_token;
 use hypertxt_security::crypto::HmacKey;
 use hypertxt_security::crypto::rustcrypto::provider;
 use hypertxt_security::precis::{OpaqueString, UsernameCasePreserved};
@@ -41,6 +38,9 @@ use hypertxt_security::scram::{
     Client, ClientFinal, ClientFirst, Error, Limits, Mechanism, ScramChallenge, ScramCredentials,
     ScramInfo, ServerFinal, ServerFirst, StoredCredentials,
 };
+use whitetext_core::auth::{Challenge, Credentials};
+use whitetext_core::encoding::BASE64;
+use whitetext_core::field::is_token;
 
 /// The client nonce of the parsing mode.
 const NONCE: &str = "fyko+d2lbbFgONRv9qkxdawL";

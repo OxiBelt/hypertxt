@@ -4,8 +4,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hypertxt_core::{HeaderMap, ResponseHead};
 use tokio::sync::{Notify, mpsc};
+use whitetext_core::{HeaderMap, ResponseHead};
 
 use crate::error::{Error, ErrorKind};
 
@@ -398,8 +398,8 @@ mod tests {
             tx.send_data("b").await.unwrap();
             let mut trailers = HeaderMap::new();
             trailers.append(
-                hypertxt_core::HeaderName::from_static("x"),
-                hypertxt_core::HeaderValue::from_static("1"),
+                whitetext_core::HeaderName::from_static("x"),
+                whitetext_core::HeaderValue::from_static("1"),
             );
             tx.send_trailers(trailers).await.unwrap();
         });

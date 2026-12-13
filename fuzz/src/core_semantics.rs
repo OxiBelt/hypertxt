@@ -1,4 +1,4 @@
-//! `core_semantics`: the field value types of `hypertxt-core`: `HttpDate`,
+//! `core_semantics`: the field value types of `whitetext-core`: `HttpDate`,
 //! `RetryAfter`, `MediaType` and `EntityTag`.
 //!
 //! The whole input is given to every parser. A date that parses formats as
@@ -8,9 +8,9 @@
 //! media type or entity tag that parses writes a field value that parses
 //! to an equal one, and entity tag lists agree with parsing each element.
 
-use hypertxt_core::date::{HttpDate, RetryAfter};
-use hypertxt_core::etag::EntityTag;
-use hypertxt_core::media_type::MediaType;
+use whitetext_core::date::{HttpDate, RetryAfter};
+use whitetext_core::etag::EntityTag;
+use whitetext_core::media_type::MediaType;
 
 /// The `core_semantics` fuzz target.
 pub fn core_semantics(data: &[u8]) {

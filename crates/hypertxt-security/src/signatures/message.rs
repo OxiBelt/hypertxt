@@ -1,7 +1,7 @@
 //! The view of a message that a signature base is built from (RFC 9421
 //! §2, §7.4.3).
 
-use hypertxt_core::{Authority, HeaderMap, RequestHead, ResponseHead, Scheme};
+use whitetext_core::{Authority, HeaderMap, RequestHead, ResponseHead, Scheme};
 
 /// A request as the signer or the verifier sees it: its head, and what
 /// the head does not say.

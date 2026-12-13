@@ -3,12 +3,12 @@
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
 
-use hypertxt_core::auth::{Challenge, Credentials};
-use hypertxt_core::{HeaderName, RequestHead, StatusCode};
 use hypertxt_security::crypto::{CryptoProvider, HashAlgorithm};
 use hypertxt_security::digest_auth::{
     self, Algorithm, Authorization, DigestChallenge, DigestClient, MutualAuth, Qop, ResponseCheck,
 };
+use whitetext_core::auth::{Challenge, Credentials};
+use whitetext_core::{HeaderName, RequestHead, StatusCode};
 use zeroize::Zeroizing;
 
 use super::auth::{AuthError, AuthSession, Authenticator, Completed, Unauthorized, join};
@@ -646,7 +646,7 @@ impl fmt::Debug for DigestAuthenticator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hypertxt_core::{Method, Uri};
+    use whitetext_core::{Method, Uri};
 
     fn head(uri: &str) -> RequestHead {
         RequestHead::from_uri(Method::GET, Uri::from_bytes(uri.as_bytes()).unwrap())

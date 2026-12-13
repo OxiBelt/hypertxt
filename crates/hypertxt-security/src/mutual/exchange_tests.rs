@@ -6,7 +6,7 @@
 use alloc::string::String;
 use alloc::vec;
 
-use hypertxt_core::auth::{Challenge, Credentials};
+use whitetext_core::auth::{Challenge, Credentials};
 
 use super::*;
 use crate::crypto::rustcrypto::provider;
@@ -268,7 +268,7 @@ fn vks_in_another_encoding_is_refused() {
     let value = alloc::format!(
         "version=1, sid={}, vks=\"{}\"",
         vfy_s.sid,
-        hypertxt_core::encoding::BASE64.encode(&vfy_s.vks)
+        whitetext_core::encoding::BASE64.encode(&vfy_s.vks)
     );
     let parsed = VfyS::parse(value.as_bytes(), &Limits::default()).unwrap();
     assert_eq!(pending.verify(&parsed), Err(Error::InvalidServerVerifier));

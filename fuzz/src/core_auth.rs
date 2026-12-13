@@ -1,4 +1,4 @@
-//! `core_auth`: the authentication framework of `hypertxt_core::auth`
+//! `core_auth`: the authentication framework of `whitetext_core::auth`
 //! (RFC 9110 §11).
 //!
 //! The whole input is parsed as a challenge list, as credentials and as
@@ -6,8 +6,8 @@
 //! parses to equal values, schemes are tokens, parameter names are unique
 //! lowercase tokens, and `token68` data is a `token68`.
 
-use hypertxt_core::auth::{self, AuthData, Challenge, Credentials};
-use hypertxt_core::field;
+use whitetext_core::auth::{self, AuthData, Challenge, Credentials};
+use whitetext_core::field;
 
 /// The `core_auth` fuzz target.
 pub fn core_auth(data: &[u8]) {

@@ -1,6 +1,6 @@
 //! RFC 9113 rules on fields and content that the other tests do not cover.
 
-use hypertxt_core::{ResponseHead, StatusCode};
+use whitetext_core::{ResponseHead, StatusCode};
 
 use super::*;
 use crate::conn::SendError;

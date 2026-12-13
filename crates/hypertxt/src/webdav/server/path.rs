@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use hypertxt_core::webdav::SimpleRef;
+use whitetext_core::webdav::SimpleRef;
 
 /// The prefix of the server's temporary files, which requests cannot
 /// name and listings leave out.

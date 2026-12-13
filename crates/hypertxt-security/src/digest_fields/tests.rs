@@ -3,7 +3,7 @@
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use hypertxt_core::sf::{Dictionary, Key};
+use whitetext_core::sf::{Dictionary, Key};
 
 use super::*;
 
@@ -425,7 +425,7 @@ mod rustcrypto {
             let mut dict = Dictionary::new();
             dict.insert(
                 Key::new("sha-256").unwrap(),
-                hypertxt_core::sf::BareItem::ByteSequence(bytes),
+                whitetext_core::sf::BareItem::ByteSequence(bytes),
             );
             let received = DigestField::from_dictionary(&dict).unwrap();
             assert_eq!(

@@ -19,9 +19,9 @@
 
 use crate::input::{Input, put_field, put_short_field};
 use crate::split;
-use hypertxt_core::encoding::BASE64URL_NOPAD;
 use hypertxt_security::crypto::rustcrypto;
 use hypertxt_security::ece::{self, Decoder, Encoder, Error, Header, MIN_RECORD_SIZE, SALT_LEN};
+use whitetext_core::encoding::BASE64URL_NOPAD;
 
 /// The `sec_ece` fuzz target.
 pub fn sec_ece(data: &[u8]) {

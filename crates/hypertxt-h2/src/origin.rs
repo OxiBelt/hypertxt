@@ -8,14 +8,14 @@
 #[cfg(feature = "origin-frame")]
 use std::collections::BTreeSet;
 
-use hypertxt_core::{Authority, Scheme};
+use whitetext_core::{Authority, Scheme};
 
 #[cfg(feature = "origin-frame")]
 use crate::frame::OriginFrame;
 
 /// The ASCII serialization of the origin of `scheme` and `authority`
 /// (RFC 6454 §6.2): scheme and host in lowercase, and the port unless it
-/// is the scheme's default. The same as `hypertxt_core::alt_svc::origin`.
+/// is the scheme's default. The same as `whitetext_core::alt_svc::origin`.
 pub fn serialize(scheme: &Scheme, authority: &Authority) -> String {
     let mut out = scheme.as_str().to_ascii_lowercase();
     out.push_str("://");

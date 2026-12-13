@@ -2,8 +2,8 @@
 
 use alloc::vec::Vec;
 
-use hypertxt_core::header::HeaderValue;
-use hypertxt_core::sf::Key;
+use whitetext_core::header::HeaderValue;
+use whitetext_core::sf::Key;
 
 use super::base::{Config, signature_base};
 use super::fields::{SignatureField, SignatureInputField};

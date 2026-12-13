@@ -12,11 +12,11 @@
 //! only with 101 and the matching accept value, naming a subprotocol
 //! offered.
 
-use hypertxt_core::StatusCode;
-use hypertxt_core::encoding::BASE64;
 use hypertxt_h1::Limits;
 use hypertxt_h1::parse::{parse_request, parse_response};
 use hypertxt_ws::handshake::{ClientHandshake, HandshakeError, ServerHandshake, accept_key};
+use whitetext_core::StatusCode;
+use whitetext_core::encoding::BASE64;
 
 /// The `ws_handshake` fuzz target.
 pub fn ws_handshake(data: &[u8]) {
@@ -49,7 +49,7 @@ fn request(buf: &[u8]) {
         .get("sec-websocket-key")
         .expect("an accepted handshake has a key");
     let nonce = BASE64
-        .decode(hypertxt_core::field::trim_ows(key.as_bytes()))
+        .decode(whitetext_core::field::trim_ows(key.as_bytes()))
         .expect("an accepted key decodes");
     let nonce: [u8; 16] = nonce.try_into().expect("an accepted key has 16 octets");
     let offered: Vec<String> = server.protocols().map(String::from).collect();
@@ -87,7 +87,7 @@ fn response(buf: &[u8]) {
         .expect("an accepted response has Sec-WebSocket-Accept");
     let expected = accept_key(client.key().unwrap().as_bytes());
     assert_eq!(
-        hypertxt_core::field::trim_ows(accept.as_bytes()),
+        whitetext_core::field::trim_ows(accept.as_bytes()),
         expected.as_bytes()
     );
     assert!(chosen.is_none_or(|p| p == "chat" || p == "superchat"));

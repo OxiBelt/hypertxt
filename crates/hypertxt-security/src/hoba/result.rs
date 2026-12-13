@@ -6,8 +6,8 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use hypertxt_core::auth::{AuthData, AuthParam, Challenge, Credentials};
-use hypertxt_core::encoding::{BASE64URL, BASE64URL_NOPAD};
+use whitetext_core::auth::{AuthData, AuthParam, Challenge, Credentials};
+use whitetext_core::encoding::{BASE64URL, BASE64URL_NOPAD};
 
 use super::{
     Algorithm, CHALLENGE_LEN, Error, MAX_FIELD_LEN, MAX_RESULT_LEN, MAX_SIGNATURE_LEN, NONCE_LEN,

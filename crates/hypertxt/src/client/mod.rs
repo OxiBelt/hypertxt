@@ -112,13 +112,13 @@ mod websocket;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hypertxt_core::{
-    HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead, Scheme, Uri,
-    Version,
-};
 use hypertxt_h1::Limits;
 use hypertxt_h1::conn::ClientConnection;
 use tokio::net::TcpStream;
+use whitetext_core::{
+    HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead, Scheme, Uri,
+    Version,
+};
 
 use crate::body::Body;
 use crate::error::{Error, ErrorKind};
@@ -603,12 +603,12 @@ impl Client {
     /// that needs a TLS certificate valid for the origin (§2.1); they are
     /// there for the application to see.
     #[cfg(feature = "alt-svc")]
-    pub fn alternatives(&self, uri: &Uri) -> Vec<hypertxt_core::alt_svc::Alternative> {
+    pub fn alternatives(&self, uri: &Uri) -> Vec<whitetext_core::alt_svc::Alternative> {
         match (uri.scheme(), uri.authority()) {
             (Some(scheme), Some(authority)) => self
                 .inner
                 .alt_svc
-                .get(&hypertxt_core::alt_svc::origin(scheme, authority)),
+                .get(&whitetext_core::alt_svc::origin(scheme, authority)),
             _ => Vec::new(),
         }
     }

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use hypertxt_core::priority::{Priority, PriorityParams};
+use whitetext_core::priority::{Priority, PriorityParams};
 
 use super::stream::Half;
 use super::{Connection, ConnectionError, Event, Role, SendError};

@@ -1,7 +1,7 @@
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use hypertxt_core::{Authority, PathAndQuery};
+use whitetext_core::{Authority, PathAndQuery};
 
 use super::*;
 

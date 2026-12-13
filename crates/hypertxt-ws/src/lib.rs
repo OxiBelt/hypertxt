@@ -7,7 +7,7 @@
 //!
 //! - [`handshake`]: the opening handshake over HTTP/1.1 `Upgrade` (§4) and
 //!   over an HTTP/2 extended `CONNECT` (RFC 8441 §5), on the request and
-//!   response heads of `hypertxt-core`;
+//!   response heads of `whitetext-core`;
 //! - [`frame`]: the base framing protocol (§5.2): frame headers, masking
 //!   and close frame payloads;
 //! - [`conn`]: a connection after the handshake (§5 to §7): messages,

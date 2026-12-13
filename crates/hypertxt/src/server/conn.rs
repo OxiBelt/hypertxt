@@ -3,15 +3,15 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use hypertxt_core::{
-    HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
-    StatusCode,
-};
 use hypertxt_h1::conn::{ServerConnection, ServerEvent};
 use hypertxt_h1::framing::{Framing, request_framing, response_has_body};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
+use whitetext_core::{
+    HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
+    StatusCode,
+};
 
 use super::{Config, Service, Upgraded};
 use crate::body::{Body, BodySender, Frame};
@@ -277,7 +277,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
             Ok(Framing::Empty) => Some(0),
             _ => None,
         };
-        self.awaiting_demand = head.version == hypertxt_core::Version::Http11
+        self.awaiting_demand = head.version == whitetext_core::Version::Http11
             && length != Some(0)
             && head
                 .headers
@@ -666,7 +666,7 @@ pub(super) fn advertises(head: &ResponseHead, plain_connect: bool) -> bool {
 #[cfg(all(test, feature = "alt-svc"))]
 mod tests {
     use super::advertises;
-    use hypertxt_core::{HeaderName, HeaderValue, ResponseHead, StatusCode};
+    use whitetext_core::{HeaderName, HeaderValue, ResponseHead, StatusCode};
 
     #[test]
     fn which_responses_advertise() {

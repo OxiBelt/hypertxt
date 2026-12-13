@@ -1,14 +1,14 @@
 //! The client's HTTP cache (RFC 9111), on the policy of
-//! `hypertxt_core::cache`.
+//! `whitetext_core::cache`.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use hypertxt_core::cache::{
+use whitetext_core::cache::{
     BeforeRequest, CacheControl, CacheKey, CacheOptions, CachePolicy, Revalidation, invalidated,
 };
-use hypertxt_core::date::HttpDate;
-use hypertxt_core::uri::Reference;
-use hypertxt_core::{
+use whitetext_core::date::HttpDate;
+use whitetext_core::uri::Reference;
+use whitetext_core::{
     HeaderName, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri,
 };
 
@@ -590,7 +590,7 @@ fn gateway_timeout() -> Response<Body> {
 
 #[cfg(test)]
 mod tests {
-    use hypertxt_core::{Method, ResponseHead, StatusCode, Uri};
+    use whitetext_core::{Method, ResponseHead, StatusCode, Uri};
 
     use super::*;
 
@@ -602,7 +602,7 @@ mod tests {
         let mut head = ResponseHead::new(StatusCode::OK);
         head.headers.insert(
             HeaderName::CACHE_CONTROL,
-            hypertxt_core::HeaderValue::from_bytes(b"max-age=600").unwrap(),
+            whitetext_core::HeaderValue::from_bytes(b"max-age=600").unwrap(),
         );
         let now = clock::now();
         let policy = CachePolicy::new(&cache.options, &request, &head, now, now);

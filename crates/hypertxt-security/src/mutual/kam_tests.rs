@@ -49,7 +49,7 @@ mod vectors {
     use alloc::format;
     use alloc::vec::Vec;
 
-    use hypertxt_core::encoding::BASE64;
+    use whitetext_core::encoding::BASE64;
 
     use super::super::kam::{self, VKC, VKS};
     use super::super::*;

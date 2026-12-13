@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hypertxt_core::{
+use whitetext_core::{
     HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead, StatusCode,
 };
 
@@ -94,7 +94,7 @@ pub(super) fn base(lines: &[&str]) -> String {
 // Used by the provider-backed tests only.
 #[cfg_attr(not(feature = "rustcrypto"), allow(dead_code))]
 pub(super) fn b64(s: &str) -> Vec<u8> {
-    hypertxt_core::sf::Item::parse(alloc::format!(":{s}:").as_bytes())
+    whitetext_core::sf::Item::parse(alloc::format!(":{s}:").as_bytes())
         .unwrap()
         .bare_item
         .as_byte_sequence()

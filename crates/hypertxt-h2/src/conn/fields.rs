@@ -1,7 +1,7 @@
 //! HTTP/2 field sections: validation of received fields and conversion
-//! between field lists and `hypertxt-core` heads (RFC 9113 §8.2, §8.3).
+//! between field lists and `whitetext-core` heads (RFC 9113 §8.2, §8.3).
 
-use hypertxt_core::{
+use whitetext_core::{
     Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, Protocol, RequestHead,
     ResponseHead, Scheme, StatusCode, Version,
 };

@@ -39,7 +39,7 @@ fn serializes_like_alt_svc() {
         let authority = Authority::from_bytes(authority.as_bytes()).unwrap();
         assert_eq!(
             serialize(&scheme, &authority),
-            hypertxt_core::alt_svc::origin(&scheme, &authority)
+            whitetext_core::alt_svc::origin(&scheme, &authority)
         );
     }
 }

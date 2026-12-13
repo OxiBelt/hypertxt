@@ -5,8 +5,8 @@
 use alloc::boxed::Box;
 use alloc::format;
 
-use hypertxt_core::sf::Key;
-use hypertxt_core::{RequestHead, Scheme};
+use whitetext_core::sf::Key;
+use whitetext_core::{RequestHead, Scheme};
 
 use super::super::*;
 use super::{REQUEST_DIGEST, RESPONSE_DIGEST, b64, base, headers, request, section_2_4};

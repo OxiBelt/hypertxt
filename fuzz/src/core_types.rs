@@ -1,10 +1,10 @@
-//! `core_types`: the parsers of `hypertxt-core`.
+//! `core_types`: the parsers of `whitetext-core`.
 //!
 //! The whole input is given to every parser. Whatever a parser accepts must
 //! read back through `as_str`, `as_bytes` or `Display` as the input (or its
 //! documented normal form) and parse again to an equal value.
 
-use hypertxt_core::{
+use whitetext_core::{
     Authority, HeaderName, HeaderValue, Method, PathAndQuery, Scheme, StatusCode, Uri,
 };
 

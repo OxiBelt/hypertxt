@@ -1,5 +1,5 @@
 //! `core_query`: the QUERY method's fields and checks in
-//! `hypertxt_core::query` (RFC 10008).
+//! `whitetext_core::query` (RFC 10008).
 //!
 //! The input is a program: an `Accept-Query` field line, up to three
 //! `Content-Type` field lines and a status code; the whole input is also
@@ -10,10 +10,10 @@
 //! `Content-Type` lines (refusing ranges) and with `AcceptQuery::accepts`;
 //! and redirects repeat the QUERY except after 303.
 
-use hypertxt_core::media_type::MediaType;
-use hypertxt_core::query::{AcceptQuery, MediaRange, QueryError, check_request, redirect_method};
-use hypertxt_core::sf::Key;
-use hypertxt_core::{HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, StatusCode};
+use whitetext_core::media_type::MediaType;
+use whitetext_core::query::{AcceptQuery, MediaRange, QueryError, check_request, redirect_method};
+use whitetext_core::sf::Key;
+use whitetext_core::{HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, StatusCode};
 
 use crate::input::Input;
 

@@ -17,7 +17,7 @@ which layers are implemented.
 
 | Crate | Level | Contents | Published |
 |---|---|---|---|
-| `hypertxt-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads, field value syntax, dates, media types, entity tags (RFC 9110), URI references, resolution, normalization and percent-encoding (RFC 3986), data encodings (RFC 4648), and by feature authentication (`auth`), HTTP caching (`cache`), conditional requests (`conditional`), content negotiation (`negotiation`), range requests (`range`) and redirects (`redirect`); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
+| `whitetext-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads, field value syntax, dates, media types, entity tags (RFC 9110), URI references, resolution, normalization and percent-encoding (RFC 3986), data encodings (RFC 4648), and by feature authentication (`auth`), HTTP caching (`cache`), conditional requests (`conditional`), content negotiation (`negotiation`), range requests (`range`) and redirects (`redirect`); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
 | `hypertxt-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
 | `hypertxt-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
 | `hypertxt-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing, the connection state machine; `no_std` with `alloc` | yes |
@@ -27,15 +27,15 @@ which layers are implemented.
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
 The cargo-fuzz project in `fuzz/` is not a workspace member: it depends on
-`hypertxt-core`, `hypertxt-h1`, `hypertxt-h2`, `hypertxt-ws` and
+`whitetext-core`, `hypertxt-h1`, `hypertxt-h2`, `hypertxt-ws` and
 `hypertxt-security` by path and fuzzes their untrusted-input surfaces
 ([Fuzz targets](../fuzz/README.md)).
 
 The dependency graph points one way: `hypertxt` depends on the protocol
-crates and re-exports `hypertxt-core` at its root, and each protocol crate
-depends on `hypertxt-core` once it has items. No protocol crate depends on
+crates and re-exports `whitetext-core` at its root, and each protocol crate
+depends on `whitetext-core` once it has items. No protocol crate depends on
 another, and the shared types do not depend on any protocol.
-Of the workspace crates, `hypertxt-security` depends on `hypertxt-core`
+Of the workspace crates, `hypertxt-security` depends on `whitetext-core`
 only; it is re-exported as `hypertxt::security` by the `security`
 feature. Dependencies
 are declared when the first item that uses them lands (Cargo warns about
@@ -62,7 +62,7 @@ The low-level crates are sans-I/O state machines, like the connections of
 takes events out, sends messages in, and writes the bytes they produce.
 They never block, spawn or time out on their own, so they work over any
 transport and runtime, and they bound what a peer can make them buffer.
-`hypertxt-core` is `no_std` with `alloc`; the protocol crates use `std`.
+`whitetext-core` is `no_std` with `alloc`; the protocol crates use `std`.
 
 The high-level API of `hypertxt` drives them on Tokio, as `browntls-tokio`
 does for `browntls-core`:
@@ -114,7 +114,7 @@ each usable on its own:
 |---|---|---|
 | `frame` | Frame header, the ten RFC 9113 frame types and unknown ones, decoding with the checks a frame needs on its own, encoding | Done |
 | `hpack` | HPACK (RFC 7541): static and dynamic tables, integer, string and Huffman coding, `Encoder` and `Decoder` | Done |
-| `conn` | The connection state machine for clients and servers: preface, settings, streams, flow control, field validation, mapping onto `hypertxt-core` heads, abuse limits | Done (no server push) |
+| `conn` | The connection state machine for clients and servers: preface, settings, streams, flow control, field validation, mapping onto `whitetext-core` heads, abuse limits | Done (no server push) |
 
 `frame::decode_frame` reads one frame from the front of a buffer and returns
 the frame, borrowing its payload, or the error RFC 9113 §4 and §6 call for
@@ -204,7 +204,7 @@ interim and final responses (client), data, trailers, resets, `GOAWAY`,
 ping acknowledgements and settings changes. `send_request`,
 `send_response`, `send_data`, `send_trailers`, `reset_stream`, `ping`,
 `go_away` and `abort` queue what the application sends. Requests and
-responses are `hypertxt_core::RequestHead` and `ResponseHead`; bodies are
+responses are `whitetext_core::RequestHead` and `ResponseHead`; bodies are
 bytes.
 
 - Preface and settings: a client queues the preface and its settings when
@@ -283,7 +283,7 @@ the connection.
 ### Extensions
 
 HTTP extensions are cargo features of the crate that implements them, as
-in browntls: the sans-I/O part lives in `hypertxt-core` or the protocol
+in browntls: the sans-I/O part lives in `whitetext-core` or the protocol
 crate behind the feature, and the `hypertxt` crate passes the feature
 through and adds the Tokio part, which lands after the sans-I/O part.
 Without its feature, an extension costs nothing and the protocol behaves
@@ -291,9 +291,9 @@ as RFC 9113 alone says.
 
 | Extension | Feature | Sans-I/O | Tokio | Status |
 |---|---|---|---|---|
-| Extended `CONNECT` (RFC 8441) | `extended-connect` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
-| Extensible priorities (RFC 9218) | `priority` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
-| Alternative services (RFC 7838) | `alt-svc` | `hypertxt-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` and HTTP/1.1, without using alternatives |
+| Extended `CONNECT` (RFC 8441) | `extended-connect` | `whitetext-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
+| Extensible priorities (RFC 9218) | `priority` | `whitetext-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
+| Alternative services (RFC 7838) | `alt-svc` | `whitetext-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` and HTTP/1.1, without using alternatives |
 | `ORIGIN` frame (RFC 8336) | `origin-frame` | `hypertxt-h2` | waits for `h2` | Sans-I/O done; unused over `h2c` |
 
 #### Extended CONNECT (RFC 8441)
@@ -335,7 +335,7 @@ needs an authority with a port.
 
 #### Extensible priorities (RFC 9218)
 
-`hypertxt_core::priority` (feature `priority`, on the structured fields of
+`whitetext_core::priority` (feature `priority`, on the structured fields of
 `sf`) holds `Priority`, an urgency from 0 to 7 and an incremental flag, and
 `PriorityParams`, the parameters as received: the `Priority` field is a
 Dictionary whose unknown members and values out of range or of another
@@ -382,7 +382,7 @@ not schedule.
 
 #### Alternative services (RFC 7838)
 
-`hypertxt_core::alt_svc` (feature `alt-svc`) parses and writes the
+`whitetext_core::alt_svc` (feature `alt-svc`) parses and writes the
 `Alt-Svc` field (§3) on the field syntax of RFC 9110 (`field`):
 
 - `AltSvc` is `clear` or a list of `Alternative`s, the most preferred
@@ -505,7 +505,7 @@ content, an inconsistency that a proxy could forward.
 ## WebSocket (`hypertxt-ws`)
 
 `hypertxt-ws` holds the WebSocket Protocol (RFC 6455) without I/O, on the
-heads of `hypertxt-core`; it does not depend on `hypertxt-h1` or
+heads of `whitetext-core`; it does not depend on `hypertxt-h1` or
 `hypertxt-h2`, so the same code serves a connection opened with either.
 Its updates are followed: RFC 8441 carries the opening handshake in an
 HTTP/2 extended `CONNECT`, the close codes 1012 to 1014 registered with
@@ -625,7 +625,7 @@ room.
 ## Header fields
 
 Field syntaxes that only some applications need are optional modules of
-`hypertxt-core`, each behind a Cargo feature of the same name that the
+`whitetext-core`, each behind a Cargo feature of the same name that the
 `hypertxt` crate passes through, as `browntls-core` and `browntls` do with
 their features. They are sans-I/O: they parse field values into types and
 serialize them back, and the protocol crates and the high-level API build
@@ -662,8 +662,8 @@ suite does for `uri-template`. It is on by default in
 ## WebDAV (`webdav` feature)
 
 WebDAV (RFC 4918) and its binding extensions (RFC 5842) follow the same
-split as the protocols: `hypertxt-core` holds what a client and a server
-share, without I/O, in `hypertxt_core::webdav` behind its `webdav`
+split as the protocols: `whitetext-core` holds what a client and a server
+share, without I/O, in `whitetext_core::webdav` behind its `webdav`
 feature, and the `hypertxt` crate's `webdav` feature enables it and adds
 the Tokio side. RFC 2518 is obsoleted by RFC 4918 and not implemented
 separately; the 102 (Processing) status it defined was removed by RFC
@@ -681,7 +681,7 @@ separately; the 102 (Processing) status it defined was removed by RFC
 
 ## Smaller extensions
 
-These follow the same split, each in a module of `hypertxt-core` that
+These follow the same split, each in a module of `whitetext-core` that
 the `hypertxt` crate re-exports:
 
 | Item | Feature | Specification | Status |
@@ -742,7 +742,7 @@ from the newest RFC where two disagree:
 
 The authentication framework of RFC 9110 §11 (challenges, credentials and
 their parameters) and Structured Fields (RFC 9651), which signatures and
-digests are written in, belong to `hypertxt-core`. The high-level API
+digests are written in, belong to `whitetext-core`. The high-level API
 drives these modules for the client (answering challenges, signing,
 encrypting and digesting bodies) and the server (checking credentials,
 signatures and digests), one mechanism at a time; the protocol logic stays

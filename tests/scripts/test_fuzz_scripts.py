@@ -60,7 +60,7 @@ class PlanTests(unittest.TestCase):
         )
 
     def test_core_changes_select_the_targets_built_on_core(self):
-        selected = targets(["crates/hypertxt-core/src/uri.rs"])
+        selected = targets(["crates/whitetext-core/src/uri.rs"])
         self.assertIn("core_types", selected)
         self.assertIn("h1_request_head", selected)
         self.assertIn("h2_server_conn", selected)

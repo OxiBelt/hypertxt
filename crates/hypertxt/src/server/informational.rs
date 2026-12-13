@@ -1,8 +1,8 @@
 //! Interim responses sent by a service (RFC 9110 §15.2), such as 103
 //! (Early Hints, RFC 8297).
 
-use hypertxt_core::{Request, ResponseHead, StatusCode};
 use tokio::sync::mpsc;
+use whitetext_core::{Request, ResponseHead, StatusCode};
 
 use crate::body::Body;
 use crate::error::{Error, ErrorKind};

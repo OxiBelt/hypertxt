@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use hypertxt_core::webdav::xml::{Element, Limits};
-use hypertxt_core::webdav::{Condition, IfHeader, IfResolver, LockTable, SimpleRef};
+use whitetext_core::webdav::xml::{Element, Limits};
+use whitetext_core::webdav::{Condition, IfHeader, IfResolver, LockTable, SimpleRef};
 
 use crate::server::Service;
 use crate::{Body, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode};
