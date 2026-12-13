@@ -6,6 +6,28 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt`: authentication over several round trips in the client.
+  `client::Authenticator` gets a `session` method (by default `None`, which
+  keeps the one answer of `respond`) that returns a
+  `client::AuthSession` for each request: it may send credentials before
+  any challenge (`initial`), answers each `401` (`respond`) and checks the
+  response that the client returns (`finish`, given as
+  `client::Completed`, which says whether the cache answered and gives the
+  `304` with which the server confirmed a stored response; the cache
+  stores a response, or takes the fields of such a `304`, only once the
+  session accepts it). A refused
+  response fails the request with the new `ErrorKind::Authentication`.
+  The client sends a request again at most `client::MAX_ROUNDS` (4) times,
+  only while its body is in memory. `client::DigestAuthenticator` now
+  uses a session: it checks `rspauth` in `Authentication-Info` (a wrong
+  proof fails the request; a missing one only with
+  `require_server_proof`, which then also refuses its `nextnonce`; a
+  `304` revalidation is checked too), takes `nextnonce`, answers a stale
+  nonce within the request but not a refusal of its credentials, and with
+  `preemptive` sends credentials before any challenge to a request in the
+  challenge's `domain` once the server accepted the realm's credentials.
+  `hypertxt-security`: `digest_auth::ResponseCheck::verify` checks
+  `Authentication-Info` without a session.
 - `hypertxt`: Digest access authentication (RFC 7616) in the Tokio client
   and server, with `h1` and the `digest-auth` feature (which now turns
   `auth` on, and takes `zeroize` for the passwords the authenticator
@@ -20,8 +42,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `DigestAuthenticator::new` refuses an empty password and a user name
   whose space-separated parts fail UsernameCasePreserved, even for
   servers that do not send `charset=UTF-8`), and sends
-  nothing to an `http` origin without `allow_insecure_http`; it does not
-  check `rspauth` yet, for want of a response hook in the client.
+  nothing to an `http` origin without `allow_insecure_http`.
   `server::RequireDigest` issues challenges on stateless `NonceKey`
   nonces, verifies credentials against a password or `H(A1)` from the
   caller's lookup, refuses replayed nonce counts with a bounded in-memory

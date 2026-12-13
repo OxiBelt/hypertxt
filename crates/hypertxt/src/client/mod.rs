@@ -44,7 +44,9 @@
 //! [`BasicAuthenticator`], [`BearerAuthenticator`] and
 //! [`DigestAuthenticator`] answer the challenges of those schemes (RFC
 //! 7617, RFC 6750, RFC 7616) for one [`ProtectionSpace`] through
-//! [`Builder::authenticator`].
+//! [`Builder::authenticator`]. An [`Authenticator`] of the `auth` feature
+//! that needs several round trips, or checks the server's proof in the
+//! final response, drives each request through an [`AuthSession`].
 //!
 //! With the `ws` feature, [`Client::websocket`] opens WebSocket
 //! connections ([`crate::websocket`]); other protocol switches (101
@@ -105,7 +107,7 @@ use crate::error::{Error, ErrorKind};
 use pool::{Key, Pool};
 
 #[cfg(feature = "auth")]
-pub use auth::{Authenticator, Unauthorized};
+pub use auth::{AuthError, AuthSession, Authenticator, Completed, MAX_ROUNDS, Unauthorized};
 #[cfg(feature = "basic")]
 pub use basic::BasicAuthenticator;
 #[cfg(feature = "bearer")]
@@ -122,6 +124,50 @@ pub use space::ProtectionSpace;
 /// What the caller of [`Client::request_with_informational`] does with
 /// interim responses.
 type OnInformational = Arc<dyn Fn(ResponseHead) + Send + Sync>;
+
+/// Where the response to a request came from.
+#[cfg_attr(
+    not(all(feature = "cache", feature = "auth")),
+    allow(dead_code, reason = "only the cache answers, and only sessions ask")
+)]
+enum Source {
+    /// The server, with what stores the response in the cache if it may
+    /// be stored.
+    Network(Option<Commit>),
+    /// The cache, on its own: a stored response, or a `504` for
+    /// `only-if-cached`.
+    Stored,
+    /// The cache, with a stored response that the server confirmed with
+    /// a `304`.
+    Revalidated(Confirmation),
+}
+
+impl Source {
+    /// Takes the response: the cache may store it, or take the fields of
+    /// the `304` that confirmed a stored one. Dropped instead, it changes
+    /// nothing in the cache.
+    fn commit(self) {
+        match self {
+            Self::Network(Some(commit)) => commit(),
+            Self::Revalidated(confirmation) => (confirmation.commit)(),
+            Self::Network(None) | Self::Stored => {}
+        }
+    }
+}
+
+/// What a response changes in the cache once the caller takes it.
+type Commit = Box<dyn FnOnce() + Send>;
+
+/// The `304` with which the server confirmed a stored response, and the
+/// update of the stored response that it brings.
+#[cfg_attr(
+    not(all(feature = "cache", feature = "auth")),
+    allow(dead_code, reason = "only sessions read the head")
+)]
+struct Confirmation {
+    head: ResponseHead,
+    commit: Commit,
+}
 
 /// Client settings.
 #[derive(Clone, Debug)]
@@ -284,8 +330,10 @@ impl Builder {
     }
 
     /// Answers the challenges of `401 Unauthorized` responses: the request
-    /// is sent once more with the credentials `authenticator` returns
-    /// (RFC 9110 §11.6.2), if its body is held in memory. Off by default.
+    /// is sent again with the credentials `authenticator` returns (RFC
+    /// 9110 §11.6.2), if its body is held in memory: once, or over as many
+    /// round trips as the authenticator's [`AuthSession`] takes. Off by
+    /// default.
     ///
     /// The authenticator must scope its credentials to the origin and realm
     /// they are for ([`Authenticator`]). With an authenticator, the client
@@ -407,7 +455,11 @@ impl Client {
     ///
     /// With an authenticator (`Builder::authenticator`, feature `auth`), a
     /// `401` response whose challenges it answers is dropped and the
-    /// request sent again, once, with the credentials in `Authorization`.
+    /// request sent again with the credentials in `Authorization`: once,
+    /// or as many times as the authenticator's session takes, up to four
+    /// (`client::MAX_ROUNDS`). A session that refuses the final response
+    /// (a wrong proof of the server in `Authentication-Info`, say) fails
+    /// the request with `ErrorKind::Authentication`.
     /// With `Builder::follow_redirects` (feature `redirect`), redirects are
     /// followed, each hop answering challenges on its own.
     ///
@@ -467,7 +519,7 @@ impl Client {
         self.authenticated(request, on_informational).await
     }
 
-    /// Sends `request`, answering a challenge if an authenticator is set.
+    /// Sends `request`, answering challenges if an authenticator is set.
     async fn authenticated(
         &self,
         request: Request<Body>,
@@ -475,48 +527,27 @@ impl Client {
     ) -> Result<Response<Body>, Error> {
         #[cfg(feature = "auth")]
         if let Some(authenticator) = &self.inner.config.authenticator {
-            let (head, body) = request.into_parts();
-            let replay = body.try_clone().map(|body| (head.clone(), body));
-            let response = self
-                .send(Request::new(head, body), on_informational)
-                .await?;
-            let Some((mut head, body)) = replay else {
-                return Ok(response);
-            };
-            let Some(challenges) = auth::challenges(&response) else {
-                return Ok(response);
-            };
-            let unauthorized = Unauthorized {
-                request: &head,
-                response: &response.head,
-                challenges: &challenges,
-            };
-            let Some(credentials) = authenticator.0.respond(&unauthorized) else {
-                return Ok(response);
-            };
-            let value = credentials.to_header_value();
-            if head.headers.get(HeaderName::AUTHORIZATION) == Some(&value) {
-                // These credentials were refused already.
-                return Ok(response);
-            }
-            drop(response);
-            auth::authorize(&mut head, &credentials);
-            return self.send(Request::new(head, body), on_informational).await;
+            return auth::exchange(self, &*authenticator.0, request, on_informational).await;
         }
-        self.send(request, on_informational).await
+        let (response, source) = self.send(request, on_informational).await?;
+        source.commit();
+        Ok(response)
     }
 
-    /// Sends `request` through the cache, if there is one.
+    /// Sends `request` through the cache, if there is one, with where the
+    /// response came from.
     async fn send(
         &self,
         request: Request<Body>,
         on_informational: Option<&OnInformational>,
-    ) -> Result<Response<Body>, Error> {
+    ) -> Result<(Response<Body>, Source), Error> {
         #[cfg(feature = "cache")]
         if let Some(cache) = &self.inner.config.cache {
             return cache::send(self, cache, request, on_informational).await;
         }
-        self.transmit(request, on_informational).await
+        self.transmit(request, on_informational)
+            .await
+            .map(|response| (response, Source::Network(None)))
     }
 
     /// Sends `request` to the server.

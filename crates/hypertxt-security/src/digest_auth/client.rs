@@ -360,6 +360,52 @@ impl DigestClient {
         value: &[u8],
         entity: Option<&EntityDigest>,
     ) -> Result<MutualAuth, Error> {
+        let info = check.verify_info(self.provider, value, entity)?;
+        if let Some(next) = info.nextnonce
+            && check.nonce == self.challenge.nonce()
+            && let Ok(challenge) = self.challenge.clone().with_nonce(&next)
+        {
+            self.challenge = challenge;
+            self.nc = 0;
+            self.session = None;
+        }
+        Ok(info.result)
+    }
+}
+
+/// What [`ResponseCheck::verify_info`] read from `Authentication-Info`.
+struct CheckedInfo {
+    result: MutualAuth,
+    nextnonce: Option<Vec<u8>>,
+}
+
+impl ResponseCheck {
+    /// Checks the `Authentication-Info` (or `Proxy-Authentication-Info`)
+    /// value of the response to the request of this check, as
+    /// [`DigestClient::verify_authentication_info`] does, without a
+    /// session: a `nextnonce` is not taken.
+    ///
+    /// For a caller whose session moved on since the request (it was
+    /// replaced by a new challenge, say): the proof of the response still
+    /// holds, but a `nextnonce` for the old nonce must not replace the new
+    /// one.
+    pub fn verify(
+        &self,
+        provider: &CryptoProvider,
+        value: &[u8],
+        entity: Option<&EntityDigest>,
+    ) -> Result<MutualAuth, Error> {
+        self.verify_info(provider, value, entity)
+            .map(|info| info.result)
+    }
+
+    fn verify_info(
+        &self,
+        provider: &CryptoProvider,
+        value: &[u8],
+        entity: Option<&EntityDigest>,
+    ) -> Result<CheckedInfo, Error> {
+        let check = self;
         let params = auth::parse_params(value)
             .map_err(|_| Error::InvalidParameter("Authentication-Info"))?;
         if params.len() > MAX_PARAMS || params.iter().any(|p| p.value().len() > MAX_PARAM_LEN) {
@@ -376,7 +422,7 @@ impl DigestClient {
                 {
                     return Err(Error::AuthenticationInfoMismatch);
                 }
-                let hash = check.algorithm.hash(self.provider)?;
+                let hash = check.algorithm.hash(provider)?;
                 let input = DigestInput {
                     method: None,
                     uri: &check.uri,
@@ -399,16 +445,10 @@ impl DigestClient {
             }
             None => MutualAuth::NotProvided,
         };
-        if let Some(next) = param(&params, "nextnonce")
-            && !next.is_empty()
-            && check.nonce == self.challenge.nonce()
-            && let Ok(challenge) = self.challenge.clone().with_nonce(next)
-        {
-            self.challenge = challenge;
-            self.nc = 0;
-            self.session = None;
-        }
-        Ok(result)
+        let nextnonce = param(&params, "nextnonce")
+            .filter(|next| !next.is_empty())
+            .map(<[u8]>::to_vec);
+        Ok(CheckedInfo { result, nextnonce })
     }
 }
 

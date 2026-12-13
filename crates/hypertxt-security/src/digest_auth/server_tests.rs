@@ -567,6 +567,33 @@ mod rustcrypto {
     }
 
     #[test]
+    fn response_check_verifies_without_a_session() {
+        use rfc_3_9_1::*;
+        let challenge = DigestChallenge::parse(&tests::challenge(CHALLENGE_SHA256)).unwrap();
+        let mut client =
+            DigestClient::new(provider(), challenge, "Mufasa", "Circle of Life").unwrap();
+        let a = client
+            .authorize_with_cnonce("GET", "/dir/index.html", None, CNONCE)
+            .unwrap();
+        let good = concat!(
+            r#"qop=auth, "#,
+            r#"rspauth="86d3b25618d41854ca5039a5d7e53ff6355d5134a9b1fb088a78ac3c462195a0", "#,
+            r#"cnonce="f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ", nc=00000001, "#,
+            r#"nextnonce="n2""#
+        );
+        let check = |value: &str| a.check.verify(provider(), value.as_bytes(), None);
+        assert_eq!(check(good), Ok(MutualAuth::Verified));
+        assert_eq!(
+            check(&good.replace("rspauth=\"86d3", "rspauth=\"86d4")),
+            Err(Error::RspauthMismatch)
+        );
+        assert_eq!(check(""), Ok(MutualAuth::NotProvided));
+        assert_eq!(check("qop=auth"), Err(Error::MissingParameter("rspauth")));
+        // The nextnonce is not taken.
+        assert_eq!(client.challenge().nonce(), NONCE.as_bytes());
+    }
+
+    #[test]
     fn nonce_key_issues_and_checks() {
         let key = NonceKey::new(provider(), &[7; 32]).unwrap();
         let nonce = key.issue(1000, b"realm").unwrap();
