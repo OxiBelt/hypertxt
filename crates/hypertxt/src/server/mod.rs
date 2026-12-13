@@ -21,6 +21,11 @@
 //! With the `query` feature, [`query`] checks QUERY requests (RFC 10008)
 //! and builds the responses that refuse them.
 //!
+//! With the `basic` and `bearer` features, [`RequireBasic`] and
+//! [`RequireBearer`] wrap an [`AuthenticatedService`] so that only
+//! requests with credentials of that scheme (RFC 7617, RFC 6750) that a
+//! caller's check accepts reach it; others get the scheme's challenge.
+//!
 //! Request and response bodies are never buffered whole: a service reads
 //! the request content as it arrives and can send its response, and
 //! stream it, before the request ends, which is how a message marked
@@ -59,6 +64,12 @@
 //! # }
 //! ```
 
+#[cfg(any(feature = "basic", feature = "bearer"))]
+mod auth;
+#[cfg(feature = "basic")]
+mod basic;
+#[cfg(feature = "bearer")]
+mod bearer;
 #[cfg(feature = "conditional")]
 mod conditional;
 mod conn;
@@ -86,6 +97,12 @@ use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 
 use crate::body::Body;
 
+#[cfg(any(feature = "basic", feature = "bearer"))]
+pub use auth::AuthenticatedService;
+#[cfg(feature = "basic")]
+pub use basic::{BasicLogin, RequireBasic};
+#[cfg(feature = "bearer")]
+pub use bearer::RequireBearer;
 #[cfg(feature = "conditional")]
 pub use conditional::check_preconditions;
 pub use conn::serve_connection;

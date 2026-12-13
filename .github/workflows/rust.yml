@@ -46,8 +46,10 @@ jobs:
       # The workspace run above enables every feature. The `hypertxt` crate
       # must also build with each protocol alone and with none, WebSocket
       # with and without HTTP/1.1 and HTTP/2, HTTP/1.1 with an optional
-      # field module but no HTTP/2, the protocol crates without their
-      # extension features, and `hypertxt-security` without a provider.
+      # field module but no HTTP/2, HTTP/1.1 with one authentication scheme
+      # (its client and server integration, without a crypto provider),
+      # the protocol crates without their extension features, and
+      # `hypertxt-security` without a provider.
       - name: Clippy (feature sets)
         run: |
           cargo clippy -p hypertxt-h2 --all-targets --no-default-features --locked -- -D warnings
@@ -60,6 +62,9 @@ jobs:
           cargo clippy -p hypertxt --all-targets --no-default-features --features h1,query --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features h1,incremental --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features security --locked -- -D warnings
+          cargo clippy -p hypertxt --all-targets --no-default-features --features h1,basic --locked -- -D warnings
+          cargo clippy -p hypertxt --all-targets --no-default-features --features h1,bearer --locked -- -D warnings
+          cargo clippy -p hypertxt --all-targets --no-default-features --features h1,digest-auth --locked -- -D warnings
           cargo clippy -p hypertxt-security --all-targets --no-default-features --locked -- -D warnings
           cargo clippy -p hypertxt-security --all-targets --no-default-features --features basic --locked -- -D warnings
           cargo clippy -p hypertxt-security --all-targets --no-default-features --features bearer --locked -- -D warnings
@@ -178,6 +183,8 @@ jobs:
           cargo test -p hypertxt --features ws --locked
           cargo test -p hypertxt --no-default-features --features h1,query --locked
           cargo test -p hypertxt --no-default-features --features h1,incremental --locked
+          cargo test -p hypertxt --no-default-features --features h1,basic --locked
+          cargo test -p hypertxt --no-default-features --features h1,bearer --locked
           cargo test -p hypertxt-security --no-default-features --locked
           cargo test -p hypertxt-security --no-default-features --features basic --locked
           cargo test -p hypertxt-security --no-default-features --features bearer --locked

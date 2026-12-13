@@ -6,6 +6,24 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt`: `Basic` (RFC 7617) and `Bearer` (RFC 6750) authentication in
+  the Tokio client and server, with `h1` and the `basic` and `bearer`
+  features (which now turn `auth` on). The client gets
+  `client::BasicAuthenticator` and `client::BearerAuthenticator`, which
+  answer `401` challenges only for their `client::ProtectionSpace` (an
+  origin and, optionally, a realm), apply the PRECIS profiles under
+  `charset="UTF-8"`, and send nothing to an `http` origin without
+  `allow_insecure_http`; the server gets `server::RequireBasic` and
+  `server::RequireBearer`, which wrap a `server::AuthenticatedService`,
+  pass it the identity that the caller's async check returns, and answer
+  refused requests with the scheme's challenge: `401` for `Basic`
+  whatever was wrong, and `401`, `400` or `403` with the error code of
+  RFC 6750 §3.1 for `Bearer`, whose token is read from `Authorization`
+  and, by opt-in only, from a bounded form body (read only for requests
+  without a `Bearer` `Authorization`) or the URI query (with
+  `Cache-Control: private`). The passwords of `Basic` are cleared when
+  dropped, which adds `zeroize` as a dependency of `hypertxt` with
+  `basic`.
 - Fuzzing: the `security` topic, with the fuzz project depending on
   `hypertxt-security` with every mechanism feature, and its targets
   `sec_precis` (the PRECIS profiles of RFC 8265), `sec_ece` (the

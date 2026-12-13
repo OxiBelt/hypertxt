@@ -745,8 +745,39 @@ their parameters) and Structured Fields (RFC 9651), which signatures and
 digests are written in, belong to `hypertxt-core`. The high-level API
 drives these modules for the client (answering challenges, signing,
 encrypting and digesting bodies) and the server (checking credentials,
-signatures and digests); TLS-only rules, such as sending `Bearer` tokens
-over TLS only, wait for the TLS integration.
+signatures and digests), one mechanism at a time; the protocol logic stays
+in `hypertxt-security`, and `hypertxt` moves it between requests,
+responses and bodies.
+
+With `h1`, the `basic` and `bearer` features of `hypertxt` add:
+
+- to the client, `client::BasicAuthenticator` and
+  `client::BearerAuthenticator`, which implement `client::Authenticator`
+  for one `client::ProtectionSpace`: an origin (scheme, host and port)
+  and, optionally, a realm (RFC 9110 §11.5). They answer only the `401`
+  challenges of requests to that origin and realm, so a server cannot
+  obtain credentials meant for another. Since passwords and tokens travel
+  in clear text over `http` (RFC 7617 §4, RFC 6750 §5.3), they answer an
+  `http` origin only after `allow_insecure_http`; with no TLS yet, every
+  use needs that opt-in. The client has no hook that adds fields to every
+  request, so a token sent before any challenge goes in `Authorization`
+  on the request.
+- to the server, `server::RequireBasic` and `server::RequireBearer`,
+  wrappers of a `server::AuthenticatedService` (a service that also gets
+  the identity the check returned, since requests carry no extensions).
+  The caller's async check gets the decoded user-id and password (compared
+  in constant time by `server::BasicLogin::password_matches`) or the
+  token, and returns the identity or refuses. A refused `Basic` request
+  gets `401` with the challenge (`charset="UTF-8"` by default) whatever
+  was wrong. `RequireBearer` reads the token from `Authorization`, and
+  from the form body or the URI query only by opt-in, and answers `401`,
+  `400` or `403` with the `Bearer` challenge and error code of RFC 6750
+  §3.1. The form body is read into memory, up to a caller-given bound,
+  only for requests without a `Bearer` `Authorization`; a token in the
+  query stays in the target that the service and its logs see.
+
+TLS-only rules, such as sending `Bearer` tokens over TLS only, wait for the
+TLS integration; until then the opt-in above stands in for them.
 
 ## Open design questions
 

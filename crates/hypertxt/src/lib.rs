@@ -93,7 +93,17 @@
 //! provider of the `rustcrypto` feature (on by default). Each mechanism is
 //! a feature of the same name that turns `security` on: `basic`, `bearer`,
 //! `digest-auth`, `digest-fields`, `ece`, `hoba`, `mutual`, `precis`,
-//! `scram` and `signatures`.
+//! `scram` and `signatures`. With `h1`, the authentication schemes also
+//! reach the client and the server:
+//!
+//! | Feature | Client | Server |
+//! |---|---|---|
+//! | `basic` | `client::BasicAuthenticator` | `server::RequireBasic` |
+//! | `bearer` | `client::BearerAuthenticator` | `server::RequireBearer` |
+//!
+//! The authenticators send credentials only to their
+//! `client::ProtectionSpace` (an origin and, optionally, a realm), and
+//! over `http` only by explicit opt-in.
 //!
 //! ```no_run
 //! # #[cfg(feature = "h1")]
