@@ -6,7 +6,7 @@
 //! [`ServerHandshake::read`] and answers with
 //! [`ServerHandshake::response`], or with [`HandshakeError::response`]
 //! when the request is not a valid handshake. Neither does I/O; the heads
-//! go through `hypertxt-h1` or `hypertxt-h2`.
+//! go through `whitetext-h1` or `whitetext-h2`.
 //!
 //! No extension (§9) is negotiated: a client offers none and fails the
 //! connection if the server names one, and a server ignores the ones

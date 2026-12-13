@@ -97,7 +97,7 @@ pub use ws_conn::ws_conn;
 pub use ws_frame::ws_frame;
 pub use ws_handshake::ws_handshake;
 
-use hypertxt_h1::Limits;
+use whitetext_h1::Limits;
 
 /// HTTP/1.1 limits chosen by `selector`: the defaults for most values, or
 /// small limits that the fuzzer can reach with short inputs.

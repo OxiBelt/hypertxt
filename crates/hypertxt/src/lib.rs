@@ -22,8 +22,8 @@
 //!
 //! | Feature | Module | Crate | Protocol |
 //! |---|---|---|---|
-//! | `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
-//! | `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
+//! | `h1` (default) | `hypertxt::h1` | `whitetext-h1` | HTTP/1.1 |
+//! | `h2` (default) | `hypertxt::h2` | `whitetext-h2` | HTTP/2 (`h2`, `h2c`) |
 //! | `ws` | `hypertxt::ws` | `hypertxt-ws` | WebSocket (RFC 6455) |
 //!
 //! Optional HTTP semantics are features too, each the sans-I/O module of
@@ -145,11 +145,11 @@ pub use whitetext_core::*;
 
 #[cfg(feature = "h1")]
 #[doc(inline)]
-pub use hypertxt_h1 as h1;
+pub use whitetext_h1 as h1;
 
 #[cfg(feature = "h2")]
 #[doc(inline)]
-pub use hypertxt_h2 as h2;
+pub use whitetext_h2 as h2;
 
 #[cfg(feature = "security")]
 #[doc(inline)]

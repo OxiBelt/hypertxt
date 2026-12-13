@@ -1,4 +1,4 @@
-# hypertxt-h2
+# whitetext-h2
 
 The HTTP/2 low-level connection layer of hypertxt (RFC 9113): framing,
 HPACK (RFC 7541), streams, flow control and settings, for `h2` (over TLS,

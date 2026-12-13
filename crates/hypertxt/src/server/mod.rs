@@ -3,7 +3,7 @@
 //! A [`Server`] accepts TCP connections and answers each request with a
 //! [`Service`]: an async function from a [`Request`] to a [`Response`].
 //! Each connection runs in its own Tokio task and speaks HTTP/1.1 through
-//! the state machine of `hypertxt-h1`, with persistent connections,
+//! the state machine of `whitetext-h1`, with persistent connections,
 //! streamed bodies in both directions and time limits against idle and
 //! slow peers.
 //!
@@ -105,9 +105,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hypertxt_h1::Limits;
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 use whitetext_core::{Request, RequestHead, Response};
+use whitetext_h1::Limits;
 
 use crate::body::Body;
 
@@ -224,7 +224,7 @@ pub struct Config {
     pub(crate) date_header: bool,
     /// The HTTP/2 settings, when `h2c` is accepted.
     #[cfg(feature = "h2")]
-    pub(crate) http2: Option<hypertxt_h2::Config>,
+    pub(crate) http2: Option<whitetext_h2::Config>,
     /// The alternative services advertised, and their field value.
     #[cfg(feature = "alt-svc")]
     pub(crate) alt_svc: Option<(whitetext_core::alt_svc::AltSvc, whitetext_core::HeaderValue)>,
@@ -239,7 +239,7 @@ impl Default for Config {
             keep_alive_timeout: Some(Duration::from_secs(60)),
             date_header: true,
             #[cfg(feature = "h2")]
-            http2: Some(hypertxt_h2::Config::default()),
+            http2: Some(whitetext_h2::Config::default()),
             #[cfg(feature = "alt-svc")]
             alt_svc: None,
             on_upgrade: None,
@@ -311,7 +311,7 @@ impl Builder {
 
     /// The HTTP/2 settings and limits, and turns HTTP/2 on.
     #[cfg(feature = "h2")]
-    pub fn http2_config(mut self, config: hypertxt_h2::Config) -> Self {
+    pub fn http2_config(mut self, config: whitetext_h2::Config) -> Self {
         self.config.http2 = Some(config);
         self
     }
@@ -336,7 +336,7 @@ impl Builder {
         if let Some(config) = &mut self.config.http2 {
             config.enable_connect_protocol = enabled;
         } else if enabled {
-            let mut config = hypertxt_h2::Config::default();
+            let mut config = whitetext_h2::Config::default();
             config.enable_connect_protocol = true;
             self.config.http2 = Some(config);
         }

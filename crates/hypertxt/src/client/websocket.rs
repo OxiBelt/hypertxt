@@ -1,9 +1,9 @@
 //! Opening WebSocket connections (RFC 6455, RFC 8441).
 
-use hypertxt_h1::conn::ClientEvent;
 use hypertxt_ws::handshake::ClientHandshake;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use whitetext_core::{HeaderMap, Method, RequestHead, ResponseHead, Scheme, Uri};
+use whitetext_h1::conn::ClientEvent;
 
 use super::Client;
 use crate::body::Body;

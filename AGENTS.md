@@ -5,7 +5,7 @@ for HTTP/1.1, HTTP/2 (`h2` over TLS and `h2c` over cleartext TCP) and, once
 the project's own QUIC library exists, HTTP/3. Its architecture is described
 in [Architecture](docs/Architecture.md) and its status in
 [Roadmap](docs/Roadmap.md). HTTP/1.1 is implemented without TLS (shared
-types, the sans-I/O `hypertxt-h1` layer and the Tokio client and server);
+types, the sans-I/O `whitetext-h1` layer and the Tokio client and server);
 the other protocols are in progress or planned.
 
 ## Source of truth
@@ -24,13 +24,13 @@ Current layout:
   and, by feature, the low-level crates as `hypertxt::h1` and
   `hypertxt::h2`.
 - `crates/whitetext-core/`: protocol-independent HTTP types.
-- `crates/hypertxt-h1/`: HTTP/1.1 low-level connection layer.
-- `crates/hypertxt-h2/`: HTTP/2 low-level connection layer (`h2`, `h2c`).
+- `crates/whitetext-h1/`: HTTP/1.1 low-level connection layer.
+- `crates/whitetext-h2/`: HTTP/2 low-level connection layer (`h2`, `h2c`).
 - `crates/hypertxt-security/`: sans-I/O HTTP security mechanisms
   (authentication schemes, message signatures, digests, encrypted content
   coding) behind a cryptography provider interface.
 - `crates/hypertxt-ws/`: WebSocket Protocol (RFC 6455) without I/O.
-- `crates/hypertxt-h3/`: HTTP/3 placeholder (unpublished, no items).
+- `crates/whitetext-h3/`: HTTP/3 placeholder (unpublished, no items).
 - `crates/hypertxt-e2e/`: HTTP peer of the Docker end-to-end tests (test
   tooling, not published).
 - `docs/`: technical and maintenance documentation.

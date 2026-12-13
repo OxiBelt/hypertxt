@@ -2,8 +2,8 @@
 //! bytes are valid frames, so that fuzzing starts from exchanges that
 //! reach requests, responses, data and flow control.
 
-use hypertxt_h2::frame::{self, ErrorCode, StreamId};
-use hypertxt_h2::hpack::{Encoder, FieldRef};
+use whitetext_h2::frame::{self, ErrorCode, StreamId};
+use whitetext_h2::hpack::{Encoder, FieldRef};
 
 use super::op;
 use crate::input::{put_field, put_short_field};

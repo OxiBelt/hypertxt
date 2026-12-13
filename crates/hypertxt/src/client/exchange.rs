@@ -1,10 +1,10 @@
 //! One request and its response, driven in a task.
 
-use hypertxt_h1::conn::ClientEvent;
-use hypertxt_h1::framing::{Framing, response_framing};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 use whitetext_core::{HeaderMap, Method, Request, Response, StatusCode};
+use whitetext_h1::conn::ClientEvent;
+use whitetext_h1::framing::{Framing, response_framing};
 
 use super::OnInformational;
 use super::pool::{Pooled, Slot};
@@ -36,7 +36,7 @@ pub(super) async fn run(
 pub(super) fn is_stale(error: &Error) -> bool {
     match error.kind() {
         ErrorKind::ConnectionClosed => true,
-        ErrorKind::Http1(error) => error.kind() == hypertxt_h1::ErrorKind::UnexpectedEof,
+        ErrorKind::Http1(error) => error.kind() == whitetext_h1::ErrorKind::UnexpectedEof,
         ErrorKind::Io(error) => matches!(
             error.kind(),
             std::io::ErrorKind::ConnectionReset

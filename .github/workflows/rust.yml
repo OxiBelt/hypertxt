@@ -53,7 +53,7 @@ jobs:
       # extension features, and `hypertxt-security` without a provider.
       - name: Clippy (feature sets)
         run: |
-          cargo clippy -p hypertxt-h2 --all-targets --no-default-features --locked -- -D warnings
+          cargo clippy -p whitetext-h2 --all-targets --no-default-features --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features h1 --locked -- -D warnings
           cargo clippy -p hypertxt --all-targets --no-default-features --features h2 --locked -- -D warnings
@@ -183,7 +183,7 @@ jobs:
 
       - name: Test the feature sets
         run: |
-          cargo test -p hypertxt-h2 --no-default-features --locked
+          cargo test -p whitetext-h2 --no-default-features --locked
           cargo test -p hypertxt --no-default-features --locked
           cargo test -p hypertxt --no-default-features --features h1 --locked
           cargo test -p hypertxt --no-default-features --features h2 --locked

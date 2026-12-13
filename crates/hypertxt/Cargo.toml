@@ -21,23 +21,23 @@ all-features = true
 # (docs/Architecture.md).
 [features]
 default = ["h1", "h2", "sf", "ext-value", "content-disposition", "link", "uri-template", "link-template", "client-hints", "deprecation", "sunset", "json", "problem-details", "linkset", "api-catalog", "iri", "origin", "query", "incremental", "rustcrypto"]
-# HTTP/1.1: `hypertxt::h1` (`hypertxt-h1`).
-h1 = ["dep:hypertxt-h1"]
-# HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`hypertxt-h2`).
-h2 = ["dep:hypertxt-h2"]
+# HTTP/1.1: `hypertxt::h1` (`whitetext-h1`).
+h1 = ["dep:whitetext-h1"]
+# HTTP/2 over TLS (h2) and cleartext (h2c): `hypertxt::h2` (`whitetext-h2`).
+h2 = ["dep:whitetext-h2"]
 # Extended CONNECT (RFC 8441) over `h2c`: `hypertxt::h2` gets it, and with
 # `h1` (which the client and server need) `server::Builder::extended_connect`
 # and requests with `RequestHead::protocol` in the client, which carry a
 # tunnel such as a WebSocket in the bodies.
-extended-connect = ["h2", "hypertxt-h2/extended-connect"]
+extended-connect = ["h2", "whitetext-h2/extended-connect"]
 # Extensible priorities (RFC 9218): `hypertxt::priority` and the
 # `hypertxt::h2` part, and with `h1` the `h2c` server sends responses in the
 # order of their priorities.
-priority = ["h2", "whitetext-core/priority", "hypertxt-h2/priority"]
+priority = ["h2", "whitetext-core/priority", "whitetext-h2/priority"]
 # The `ORIGIN` frame (RFC 8336): `hypertxt::h2` gets the frame and the
 # Origin Set of a connection. They apply to `h2` only, so the `h2c` client
 # and server leave them off until TLS support.
-origin-frame = ["h2", "hypertxt-h2/origin-frame"]
+origin-frame = ["h2", "whitetext-h2/origin-frame"]
 # The WebSocket Protocol (RFC 6455): `hypertxt::ws` (`hypertxt-ws`), and
 # with `h1` `hypertxt::websocket`, WebSocket connections of the client
 # (`ws://`) and the server over HTTP/1.1 `Upgrade`, and over `h2c` with
@@ -103,7 +103,7 @@ api-catalog = ["linkset", "whitetext-core/api-catalog"]
 # frame in `hypertxt::h2`. With `h1`, the client keeps what servers
 # advertise (`Client::alternatives`) and the server advertises
 # (`server::Builder::alt_svc`); nothing connects to alternatives.
-alt-svc = ["whitetext-core/alt-svc", "hypertxt-h2?/alt-svc"]
+alt-svc = ["whitetext-core/alt-svc", "whitetext-h2?/alt-svc"]
 
 # Extensions, passed on to `whitetext-core`; see its manifest.
 # WebDAV (RFC 4918) and bindings (RFC 5842): `hypertxt::webdav`.
@@ -148,8 +148,8 @@ signatures = ["security", "hypertxt-security/signatures"]
 
 [dependencies]
 whitetext-core = { workspace = true }
-hypertxt-h1 = { workspace = true, optional = true }
-hypertxt-h2 = { workspace = true, optional = true }
+whitetext-h1 = { workspace = true, optional = true }
+whitetext-h2 = { workspace = true, optional = true }
 hypertxt-security = { workspace = true, optional = true }
 hypertxt-ws = { workspace = true, optional = true }
 # Clears the passwords that the `Basic`, `Digest`, Mutual and SCRAM

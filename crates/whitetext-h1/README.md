@@ -1,4 +1,4 @@
-# hypertxt-h1
+# whitetext-h1
 
 The HTTP/1.1 low-level connection layer of hypertxt (RFC 9112): message
 syntax, body framing, persistent connections and `Upgrade`. Applications

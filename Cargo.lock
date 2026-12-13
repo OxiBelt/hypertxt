@@ -352,12 +352,12 @@ dependencies = [
 name = "hypertxt"
 version = "0.0.0-dev"
 dependencies = [
- "hypertxt-h1",
- "hypertxt-h2",
  "hypertxt-security",
  "hypertxt-ws",
  "tokio",
  "whitetext-core",
+ "whitetext-h1",
+ "whitetext-h2",
  "zeroize",
 ]
 
@@ -368,24 +368,6 @@ dependencies = [
  "hypertxt",
  "tokio",
 ]
-
-[[package]]
-name = "hypertxt-h1"
-version = "0.0.0-dev"
-dependencies = [
- "whitetext-core",
-]
-
-[[package]]
-name = "hypertxt-h2"
-version = "0.0.0-dev"
-dependencies = [
- "whitetext-core",
-]
-
-[[package]]
-name = "hypertxt-h3"
-version = "0.0.0-dev"
 
 [[package]]
 name = "hypertxt-security"
@@ -835,6 +817,24 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "whitetext-core"
+version = "0.0.0-dev"
+
+[[package]]
+name = "whitetext-h1"
+version = "0.0.0-dev"
+dependencies = [
+ "whitetext-core",
+]
+
+[[package]]
+name = "whitetext-h2"
+version = "0.0.0-dev"
+dependencies = [
+ "whitetext-core",
+]
+
+[[package]]
+name = "whitetext-h3"
 version = "0.0.0-dev"
 
 [[package]]

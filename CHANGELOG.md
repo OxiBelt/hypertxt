@@ -338,7 +338,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   closed, as it does for `PUT` and `DELETE`; a repeated `COPY` or `MOVE`
   may then report a different status, such as 404 when the first attempt
   had moved the source.
-- `hypertxt-h1`: HTTP/1.1 conformance fixes (RFC 9112, RFC 9110):
+- `whitetext-h1`: HTTP/1.1 conformance fixes (RFC 9112, RFC 9110):
   - a request whose last transfer coding is not `chunked` gets `400`, not
     `501`;
   - a response whose last coding is not `chunked` is read until the
@@ -358,7 +358,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   redirects and cache against nginx, httpd and hypertxt, and curl against
   the hypertxt server for preconditions, ranges, redirects, negotiation and
   HTTP/1.0.
-- `hypertxt-h2`: HTTP/2 conformance fixes (RFC 9113):
+- `whitetext-h2`: HTTP/2 conformance fixes (RFC 9113):
   - split `cookie` fields are joined into one with `; ` (§8.2.3);
   - fields that `connection` names are not sent (§8.2.2);
   - `http` and `https` requests without `:authority` or `host` are
@@ -470,7 +470,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   a media range such as `text/*`, 415 outside `Accept-Query`; quoted
   parameter values may hold obs-text, as RFC 9110 §5.6.4 allows) and
   `redirect_method` (§2.5); `HeaderName::ACCEPT_QUERY`.
-- `hypertxt-h1`: optimistic protocol transitions (RFC 9931). A server
+- `whitetext-h1`: optimistic protocol transitions (RFC 9931). A server
   response that refuses `CONNECT` closes the connection without reading
   the requests after it, whatever the request's `Connection` options;
   `CONNECT` requests with `Transfer-Encoding` or a non-zero
@@ -586,7 +586,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `Version`, `HeaderName`, `HeaderValue`, `HeaderMap`, `Scheme`,
   `Authority`, `PathAndQuery`, `Uri`, `RequestHead`, `ResponseHead`,
   `Request` and `Response`), re-exported at the root of `hypertxt`.
-- `hypertxt-h1`: HTTP/1.1 message syntax without I/O: request and response
+- `whitetext-h1`: HTTP/1.1 message syntax without I/O: request and response
   heads, trailer sections, body framing that refuses ambiguous
   `Content-Length` and `Transfer-Encoding` combinations, the chunked
   transfer coding and limits on peer-controlled input; and the
@@ -599,15 +599,15 @@ published crate of the workspace (docs/Maintenance.md#releases).
   peers, and an upgrade hook.
 - Docker end-to-end tests: `hypertxt-e2e` runs HTTP/1.1 as a client
   against nginx and Apache httpd and as a server for curl.
-- `hypertxt-h2`: the HTTP/2 framing layer (`frame`): decoding and encoding
+- `whitetext-h2`: the HTTP/2 framing layer (`frame`): decoding and encoding
   of every RFC 9113 frame type with the checks a frame needs on its own.
-- `hypertxt-h2`: HPACK field compression (`hpack`, RFC 7541) with bounded
+- `whitetext-h2`: HPACK field compression (`hpack`, RFC 7541) with bounded
   decoding of untrusted field blocks.
-- `hypertxt-h2`: the sans-I/O connection state machine (`conn`) for
+- `whitetext-h2`: the sans-I/O connection state machine (`conn`) for
   clients and servers, mapping messages onto the `whitetext-core` heads,
   with flow control driven by the application and limits against abusive
   peers. Server push is not supported.
-- `hypertxt-h2`: starting a connection from an HTTP/1.1 `Upgrade: h2c`
+- `whitetext-h2`: starting a connection from an HTTP/1.1 `Upgrade: h2c`
   (`Connection::client_upgraded`, `Connection::server_upgraded`,
   `Config::upgrade_settings`).
 - `hypertxt`: the server speaks HTTP/2 over cleartext (`h2c`) with prior
@@ -632,7 +632,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   for curl.
 - Extended `CONNECT` (RFC 8441), feature `extended-connect`:
   `RequestHead::protocol` in `whitetext-core`,
-  `SETTINGS_ENABLE_CONNECT_PROTOCOL` and `:protocol` in `hypertxt-h2`,
+  `SETTINGS_ENABLE_CONNECT_PROTOCOL` and `:protocol` in `whitetext-h2`,
   and tunnels such as WebSockets in the bodies of the `h2c` client and
   server of `hypertxt` (`server::Builder::extended_connect`). `CONNECT`
   streams refuse content lengths and trailers where RFC 9110 and RFC 9113
@@ -640,12 +640,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - Extensible priorities (RFC 9218), feature `priority`: the `Priority`
   field in `whitetext_core::priority`, `PRIORITY_UPDATE`,
   `SETTINGS_NO_RFC7540_PRIORITIES` and a response `Scheduler` in
-  `hypertxt-h2`, and the `h2c` server of `hypertxt` sends responses in
+  `whitetext-h2`, and the `h2c` server of `hypertxt` sends responses in
   the order of their priorities.
 - Alternative services (RFC 7838), feature `alt-svc`: the `Alt-Svc`
   field and a bounded cache of advertised alternatives in
   `whitetext_core::alt_svc`, re-exported as `hypertxt::alt_svc`, and the
-  `ALTSVC` frame in `hypertxt-h2` (`Event::AltSvc`,
+  `ALTSVC` frame in `whitetext-h2` (`Event::AltSvc`,
   `Connection::send_altsvc`); the server advertises alternatives
   (`server::Builder::alt_svc`) and the client keeps what servers advertise
   (`Client::alternatives`, `Client::network_changed`) without connecting
@@ -665,7 +665,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   hands a connection over for callers of `serve_connection`, and
   `server::Upgraded` is now `#[non_exhaustive]`; new error kinds
   `WebSocketHandshake`, `WebSocket` and `WebSocketSend`.
-- The `ORIGIN` frame (RFC 8336), feature `origin-frame` of `hypertxt-h2`
+- The `ORIGIN` frame (RFC 8336), feature `origin-frame` of `whitetext-h2`
   and `hypertxt`: `frame::OriginFrame`, `frame::encode_origin`, the
   bounded `origin::OriginSet`, `Config::initial_origin`,
   `Connection::origin_set`, `Connection::origin_misdirected`,

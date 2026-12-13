@@ -1,5 +1,5 @@
 //! The high-level server speaking HTTP/2 over cleartext (`h2c`), driven
-//! by the low-level `hypertxt-h2` client over loopback.
+//! by the low-level `whitetext-h2` client over loopback.
 
 #![cfg(all(feature = "h1", feature = "h2"))]
 // Test helpers outside `#[test]` functions fail loudly too.
