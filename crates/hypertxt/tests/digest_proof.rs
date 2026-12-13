@@ -50,7 +50,11 @@ enum Mode {
     /// without `stale=true`.
     Refuse,
     /// With another `rspauth`, and fresh for an hour.
+    #[cfg_attr(not(feature = "cache"), allow(dead_code, reason = "cache tests"))]
     CorruptFresh,
+    /// Without `Authentication-Info`, and fresh for an hour.
+    #[cfg_attr(not(feature = "cache"), allow(dead_code, reason = "cache tests"))]
+    StripFresh,
     /// `Authentication-Info` in one field line per parameter.
     Split,
     /// `Authentication-Info` with a `nextnonce` but no `rspauth`.
@@ -119,7 +123,7 @@ impl<S: Service> Service for Tamper<S> {
             .get(HeaderName::AUTHENTICATION_INFO)
             .map(|v| String::from_utf8(v.as_bytes().to_vec()).unwrap());
         let changed = match (mode, info) {
-            (Mode::Strip, Some(_)) => None,
+            (Mode::Strip | Mode::StripFresh, Some(_)) => None,
             (Mode::Corrupt | Mode::CorruptFresh, Some(info)) => {
                 let at = info.find("rspauth=\"").unwrap() + 9;
                 let flipped = if &info[at..=at] == "0" { "1" } else { "0" };
@@ -131,8 +135,11 @@ impl<S: Service> Service for Tamper<S> {
             (Mode::NextNonceOnly, Some(_)) => Some(format!("nextnonce=\"{}\"", fresh_nonce())),
             (_, info) => info,
         };
+        let status = response.status();
         let headers = response.headers_mut();
-        if mode == Mode::CorruptFresh {
+        if matches!(mode, Mode::CorruptFresh | Mode::StripFresh)
+            && status != StatusCode::UNAUTHORIZED
+        {
             headers.insert(
                 HeaderName::CACHE_CONTROL,
                 HeaderValue::from_bytes(b"max-age=3600").unwrap(),
@@ -550,6 +557,34 @@ mod revalidation {
         let asked = seen.lock().unwrap().len();
         assert_eq!(get(&client, &uri).await.unwrap(), StatusCode::OK);
         assert!(seen.lock().unwrap().len() > asked);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_response_is_not_stored() {
+        let (base, mode, seen) = start(Mode::StripFresh).await;
+        let client = cached(authenticator(&base).require_server_proof(true));
+        // The body may be copied before the refusal comes: try many
+        // times, as a race would not show at once.
+        for i in 0..40 {
+            let error = get(&client, &format!("{base}/fresh/{i}"))
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error.kind(), ErrorKind::Authentication(_)),
+                "{error:?}"
+            );
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        *mode.lock().unwrap() = Mode::Keep;
+        for i in 0..40 {
+            let asked = seen.lock().unwrap().len();
+            let status = get(&client, &format!("{base}/fresh/{i}")).await.unwrap();
+            assert_eq!(status, StatusCode::OK);
+            assert!(
+                seen.lock().unwrap().len() > asked,
+                "{i} served from the cache"
+            );
+        }
     }
 }
 
