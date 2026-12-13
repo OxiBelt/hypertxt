@@ -13,7 +13,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   any challenge (`initial`), answers each `401` (`respond`) and checks the
   response that the client returns (`finish`, given as
   `client::Completed`, which says whether the cache answered and gives the
-  `304` with which the server confirmed a stored response). A refused
+  `304` with which the server confirmed a stored response; the cache
+  stores a response, or takes the fields of such a `304`, only once the
+  session accepts it). A refused
   response fails the request with the new `ErrorKind::Authentication`.
   The client sends a request again at most `client::MAX_ROUNDS` (4) times,
   only while its body is in memory. `client::DigestAuthenticator` now

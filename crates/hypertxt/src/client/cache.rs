@@ -12,10 +12,11 @@ use hypertxt_core::{
     HeaderName, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri,
 };
 
-use super::{Client, Confirmation, OnInformational, Source};
+use super::{Client, Commit, Confirmation, OnInformational, Source};
 use crate::body::{Body, Frame};
 use crate::clock;
 use crate::error::Error;
+use tokio::sync::oneshot;
 
 /// Request fields with which the caller validates or selects on its own:
 /// such requests go to the origin as they are.
@@ -317,9 +318,7 @@ pub(super) async fn send(
         if only_if_cached {
             return Ok((gateway_timeout(), Source::Stored));
         }
-        return fetch(client, cache, key, head, body, on_informational)
-            .await
-            .map(network);
+        return fetch(client, cache, key, head, body, on_informational).await;
     };
     match hit.decision {
         BeforeRequest::Fresh | BeforeRequest::Stale => {
@@ -381,22 +380,21 @@ pub(super) async fn send(
             Ok((served, Source::Revalidated(confirmation)))
         }
         Revalidation::Modified(policy) => {
-            Ok((store(cache, key, &head, policy, response), Source::Network))
+            let (response, commit) = store(cache, key, &head, policy, response);
+            Ok((response, Source::Network(commit)))
         }
         // A `304` for another response: ask again without preconditions.
         _ => {
             cache.remove(hit.id);
             drop(response);
-            fetch(client, cache, key, head, replay, on_informational)
-                .await
-                .map(network)
+            fetch(client, cache, key, head, replay, on_informational).await
         }
     }
 }
 
 /// A response from the server, not the cache.
 fn network(response: Response<Body>) -> (Response<Body>, Source) {
-    (response, Source::Network)
+    (response, Source::Network(None))
 }
 
 /// The fields that describe request content (RFC 9110 §8), which the key
@@ -466,7 +464,7 @@ async fn forward(
 }
 
 /// Sends a request that the cache cannot answer and stores the response
-/// if it may.
+/// if it may, once the caller takes it.
 async fn fetch(
     client: &Client,
     cache: &MemoryCache,
@@ -474,25 +472,28 @@ async fn fetch(
     head: RequestHead,
     body: Body,
     on_informational: Option<&OnInformational>,
-) -> Result<Response<Body>, Error> {
+) -> Result<(Response<Body>, Source), Error> {
     let sent = clock::now();
     let response = client
         .transmit(Request::new(head.clone(), body), on_informational)
         .await?;
     let received = clock::now();
     let policy = CachePolicy::new(&cache.options, &head, &response.head, sent, received);
-    Ok(store(cache, key, &head, policy, response))
+    let (response, commit) = store(cache, key, &head, policy, response);
+    Ok((response, Source::Network(commit)))
 }
 
-/// `response`, whose body is copied into the cache as it is read if the
-/// response may be stored.
+/// `response`, whose body is copied as it is read if the response may be
+/// stored, with what stores it: the copy goes into the cache only once
+/// the body is complete and the commit ran, so a response that an
+/// authentication session refused is never stored.
 fn store(
     cache: &MemoryCache,
     key: CacheKey,
     request: &RequestHead,
     policy: CachePolicy,
     response: Response<Body>,
-) -> Response<Body> {
+) -> (Response<Body>, Option<Commit>) {
     let max = cache.max_body;
     let too_large = response
         .body
@@ -512,8 +513,12 @@ fn store(
                 .eq_ignore_ascii_case(b"chunked")
         });
     if !policy.is_storable() || too_large || transfer_coded {
-        return response;
+        return (response, None);
     }
+    let (taken, gate) = oneshot::channel::<()>();
+    let commit: Commit = Box::new(move || {
+        let _ = taken.send(());
+    });
     let (head, mut body) = response.into_parts();
     let (mut tx, mut out) = Body::channel(4);
     if let Some(length) = body.length() {
@@ -549,11 +554,13 @@ fn store(
                     }
                 }
                 Ok(Frame::Trailers(trailers)) => {
+                    let _ = tx.send_trailers(trailers).await;
                     // Trailer fields are not stored (§3.1).
-                    if let Some(copy) = copy {
+                    if let Some(copy) = copy
+                        && gate.await.is_ok()
+                    {
                         cache.insert(key, &request, policy, copy);
                     }
-                    let _ = tx.send_trailers(trailers).await;
                     return;
                 }
                 Err(error) => {
@@ -562,12 +569,15 @@ fn store(
                 }
             }
         }
-        if let Some(copy) = copy {
+        tx.finish();
+        // Dropped without running when the caller refused the response.
+        if let Some(copy) = copy
+            && gate.await.is_ok()
+        {
             cache.insert(key, &request, policy, copy);
         }
-        tx.finish();
     });
-    Response::new(head, out)
+    (Response::new(head, out), Some(commit))
 }
 
 /// The answer to `only-if-cached` when nothing stored can serve.
@@ -576,4 +586,49 @@ fn gateway_timeout() -> Response<Body> {
         ResponseHead::new(StatusCode::GATEWAY_TIMEOUT),
         Body::empty(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use hypertxt_core::{Method, ResponseHead, StatusCode, Uri};
+
+    use super::*;
+
+    /// A stored response, and the commit that stores it, for a `GET` of
+    /// `path` answered with a fresh `200`.
+    fn stored(cache: &MemoryCache, path: &str) -> (Response<Body>, Option<Commit>) {
+        let uri = Uri::from_bytes(format!("http://example.com{path}").as_bytes()).unwrap();
+        let request = RequestHead::from_uri(Method::GET, uri);
+        let mut head = ResponseHead::new(StatusCode::OK);
+        head.headers.insert(
+            HeaderName::CACHE_CONTROL,
+            hypertxt_core::HeaderValue::from_bytes(b"max-age=600").unwrap(),
+        );
+        let now = clock::now();
+        let policy = CachePolicy::new(&cache.options, &request, &head, now, now);
+        let key = CacheKey::new(&request).unwrap();
+        store(
+            cache,
+            key,
+            &request,
+            policy,
+            Response::new(head, Body::from("data")),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_response_is_stored_only_once_taken() {
+        let cache = MemoryCache::new(1 << 20);
+        let (refused, commit) = stored(&cache, "/refused");
+        // The whole body is read, and the copy is complete, before the
+        // response is refused.
+        assert_eq!(refused.body.collect().await.unwrap(), b"data");
+        tokio::task::yield_now().await;
+        drop(commit.unwrap());
+        let (taken, commit) = stored(&cache, "/taken");
+        commit.unwrap()();
+        assert_eq!(taken.body.collect().await.unwrap(), b"data");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert_eq!(cache.len(), 1);
+    }
 }
