@@ -39,6 +39,9 @@ hypertxt = { path = "../hypertxt", default-features = false, features = [
     "query",
     # The incremental POST scenarios (RFC 10036).
     "incremental",
+    # The authentication scenarios (src/auth.rs).
+    "basic",
+    "bearer",
 ] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 

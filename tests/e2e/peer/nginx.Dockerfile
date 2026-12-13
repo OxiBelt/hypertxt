@@ -8,5 +8,8 @@ COPY nginx-dav.conf /etc/nginx/hypertxt-e2e-dav.conf
 # The WebDAV tree; the workers run as `nginx`, the default user of the build.
 RUN mkdir -p /var/lib/hypertxt-e2e/dav && chown nginx:nginx /var/lib/hypertxt-e2e/dav
 COPY nginx-fields.conf /etc/nginx/hypertxt-e2e-fields.conf
+# The authentication scenarios: `Basic` for the test user (no secret).
+COPY nginx-auth.conf /etc/nginx/hypertxt-e2e-auth.conf
+COPY htpasswd /etc/nginx/hypertxt-e2e.htpasswd
 COPY e2e.txt /usr/share/hypertxt-e2e/e2e.txt
 CMD ["nginx", "-c", "/etc/nginx/hypertxt-e2e.conf", "-g", "daemon off;"]

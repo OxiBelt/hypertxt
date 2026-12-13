@@ -15,4 +15,6 @@ RUN mkdir /usr/local/apache2/hypertxt-e2e/dav /usr/local/apache2/hypertxt-e2e-da
         /usr/local/apache2/hypertxt-e2e-dav-lock
 # The body of the header-field scenarios, served with their fields.
 COPY e2e.txt /usr/local/apache2/hypertxt-e2e/fields
+# The authentication scenarios: `Basic` for the test user (no secret).
+COPY htpasswd /usr/local/apache2/conf/hypertxt-e2e.htpasswd
 CMD ["httpd-foreground", "-f", "/usr/local/apache2/conf/hypertxt-e2e.conf"]

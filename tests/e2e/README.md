@@ -125,6 +125,34 @@ harness starts one `hypertxt-e2e` server per protocol, reachable as
 harness unit tests check that every capability runs both ways in some
 suite, and QUERY and the incremental POST from curl and from hypertxt.
 
+## Authentication scenarios
+
+[`security.py`](security.py) defines the scenarios of HTTP authentication,
+which run last, for the cleartext protocols hypertxt has (`http1`, `h2c`):
+
+- **Peer servers**: curl and `hypertxt-e2e auth-client` against the
+  schemes the suite's server has on `/auth/<scheme>`: `Basic` (RFC 7617)
+  on nginx ([nginx-auth.conf](peer/nginx-auth.conf)) and httpd
+  ([httpd.conf](peer/httpd.conf)), with the test user of
+  [htpasswd](peer/htpasswd).
+- **hypertxt server**: curl and the hypertxt client against
+  `hypertxt-e2e auth-server`, reachable as `auth-<protocol>` on port 8091,
+  for `Basic` and `Bearer` (RFC 6750).
+
+Every scenario runs twice: with the right secret, where the response must
+be 200 with the plain scenarios' body, and with a wrong one, where it must
+be 401 (curl also checks the scheme of `WWW-Authenticate`). The hypertxt
+client answers the challenges with its authenticator, so its requests
+start without credentials; curl sends them on the first request. The
+credentials are test values: `allow_insecure_http` lets the hypertxt
+client send them over `http` on the run's own network until the TLS
+integration.
+
+The peer's commands are `auth-server <protocol> <port>` and
+`auth-client <protocol> <scheme> <url> <secret>`, which prints the final
+status, a newline, the HTTP version, a newline and the body, and exits with
+1 only when no response came or the authenticator refused the response.
+
 ## Extension scenarios
 
 [`extensions.py`](extensions.py) defines scenarios of HTTP extensions. As
