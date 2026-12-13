@@ -908,6 +908,59 @@ messages of RFC 5802):
   its response gets `Authentication-Info`; a failed one gets the first
   challenge again, and a malformed message `400`.
 
+With `h1`, `mutual` adds `client::MutualAuthenticator` and
+`server::RequireMutual` (RFC 8120, with the KAM3 algorithms of RFC 8121):
+
+- The authenticator works only through the request's session. A 401-INIT of
+  its protection space whose validation method is `host` (the TLS methods
+  need channel bindings that this phase cannot give) and whose `auth-scope`
+  covers the origin gets a req-KEX-C1, built by `mutual::Client` for the
+  request's scheme, host and port (the `vh` of `validation=host`), and the
+  401-KEX-S1 of that realm gets the session's req-VFY-C. The response must
+  then carry `vks` in `Authentication-Info` for the session's `sid` and the
+  request's nonce number, or the request fails with
+  `ErrorKind::Authentication`; so does a response other than `401` to a
+  req-KEX-C1 (RFC 8120 §2.2, §10.1). Unlike the RFC's step 3 to 11, a
+  response without `vks` to a req-VFY-C sent before any challenge fails too:
+  accepting it as unauthenticated would let an attacker strip the proof, and
+  the client cannot tell the caller which responses were authenticated. A
+  request sends one req-KEX-C1 at most; a `401` to a req-VFY-C goes to the
+  caller (the server refused the password), but for a 401-STALE to a reused
+  session, which gets one new key exchange. Verified sessions are kept
+  behind a lock (at most 8, one per server and realm, for the `time` of the
+  401-KEX-S1) and reused (§2.3, case B): a request to the session's server
+  whose path the `path` of the 401-KEX-S1 covers
+  (`mutual::ClientSession::covers`: absolute paths or URIs of that server,
+  segment-wise prefixes, nothing for a path with a dot segment) or that the
+  session authenticated before (§5.1, the last 16) goes out from `initial`
+  with the session's next req-VFY-C, when exactly one session matches; a
+  401-INIT of a kept session's realm to a request without credentials gets
+  that session's req-VFY-C (§10.2, steps 7 and 8). Any `401` to a reused
+  session's req-VFY-C, a failed check or exhausted nonce numbers discard
+  the session. Over `http` the password is not exposed to eavesdroppers or
+  offline guessing, but the verifiers cover neither requests nor responses,
+  which an attacker on the path can read and change: the authenticator
+  answers an `http` origin only after `allow_insecure_http`, like the other
+  password schemes.
+- The wrapper drives a `mutual::Server` for one realm at one
+  `mutual::Target`, with `validation=host` only. A request without Mutual
+  credentials gets 401-INIT; a req-KEX-C1 gets 401-KEX-S1 from the user's
+  stored `J(pi)` that the caller's synchronous lookup returns, or from the
+  module's fake session for an unknown user, so that a wrong password and an
+  unknown user both end in the same 401-INIT with `auth-failed`. Sessions
+  wait in a bounded in-memory store under their random `sid` (4096 and the
+  configuration's `time`, at least 60 s, by default), each behind its own
+  lock, and serve each req-VFY-C through the module's `nc` window: an
+  unknown or expired `sid` and a repeated or out-of-window `nc` get
+  401-STALE (the latter ends the session), a wrong verifier 401-INIT with
+  `auth-failed` (a session not yet verified is then dropped), malformed
+  credentials `400`. A verified request reaches the service with the
+  identity of a second lookup, and its response gets `Authentication-Info`
+  with `vks`; a user that the lookup no longer knows loses the session.
+  When the store is full, the oldest session is dropped, which can only
+  make its requests meet 401-STALE; a client that starts more key exchanges
+  per lifetime than the store holds pushes out the sessions of others.
+
 TLS-only rules, such as sending `Bearer` tokens over TLS only, wait for the
 TLS integration; until then the opt-in above stands in for them.
 

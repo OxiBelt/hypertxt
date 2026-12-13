@@ -111,6 +111,9 @@ cargo clippy -p hypertxt --all-targets --no-default-features --features h1,diges
 cargo clippy -p hypertxt --all-targets --no-default-features --features scram --locked -- -D warnings
 cargo clippy -p hypertxt --all-targets --no-default-features --features h1,scram --locked -- -D warnings
 cargo clippy -p hypertxt --all-targets --no-default-features --features h1,scram,rustcrypto --locked -- -D warnings
+cargo clippy -p hypertxt --all-targets --no-default-features --features mutual --locked -- -D warnings
+cargo clippy -p hypertxt --all-targets --no-default-features --features h1,mutual --locked -- -D warnings
+cargo clippy -p hypertxt --all-targets --no-default-features --features h1,mutual,rustcrypto --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features basic --locked -- -D warnings
 cargo clippy -p hypertxt-security --all-targets --no-default-features --features bearer --locked -- -D warnings

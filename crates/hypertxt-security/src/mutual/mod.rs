@@ -39,7 +39,9 @@
 //! - client: [`Client`] holds the prepared username and password and
 //!   starts a key exchange for an [`AuthRealm`]; the [`ClientKex`] it
 //!   returns takes the 401-KEX-S1 and becomes a [`ClientSession`], which
-//!   numbers the requests of the session and checks each 200-VFY-S;
+//!   numbers the requests of the session, checks each 200-VFY-S and tells
+//!   which request paths the `path` of the 401-KEX-S1 covers
+//!   ([`ClientSession::covers`]);
 //! - server: [`Server`] builds the 401-INIT and 401-STALE challenges,
 //!   answers a req-KEX-C1 with the user's [`StoredCredentials`] (or none,
 //!   for an unknown user) and a [`ServerSession`] to keep under its `sid`,

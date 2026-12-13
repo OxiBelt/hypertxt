@@ -299,8 +299,11 @@ pub(super) fn authorize(head: &mut RequestHead, credentials: &Credentials) {
 /// The field lines of a list-based field as one value (RFC 9110 §5.3), or
 /// `None` without any.
 #[cfg_attr(
-    not(any(feature = "digest-auth", feature = "scram")),
-    allow(dead_code, reason = "only the Digest and SCRAM sessions read it")
+    not(any(feature = "digest-auth", feature = "mutual", feature = "scram")),
+    allow(
+        dead_code,
+        reason = "only the Digest, Mutual and SCRAM sessions read it"
+    )
 )]
 pub(super) fn join<'v>(lines: impl Iterator<Item = &'v HeaderValue>) -> Option<Vec<u8>> {
     let mut joined: Option<Vec<u8>> = None;

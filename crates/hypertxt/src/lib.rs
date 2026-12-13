@@ -101,6 +101,8 @@
 //! | `basic` | `client::BasicAuthenticator` | `server::RequireBasic` |
 //! | `bearer` | `client::BearerAuthenticator` | `server::RequireBearer` |
 //! | `digest-auth` | `client::DigestAuthenticator` | `server::RequireDigest` |
+//! | `scram` | `client::ScramAuthenticator` | `server::RequireScram` |
+//! | `mutual` | `client::MutualAuthenticator` | `server::RequireMutual` |
 //!
 //! The authenticators send credentials only to their
 //! `client::ProtectionSpace` (an origin and, optionally, a realm), and

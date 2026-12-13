@@ -330,3 +330,52 @@ fn secrets_stay_out_of_debug() {
     assert!(!debug.contains("z:"), "{debug}");
     s.server.verify(&mut s.session, &vfy_c).unwrap();
 }
+
+#[test]
+fn session_paths() {
+    let algorithm = Algorithm::IsoKam3EcP256Sha256;
+    let session = |path: Option<&str>| {
+        let mut config = ServerConfig::new(space(algorithm));
+        config.path = path.map(String::from);
+        let server = Server::new(provider(), target(), config).unwrap();
+        let client = Client::new(provider(), target(), "alice", "p").unwrap();
+        let (kex_c1, kex) = client.key_exchange(server.space()).unwrap();
+        let (kex_s1, _) = server.key_exchange(&kex_c1, None).unwrap();
+        let MutualChallenge::KexS1(kex_s1) = wire_challenge(&kex_s1.to_challenge().unwrap()) else {
+            panic!("not a 401-KEX-S1");
+        };
+        kex.finish(&kex_s1).unwrap()
+    };
+    let none = session(None);
+    assert_eq!(none.target(), &target());
+    assert!(!none.covers("/"));
+    let list = session(Some(
+        "/api  /docs/ HTTP://WWW.example.com:8080/abs http://www.example.com/port \
+         https://www.example.com:8080/tls http://other.example.com:8080/host \
+         /q?x relative http://www.example.com:08080/zero",
+    ));
+    for covered in [
+        "/api", "/api/", "/api/x?y", "/api#f", "/docs/a", "/abs", "/abs/b",
+    ] {
+        assert!(list.covers(covered), "{covered}");
+    }
+    for uncovered in [
+        "/apis",
+        "/docs",
+        "/port",
+        "/tls",
+        "/host",
+        "/q",
+        "/q?x",
+        "relative",
+        "/zero",
+        "",
+        "/api/../admin",
+        "/api/%2e%2E/admin",
+        "/api/./x",
+        "api",
+    ] {
+        assert!(!list.covers(uncovered), "{uncovered}");
+    }
+    assert!(session(Some("http://www.example.com:8080")).covers("/any"));
+}

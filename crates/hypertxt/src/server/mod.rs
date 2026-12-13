@@ -21,12 +21,12 @@
 //! With the `query` feature, [`query`] checks QUERY requests (RFC 10008)
 //! and builds the responses that refuse them.
 //!
-//! With the `basic`, `bearer`, `digest-auth` and `scram` features,
-//! [`RequireBasic`], [`RequireBearer`], [`RequireDigest`] and
-//! [`RequireScram`] wrap an [`AuthenticatedService`] so that only
-//! requests with credentials of that scheme (RFC 7617, RFC 6750, RFC
-//! 7616, RFC 7804) that a caller's check accepts reach it; others get the
-//! scheme's challenge.
+//! With the `basic`, `bearer`, `digest-auth`, `scram` and `mutual`
+//! features, [`RequireBasic`], [`RequireBearer`], [`RequireDigest`],
+//! [`RequireScram`] and [`RequireMutual`] wrap an
+//! [`AuthenticatedService`] so that only requests with credentials of
+//! that scheme (RFC 7617, RFC 6750, RFC 7616, RFC 7804, RFC 8120) that a
+//! caller's check accepts reach it; others get the scheme's challenge.
 //!
 //! Request and response bodies are never buffered whole: a service reads
 //! the request content as it arrives and can send its response, and
@@ -70,6 +70,7 @@
     feature = "basic",
     feature = "bearer",
     feature = "digest-auth",
+    feature = "mutual",
     feature = "scram"
 ))]
 mod auth;
@@ -87,6 +88,8 @@ mod early_data;
 #[cfg(feature = "h2")]
 mod h2;
 mod informational;
+#[cfg(feature = "mutual")]
+mod mutual;
 #[cfg(feature = "negotiation")]
 mod negotiation;
 #[cfg(feature = "query")]
@@ -112,6 +115,7 @@ use crate::body::Body;
     feature = "basic",
     feature = "bearer",
     feature = "digest-auth",
+    feature = "mutual",
     feature = "scram"
 ))]
 pub use auth::AuthenticatedService;
@@ -127,6 +131,8 @@ pub use digest::{DEFAULT_MAX_NONCES, NONCE_COUNT_WINDOW, RequireDigest};
 #[cfg(feature = "early-data")]
 pub use early_data::RejectEarlyData;
 pub use informational::Informational;
+#[cfg(feature = "mutual")]
+pub use mutual::{DEFAULT_MAX_MUTUAL_SESSIONS, RequireMutual};
 #[cfg(feature = "negotiation")]
 pub use negotiation::choose_media_type;
 #[cfg(feature = "range")]
