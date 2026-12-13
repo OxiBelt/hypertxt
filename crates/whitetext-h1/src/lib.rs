@@ -4,7 +4,7 @@
 //! I/O: it turns bytes into the message types of `whitetext-core` and back.
 //! It is meant to be usable on its own by applications, proxies and test
 //! tools that drive the I/O themselves; the high-level API of the
-//! `hypertxt` crate builds on it.
+//! `whitetext` crate builds on it.
 //!
 //! - [`parse`]: request and response heads and trailer sections;
 //! - [`write`](mod@write): the same, serialized;

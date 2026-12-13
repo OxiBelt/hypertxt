@@ -5,7 +5,7 @@
 hypertxt has a Cargo workspace (`whitetext-core`, `whitetext-h1`,
 `whitetext-h2`, `whitetext-security`, `whitetext-ws`, the unpublished
 placeholder `whitetext-h3`, the crate
-applications depend on, `hypertxt`, and the unpublished end-to-end peer
+applications depend on, `whitetext`, and the unpublished end-to-end peer
 `hypertxt-e2e`) described in
 [Architecture](Architecture.md), with no published releases. The
 [contributor guide](../CONTRIBUTING.md) owns workflow and commit rules; the
@@ -119,8 +119,8 @@ browntls primitives are released and can back a second provider.
 
 | Dependency | Used by | Why | Review notes |
 |---|---|---|---|
-| `tokio` (`>= 1.53`, the newest LTS line, as in browntls) | `hypertxt` | The runtime of the high-level API: TCP sockets, I/O traits, tasks, channels and timers (features `net`, `io-util`, `rt`, `sync`, `time`, `macros`) | MIT; the de facto Rust async runtime, maintained by the Tokio project. Its transitive dependencies (`mio`, `socket2`, `libc` or `windows-sys`, `bytes`, `pin-project-lite`, and `tokio-macros` with `syn`, `quote`, `proc-macro2`, `unicode-ident` at build time) are MIT or Apache-2.0 (`unicode-ident` also Unicode-3.0) and come from crates.io. They contain `unsafe` code for system calls and buffers; no build scripts run beyond the proc-macro crates. |
-| `zeroize` (`1.8`) | `whitetext-security`; `hypertxt` (`basic`, `digest-auth`) | Clears key material (the padded HMAC key block, PBKDF2 blocks, hash outputs) when dropped; the RustCrypto hashes use its `zeroize` feature to clear their states, which hold keyed HMAC states. In `hypertxt`, clears the passwords that the `Basic` and `Digest` authenticators of the client and the `Basic` logins of the server hold | Apache-2.0 OR MIT; RustCrypto. No dependencies with the `alloc` feature; `unsafe` volatile writes and a compiler fence, which is its purpose. Already a dependency of `aes-gcm`. |
+| `tokio` (`>= 1.53`, the newest LTS line, as in browntls) | `whitetext` | The runtime of the high-level API: TCP sockets, I/O traits, tasks, channels and timers (features `net`, `io-util`, `rt`, `sync`, `time`, `macros`) | MIT; the de facto Rust async runtime, maintained by the Tokio project. Its transitive dependencies (`mio`, `socket2`, `libc` or `windows-sys`, `bytes`, `pin-project-lite`, and `tokio-macros` with `syn`, `quote`, `proc-macro2`, `unicode-ident` at build time) are MIT or Apache-2.0 (`unicode-ident` also Unicode-3.0) and come from crates.io. They contain `unsafe` code for system calls and buffers; no build scripts run beyond the proc-macro crates. |
+| `zeroize` (`1.8`) | `whitetext-security`; `whitetext` (`basic`, `digest-auth`) | Clears key material (the padded HMAC key block, PBKDF2 blocks, hash outputs) when dropped; the RustCrypto hashes use its `zeroize` feature to clear their states, which hold keyed HMAC states. In `whitetext`, clears the passwords that the `Basic` and `Digest` authenticators of the client and the `Basic` logins of the server hold | Apache-2.0 OR MIT; RustCrypto. No dependencies with the `alloc` feature; `unsafe` volatile writes and a compiler fence, which is its purpose. Already a dependency of `aes-gcm`. |
 | `md-5`, `sha1`, `sha2` (`0.11`, feature `zeroize`; `oid` for `sha1` and `sha2`) | `whitetext-security` (`rustcrypto`) | Hashes of the RustCrypto provider: MD5 for Digest authentication with older peers (RFC 7616), SHA-1 for SCRAM-SHA-1 and HOBA (RFC 7804, RFC 7486), the SHA-2 family for everything else; `oid` names the hash in the `DigestInfo` of RSASSA-PKCS1-v1_5 | MIT OR Apache-2.0; RustCrypto. `no_std`, default features off. They pull `digest`, `block-buffer`, `crypto-common`, `hybrid-array`, `typenum`, `ctutils`, `cmov`, `cpubits`, `cfg-if` and `cpufeatures` (CPU detection with `unsafe` `cpuid`, a build script that only reads the target), all MIT OR Apache-2.0 from crates.io; `sha2` and `sha1` use `unsafe` SIMD intrinsics behind runtime detection. |
 | `aes-gcm` (`0.11`, features `aes`, `zeroize`) | `whitetext-security` (`rustcrypto`) | AES-128-GCM of the RustCrypto provider, for the `aes128gcm` content coding (RFC 8188) | Apache-2.0 OR MIT; RustCrypto, constant-time AES and GHASH with hardware backends (AES-NI, PCLMULQDQ, ARMv8) behind runtime detection, which use `unsafe` intrinsics. It pulls `aead`, `aes`, `cipher`, `ctr`, `ghash`, `polyval`, `universal-hash` and `inout`, all MIT OR Apache-2.0 from crates.io. Default features (`alloc`, `getrandom`) are off. |
 | `getrandom` (`0.4`, default features off) | `whitetext-security` (`rustcrypto`) | Random bytes from the operating system for nonces, salts and keys | MIT OR Apache-2.0; rust-random. System calls through `libc` (or `windows-sys`, `r-efi`, `wasip2` on those targets) in `unsafe` code; its build script and `libc`'s only read the target. |
@@ -170,7 +170,7 @@ between the workspace crates are `=0.0.0-dev`, and nothing is published
 (`publish = false` in `[workspace.package]`). The released crates are listed
 in publication order in `RELEASE_CRATES` of
 `scripts/release/release_contract.py`: `whitetext-core`, `whitetext-h1`,
-`whitetext-h2`, `whitetext-security`, `whitetext-ws`, then `hypertxt`.
+`whitetext-h2`, `whitetext-security`, `whitetext-ws`, then `whitetext`.
 `whitetext-h3` and `hypertxt-e2e` are not released. The repository checks
 run `release_contract.py check-dev` on every change, and the Rust
 workflow's package job runs `release_contract.py package-check`, which
@@ -257,7 +257,7 @@ same staged archives:
    Revoke the token and remove the worktree with
    `git worktree remove --force "$release_tmp/stage"`.
 3. In each crate's Trusted Publishing settings on crates.io, add GitHub
-   owner `OxiBelt`, repository `hypertxt`, workflow filename
+   owner `OxiBelt`, repository `whitetext`, workflow filename
    `publish-crates.yml` and environment `crates-io`, and enable Trusted
    Publishing Only.
 4. Publish the GitHub draft. The workflow finds every crate on crates.io

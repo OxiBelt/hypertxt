@@ -1,0 +1,159 @@
+//! hypertxt: an HTTP library with high-level and low-level APIs for
+//! HTTP/1.1 and HTTP/2 (`h2` over TLS and `h2c` over cleartext TCP).
+//! HTTP/3 will follow once the QUIC library it builds on exists.
+//!
+//! This is the crate an application depends on. Its root holds the
+//! protocol-independent types of `whitetext-core` ([`Method`],
+//! [`StatusCode`], [`HeaderMap`], [`Request`], [`Response`] and the
+//! others) and the high-level API on Tokio:
+//!
+//! - [`client::Client`]: sends requests, with a pool of persistent
+//!   connections;
+//! - [`server::Server`]: answers requests with a [`server::Service`];
+//! - [`Body`]: request and response bodies, in memory or streamed;
+//! - [`clock`]: the system clock for the [`date::HttpDate`] of fields.
+//!
+//! The high-level API speaks HTTP/1.1 over TCP, and HTTP/2 over cleartext
+//! (`h2c`) with the `h2` feature: the server with prior knowledge or after
+//! `Upgrade`, the client with prior knowledge. HTTPS waits for the TLS
+//! integration. Each protocol is also a feature that adds its
+//! low-level crate as a module, for applications that drive the I/O
+//! themselves:
+//!
+//! | Feature | Module | Crate | Protocol |
+//! |---|---|---|---|
+//! | `h1` (default) | `whitetext::h1` | `whitetext-h1` | HTTP/1.1 |
+//! | `h2` (default) | `whitetext::h2` | `whitetext-h2` | HTTP/2 (`h2`, `h2c`) |
+//! | `ws` | `whitetext::ws` | `whitetext-ws` | WebSocket (RFC 6455) |
+//!
+//! Optional HTTP semantics are features too, each the sans-I/O module of
+//! `whitetext-core` with the same name plus what the client and server do
+//! with it:
+//!
+//! | Feature | Module | Client and server |
+//! |---|---|---|
+//! | `auth` | `whitetext::auth` (RFC 9110 §11) | `client::Authenticator` answers `401` challenges |
+//! | `cache` | `whitetext::cache` (RFC 9111) | `client::Builder::cache` with a `client::MemoryCache` |
+//! | `conditional` | `whitetext::conditional` (RFC 9110 §13) | `server::check_preconditions` answers `304` and `412` |
+//! | `negotiation` | `whitetext::negotiation` (RFC 9110 §12) | `server::choose_media_type` answers `406` |
+//! | `range` | `whitetext::range` (RFC 9110 §14) | `server::respond_with_ranges` answers `206` and `416` |
+//! | `redirect` | `whitetext::redirect` (RFC 9110 §15.4) | `client::Builder::follow_redirects` |
+//! | `iri` | `whitetext::iri` (RFC 3987) | |
+//! | `origin` | `whitetext::origin` (RFC 6454) | |
+//!
+//! The optional field syntaxes of `whitetext-core` are features of the same
+//! name, re-exported at the root with the other shared types:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `sf` (default) | `whitetext::sf` | Structured Field Values (RFC 9651) |
+//! | `ext-value` (default) | `whitetext::ext_value` | Extended parameter values (RFC 8187) |
+//! | `content-disposition` (default) | `whitetext::content_disposition` | `Content-Disposition` (RFC 6266) |
+//! | `link` (default) | `whitetext::link` | The `Link` field (RFC 8288) |
+//! | `uri-template` (default) | `whitetext::uri_template` | URI Templates (RFC 6570) |
+//! | `link-template` (default) | `whitetext::link_template` | The `Link-Template` field (RFC 9652) |
+//! | `client-hints` (default) | `whitetext::client_hints` | The `Accept-CH` field (RFC 8942) |
+//! | `deprecation` (default) | `whitetext::deprecation` | The `Deprecation` field (RFC 9745) |
+//! | `sunset` (default) | `whitetext::sunset` | The `Sunset` field (RFC 8594) |
+//! | `json` (default) | `whitetext::json` | JSON (RFC 8259) |
+//! | `problem-details` (default) | `whitetext::problem_details` | Problem Details for HTTP APIs (RFC 9457) |
+//! | `linkset` (default) | `whitetext::linkset` | Link sets (RFC 9264) |
+//! | `query` (default) | `whitetext::query` | The QUERY method's fields and checks (RFC 10008) |
+//! | `incremental` (default) | `whitetext::incremental` | Incremental forwarding of messages (RFC 10036) |
+//! | `api-catalog` (default) | `whitetext::api_catalog` | API catalogs (RFC 9727) |
+//!
+//! HTTP extensions are features too, off by default; each enables the
+//! sans-I/O part in the low-level crates and the high-level API on top:
+//!
+//! | Feature | RFC | High-level API |
+//! |---|---|---|
+//! | `extended-connect` | RFC 8441 | `server::Builder::extended_connect`, [`RequestHead::protocol`] in the `h2c` client |
+//! | `priority` | RFC 9218 | `whitetext::priority`; the `h2c` server sends responses in the order of their priorities |
+//! | `alt-svc` | RFC 7838 | `whitetext::alt_svc`, `server::Builder::alt_svc`, `client::Client::alternatives` |
+//! | `origin-frame` | RFC 8336 | None yet: `whitetext::h2` only, since the frame applies to `h2` over TLS |
+//! | `ws` | RFC 6455 | With `h1`, `whitetext::websocket`: `ws://` in the client and the server, over `h2c` with `extended-connect` |
+//!
+//! The optional field syntaxes of `whitetext-core` are features of the same
+//! name, re-exported at the root with the other shared types:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `sf` (default) | `whitetext::sf` | Structured Field Values (RFC 9651) |
+//!
+//! Extensions are features as well: `webdav` adds `whitetext::webdav`,
+//! WebDAV (RFC 4918, RFC 5842), with a client on `client::Client` and a
+//! file system server; `patch` adds `whitetext::patch` (RFC 5789);
+//! `early-data` adds `whitetext::early_data` (RFC 8470) and a server
+//! wrapper that answers 425 (Too Early); `delta` adds `whitetext::delta`,
+//! the negotiation of delta encoding (RFC 3229); `tcn` adds
+//! `whitetext::tcn`, transparent content negotiation (RFC 2295).
+//!
+//! The `security` feature adds the HTTP security mechanisms of
+//! `whitetext-security` as `whitetext::security`, with the cryptography
+//! provider of the `rustcrypto` feature (on by default). Each mechanism is
+//! a feature of the same name that turns `security` on: `basic`, `bearer`,
+//! `digest-auth`, `digest-fields`, `ece`, `hoba`, `mutual`, `precis`,
+//! `scram` and `signatures`. With `h1`, the authentication schemes also
+//! reach the client and the server:
+//!
+//! | Feature | Client | Server |
+//! |---|---|---|
+//! | `basic` | `client::BasicAuthenticator` | `server::RequireBasic` |
+//! | `bearer` | `client::BearerAuthenticator` | `server::RequireBearer` |
+//! | `digest-auth` | `client::DigestAuthenticator` | `server::RequireDigest` |
+//! | `scram` | `client::ScramAuthenticator` | `server::RequireScram` |
+//! | `mutual` | `client::MutualAuthenticator` | `server::RequireMutual` |
+//!
+//! The authenticators send credentials only to their
+//! `client::ProtectionSpace` (an origin and, optionally, a realm), and
+//! over `http` only by explicit opt-in.
+//!
+//! ```no_run
+//! # #[cfg(feature = "h1")]
+//! # async fn run() -> Result<(), whitetext::Error> {
+//! let client = whitetext::client::Client::new();
+//! let response = client.get("http://example.com/").await?;
+//! println!("{}", response.status());
+//! let body = response.body.collect().await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! See the
+//! [architecture](https://github.com/OxiBelt/whitetext/blob/main/docs/Architecture.md)
+//! and the
+//! [roadmap](https://github.com/OxiBelt/whitetext/blob/main/docs/Roadmap.md).
+
+mod body;
+#[cfg(feature = "h1")]
+pub mod client;
+pub mod clock;
+mod error;
+#[cfg(all(feature = "h1", feature = "h2"))]
+mod http2;
+#[cfg(feature = "h1")]
+pub mod server;
+#[cfg(feature = "webdav")]
+pub mod webdav;
+#[cfg(all(feature = "ws", feature = "h1"))]
+pub mod websocket;
+
+pub use body::{Body, BodySender, Frame};
+pub use error::{Error, ErrorKind};
+#[doc(inline)]
+pub use whitetext_core::*;
+
+#[cfg(feature = "h1")]
+#[doc(inline)]
+pub use whitetext_h1 as h1;
+
+#[cfg(feature = "h2")]
+#[doc(inline)]
+pub use whitetext_h2 as h2;
+
+#[cfg(feature = "security")]
+#[doc(inline)]
+pub use whitetext_security as security;
+#[cfg(feature = "ws")]
+#[doc(inline)]
+pub use whitetext_ws as ws;

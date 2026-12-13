@@ -1,0 +1,514 @@
+//! A WebDAV server of a directory tree.
+
+mod dead;
+mod files;
+mod locks;
+mod path;
+mod props;
+mod transfer;
+
+use std::fs::Metadata;
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use whitetext_core::webdav::xml::{Element, Limits};
+use whitetext_core::webdav::{Condition, IfHeader, IfResolver, LockTable, SimpleRef};
+
+use crate::server::Service;
+use crate::{Body, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode};
+
+use dead::DeadProperties;
+use path::DavPath;
+
+/// The media type of WebDAV response bodies (RFC 4918 §8.2).
+const XML: HeaderValue = HeaderValue::from_static("application/xml; charset=\"utf-8\"");
+
+/// Fields of RFC 9110 the core crate has no constants for.
+const ALLOW_FIELD: HeaderName = HeaderName::from_static("allow");
+const ETAG_FIELD: HeaderName = HeaderName::from_static("etag");
+const LAST_MODIFIED: HeaderName = HeaderName::from_static("last-modified");
+const CONTENT_RANGE: HeaderName = HeaderName::from_static("content-range");
+
+/// The methods the server answers, for `Allow`.
+const ALLOW: HeaderValue = HeaderValue::from_static(
+    "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK",
+);
+
+/// A WebDAV server of a directory tree (RFC 4918 classes 1 and 2): a
+/// [`Service`] that maps request paths to files under a root directory.
+///
+/// Paths are percent-decoded once into names that must be valid file
+/// names on every platform; `.` and `..` segments, separators, control
+/// characters, symbolic links below the root and, on Windows, its device
+/// names are refused, so a request never reaches outside the root.
+/// Listings and copies leave out files the server does not serve (links,
+/// names it refuses); they go with their collection when it is deleted,
+/// and a `MOVE` across file systems that would leave them behind is
+/// refused. Dead properties are kept in memory, within a size limit, and
+/// are lost when the server stops. Entity tags come from the file length
+/// and modification time.
+///
+/// Write locks (`LOCK`, `UNLOCK`, exclusive and shared, depth 0 and
+/// infinity) are kept in memory and lost when the server stops; a
+/// changing method needs the token of each lock on the resources it
+/// changes, in its `If` field, or gets 423 (Locked). Lock tokens are
+/// `urn:uuid:` URIs, unique but not secret: `DAV:lockdiscovery` shows
+/// them to every client (RFC 4918 §6.5). Locks protect request paths: on
+/// a file system that ignores case, another spelling of a locked path is
+/// not locked. The server checks locks before a write and, for `PUT`,
+/// again before the new content replaces the old, but does not hold them
+/// during the file operation: a `LOCK` that arrives meanwhile is granted
+/// on what the write leaves. As clients expect, an `If` state token of an
+/// unmapped path inside a depth infinity lock matches that lock, though
+/// RFC 4918 §10.4.4 gives unmapped paths no state.
+///
+/// The server does not authenticate: an application that needs it wraps
+/// the service and checks requests before passing them on. Without
+/// principals, any client that submits a lock's token may use, refresh
+/// or remove the lock.
+///
+/// The server checks for symbolic links before it opens, renames or
+/// removes a file, by path; a local user who can write in the tree could
+/// swap a directory for a link in between. Serve a tree that only the
+/// server and trusted users can change. Another mount of one of the
+/// tree's own directories inside it (a bind mount) is another name the
+/// server recognizes only along a request's paths: `COPY` or `MOVE` onto
+/// a destination that holds such a mount of the source can delete part
+/// of the source, so do not serve a tree with such mounts.
+///
+/// A `MOVE` across file systems that fails for some members answers 207
+/// and leaves the source and a partial copy, which replaced the
+/// destination (RFC 4918 §9.9.4).
+///
+/// ```no_run
+/// # async fn run() -> std::io::Result<()> {
+/// use whitetext::server::Server;
+/// use whitetext::webdav::FileSystem;
+///
+/// let server = Server::bind("127.0.0.1:8080").await?;
+/// server.serve(FileSystem::new("/srv/dav")).await
+/// # }
+/// ```
+#[derive(Clone, Debug)]
+pub struct FileSystem {
+    inner: Arc<Inner>,
+}
+
+#[derive(Debug)]
+struct Inner {
+    root: PathBuf,
+    limits: Limits,
+    max_xml_body: usize,
+    max_put: u64,
+    max_members: usize,
+    max_lock_timeout: u32,
+    dead: Mutex<DeadProperties>,
+    locks: Mutex<LockTable>,
+    /// The start of the lock clock, which only moves forward.
+    epoch: Instant,
+}
+
+impl FileSystem {
+    /// A server of the tree under `root`, which must be a directory.
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                root: root.into(),
+                limits: Limits::DEFAULT,
+                max_xml_body: 1024 * 1024,
+                max_put: 1024 * 1024 * 1024,
+                max_members: 10_000,
+                max_lock_timeout: 3600,
+                dead: Mutex::new(DeadProperties::new(16 * 1024 * 1024)),
+                locks: Mutex::new(LockTable::new(10_000)),
+                epoch: Instant::now(),
+            }),
+        }
+    }
+
+    fn inner_mut(&mut self) -> &mut Inner {
+        Arc::get_mut(&mut self.inner).unwrap_or_else(|| unreachable!("configured before cloning"))
+    }
+
+    /// Sets the limits of the XML parser for request bodies.
+    pub fn with_limits(mut self, limits: Limits) -> Self {
+        self.inner_mut().limits = limits;
+        self
+    }
+
+    /// Sets the largest XML request body, 1 MiB by default; larger ones
+    /// get 413 (Content Too Large).
+    pub fn with_max_xml_body(mut self, max: usize) -> Self {
+        self.inner_mut().max_xml_body = max;
+        self
+    }
+
+    /// Sets the largest file a `PUT` may write, 1 GiB by default.
+    pub fn with_max_put(mut self, max: u64) -> Self {
+        self.inner_mut().max_put = max;
+        self
+    }
+
+    /// Sets how many members a collection may have for a listing (`GET`
+    /// of a collection, `PROPFIND` with depth 1), 10 000 by default; a
+    /// larger collection gets 507 (Insufficient Storage), since the
+    /// answer is built in memory.
+    pub fn with_max_members(mut self, max: usize) -> Self {
+        self.inner_mut().max_members = max;
+        self
+    }
+
+    /// Sets how many locks the server keeps, 10 000 by default; a `LOCK`
+    /// beyond them gets 503 (Service Unavailable).
+    pub fn with_max_locks(mut self, max: usize) -> Self {
+        self.inner_mut().locks = Mutex::new(LockTable::new(max));
+        self
+    }
+
+    /// Sets the longest lock timeout the server grants, an hour by
+    /// default, in whole seconds; a client asking for more, or for an
+    /// infinite one, gets this.
+    pub fn with_max_lock_timeout(mut self, max: Duration) -> Self {
+        self.inner_mut().max_lock_timeout = u32::try_from(max.as_secs()).unwrap_or(u32::MAX).max(1);
+        self
+    }
+
+    /// Sets how many bytes of dead properties the server keeps, as their
+    /// XML text, 16 MiB by default; a `PROPPATCH` that would keep more
+    /// gets 507 (Insufficient Storage).
+    pub fn with_max_dead_properties(mut self, max: usize) -> Self {
+        self.inner_mut().dead = Mutex::new(DeadProperties::new(max));
+        self
+    }
+}
+
+impl Service for FileSystem {
+    fn call(&self, request: Request<Body>) -> impl Future<Output = Response<Body>> + Send {
+        let inner = self.inner.clone();
+        async move { inner.handle(request).await }
+    }
+}
+
+/// What a request path names.
+#[derive(Debug)]
+enum Found {
+    /// Nothing; the parent collection exists.
+    Missing,
+    /// Nothing, and the parent is not a collection.
+    Orphan,
+    /// A file.
+    File(Metadata),
+    /// A collection.
+    Collection(Metadata),
+}
+
+impl Found {
+    fn exists(&self) -> bool {
+        matches!(self, Self::File(_) | Self::Collection(_))
+    }
+
+    fn metadata(&self) -> Option<&Metadata> {
+        match self {
+            Self::File(m) | Self::Collection(m) => Some(m),
+            _ => None,
+        }
+    }
+}
+
+/// A request, decoded.
+struct Exchange {
+    method: Method,
+    path: DavPath,
+    head: crate::RequestHead,
+    body: Body,
+}
+
+impl Exchange {
+    /// The request's authority, from the target or `Host`.
+    fn authority(&self) -> Option<String> {
+        if let Some(authority) = &self.head.authority {
+            return Some(authority.as_str().to_owned());
+        }
+        let host = self.head.headers.get(HeaderName::HOST)?;
+        host.to_str().ok().map(str::to_owned)
+    }
+
+    /// The only value of the field `name`; `Err` for more than one.
+    fn single(&self, name: HeaderName) -> Result<Option<&HeaderValue>, Response<Body>> {
+        let mut values = self.head.headers.get_all(name);
+        let first = values.next();
+        if values.next().is_some() {
+            return Err(status(StatusCode::BAD_REQUEST));
+        }
+        Ok(first)
+    }
+}
+
+impl Inner {
+    async fn handle(self: Arc<Self>, request: Request<Body>) -> Response<Body> {
+        let (head, body) = request.into_parts();
+        let Some(path) = head
+            .path
+            .as_ref()
+            .and_then(|path| DavPath::parse(path.as_str()))
+        else {
+            return status(StatusCode::BAD_REQUEST);
+        };
+        let exchange = Exchange {
+            method: head.method.clone(),
+            path,
+            head,
+            body,
+        };
+        let method = exchange.method.clone();
+        let result = match method {
+            m if m == Method::OPTIONS => Ok(self.options()),
+            m if m == Method::GET => self.get(exchange, true).await,
+            m if m == Method::HEAD => self.get(exchange, false).await,
+            m if m == Method::PUT => self.put(exchange).await,
+            m if m == Method::DELETE => self.delete(exchange).await,
+            m if m == Method::MKCOL => self.mkcol(exchange).await,
+            m if m == Method::COPY || m == Method::MOVE => self.transfer(exchange).await,
+            m if m == Method::PROPFIND => self.propfind(exchange).await,
+            m if m == Method::PROPPATCH => self.proppatch(exchange).await,
+            m if m == Method::LOCK => self.lock(exchange).await,
+            m if m == Method::UNLOCK => self.unlock(exchange).await,
+            _ => {
+                let mut response = status(StatusCode::METHOD_NOT_ALLOWED);
+                response.headers_mut().insert(ALLOW_FIELD, ALLOW);
+                Ok(response)
+            }
+        };
+        result.unwrap_or_else(|response| response)
+    }
+
+    fn options(&self) -> Response<Body> {
+        let mut response = status(StatusCode::OK);
+        let headers = response.headers_mut();
+        headers.insert(HeaderName::DAV, HeaderValue::from_static("1, 2"));
+        headers.insert(ALLOW_FIELD, ALLOW);
+        response
+    }
+
+    /// What `path` names. A symbolic link anywhere below the root is
+    /// refused with 403 (Forbidden); the root itself may be one.
+    async fn find(&self, path: &DavPath) -> Result<Found, Response<Body>> {
+        let mut file = self.root.clone();
+        let mut metadata = tokio::fs::metadata(&file).await.map_err(io_error)?;
+        let count = path.segments().len();
+        for (i, segment) in path.segments().iter().enumerate() {
+            if !metadata.is_dir() {
+                return Ok(Found::Orphan);
+            }
+            file.push(segment);
+            metadata = match tokio::fs::symlink_metadata(&file).await {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Ok(if i + 1 == count {
+                        Found::Missing
+                    } else {
+                        Found::Orphan
+                    });
+                }
+                Err(error) => return Err(io_error(error)),
+            };
+            if metadata.file_type().is_symlink() {
+                return Err(status(StatusCode::FORBIDDEN));
+            }
+        }
+        if metadata.is_dir() {
+            Ok(Found::Collection(metadata))
+        } else if metadata.is_file() {
+            Ok(Found::File(metadata))
+        } else {
+            Err(status(StatusCode::FORBIDDEN))
+        }
+    }
+
+    fn dead(&self) -> MutexGuard<'_, DeadProperties> {
+        self.dead
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Evaluates the `If` field (RFC 4918 §10.4): 400 (Bad Request) for
+    /// an invalid one, 412 (Precondition Failed) for a false one. Returns
+    /// the field, whose lock tokens the request submits.
+    async fn check_if(&self, exchange: &Exchange) -> Result<Option<IfHeader>, Response<Body>> {
+        let Some(value) = exchange.single(HeaderName::IF)? else {
+            return Ok(None);
+        };
+        let header =
+            IfHeader::parse(value.as_bytes()).map_err(|_| status(StatusCode::BAD_REQUEST))?;
+        let authority = exchange.authority();
+        // The state of each resource the field names, looked up first.
+        let mut state = Vec::new();
+        for group in header.groups() {
+            let path = match &group.resource {
+                None => Some(exchange.path.clone()),
+                Some(tag) => path::local(tag, authority.as_deref()),
+            };
+            let etag = match &path {
+                Some(path) => self
+                    .find(path)
+                    .await
+                    .ok()
+                    .and_then(|f| f.metadata().map(etag)),
+                None => None,
+            };
+            state.push(Known {
+                tag: group.resource.clone(),
+                etag,
+                path: path.map(|path| path.href(false)),
+            });
+        }
+        let now = self.now();
+        let locks = self.locks();
+        let mut resolver = Resolver {
+            state: &state,
+            locks: &locks,
+            now,
+        };
+        match header.evaluate(&mut resolver) {
+            Ok(true) => Ok(Some(header)),
+            _ => Err(status(StatusCode::PRECONDITION_FAILED)),
+        }
+    }
+
+    fn locks(&self) -> MutexGuard<'_, LockTable> {
+        self.locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The time on the lock clock, in seconds.
+    fn now(&self) -> u64 {
+        self.epoch.elapsed().as_secs()
+    }
+
+    /// Reads an XML request body, up to the limit.
+    async fn xml_body(&self, body: Body) -> Result<Vec<u8>, Response<Body>> {
+        body.collect_limited(self.max_xml_body)
+            .await
+            .map_err(|_| status(StatusCode::CONTENT_TOO_LARGE))
+    }
+}
+
+/// What is known of a resource an `If` field names.
+struct Known {
+    tag: Option<SimpleRef>,
+    etag: Option<String>,
+    /// The lock path, for a resource of this server.
+    path: Option<String>,
+}
+
+/// The entity tags and locks of the resources an `If` field names.
+struct Resolver<'a> {
+    state: &'a [Known],
+    locks: &'a LockTable,
+    now: u64,
+}
+
+impl Resolver<'_> {
+    fn known(&self, resource: Option<&SimpleRef>) -> Option<&Known> {
+        self.state
+            .iter()
+            .find(|known| known.tag.as_ref() == resource)
+    }
+}
+
+impl IfResolver for Resolver<'_> {
+    type Error = core::convert::Infallible;
+
+    fn has_entity_tag(
+        &mut self,
+        resource: Option<&SimpleRef>,
+        entity_tag: &[u8],
+    ) -> Result<bool, Self::Error> {
+        // The weak comparison: the opaque tags match (RFC 9110 §8.8.3.2).
+        let opaque = |tag: &[u8]| tag.strip_prefix(b"W/").unwrap_or(tag).to_vec();
+        Ok(self
+            .known(resource)
+            .and_then(|known| known.etag.as_ref())
+            .is_some_and(|etag| opaque(etag.as_bytes()) == opaque(entity_tag)))
+    }
+
+    fn has_state_token(
+        &mut self,
+        resource: Option<&SimpleRef>,
+        token: &str,
+    ) -> Result<bool, Self::Error> {
+        Ok(self
+            .known(resource)
+            .and_then(|known| known.path.as_deref())
+            .is_some_and(|path| self.locks.has_token(path, token, self.now)))
+    }
+}
+
+/// A number unique in this process, for temporary file names and lock
+/// tokens.
+fn unique() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The entity tag of a file or collection: its length and modification
+/// time.
+fn etag(metadata: &Metadata) -> String {
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .unwrap_or_default();
+    format!(
+        "\"{:x}-{:x}{:08x}\"",
+        metadata.len(),
+        modified.as_secs(),
+        modified.subsec_nanos()
+    )
+}
+
+/// A response with `code` and no body.
+fn status(code: StatusCode) -> Response<Body> {
+    Response::new(ResponseHead::new(code), Body::empty())
+}
+
+/// A response with `code` and an XML body.
+fn xml(code: StatusCode, element: &Element) -> Response<Body> {
+    match element.to_document() {
+        Ok(document) => {
+            let mut response = Response::new(ResponseHead::new(code), Body::full(document));
+            response.headers_mut().insert(HeaderName::CONTENT_TYPE, XML);
+            response
+        }
+        Err(_) => status(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+/// A response with `code` and a `DAV:error` body naming `conditions`.
+fn error(code: StatusCode, conditions: &[Condition]) -> Response<Body> {
+    xml(code, &Condition::to_error(conditions))
+}
+
+/// The response to a failed file operation.
+fn io_error(error: io::Error) -> Response<Body> {
+    status(match error.kind() {
+        io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+            StatusCode::FORBIDDEN
+        }
+        // The tree changed under the request.
+        io::ErrorKind::AlreadyExists
+        | io::ErrorKind::NotADirectory
+        | io::ErrorKind::IsADirectory
+        | io::ErrorKind::DirectoryNotEmpty => StatusCode::CONFLICT,
+        io::ErrorKind::InvalidFilename => StatusCode::BAD_REQUEST,
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+            StatusCode::INSUFFICIENT_STORAGE
+        }
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    })
+}

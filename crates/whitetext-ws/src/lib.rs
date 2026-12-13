@@ -3,7 +3,7 @@
 //! The crate turns the opening handshake and the frames of a WebSocket
 //! connection into types and back, for clients and servers; the caller
 //! moves the bytes, which makes it usable with any transport and runtime.
-//! The high-level API of the `hypertxt` crate builds on it.
+//! The high-level API of the `whitetext` crate builds on it.
 //!
 //! - [`handshake`]: the opening handshake over HTTP/1.1 `Upgrade` (§4) and
 //!   over an HTTP/2 extended `CONNECT` (RFC 8441 §5), on the request and

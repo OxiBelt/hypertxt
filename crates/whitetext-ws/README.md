@@ -2,7 +2,7 @@
 
 The WebSocket Protocol (RFC 6455) of hypertxt, without I/O. Applications
 normally use it through the
-[`hypertxt`](https://crates.io/crates/hypertxt) crate.
+[`whitetext`](https://crates.io/crates/whitetext) crate.
 
 The crate does no I/O. It builds and checks the opening handshake, over
 HTTP/1.1 `Upgrade` and over an HTTP/2 extended `CONNECT` (RFC 8441), on

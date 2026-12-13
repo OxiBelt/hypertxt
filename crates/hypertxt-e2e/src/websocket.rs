@@ -14,9 +14,9 @@
 
 use std::process::ExitCode;
 
-use hypertxt::client::Client;
-use hypertxt::websocket::{Accept, CloseCode, Event, Message, Options, WebSocket};
-use hypertxt::{Body, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri};
+use whitetext::client::Client;
+use whitetext::websocket::{Accept, CloseCode, Event, Message, Options, WebSocket};
+use whitetext::{Body, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri};
 
 use crate::{BODY, CLIENT_TIMEOUT};
 
@@ -146,7 +146,7 @@ pub(crate) async fn answer(request: Request<Body>) -> Response<Body> {
 }
 
 /// Greets, then closes or echoes until the client closes.
-async fn serve(mut socket: WebSocket, greeting_only: bool) -> Result<(), hypertxt::Error> {
+async fn serve(mut socket: WebSocket, greeting_only: bool) -> Result<(), whitetext::Error> {
     socket.send_text(BODY).await?;
     if greeting_only {
         socket.close(None).await?;

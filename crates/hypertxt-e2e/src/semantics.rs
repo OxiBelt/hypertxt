@@ -11,13 +11,13 @@
 
 use std::time::Duration;
 
-use hypertxt::client::{Client, MemoryCache};
-use hypertxt::conditional::{Preconditions, Validators};
-use hypertxt::date::HttpDate;
-use hypertxt::etag::EntityTag;
-use hypertxt::media_type::MediaType;
-use hypertxt::server::{Server, check_preconditions, choose_media_type, respond_with_ranges};
-use hypertxt::{
+use whitetext::client::{Client, MemoryCache};
+use whitetext::conditional::{Preconditions, Validators};
+use whitetext::date::HttpDate;
+use whitetext::etag::EntityTag;
+use whitetext::media_type::MediaType;
+use whitetext::server::{Server, check_preconditions, choose_media_type, respond_with_ranges};
+use whitetext::{
     Body, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
     StatusCode, Uri,
 };
@@ -74,7 +74,7 @@ pub(crate) async fn client(protocol: &str, base: &str) -> Result<(), Failure> {
         .map_err(|_| format!("no result within {TIMEOUT:?}"))?
 }
 
-fn builder(h2: bool) -> hypertxt::client::Builder {
+fn builder(h2: bool) -> whitetext::client::Builder {
     Client::builder().http2_prior_knowledge(h2)
 }
 
@@ -289,7 +289,7 @@ fn file(request: &RequestHead) -> Response<Body> {
     let current = Validators::new()
         .etag(&etag)
         .last_modified(modified)
-        .date(hypertxt::clock::now());
+        .date(whitetext::clock::now());
     if let Some(response) = check_preconditions(request, &preconditions, &current, &ok) {
         return response;
     }

@@ -10,7 +10,7 @@ framing, opening handshake and connection of `whitetext-ws`, and the
 authentication schemes, signatures, digests and encrypted content coding
 of `whitetext-security` (every mechanism feature on, with its RustCrypto
 provider). The high-level
-`hypertxt` crate is not fuzzed yet; it adds I/O around these layers.
+`whitetext` crate is not fuzzed yet; it adds I/O around these layers.
 
 The project is not a member of the workspace (the root `Cargo.toml`
 excludes it). It has its own `Cargo.toml` and `Cargo.lock`, depends on the
@@ -230,5 +230,5 @@ with the change it supports.
   (`scripts/fuzz/api_coverage.py` there): build the harnesses with
   source-based coverage, run them over their seeds and fail for any public
   function of the library crates that no harness reaches.
-- Targets for the high-level `hypertxt` client and server over an in-memory
+- Targets for the high-level `whitetext` client and server over an in-memory
   transport.

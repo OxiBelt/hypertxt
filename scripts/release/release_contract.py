@@ -46,7 +46,7 @@ RELEASE_CRATES = (
     "whitetext-h2",
     "whitetext-security",
     "whitetext-ws",
-    "hypertxt",
+    "whitetext",
 )
 REGISTRY = ["crates-io"]
 STABLE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")

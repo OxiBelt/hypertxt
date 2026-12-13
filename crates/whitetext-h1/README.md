@@ -2,8 +2,8 @@
 
 The HTTP/1.1 low-level connection layer of hypertxt (RFC 9112): message
 syntax, body framing, persistent connections and `Upgrade`. Applications
-normally use it as `hypertxt::h1` through the
-[`hypertxt`](https://crates.io/crates/hypertxt) crate.
+normally use it as `whitetext::h1` through the
+[`whitetext`](https://crates.io/crates/whitetext) crate.
 
 The crate does no I/O. It parses and writes request and response heads and
 trailer sections (`parse`, `write`), determines the body length of a

@@ -6,7 +6,7 @@ hypertxt is an HTTP library with two levels of API:
   format and connection state machine. These crates are meant to be usable
   on their own by applications, proxies and test tools that drive the I/O
   themselves.
-- **High level**: a client and a server in the `hypertxt` crate that
+- **High level**: a client and a server in the `whitetext` crate that
   negotiate the protocol version, manage connections and drive the low-level
   layers.
 
@@ -23,7 +23,7 @@ which layers are implemented.
 | `whitetext-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing, the connection state machine; `no_std` with `alloc` | yes |
 | `whitetext-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
 | `whitetext-security` | low | HTTP authentication schemes, message signatures, digests and encrypted content coding, behind a cryptography provider interface | yes |
-| `hypertxt` | high | Client and server API; re-exports the low-level crates by feature | yes |
+| `whitetext` | high | Client and server API; re-exports the low-level crates by feature | yes |
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
 The cargo-fuzz project in `fuzz/` is not a workspace member: it depends on
@@ -31,12 +31,12 @@ The cargo-fuzz project in `fuzz/` is not a workspace member: it depends on
 `whitetext-security` by path and fuzzes their untrusted-input surfaces
 ([Fuzz targets](../fuzz/README.md)).
 
-The dependency graph points one way: `hypertxt` depends on the protocol
+The dependency graph points one way: `whitetext` depends on the protocol
 crates and re-exports `whitetext-core` at its root, and each protocol crate
 depends on `whitetext-core` once it has items. No protocol crate depends on
 another, and the shared types do not depend on any protocol.
 Of the workspace crates, `whitetext-security` depends on `whitetext-core`
-only; it is re-exported as `hypertxt::security` by the `security`
+only; it is re-exported as `whitetext::security` by the `security`
 feature. Dependencies
 are declared when the first item that uses them lands (Cargo warns about
 unused ones).
@@ -64,7 +64,7 @@ They never block, spawn or time out on their own, so they work over any
 transport and runtime, and they bound what a peer can make them buffer.
 `whitetext-core` is `no_std` with `alloc`; the protocol crates use `std`.
 
-The high-level API of `hypertxt` drives them on Tokio, as `browntls-tokio`
+The high-level API of `whitetext` drives them on Tokio, as `browntls-tokio`
 does for `browntls-core`:
 
 - `client::Client` sends requests over a pool of persistent connections;
@@ -284,16 +284,16 @@ the connection.
 
 HTTP extensions are cargo features of the crate that implements them, as
 in browntls: the sans-I/O part lives in `whitetext-core` or the protocol
-crate behind the feature, and the `hypertxt` crate passes the feature
+crate behind the feature, and the `whitetext` crate passes the feature
 through and adds the Tokio part, which lands after the sans-I/O part.
 Without its feature, an extension costs nothing and the protocol behaves
 as RFC 9113 alone says.
 
 | Extension | Feature | Sans-I/O | Tokio | Status |
 |---|---|---|---|---|
-| Extended `CONNECT` (RFC 8441) | `extended-connect` | `whitetext-core`, `whitetext-h2` | `hypertxt` | Done over `h2c` |
-| Extensible priorities (RFC 9218) | `priority` | `whitetext-core`, `whitetext-h2` | `hypertxt` | Done over `h2c` |
-| Alternative services (RFC 7838) | `alt-svc` | `whitetext-core`, `whitetext-h2` | `hypertxt` | Done over `h2c` and HTTP/1.1, without using alternatives |
+| Extended `CONNECT` (RFC 8441) | `extended-connect` | `whitetext-core`, `whitetext-h2` | `whitetext` | Done over `h2c` |
+| Extensible priorities (RFC 9218) | `priority` | `whitetext-core`, `whitetext-h2` | `whitetext` | Done over `h2c` |
+| Alternative services (RFC 7838) | `alt-svc` | `whitetext-core`, `whitetext-h2` | `whitetext` | Done over `h2c` and HTTP/1.1, without using alternatives |
 | `ORIGIN` frame (RFC 8336) | `origin-frame` | `whitetext-h2` | waits for `h2` | Sans-I/O done; unused over `h2c` |
 
 #### Extended CONNECT (RFC 8441)
@@ -318,7 +318,7 @@ a head that has one. With the `extended-connect` feature of `whitetext-h2`:
   and `END_STREAM` closes it; the WebSocket Protocol (RFC 6455) that runs
   in it is not part of hypertxt.
 
-In the `hypertxt` crate, `server::Builder::extended_connect` turns the
+In the `whitetext` crate, `server::Builder::extended_connect` turns the
 setting on, and the service gets the tunnel as the request body and answers
 with the response body; a 2xx answer loses `Content-Length` and
 `Transfer-Encoding`. The `h2c` client holds an extended `CONNECT` request
@@ -367,7 +367,7 @@ feature of `whitetext-h2`:
   turn. Incremental responses thus wait for non-incremental ones of the
   same urgency, a case §10 says can be suboptimal.
 
-In the `hypertxt` crate, the `h2c` server moves the response bodies that
+In the `whitetext` crate, the `h2c` server moves the response bodies that
 have data in hand into the connection in the scheduler's order, each turn
 of its task: a response's priority is the client's
 (`Connection::stream_priority`), with the parameters of the response's own
@@ -427,7 +427,7 @@ With the `alt-svc` feature of `whitetext-h2`, the `ALTSVC` frame (§4):
   `Connection::send_altsvc`, for an origin on stream 0 or on the stream
   of a request it is still answering, within the client's frame size.
 
-In the `hypertxt` crate, `server::Builder::alt_svc` advertises
+In the `whitetext` crate, `server::Builder::alt_svc` advertises
 alternatives in every response without an `Alt-Svc` field of its own,
 except 421, interim responses and the 2xx response to a plain
 `CONNECT`: as the field in HTTP/1.1, and in HTTP/2 as an `ALTSVC` frame
@@ -472,7 +472,7 @@ a proxy. With the `origin-frame` feature of `whitetext-h2`:
 
 `origin::parse` and `origin::serialize` give the ASCII serialization of
 origins (RFC 6454 §6.2) that `ALTSVC` uses too. Using the Origin Set to
-choose connections (§2.4) needs certificates, so the `hypertxt` client and
+choose connections (§2.4) needs certificates, so the `whitetext` client and
 server leave the feature off until `h2` over TLS exists.
 
 ### Upgrade from HTTP/1.1
@@ -576,9 +576,9 @@ same code, after which nothing is received and no pong is sent;
 (§7.1.1). Messages are sent
 in one frame each.
 
-### Tokio API (`hypertxt::websocket`)
+### Tokio API (`whitetext::websocket`)
 
-With the `ws` and `h1` features, `hypertxt::websocket` runs a `hypertxt-
+With the `ws` and `h1` features, `whitetext::websocket` runs a `hypertxt-
 ws` connection in a Tokio task of its own. A `WebSocket` is a handle to
 that task: a bounded channel of commands (messages and pings) and one of
 events, so sending and receiving can go on in separate tasks after
@@ -626,7 +626,7 @@ room.
 
 Field syntaxes that only some applications need are optional modules of
 `whitetext-core`, each behind a Cargo feature of the same name that the
-`hypertxt` crate passes through, as `browntls-core` and `browntls` do with
+`whitetext` crate passes through, as `browntls-core` and `browntls` do with
 their features. They are sans-I/O: they parse field values into types and
 serialize them back, and the protocol crates and the high-level API build
 on them.
@@ -658,13 +658,13 @@ as their combination. Byte Sequences accept missing padding and non-zero
 pad bits, which §4.2.7 asks parsers not to refuse. The HTTP working
 group's structured-field-tests run in its tests, as the uritemplate-test
 suite does for `uri-template`. It is on by default in
-`hypertxt`.
+`whitetext`.
 ## WebDAV (`webdav` feature)
 
 WebDAV (RFC 4918) and its binding extensions (RFC 5842) follow the same
 split as the protocols: `whitetext-core` holds what a client and a server
 share, without I/O, in `whitetext_core::webdav` behind its `webdav`
-feature, and the `hypertxt` crate's `webdav` feature enables it and adds
+feature, and the `whitetext` crate's `webdav` feature enables it and adds
 the Tokio side. RFC 2518 is obsoleted by RFC 4918 and not implemented
 separately; the 102 (Processing) status it defined was removed by RFC
 4918 and has no constant.
@@ -676,13 +676,13 @@ separately; the 102 (Processing) status it defined was removed by RFC
 | `webdav` header fields | `IfHeader` (tagged and untagged lists, evaluated through an `IfResolver` that answers for entity tags and state tokens, and the tokens it submits), `DAV` compliance classes, `Destination` and `Lock-Token`, with `SimpleRef` (RFC 4918 §8.3) checked against the URI characters of RFC 3986 and without dot segments; `IfHeader` builds and writes values too and keeps each resource tag once | Done |
 | `webdav::LockTable` | The write locks of a server, by root path: conflicts (exclusive and shared, depth 0 and infinity), refresh, unlock, expiry on a caller's clock, `covering` for `DAV:lockdiscovery` and `If`, `check_write` for the tokens a `Content`, `Create` or `Remove` write must submit (one token for each locked resource, including the parent collection's membership), lock creators and per-principal counts, a lock count limit, and `urn_uuid` tokens from caller-supplied random bytes | Done |
 | `webdav::Resource` | The common live properties of a resource (collection, length, type, entity tag, dates, display name) read from a `PROPFIND` answer | Done |
-| `hypertxt::webdav::DavClient` (Tokio) | The WebDAV and binding methods on `Client`, with `If` conditions, `DAV:error` conditions and 207 answers reported as errors, XML limits and a response body size limit | Done |
-| `hypertxt::webdav::FileSystem` (Tokio) | A class 1 and 2 WebDAV `Service` over a directory: `GET`, `HEAD`, `PUT` (written to a temporary file and renamed), `DELETE`, `MKCOL`, `COPY`, `MOVE`, `PROPFIND` (depth 0 and 1), `PROPPATCH` with dead properties kept in memory, `If` entity tags and lock tokens; `LOCK` (new, refresh, unmapped paths) and `UNLOCK` on a `LockTable` in memory, with 423 and `DAV:lock-token-submitted` for writes without the tokens, `DAV:lockdiscovery` and `DAV:supportedlock`, lock count and timeout limits; paths are decoded once and checked segment by segment, symbolic links below the root and names Windows cannot hold (device names, on Windows) are refused, and request, upload, listing and property sizes are bounded | Done |
+| `whitetext::webdav::DavClient` (Tokio) | The WebDAV and binding methods on `Client`, with `If` conditions, `DAV:error` conditions and 207 answers reported as errors, XML limits and a response body size limit | Done |
+| `whitetext::webdav::FileSystem` (Tokio) | A class 1 and 2 WebDAV `Service` over a directory: `GET`, `HEAD`, `PUT` (written to a temporary file and renamed), `DELETE`, `MKCOL`, `COPY`, `MOVE`, `PROPFIND` (depth 0 and 1), `PROPPATCH` with dead properties kept in memory, `If` entity tags and lock tokens; `LOCK` (new, refresh, unmapped paths) and `UNLOCK` on a `LockTable` in memory, with 423 and `DAV:lock-token-submitted` for writes without the tokens, `DAV:lockdiscovery` and `DAV:supportedlock`, lock count and timeout limits; paths are decoded once and checked segment by segment, symbolic links below the root and names Windows cannot hold (device names, on Windows) are refused, and request, upload, listing and property sizes are bounded | Done |
 
 ## Smaller extensions
 
 These follow the same split, each in a module of `whitetext-core` that
-the `hypertxt` crate re-exports:
+the `whitetext` crate re-exports:
 
 | Item | Feature | Specification | Status |
 |---|---|---|---|
@@ -746,7 +746,7 @@ digests are written in, belong to `whitetext-core`. The high-level API
 drives these modules for the client (answering challenges, signing,
 encrypting and digesting bodies) and the server (checking credentials,
 signatures and digests), one mechanism at a time; the protocol logic stays
-in `whitetext-security`, and `hypertxt` moves it between requests,
+in `whitetext-security`, and `whitetext` moves it between requests,
 responses and bodies.
 
 With `h1`, the `auth` feature gives the client `client::Authenticator`. An
@@ -762,7 +762,7 @@ never sends again credentials that the server refused. SCRAM and Mutual need
 these sessions, and the Digest authenticator uses one to check the server's
 proof.
 
-With `h1`, the `basic` and `bearer` features of `hypertxt` add:
+With `h1`, the `basic` and `bearer` features of `whitetext` add:
 
 - to the client, `client::BasicAuthenticator` and
   `client::BearerAuthenticator`, which implement `client::Authenticator`

@@ -2,7 +2,7 @@
 
 Protocol-independent HTTP types (RFC 9110 semantics) shared by the hypertxt
 crates. Applications normally use them through the
-[`hypertxt`](https://crates.io/crates/hypertxt) crate.
+[`whitetext`](https://crates.io/crates/whitetext) crate.
 
 It holds `Method`, `StatusCode`, `Version`, the field types `HeaderName`,
 `HeaderValue` and `HeaderMap`, the target URI components `Scheme`,

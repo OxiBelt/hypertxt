@@ -13,12 +13,12 @@
 //! `Accept-Charset` or `Accept-Language` states no preference either,
 //! while an empty `Accept-Encoding` asks for no content coding (§12.5.3).
 //! The parsers report a field that does not parse, so that callers choose
-//! what to do with it ([`choose_media_type`] of the `hypertxt` crate
+//! what to do with it ([`choose_media_type`] of the `whitetext` crate
 //! disregards it); when a field accepts none of the alternatives, the
 //! server may also disregard it rather than answer `406 Not Acceptable`
 //! (§12.4.1).
 //!
-//! [`choose_media_type`]: https://docs.rs/hypertxt/latest/hypertxt/server/fn.choose_media_type.html
+//! [`choose_media_type`]: https://docs.rs/whitetext/latest/hypertxt/server/fn.choose_media_type.html
 //!
 //! ```
 //! use whitetext_core::media_type::MediaType;
