@@ -159,8 +159,9 @@ type OnInformational = Arc<dyn Fn(ResponseHead) + Send + Sync>;
     allow(dead_code, reason = "only the cache answers, and only sessions ask")
 )]
 enum Source {
-    /// The server.
-    Network,
+    /// The server, with what stores the response in the cache if it may
+    /// be stored.
+    Network(Option<Commit>),
     /// The cache, on its own: a stored response, or a `504` for
     /// `only-if-cached`.
     Stored,
@@ -170,14 +171,20 @@ enum Source {
 }
 
 impl Source {
-    /// Takes the response: the `304` of a revalidation updates the stored
-    /// response.
+    /// Takes the response: the cache may store it, or take the fields of
+    /// the `304` that confirmed a stored one. Dropped instead, it changes
+    /// nothing in the cache.
     fn commit(self) {
-        if let Self::Revalidated(confirmation) = self {
-            (confirmation.commit)();
+        match self {
+            Self::Network(Some(commit)) => commit(),
+            Self::Revalidated(confirmation) => (confirmation.commit)(),
+            Self::Network(None) | Self::Stored => {}
         }
     }
 }
+
+/// What a response changes in the cache once the caller takes it.
+type Commit = Box<dyn FnOnce() + Send>;
 
 /// The `304` with which the server confirmed a stored response, and the
 /// update of the stored response that it brings.
@@ -187,7 +194,7 @@ impl Source {
 )]
 struct Confirmation {
     head: ResponseHead,
-    commit: Box<dyn FnOnce() + Send>,
+    commit: Commit,
 }
 
 /// Client settings.
@@ -568,7 +575,7 @@ impl Client {
         }
         self.transmit(request, on_informational)
             .await
-            .map(|response| (response, Source::Network))
+            .map(|response| (response, Source::Network(None)))
     }
 
     /// Sends `request` to the server.

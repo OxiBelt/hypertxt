@@ -749,17 +749,18 @@ signatures and digests), one mechanism at a time; the protocol logic stays
 in `hypertxt-security`, and `hypertxt` moves it between requests,
 responses and bodies.
 
-With `h1`, the `auth` feature gives the client `client::Authenticator`.
-An authenticator answers one `401` per request with `respond`, or, by
-returning a `client::AuthSession` from `session`, drives the request's
-authentication over as many round trips as its scheme needs: credentials
-before any challenge (`initial`), an answer to each `401` (`respond`), and
-a check of the response returned to the caller (`finish`, which sees
-whether the client's cache answered). The client sends a request at most
-`client::MAX_ROUNDS` (4) more times, only while its body is held in
-memory, and never sends again credentials that the server refused. SCRAM
-and Mutual need these sessions, and the Digest authenticator uses one to
-check the server's proof.
+With `h1`, the `auth` feature gives the client `client::Authenticator`. An
+authenticator answers one `401` per request with `respond`, or, by returning a
+`client::AuthSession` from `session`, drives the request's authentication over
+as many round trips as its scheme needs: credentials before any challenge
+(`initial`), an answer to each `401` (`respond`), and a check of the response
+returned to the caller (`finish`, which sees whether the client's cache
+answered; the cache stores a response, or updates a stored one from a `304`,
+only once `finish` accepts it). The client sends a request at most
+`client::MAX_ROUNDS` (4) more times, only while its body is held in memory, and
+never sends again credentials that the server refused. SCRAM and Mutual need
+these sessions, and the Digest authenticator uses one to check the server's
+proof.
 
 With `h1`, the `basic` and `bearer` features of `hypertxt` add:
 

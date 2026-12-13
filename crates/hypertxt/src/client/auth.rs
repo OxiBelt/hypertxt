@@ -109,10 +109,11 @@ pub trait AuthSession: Send {
     fn respond(&mut self, unauthorized: &Unauthorized<'_>) -> Option<Credentials>;
 
     /// Checks the response that the client is about to return to the
-    /// caller, a `401` included. When the cache answered with a stored
+    /// caller, a `401` included. The client's cache stores a response
+    /// only if this accepts it, and when the cache answered with a stored
     /// response that the server confirmed with a `304`
-    /// ([`Completed::revalidated`]), the cache takes the `304`'s fields
-    /// only if this accepts it. An error fails the request with
+    /// ([`Completed::revalidated`]), it takes the `304`'s fields only if
+    /// this accepts it. An error fails the request with
     /// [`ErrorKind::Authentication`](crate::ErrorKind::Authentication) and
     /// drops the response.
     ///
@@ -239,13 +240,14 @@ pub(super) async fn exchange(
         let completed = Completed {
             request: &sent,
             response: &response.head,
-            from_cache: !matches!(source, Source::Network),
+            from_cache: !matches!(source, Source::Network(_)),
             revalidated: match &source {
                 Source::Revalidated(confirmation) => Some(&confirmation.head),
                 _ => None,
             },
         };
-        // A refused `304` does not update the stored response.
+        // A refused response is not stored, and a refused `304` does not
+        // update the stored response.
         session
             .finish(&completed)
             .map_err(|error| Error::new(ErrorKind::Authentication(error)))?;
