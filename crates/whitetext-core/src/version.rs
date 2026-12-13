@@ -4,7 +4,7 @@ use core::fmt;
 
 /// An HTTP version.
 ///
-/// Version 0.9 is not supported by any hypertxt layer and has no value.
+/// Version 0.9 is not supported by any whitetext layer and has no value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Version {

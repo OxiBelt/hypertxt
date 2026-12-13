@@ -1,6 +1,6 @@
 # whitetext-ws
 
-The WebSocket Protocol (RFC 6455) of hypertxt, without I/O. Applications
+The WebSocket Protocol (RFC 6455) of whitetext, without I/O. Applications
 normally use it through the
 [`whitetext`](https://crates.io/crates/whitetext) crate.
 

@@ -74,7 +74,7 @@
 //! # Channel binding
 //!
 //! HTTP SCRAM has no channel binding (RFC 7804 §5), and this phase of
-//! hypertxt has no TLS to bind to. The client always sends the GS2 header
+//! whitetext has no TLS to bind to. The client always sends the GS2 header
 //! `n,,` (no channel binding support, no authorization identity). The
 //! server refuses a `p=` flag (the client requires channel binding) with
 //! [`Error::ChannelBindingNotSupported`], and any other flag, `y`

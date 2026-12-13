@@ -24,7 +24,7 @@ impl Scratch {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let name = format!(
-            "hypertxt-webdav-locks-{}-{}",
+            "whitetext-webdav-locks-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );

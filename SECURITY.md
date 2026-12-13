@@ -2,7 +2,7 @@
 
 ## Scope and support
 
-hypertxt is a Rust HTTP library project with high-level and low-level APIs
+whitetext is a Rust HTTP library project with high-level and low-level APIs
 for HTTP/1.1 and HTTP/2, and later HTTP/3. It is in initial development: the
 crates are unreleased and unaudited, and carry no
 production-readiness claim. Public APIs may change.
@@ -15,7 +15,7 @@ publication (docs/Maintenance.md#releases).
 Reports affecting repository code, documentation, dependency choices, build
 and CI configuration, release automation, or official future artifacts are in
 scope when they establish a realistic unsafe outcome. A dependency issue
-matters when hypertxt's use is affected. There are no blanket finding-class
+matters when whitetext's use is affected. There are no blanket finding-class
 exclusions or accepted-risk waivers.
 
 ## Threat boundaries and security requirements
@@ -91,6 +91,6 @@ details or private evidence links in public contribution messages.
 Repository documentation and workflow checks do not establish HTTP
 correctness or a completed security assessment. The Docker end-to-end
 baselines check the test matrix against other implementations, not
-hypertxt, until hypertxt implements a protocol. Review and test each
+whitetext, until whitetext implements a protocol. Review and test each
 implemented trust boundary as it is introduced. Report unreviewed surfaces
 and unrun checks explicitly rather than claiming coverage.

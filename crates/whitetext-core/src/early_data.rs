@@ -5,7 +5,7 @@
 //! a request in early data, or one marked with `Early-Data: 1` by an
 //! intermediary that did, processes it only if a replay does no harm, and
 //! otherwise answers 425 so that the client repeats it once the handshake
-//! is done (RFC 8470 §5). hypertxt does not accept or send early data
+//! is done (RFC 8470 §5). whitetext does not accept or send early data
 //! itself until it supports TLS; a server behind a TLS terminator that
 //! forwards early data sees the field.
 //!

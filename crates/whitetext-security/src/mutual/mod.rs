@@ -108,7 +108,7 @@
 //! `"<scheme>://<host>:<port>"` of the [`Target`], which this module
 //! checks on both sides. `tls-server-end-point` and `tls-unique` are read
 //! and written, but their `vh` is channel binding data (RFC 5929) that
-//! only the TLS layer can give: this phase of hypertxt has no TLS, so a
+//! only the TLS layer can give: this phase of whitetext has no TLS, so a
 //! [`Target`] carries such data only when the caller sets it with
 //! [`Target::with_channel_binding`], and without it a client or server
 //! refuses those methods with [`Error::ValidationUnavailable`]. The TLS

@@ -1,6 +1,6 @@
 [package]
 name = "whitetext-core"
-description = "Protocol-independent HTTP types shared by the hypertxt crates"
+description = "Protocol-independent HTTP types shared by the whitetext crates"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

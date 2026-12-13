@@ -1,6 +1,6 @@
 # whitetext-h1
 
-The HTTP/1.1 low-level connection layer of hypertxt (RFC 9112): message
+The HTTP/1.1 low-level connection layer of whitetext (RFC 9112): message
 syntax, body framing, persistent connections and `Upgrade`. Applications
 normally use it as `whitetext::h1` through the
 [`whitetext`](https://crates.io/crates/whitetext) crate.

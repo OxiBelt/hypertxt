@@ -1,6 +1,6 @@
 [package]
 name = "whitetext-h3"
-description = "Placeholder for the HTTP/3 layer of hypertxt (not implemented)"
+description = "Placeholder for the HTTP/3 layer of whitetext (not implemented)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

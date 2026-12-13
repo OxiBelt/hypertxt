@@ -61,7 +61,7 @@ const MAX_PATHS: usize = 16;
 /// A 401-INIT is answered when its request went to the space's origin,
 /// its realm is the space's (any realm of the origin if the space has
 /// none), its validation method is `host` (`tls-server-end-point` and
-/// `tls-unique` need TLS channel bindings, which this phase of hypertxt
+/// `tls-unique` need TLS channel bindings, which this phase of whitetext
 /// cannot give), its algorithm is one that the provider supports, and
 /// its `auth-scope` covers the origin (RFC 8120 §5; a wildcard scope over
 /// a public suffix such as `*.com` is not detected). The first such

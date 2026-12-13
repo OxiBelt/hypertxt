@@ -11,7 +11,7 @@
 //! choice`) that carries that variant (RFC 2295 §4.3, §10).
 //!
 //! RFC 2295 is Experimental, and defines no remote variant selection
-//! algorithm; hypertxt does not run one. [`VariantList`] builds list and
+//! algorithm; whitetext does not run one. [`VariantList`] builds list and
 //! choice responses from the variant list in [`Alternates`], and
 //! [`Negotiate`] tells which of them the request allows (§12.1).
 //! Feature negotiation (§6) describes variants by the features they need
@@ -354,7 +354,7 @@ impl Negotiate {
     /// runs none of the algorithms this field allows (see
     /// [`allows_rvsa`](Self::allows_rvsa) and
     /// [`allows_guess_small`](Self::allows_guess_small)) must still send
-    /// a list response. hypertxt runs no algorithm itself.
+    /// a list response. whitetext runs no algorithm itself.
     pub fn requires_list_response(&self) -> bool {
         self.is_transparent() && !self.allows_choice()
     }

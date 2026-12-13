@@ -1,6 +1,6 @@
 # Agent guidance
 
-hypertxt is a Rust HTTP library project with high-level and low-level APIs
+whitetext is a Rust HTTP library project with high-level and low-level APIs
 for HTTP/1.1, HTTP/2 (`h2` over TLS and `h2c` over cleartext TCP) and, once
 the project's own QUIC library exists, HTTP/3. Its architecture is described
 in [Architecture](docs/Architecture.md) and its status in

@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a non-security defect in hypertxt
+about: Report a non-security defect in whitetext
 title: ''
 labels: ''
 assignees: ''

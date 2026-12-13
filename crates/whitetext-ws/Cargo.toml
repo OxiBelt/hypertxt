@@ -1,6 +1,6 @@
 [package]
 name = "whitetext-ws"
-description = "The WebSocket Protocol (RFC 6455) of hypertxt, without I/O"
+description = "The WebSocket Protocol (RFC 6455) of whitetext, without I/O"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

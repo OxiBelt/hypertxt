@@ -1,4 +1,4 @@
-//! Registered link relation types (RFC 8288 §2.1.1) that hypertxt and the
+//! Registered link relation types (RFC 8288 §2.1.1) that whitetext and the
 //! specifications it implements use. The IANA "Link Relations" registry
 //! lists them all; any of them, or an extension URI, can be passed to
 //! [`Link::with_rel`](super::Link::with_rel).

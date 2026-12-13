@@ -2,7 +2,7 @@
 
 ## Current baseline
 
-hypertxt has a Cargo workspace (`whitetext-core`, `whitetext-h1`,
+whitetext has a Cargo workspace (`whitetext-core`, `whitetext-h1`,
 `whitetext-h2`, `whitetext-security`, `whitetext-ws`, the unpublished
 placeholder `whitetext-h3`, the crate
 applications depend on, `whitetext`, and the unpublished end-to-end peer
@@ -35,8 +35,8 @@ default CPU of their target.
 
 Cargo reads `.cargo/config.toml` from the directory it runs in and its
 parents, not from dependencies, so the file does not reach applications
-that depend on hypertxt from crates.io. The baseline holds for them too:
-`whitetext-core`, which every hypertxt crate depends on, fails to compile
+that depend on whitetext from crates.io. The baseline holds for them too:
+`whitetext-core`, which every whitetext crate depends on, fails to compile
 with `compile_error!` when `target_arch` is `x86_64` and any target feature
 of x86-64-v3 is missing. Applications pass `-C target-cpu=x86-64-v3` in
 their own build configuration, as the crate READMEs show. Rustdoc does not
@@ -130,7 +130,7 @@ browntls primitives are released and can back a second provider.
 | `crypto-bigint` (`0.7`, feature `zeroize`) | `whitetext-security` (`rustcrypto`) | Modular arithmetic of the 2048- and 4096-bit MODP groups of the KAM3 key exchange (RFC 8121 §3.2): constant-time exponentiation with secret exponents and inversion modulo the group order, Jacobi symbols for the subgroup check of received elements | Apache-2.0 OR MIT; RustCrypto. Already in the graph through `rsa`, at the same version; a direct dependency now because the MODP arithmetic uses it directly. Default features (`rand_core`) are off; `zeroize` clears the secret exponents. Narrow `unsafe` code for limb arithmetic, as noted for `rsa`. |
 | `ed25519-dalek` (`3`, features `pkcs8`, `zeroize`) | `whitetext-security` (`rustcrypto`) | Ed25519 (RFC 8032, RFC 9421 §3.3.6) of the RustCrypto provider, with PKCS #8, SPKI and raw keys | BSD-3-Clause; dalek-cryptography. Verification uses `verify_strict`. Default features (precomputed tables) are off; `zeroize` clears private keys when dropped. It pulls `ed25519` (Apache-2.0 OR MIT) and `curve25519-dalek` (BSD-3-Clause), which has `unsafe` SIMD backends behind CPU detection, a build script that reads the compiler version (`rustc_version`, `semver`) and the proc-macro `curve25519-dalek-derive` (with `syn` 2, `quote`, `proc-macro2`; a second major version of `syn` next to the one of `tokio-macros`, which `cargo deny` reports as a duplicate warning). |
 | `hmac` (`0.13`, dev-dependency) | `whitetext-security` tests | Differential oracle for the provider-generic HMAC with every hash | MIT OR Apache-2.0; RustCrypto. Tests only, never built into the library. |
-| `libfuzzer-sys` (`0.4`) | `fuzz/` only | The libFuzzer runtime and `fuzz_target!` of the cargo-fuzz targets | Development tooling, never part of a hypertxt build. "(MIT OR Apache-2.0) AND NCSA": it bundles LLVM's libFuzzer (C++, NCSA licence), which `deny.toml` admits for the exact locked version only; the exception is due for review by 2027-06-11 and has to be revisited whenever the version changes. It builds the C++ sources with `cc` (with `jobserver`, `shlex`, `find-msvc-tools`) and depends on `arbitrary`; all MIT or Apache-2.0, from crates.io. |
+| `libfuzzer-sys` (`0.4`) | `fuzz/` only | The libFuzzer runtime and `fuzz_target!` of the cargo-fuzz targets | Development tooling, never part of a whitetext build. "(MIT OR Apache-2.0) AND NCSA": it bundles LLVM's libFuzzer (C++, NCSA licence), which `deny.toml` admits for the exact locked version only; the exception is due for review by 2027-06-11 and has to be revisited whenever the version changes. It builds the C++ sources with `cc` (with `jobserver`, `shlex`, `find-msvc-tools`) and depends on `arbitrary`; all MIT or Apache-2.0, from crates.io. |
 
 ### Fuzzing
 
@@ -248,7 +248,7 @@ same staged archives:
 
    ```sh
    cd "$release_tmp/stage"
-   for crate in whitetext-core whitetext-h1 whitetext-h2 whitetext-security whitetext-ws hypertxt; do
+   for crate in whitetext-core whitetext-h1 whitetext-h2 whitetext-security whitetext-ws whitetext; do
      cargo publish --package "$crate" --allow-dirty --locked \
        --registry crates-io --no-verify --target-dir "$release_tmp/target"
    done

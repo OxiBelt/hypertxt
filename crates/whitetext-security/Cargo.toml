@@ -1,6 +1,6 @@
 [package]
 name = "whitetext-security"
-description = "Sans-I/O HTTP authentication schemes, message signatures, digests and encrypted content coding for hypertxt"
+description = "Sans-I/O HTTP authentication schemes, message signatures, digests and encrypted content coding for whitetext"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

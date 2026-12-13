@@ -1,6 +1,6 @@
 # Architecture
 
-hypertxt is an HTTP library with two levels of API:
+whitetext is an HTTP library with two levels of API:
 
 - **Low level**: one crate per protocol version that implements its wire
   format and connection state machine. These crates are meant to be usable
@@ -316,7 +316,7 @@ a head that has one. With the `extended-connect` feature of `whitetext-h2`:
   `PROTOCOL_ERROR` (§3);
 - after a 2xx response, the `DATA` of the stream both ways is the tunnel,
   and `END_STREAM` closes it; the WebSocket Protocol (RFC 6455) that runs
-  in it is not part of hypertxt.
+  in it is not part of whitetext.
 
 In the `whitetext` crate, `server::Builder::extended_connect` turns the
 setting on, and the service gets the tunnel as the request body and answers
@@ -443,7 +443,7 @@ authoritative for. `Client::alternatives` returns the fresh ones and
 
 A client may use an alternative only with reasonable assurance that it
 speaks for the origin, such as a TLS certificate (§2.1), so nothing in
-hypertxt connects to alternatives before TLS exists. The `Alt-Used`
+whitetext connects to alternatives before TLS exists. The `Alt-Used`
 request field (§5) has the syntax of `Authority`.
 
 #### The `ORIGIN` frame (RFC 8336)
@@ -578,7 +578,7 @@ in one frame each.
 
 ### Tokio API (`whitetext::websocket`)
 
-With the `ws` and `h1` features, `whitetext::websocket` runs a `hypertxt-
+With the `ws` and `h1` features, `whitetext::websocket` runs a `whitetext-
 ws` connection in a Tokio task of its own. A `WebSocket` is a handle to
 that task: a bounded channel of commands (messages and pings) and one of
 events, so sending and receiving can go on in separate tasks after

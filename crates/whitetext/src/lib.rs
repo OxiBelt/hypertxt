@@ -1,4 +1,4 @@
-//! hypertxt: an HTTP library with high-level and low-level APIs for
+//! whitetext: an HTTP library with high-level and low-level APIs for
 //! HTTP/1.1 and HTTP/2 (`h2` over TLS and `h2c` over cleartext TCP).
 //! HTTP/3 will follow once the QUIC library it builds on exists.
 //!

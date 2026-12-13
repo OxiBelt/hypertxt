@@ -42,7 +42,7 @@ impl Target {
 
     /// Adds the channel binding data of the connection for
     /// `tls-server-end-point` or `tls-unique` (RFC 5929 §4.1, §3.1),
-    /// which only the TLS layer can give: this phase of hypertxt has none,
+    /// which only the TLS layer can give: this phase of whitetext has none,
     /// and nothing here checks the data.
     ///
     /// The data is taken when a [`Client`](super::Client) starts a key
