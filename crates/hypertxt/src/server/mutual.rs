@@ -176,8 +176,7 @@ impl<S, F> RequireMutual<S, F> {
     /// Fails as `mutual::Server::new` does (an algorithm that the
     /// provider lacks, an `auth-scope` that does not cover `target`,
     /// `nc-window`, `nc-max` or the `sid` length out of range, or a `path`
-    /// that a challenge cannot hold or clients would refuse as too long),
-    /// and with
+    /// with a control character or that clients would refuse), and with
     /// `mutual::Error::ValidationUnavailable` for a validation method
     /// other than `host`: the TLS methods need channel bindings of each
     /// connection, which this phase cannot give.

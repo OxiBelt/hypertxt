@@ -307,17 +307,20 @@ pub(super) fn token_param(name: &str, value: impl Into<Vec<u8>>) -> Result<AuthP
     AuthParam::new(name, value).map_err(|_| Error::Malformed)
 }
 
-/// A string parameter: quoted when ASCII, in the RFC 8187 syntax
-/// otherwise (RFC 8120 §3.1).
+/// A string parameter: quoted when a quoted string can hold it (ASCII
+/// without control characters but HTAB), in the RFC 8187 syntax otherwise
+/// (RFC 8120 §3.1), so that every string a message read can be written:
+/// the RFC 8187 syntax carries control characters too.
 pub(super) fn string_param(name: &str, value: &str) -> Result<AuthParam, Error> {
-    if value.is_ascii() {
-        AuthParam::quoted(name, value).map_err(|_| Error::Malformed)
-    } else {
-        let mut ext_name = String::from(name);
-        ext_name.push('*');
-        let encoded = ExtValue::new(String::from(value)).encode();
-        token_param(&ext_name, encoded)
+    if value.is_ascii()
+        && let Ok(param) = AuthParam::quoted(name, value)
+    {
+        return Ok(param);
     }
+    let mut ext_name = String::from(name);
+    ext_name.push('*');
+    let encoded = ExtValue::new(String::from(value)).encode();
+    token_param(&ext_name, encoded)
 }
 
 /// Whether `name` is `prefix` followed by a decimal number: the reserved
