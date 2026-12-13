@@ -140,6 +140,19 @@ mod server {
         assert_eq!(bad(|c| c.nc_window = MAX_NC_WINDOW + 1), Error::Malformed);
         assert_eq!(bad(|c| c.nc_max = 0), Error::Malformed);
         assert_eq!(bad(|c| c.sid_len = 0), Error::Malformed);
+        assert_eq!(bad(|c| c.path = Some("/a\n/b".into())), Error::Malformed);
+        // At most 2048 octets of value, as clients count them.
+        let fits = |path: String| {
+            let mut config = ServerConfig::new(space());
+            config.path = Some(path);
+            Server::new(provider(), target(), config).map(|_| ())
+        };
+        assert_eq!(fits("/".repeat(2048)), Ok(()));
+        assert_eq!(fits("/".repeat(2049)), Err(Error::TooLong));
+        // Non-ASCII paths are sent in RFC 8187 syntax, percent-encoded:
+        // six octets for each `é`.
+        assert_eq!(fits("\u{e9}".repeat(300)), Ok(()));
+        assert_eq!(fits("\u{e9}".repeat(342)), Err(Error::TooLong));
         assert_eq!(
             bad(|c| c.space.auth_scope = Some("other.example".into())),
             Error::ScopeMismatch

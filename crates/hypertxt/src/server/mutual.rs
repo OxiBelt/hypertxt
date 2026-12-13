@@ -96,20 +96,25 @@ const MIN_DEFAULT_LIFETIME: Duration = Duration::from_secs(60);
 /// default), both key shares and a secret of the algorithm's group, and
 /// the bitmap of its `nc` window: with P-256, a few hundred octets plus
 /// the name; with the 4096-bit group, about 2 KiB plus the name. When a
-/// new key exchange finds the store full, the oldest session is dropped,
-/// verified or not: its next req-VFY-C gets 401-STALE, as an expired
-/// session's does, and the client runs a new key exchange (the client of
-/// this crate does it once per request, so a request whose own key
-/// exchange lost its session fails). Dropping a session can only refuse
-/// its requests, never accept one: a `sid` that the store does not hold
-/// is answered 401-STALE, and a new session gets a new random `sid`.
-/// Anyone can start key exchanges without credentials, each costing the
-/// server a group operation, so a client that sends more than
-/// `max_sessions` req-KEX-C1 per lifetime pushes out the sessions of
-/// others: size the store to the peak of sessions per lifetime, and limit
-/// the rate of requests per client in front of the server where that
-/// matters (§17.3). The password trials of online attacks (§17.3.1) are
-/// not limited here either.
+/// new key exchange finds the store full, the oldest session still in
+/// its key exchange is dropped, and the oldest verified session only when
+/// every session held is verified. A dropped session's next req-VFY-C
+/// gets 401-STALE, as an expired session's does, and the client runs a
+/// new key exchange (the client of this crate does it once per request,
+/// so a request whose own key exchange lost its session fails). Dropping
+/// a session can only refuse its requests, never accept one: a `sid` that
+/// the store does not hold is answered 401-STALE, and a new session gets
+/// a new random `sid`.
+///
+/// Anyone can start key exchanges without credentials, even by replaying
+/// a captured req-KEX-C1, each costing the server a group operation. A
+/// client that sends more than `max_sessions` req-KEX-C1 per lifetime
+/// does not push out verified sessions, which only users who know their
+/// password create, but it does push out the key exchanges of others, so
+/// that new logins fail while it lasts: size the store to the peak of
+/// sessions per lifetime, and limit the rate of requests per client in
+/// front of the server where that matters (§17.3). The password trials of
+/// online attacks (§17.3.1) are not limited here either.
 ///
 /// A session is verified under its own lock, so that requests of other
 /// sessions do not wait for it; the store's lock is held only to find,
@@ -169,8 +174,10 @@ impl<S, F> RequireMutual<S, F> {
     /// hashes and randomness of `provider`, before `inner` answers.
     ///
     /// Fails as `mutual::Server::new` does (an algorithm that the
-    /// provider lacks, an `auth-scope` that does not cover `target`, or
-    /// `nc-window`, `nc-max` or the `sid` length out of range), and with
+    /// provider lacks, an `auth-scope` that does not cover `target`,
+    /// `nc-window`, `nc-max` or the `sid` length out of range, or a `path`
+    /// that a challenge cannot hold or clients would refuse as too long),
+    /// and with
     /// `mutual::Error::ValidationUnavailable` for a validation method
     /// other than `host`: the TLS methods need channel bindings of each
     /// connection, which this phase cannot give.
@@ -216,7 +223,8 @@ impl<S, F> RequireMutual<S, F> {
 
     /// The most sessions the store holds (default
     /// [`DEFAULT_MAX_MUTUAL_SESSIONS`]); `0` is taken as 1. When a new key
-    /// exchange finds the store full, the oldest session is dropped.
+    /// exchange finds the store full, the oldest session still in its key
+    /// exchange is dropped, or the oldest verified one when there is none.
     pub fn max_sessions(mut self, max: usize) -> Self {
         self.sessions
             .get_mut()
@@ -313,6 +321,7 @@ where
                 .deactivate();
             return self.init(Reason::AuthFailed);
         };
+        self.sessions().promote(&message.sid, &verified.session);
         let info = verified.info;
         let mut response = self.inner.call(request, identity).await;
         response
@@ -385,13 +394,26 @@ struct Entry {
     created: Instant,
     /// The order of insertion.
     seq: u64,
+    /// Whether a req-VFY-C of the session checked out.
+    verified: bool,
 }
 
 /// The sessions, by `sid`.
+///
+/// Sessions still in their key exchange and verified ones wait in two
+/// queues, by order of insertion: a new session that finds the store
+/// full drops the oldest session in its key exchange, and a verified one
+/// only when there is none (RFC 8120 §17.3). Anyone can start key
+/// exchanges, even by replaying a req-KEX-C1, but only users who know
+/// their password can verify sessions, so a flood of key exchanges does
+/// not push out the sessions of users who logged in.
 struct Sessions {
     map: HashMap<Sid, Entry>,
-    /// The `sid` of each session held, by order of insertion.
-    order: BTreeMap<u64, Sid>,
+    /// The `sid` of each session in its key exchange, by order of
+    /// insertion.
+    pending: BTreeMap<u64, Sid>,
+    /// The `sid` of each verified session, by order of insertion.
+    verified: BTreeMap<u64, Sid>,
     next: u64,
     max: usize,
 }
@@ -400,40 +422,67 @@ impl Sessions {
     fn new(max: usize) -> Self {
         Self {
             map: HashMap::new(),
-            order: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            verified: BTreeMap::new(),
             next: 0,
             max: max.max(1),
         }
     }
 
     /// Holds `session` at `now`: drops the sessions older than `lifetime`,
-    /// then the oldest while the store is full.
+    /// then, while the store is full, the oldest in its key exchange, or
+    /// the oldest verified one when none is.
     fn insert(&mut self, session: ServerSession, now: Instant, lifetime: Duration) {
-        while let Some((_, sid)) = self.order.first_key_value()
-            && self
-                .map
-                .get(sid)
-                .is_none_or(|e| now.saturating_duration_since(e.created) >= lifetime)
-        {
-            self.drop_oldest();
-        }
+        self.expire(now, lifetime);
         // A `sid` drawn twice replaces its session.
         let sid = session.sid().clone();
         if let Some(old) = self.map.remove(&sid) {
-            self.order.remove(&old.seq);
+            self.unqueue(&old);
         }
         while self.map.len() >= self.max && self.drop_oldest() {}
         let seq = self.next;
         self.next += 1;
-        self.order.insert(seq, sid.clone());
+        self.pending.insert(seq, sid.clone());
         self.map.insert(
             sid,
             Entry {
                 session: Arc::new(Mutex::new(session)),
                 created: now,
                 seq,
+                verified: false,
             },
         );
+    }
+
+    /// Drops the sessions of both queues older than `lifetime` at `now`.
+    fn expire(&mut self, now: Instant, lifetime: Duration) {
+        for verified in [false, true] {
+            loop {
+                let queue = if verified {
+                    &self.verified
+                } else {
+                    &self.pending
+                };
+                let Some((&seq, sid)) = queue.first_key_value() else {
+                    break;
+                };
+                let expired = self
+                    .map
+                    .get(sid)
+                    .is_none_or(|e| now.saturating_duration_since(e.created) >= lifetime);
+                if !expired {
+                    break;
+                }
+                let queue = if verified {
+                    &mut self.verified
+                } else {
+                    &mut self.pending
+                };
+                if let Some(sid) = queue.remove(&seq) {
+                    self.map.remove(&sid);
+                }
+            }
+        }
     }
 
     /// The session `sid`, if it is held and younger than `lifetime` at
@@ -448,26 +497,55 @@ impl Sessions {
         if now.saturating_duration_since(entry.created) < lifetime {
             return Some(entry.session.clone());
         }
-        let seq = entry.seq;
-        self.map.remove(sid);
-        self.order.remove(&seq);
+        if let Some(entry) = self.map.remove(sid) {
+            self.unqueue(&entry);
+        }
         None
+    }
+
+    /// Moves the session `sid`, if it is still `session`, to the queue of
+    /// verified sessions.
+    fn promote(&mut self, sid: &Sid, session: &Arc<Mutex<ServerSession>>) {
+        if let Some(entry) = self.map.get_mut(sid)
+            && Arc::ptr_eq(&entry.session, session)
+            && !entry.verified
+        {
+            entry.verified = true;
+            if let Some(sid) = self.pending.remove(&entry.seq) {
+                self.verified.insert(entry.seq, sid);
+            }
+        }
     }
 
     /// Drops the session `sid` if it is still `session`.
     fn remove(&mut self, sid: &Sid, session: &Arc<Mutex<ServerSession>>) {
-        if let Some(entry) = self.map.get(sid)
-            && Arc::ptr_eq(&entry.session, session)
+        if self
+            .map
+            .get(sid)
+            .is_some_and(|entry| Arc::ptr_eq(&entry.session, session))
+            && let Some(entry) = self.map.remove(sid)
         {
-            let seq = entry.seq;
-            self.map.remove(sid);
-            self.order.remove(&seq);
+            self.unqueue(&entry);
         }
     }
 
-    /// Drops the oldest session; `false` when there is none.
+    /// Takes `entry` out of its queue.
+    fn unqueue(&mut self, entry: &Entry) {
+        if entry.verified {
+            self.verified.remove(&entry.seq);
+        } else {
+            self.pending.remove(&entry.seq);
+        }
+    }
+
+    /// Drops the oldest session in its key exchange, or the oldest
+    /// verified one when none is; `false` when there is none.
     fn drop_oldest(&mut self) -> bool {
-        let Some((_, sid)) = self.order.pop_first() else {
+        let oldest = match self.pending.pop_first() {
+            Some(oldest) => Some(oldest),
+            None => self.verified.pop_first(),
+        };
+        let Some((_, sid)) = oldest else {
             return false;
         };
         self.map.remove(&sid);
@@ -504,7 +582,7 @@ mod tests {
         sessions.insert(b, t0, lifetime);
         // Full: `a`, the oldest, makes room.
         sessions.insert(c, t0, lifetime);
-        assert_eq!((sessions.map.len(), sessions.order.len()), (2, 2));
+        assert_eq!((sessions.map.len(), sessions.pending.len()), (2, 2));
         assert!(sessions.get(&sa, t0, lifetime).is_none());
         let held = sessions.get(&sb, t0, lifetime).unwrap();
         // Still held: a session serves several requests.
@@ -517,7 +595,7 @@ mod tests {
         // Expired: refused, and dropped.
         let later = t0 + lifetime;
         assert!(sessions.get(&sc, later, lifetime).is_none());
-        assert!(sessions.map.is_empty() && sessions.order.is_empty());
+        assert!(sessions.map.is_empty() && sessions.pending.is_empty());
         // Expired sessions make room before younger ones.
         let (d, e, f) = (session(), session(), session());
         let (se, sf) = (e.sid().clone(), f.sid().clone());
@@ -527,5 +605,48 @@ mod tests {
         assert!(sessions.get(&se, later, lifetime).is_some());
         assert!(sessions.get(&sf, later, lifetime).is_some());
         assert_eq!(Sessions::new(0).max, 1);
+    }
+
+    #[test]
+    fn key_exchanges_do_not_push_out_verified_sessions() {
+        let lifetime = Duration::from_secs(10);
+        let t0 = Instant::now();
+        let mut sessions = Sessions::new(3);
+        let (a, b) = (session(), session());
+        let (sa, sb) = (a.sid().clone(), b.sid().clone());
+        sessions.insert(a, t0, lifetime);
+        sessions.insert(b, t0, lifetime);
+        let held_a = sessions.get(&sa, t0, lifetime).unwrap();
+        let held_b = sessions.get(&sb, t0, lifetime).unwrap();
+        sessions.promote(&sa, &held_a);
+        sessions.promote(&sb, &held_b);
+        // Promoting twice, or another session, changes nothing.
+        sessions.promote(&sa, &held_a);
+        sessions.promote(&sa, &Arc::new(Mutex::new(session())));
+        assert_eq!((sessions.pending.len(), sessions.verified.len()), (0, 2));
+        // A flood of key exchanges takes turns in the one place left.
+        for _ in 0..10 {
+            sessions.insert(session(), t0, lifetime);
+        }
+        assert_eq!((sessions.pending.len(), sessions.verified.len()), (1, 2));
+        assert!(sessions.get(&sa, t0, lifetime).is_some());
+        assert!(sessions.get(&sb, t0, lifetime).is_some());
+        // A store full of verified sessions drops the oldest of them.
+        let mut full = Sessions::new(1);
+        let c = session();
+        let sc = c.sid().clone();
+        full.insert(c, t0, lifetime);
+        let held_c = full.get(&sc, t0, lifetime).unwrap();
+        full.promote(&sc, &held_c);
+        full.insert(session(), t0, lifetime);
+        assert!(full.get(&sc, t0, lifetime).is_none());
+        assert_eq!((full.pending.len(), full.verified.len()), (1, 0));
+        // Expired verified sessions go too, and removal finds their queue.
+        let later = t0 + lifetime;
+        sessions.remove(&sb, &held_b);
+        assert_eq!(sessions.verified.len(), 1);
+        sessions.insert(session(), later, lifetime);
+        assert!(sessions.get(&sa, later, lifetime).is_none());
+        assert_eq!((sessions.map.len(), sessions.verified.len()), (1, 0));
     }
 }

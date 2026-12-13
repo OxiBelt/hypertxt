@@ -74,9 +74,19 @@ const MAX_PATHS: usize = 16;
 /// one req-VFY-C of a kept session. A `401` to a req-KEX-C1 other than
 /// the 401-KEX-S1 of its realm, and any `401` to a req-VFY-C (a 401-INIT
 /// with `reason=auth-failed` when the server refused the password, say)
-/// goes to the caller, so the password is not tried twice; the one
-/// exception is a 401-STALE to a req-VFY-C of a kept session, which gets
-/// a new key exchange. A `401` is never authenticated, whatever it says.
+/// goes to the caller, so the password is not tried twice; the
+/// exceptions are a 401-STALE to a req-VFY-C of a kept session, which gets
+/// a new key exchange, and a `401` to a req-VFY-C of a kept session that
+/// holds only 401-INIT challenges of other realms, which the request
+/// answers once as if it had gone without credentials. A `401` is never
+/// authenticated, whatever it says, and a refused password is not
+/// forgotten: the next request tries it again, from a new key exchange.
+///
+/// Only the responses to Mutual credentials are checked. A response to a
+/// request that went without them (no kept session covered it, and the
+/// server did not answer `401`) proves nothing about the server: the
+/// client cannot tell a public resource from one whose challenge an
+/// attacker on the path removed.
 ///
 /// # Sessions
 ///
@@ -102,11 +112,16 @@ const MAX_PATHS: usize = 16;
 /// Without `path` in the 401-KEX-S1, only the paths of authenticated
 /// requests are covered, since a req-VFY-C to a resource that Mutual does
 /// not protect gets a response without `vks`, which fails the request.
+/// The same goes for a `path` broader than the realm: with `path="/"`,
+/// every request to the server goes with a req-VFY-C, and the requests
+/// for its public resources fail.
 ///
 /// When the server answers a 401-INIT to a request without credentials
 /// for the realm of a kept session, the request answers with a req-VFY-C
-/// of that session (§10.2, steps 7 and 8). Any `401` to a req-VFY-C of a
-/// kept session discards the session (§10.1); on a 401-STALE, the request
+/// of that session (§10.2, steps 7 and 8). A `401` to a req-VFY-C of a
+/// kept session discards the session (§10.1), unless it holds only
+/// 401-INIT challenges of other realms: the request was then in another
+/// realm than the session's, which stays. On a 401-STALE, the request
 /// runs one new key exchange. A session whose nonce numbers ran out
 /// (`nc-max`) or whose response failed its check is discarded too.
 ///
@@ -365,6 +380,7 @@ impl Authenticator for MutualAuthenticator {
             authenticator: self,
             state: State::Start,
             exchanged: false,
+            rerouted: false,
         }))
     }
 }
@@ -402,6 +418,9 @@ struct MutualSession<'a> {
     /// Whether the request sent a req-KEX-C1: only one per request
     /// (RFC 8120 §10.1).
     exchanged: bool,
+    /// Whether a req-VFY-C of a kept session met the 401-INIT of other
+    /// realms only, which the request then answered: only once.
+    rerouted: bool,
 }
 
 impl MutualSession<'_> {
@@ -492,6 +511,17 @@ impl AuthSession for MutualSession<'_> {
                 Some(credentials)
             }
             State::Reused(reused) => {
+                if !self.rerouted
+                    && let Some(others) = other_realms(&challenges, &reused.space)
+                {
+                    // The request is in another realm than the session
+                    // that covered it (RFC 8120 §5.1 leaves that a
+                    // guess): the server did not judge the session,
+                    // which stays, and the request answers as a request
+                    // without credentials would.
+                    self.rerouted = true;
+                    return self.start(unauthorized.request, &others);
+                }
                 // A `401` to a req-VFY-C: the session is unusable.
                 auth.discard(&reused.target, &reused.sid);
                 let stale = challenges.iter().any(|c| {
@@ -554,6 +584,19 @@ impl AuthSession for MutualSession<'_> {
             }
         }
     }
+}
+
+/// The 401-INIT challenges of `challenges`, if they are all of other
+/// realms than `space`.
+fn other_realms(challenges: &[MutualChallenge], space: &AuthRealm) -> Option<Vec<MutualChallenge>> {
+    let mut others = Vec::new();
+    for challenge in challenges {
+        match challenge {
+            MutualChallenge::Init(init) if init.space != *space => others.push(challenge.clone()),
+            _ => return None,
+        }
+    }
+    (!others.is_empty()).then_some(others)
 }
 
 /// Checks the 200-VFY-S of `response` against the req-VFY-C of `pending`.

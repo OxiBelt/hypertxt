@@ -635,6 +635,95 @@ async fn malformed_and_foreign_credentials() {
     }
 }
 
+/// Two realms on one server: `a` for the paths under `/a/`, which its
+/// 401-KEX-S1 says covers the whole server, and `b` for the others.
+struct Realms<A, B> {
+    a: A,
+    b: B,
+}
+
+impl<A: Service, B: Service> Service for Realms<A, B> {
+    async fn call(&self, request: Request<Body>) -> Response<Body> {
+        let in_a = request
+            .head
+            .path
+            .as_ref()
+            .is_some_and(|p| p.path().starts_with("/a/"));
+        if in_a {
+            self.a.call(request).await
+        } else {
+            self.b.call(request).await
+        }
+    }
+}
+
+/// A Mutual guard of realm `name` for `user` with `pencil`.
+fn guard(target: &Target, name: &str, path: Option<&str>) -> impl Service + use<> {
+    let realm = AuthRealm::new(
+        Algorithm::IsoKam3EcP256Sha256,
+        Validation::Host,
+        name.as_bytes(),
+    );
+    let stored = StoredCredentials::derive(provider(), &realm, target, "user", "pencil").unwrap();
+    let mut config = ServerConfig::new(realm);
+    config.path = path.map(str::to_owned);
+    RequireMutual::new(
+        provider(),
+        target.clone(),
+        config,
+        move |user: &str| (user == "user").then(|| (user.to_owned(), stored.clone())),
+        |_: Request<Body>, user: String| async move {
+            Response::new(ResponseHead::new(StatusCode::OK), Body::from(user))
+        },
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_request_in_another_realm_keeps_the_session() {
+    let listener = Server::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let target = Target::new("http", "127.0.0.1", port).unwrap();
+    let seen = Seen::default();
+    let service = Tamper {
+        inner: Realms {
+            a: guard(&target, "a", Some("/")),
+            b: guard(&target, "b", None),
+        },
+        mode: Arc::new(Mutex::new(Mode::Keep)),
+        seen: seen.clone(),
+    };
+    tokio::spawn(listener.serve(service));
+    let base = format!("http://127.0.0.1:{port}");
+    // Any realm of the origin.
+    let space = ProtectionSpace::new(&base).unwrap();
+    let authenticator = MutualAuthenticator::new(provider(), space, "user", "pencil")
+        .unwrap()
+        .allow_insecure_http(true);
+    let client = client(authenticator);
+    let get = async |path: &str| {
+        let before = seen.lock().unwrap().len();
+        let response = client.get(&format!("{base}{path}")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        tries(&seen).split_off(before)
+    };
+    let first = get("/a/1").await;
+    assert_eq!(first[..2], [Try::Plain, Try::Kex]);
+    let a = sid(&first, 2);
+    // Realm `a`'s `path` covers `/b/1` too, but realm `b` answers it:
+    // its 401-INIT gets a key exchange of `b`, and `a`'s session stays.
+    let other = get("/b/1").await;
+    assert_eq!(other[..2], [Try::Vfy(a.clone(), 2), Try::Kex]);
+    let b = sid(&other, 2);
+    assert_ne!(a, b);
+    assert_eq!(get("/a/2").await, [Try::Vfy(a.clone(), 3)]);
+    // Two sessions cover `/b/1` now: it goes without credentials, and
+    // the 401-INIT of `b` gets `b`'s session.
+    assert_eq!(get("/b/1").await, [Try::Plain, Try::Vfy(b.clone(), 2)]);
+    // Both sessions stay in use.
+    assert_eq!(get("/a/3").await, [Try::Vfy(a, 4)]);
+}
+
 #[tokio::test]
 async fn names_and_passwords_are_checked_when_built() {
     let space = ProtectionSpace::new("https://example.org").unwrap();
@@ -664,6 +753,29 @@ async fn tls_validation_is_refused() {
         },
     );
     assert!(service.is_err());
+}
+
+#[tokio::test]
+async fn a_path_that_clients_would_refuse_is_refused_when_built() {
+    let target = Target::new("http", "127.0.0.1", 8080).unwrap();
+    for (path, fits) in [
+        ("/a /b", true),
+        ("/a\r\n/b", false),
+        (&*"/".repeat(2049), false),
+    ] {
+        let mut config = ServerConfig::new(realm());
+        config.path = Some(path.to_owned());
+        let service = RequireMutual::new(
+            provider(),
+            target.clone(),
+            config,
+            |_: &str| None::<((), StoredCredentials)>,
+            |_: Request<Body>, (): ()| async {
+                Response::new(ResponseHead::new(StatusCode::OK), Body::empty())
+            },
+        );
+        assert_eq!(service.is_ok(), fits, "{path:?}");
+    }
 }
 
 #[cfg(feature = "cache")]
