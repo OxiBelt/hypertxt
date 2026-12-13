@@ -246,10 +246,22 @@ impl DigestAuthenticator {
     /// and to a URI of the session challenge's `domain` (the whole origin
     /// without one, RFC 7616 §3.3).
     ///
+    /// "Accepted" means that a response other than `401` came back to the
+    /// realm's credentials (a `403` or a `500` too), and with its proof if
+    /// [`require_server_proof`](Self::require_server_proof) asks for one.
+    ///
     /// When the server answers such a request with a challenge of the
-    /// realm without `stale=true` (it forgot the nonce, say), the request
-    /// answers it once, and the realm answers before a challenge again
-    /// only once the server accepts its credentials.
+    /// realm without `stale=true` and a new nonce, the request answers it
+    /// once, and the realm answers before a challenge again only once the
+    /// server accepts its credentials. RFC 7616 §3.3 reads a challenge
+    /// without `stale=true` as a refusal of the user name or password, but
+    /// these credentials did not answer a challenge of this exchange: the
+    /// server may have forgotten their nonce (after a restart or with a
+    /// new key) without saying it is stale. The cost is a second try of
+    /// the password when the server did refuse it (after a password
+    /// change, say), once per request sent before the server's refusal
+    /// came back. A challenge with the nonce the credentials used is a
+    /// refusal, and is not answered.
     ///
     /// It is what makes the server's `nextnonce` useful: the next request
     /// goes out with it. The server may still find the nonce stale, and
@@ -565,11 +577,16 @@ impl AuthSession for DigestSession<'_> {
                 return None;
             }
             // Credentials sent before the challenge went on a nonce of an
-            // earlier exchange, which the server may have forgotten (a
-            // restart, a new key) rather than found stale: they get one
-            // answer, and the realm no longer answers before a challenge
-            // until the server accepts its credentials again.
+            // earlier exchange. The realm no longer answers before a
+            // challenge until the server accepts its credentials again.
             self.authenticator.accept(realm, false);
+            if sent_nonce(unauthorized.request).as_deref() == Some(challenge.nonce()) {
+                // The server still knows the nonce: it refused the
+                // credentials.
+                return None;
+            }
+            // The server may have forgotten the nonce (a restart, a new
+            // key) rather than found it stale: one answer.
         }
         let (realm, authorization) = self.authenticator.answer(unauthorized.request, challenge)?;
         self.answers += 1;
@@ -602,6 +619,16 @@ impl AuthSession for DigestSession<'_> {
         self.authenticator.accept(realm, true);
         Ok(())
     }
+}
+
+/// The `nonce` of the `Digest` credentials that `request` carried.
+fn sent_nonce(request: &RequestHead) -> Option<Vec<u8>> {
+    let value = request.headers.get(HeaderName::AUTHORIZATION)?;
+    let credentials = Credentials::parse(value.as_bytes()).ok()?;
+    if !credentials.scheme_is("Digest") {
+        return None;
+    }
+    credentials.param("nonce").map(<[u8]>::to_vec)
 }
 
 /// The field lines of a list-based field as one value (RFC 9110 §5.3), or

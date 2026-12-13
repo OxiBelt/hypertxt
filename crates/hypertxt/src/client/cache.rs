@@ -12,7 +12,7 @@ use hypertxt_core::{
     HeaderName, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri,
 };
 
-use super::{Client, OnInformational, Source};
+use super::{Client, Confirmation, OnInformational, Source};
 use crate::body::{Body, Frame};
 use crate::clock;
 use crate::error::Error;
@@ -358,18 +358,26 @@ pub(super) async fn send(
     {
         Revalidation::NotModified(updated) => {
             let served = hit.response(&updated, received, &head.method);
-            let confirmation = response.head.clone();
             let no_store = control
                 .as_ref()
                 .is_some_and(|control| control.contains("no-store"));
-            if no_store {
-                // Nothing of a response to this request is stored
-                // (§5.2.1.5): the stored response stays as it was.
-            } else if updated.is_storable() {
-                cache.update(hit.id, updated);
-            } else {
-                cache.remove(hit.id);
-            }
+            let (cache, id) = (cache.clone(), hit.id);
+            // The `304` updates the stored response only once the caller
+            // takes it: an authentication session may refuse it first.
+            let commit = move || {
+                if no_store {
+                    // Nothing of a response to this request is stored
+                    // (§5.2.1.5): the stored response stays as it was.
+                } else if updated.is_storable() {
+                    cache.update(id, updated);
+                } else {
+                    cache.remove(id);
+                }
+            };
+            let confirmation = Confirmation {
+                head: response.head.clone(),
+                commit: Box::new(commit),
+            };
             Ok((served, Source::Revalidated(confirmation)))
         }
         Revalidation::Modified(policy) => {

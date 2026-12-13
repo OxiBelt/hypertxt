@@ -43,6 +43,14 @@ enum Mode {
     ForgetOnce,
     /// Every request with credentials gets a challenge with `stale=true`.
     AlwaysStale,
+    /// Every request with credentials gets a challenge with a fresh
+    /// nonce, without `stale=true`.
+    AlwaysForget,
+    /// Every request with credentials gets a challenge with their nonce,
+    /// without `stale=true`.
+    Refuse,
+    /// With another `rspauth`, and fresh for an hour.
+    CorruptFresh,
     /// `Authentication-Info` in one field line per parameter.
     Split,
     /// `Authentication-Info` with a `nextnonce` but no `rspauth`.
@@ -85,16 +93,22 @@ impl<S: Service> Service for Tamper<S> {
         let mode = *self.mode.lock().unwrap();
         let stale = match mode {
             Mode::StaleOnce | Mode::AlwaysStale => Some(true),
-            Mode::ForgetOnce => Some(false),
+            Mode::ForgetOnce | Mode::AlwaysForget => Some(false),
             _ => None,
         };
+        let sent = self.seen.lock().unwrap().last().cloned().flatten();
         if let Some(stale) = stale
             && authorized
         {
-            if mode != Mode::AlwaysStale {
+            if matches!(mode, Mode::StaleOnce | Mode::ForgetOnce) {
                 *self.mode.lock().unwrap() = Mode::Keep;
             }
-            return challenge(stale);
+            return challenge(fresh_nonce(), stale);
+        }
+        if mode == Mode::Refuse
+            && let Some(sent) = sent
+        {
+            return challenge(param(&sent, "nonce"), false);
         }
         let mut response = self.inner.call(request).await;
         if let Mode::Domain(domain) = mode {
@@ -106,7 +120,7 @@ impl<S: Service> Service for Tamper<S> {
             .map(|v| String::from_utf8(v.as_bytes().to_vec()).unwrap());
         let changed = match (mode, info) {
             (Mode::Strip, Some(_)) => None,
-            (Mode::Corrupt, Some(info)) => {
+            (Mode::Corrupt | Mode::CorruptFresh, Some(info)) => {
                 let at = info.find("rspauth=\"").unwrap() + 9;
                 let flipped = if &info[at..=at] == "0" { "1" } else { "0" };
                 Some(format!("{}{flipped}{}", &info[..at], &info[at + 1..]))
@@ -118,6 +132,12 @@ impl<S: Service> Service for Tamper<S> {
             (_, info) => info,
         };
         let headers = response.headers_mut();
+        if mode == Mode::CorruptFresh {
+            headers.insert(
+                HeaderName::CACHE_CONTROL,
+                HeaderValue::from_bytes(b"max-age=3600").unwrap(),
+            );
+        }
         headers.remove(HeaderName::AUTHENTICATION_INFO);
         if let Some(info) = changed {
             let lines: Vec<&str> = if mode == Mode::Split {
@@ -136,9 +156,9 @@ impl<S: Service> Service for Tamper<S> {
     }
 }
 
-/// A `401` with a challenge of a fresh nonce.
-fn challenge(stale: bool) -> Response<Body> {
-    let challenge = DigestChallenge::new(REALM, fresh_nonce(), Algorithm::Sha256, &[Qop::Auth])
+/// A `401` with a challenge of `nonce`.
+fn challenge(nonce: String, stale: bool) -> Response<Body> {
+    let challenge = DigestChallenge::new(REALM, nonce, Algorithm::Sha256, &[Qop::Auth])
         .unwrap()
         .with_stale(stale);
     let mut head = ResponseHead::new(StatusCode::UNAUTHORIZED);
@@ -431,13 +451,27 @@ async fn the_proof_may_span_field_lines() {
 
 #[tokio::test]
 async fn a_required_proof_is_not_replaced_by_a_nextnonce() {
-    let (base, _, _) = start(Mode::NextNonceOnly).await;
-    let client = client(authenticator(&base).require_server_proof(true));
-    let error = client.get(&format!("{base}/a")).await.unwrap_err();
+    let (base, mode, seen) = start(Mode::Keep).await;
+    let authenticator = authenticator(&base)
+        .require_server_proof(true)
+        .preemptive(true);
+    let client = client(authenticator);
+    let response = client.get(&format!("{base}/a")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    *mode.lock().unwrap() = Mode::NextNonceOnly;
+    let error = client.get(&format!("{base}/b")).await.unwrap_err();
     assert!(
         matches!(error.kind(), ErrorKind::Authentication(_)),
         "{error:?}"
     );
+    *mode.lock().unwrap() = Mode::Keep;
+    let response = client.get(&format!("{base}/c")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    // `/c` goes on the nonce of `/b`, not on the unproven `nextnonce`.
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 4);
+    let nonce = |i: usize| param(seen[i].as_ref().unwrap(), "nonce");
+    assert_eq!(nonce(3), nonce(2));
 }
 
 #[tokio::test]
@@ -502,7 +536,7 @@ mod revalidation {
         assert_eq!(get(&client, &uri).await.unwrap(), StatusCode::OK);
         let revalidated = seen.lock().unwrap().last().unwrap().clone();
         assert!(revalidated.is_some(), "the revalidation was authenticated");
-        for forged in [Mode::Corrupt, Mode::Strip] {
+        for forged in [Mode::Corrupt, Mode::Strip, Mode::CorruptFresh] {
             *mode.lock().unwrap() = forged;
             let error = get(&client, &uri).await.unwrap_err();
             assert!(
@@ -510,5 +544,47 @@ mod revalidation {
                 "{error:?}"
             );
         }
+        // The forged `304` did not make the stored response fresh: the
+        // next request still asks the server.
+        *mode.lock().unwrap() = Mode::Keep;
+        let asked = seen.lock().unwrap().len();
+        assert_eq!(get(&client, &uri).await.unwrap(), StatusCode::OK);
+        assert!(seen.lock().unwrap().len() > asked);
     }
+}
+
+#[tokio::test]
+async fn preempted_credentials_get_one_answer_at_most() {
+    let (base, mode, seen) = start(Mode::Keep).await;
+    let client = client(authenticator(&base).preemptive(true));
+    let response = client.get(&format!("{base}/a")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    *mode.lock().unwrap() = Mode::AlwaysForget;
+    for _ in 0..2 {
+        let response = client.get(&format!("{base}/b")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let seen = seen.lock().unwrap();
+    let tries: Vec<bool> = seen.iter().map(Option::is_some).collect();
+    // `/b`: preempted and answered once; then no longer preempted: one
+    // answer after the challenge.
+    assert_eq!(tries, [false, true, true, true, false, true]);
+}
+
+#[tokio::test]
+async fn a_refusal_of_the_preempted_nonce_is_not_answered() {
+    let (base, mode, seen) = start(Mode::Keep).await;
+    let client = client(authenticator(&base).preemptive(true));
+    let response = client.get(&format!("{base}/a")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    *mode.lock().unwrap() = Mode::Refuse;
+    let response = client.get(&format!("{base}/b")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    *mode.lock().unwrap() = Mode::Keep;
+    let response = client.get(&format!("{base}/c")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let seen = seen.lock().unwrap();
+    let tries: Vec<bool> = seen.iter().map(Option::is_some).collect();
+    // `/b`: preempted, refused, not answered. `/c`: not preempted.
+    assert_eq!(tries, [false, true, true, false, true]);
 }

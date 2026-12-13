@@ -109,7 +109,10 @@ pub trait AuthSession: Send {
     fn respond(&mut self, unauthorized: &Unauthorized<'_>) -> Option<Credentials>;
 
     /// Checks the response that the client is about to return to the
-    /// caller, a `401` included; an error fails the request with
+    /// caller, a `401` included. When the cache answered with a stored
+    /// response that the server confirmed with a `304`
+    /// ([`Completed::revalidated`]), the cache takes the `304`'s fields
+    /// only if this accepts it. An error fails the request with
     /// [`ErrorKind::Authentication`](crate::ErrorKind::Authentication) and
     /// drops the response.
     ///
@@ -148,7 +151,8 @@ pub struct Completed<'a> {
     /// The `304` with which the server confirmed the stored response that
     /// the cache answered with, if it did: the server's own answer to
     /// this request, whose fields (`Authentication-Info` among them) are
-    /// this exchange's.
+    /// this exchange's. The cache takes the `304`'s fields into the
+    /// stored response only if [`AuthSession::finish`] accepts it.
     pub revalidated: Option<&'a ResponseHead>,
 }
 
@@ -237,13 +241,15 @@ pub(super) async fn exchange(
             response: &response.head,
             from_cache: !matches!(source, Source::Network),
             revalidated: match &source {
-                Source::Revalidated(confirmation) => Some(confirmation),
+                Source::Revalidated(confirmation) => Some(&confirmation.head),
                 _ => None,
             },
         };
+        // A refused `304` does not update the stored response.
         session
             .finish(&completed)
             .map_err(|error| Error::new(ErrorKind::Authentication(error)))?;
+        source.commit();
         return Ok(response);
     }
 }

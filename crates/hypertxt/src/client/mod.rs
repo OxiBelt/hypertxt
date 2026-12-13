@@ -137,8 +137,29 @@ enum Source {
     /// `only-if-cached`.
     Stored,
     /// The cache, with a stored response that the server confirmed with
-    /// this `304`.
-    Revalidated(ResponseHead),
+    /// a `304`.
+    Revalidated(Confirmation),
+}
+
+impl Source {
+    /// Takes the response: the `304` of a revalidation updates the stored
+    /// response.
+    fn commit(self) {
+        if let Self::Revalidated(confirmation) = self {
+            (confirmation.commit)();
+        }
+    }
+}
+
+/// The `304` with which the server confirmed a stored response, and the
+/// update of the stored response that it brings.
+#[cfg_attr(
+    not(all(feature = "cache", feature = "auth")),
+    allow(dead_code, reason = "only sessions read the head")
+)]
+struct Confirmation {
+    head: ResponseHead,
+    commit: Box<dyn FnOnce() + Send>,
 }
 
 /// Client settings.
@@ -501,9 +522,9 @@ impl Client {
         if let Some(authenticator) = &self.inner.config.authenticator {
             return auth::exchange(self, &*authenticator.0, request, on_informational).await;
         }
-        self.send(request, on_informational)
-            .await
-            .map(|(response, _)| response)
+        let (response, source) = self.send(request, on_informational).await?;
+        source.commit();
+        Ok(response)
     }
 
     /// Sends `request` through the cache, if there is one, with where the
