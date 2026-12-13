@@ -46,7 +46,10 @@
 //! 7617, RFC 6750, RFC 7616) for one [`ProtectionSpace`] through
 //! [`Builder::authenticator`]. An [`Authenticator`] of the `auth` feature
 //! that needs several round trips, or checks the server's proof in the
-//! final response, drives each request through an [`AuthSession`].
+//! final response, drives each request through an [`AuthSession`]: with
+//! the `scram` feature, [`ScramAuthenticator`] runs the two round trips
+//! of SCRAM (RFC 7804) that way, and fails a request whose response does
+//! not prove that the server holds the user's keys.
 //!
 //! With the `ws` feature, [`Client::websocket`] opens WebSocket
 //! connections ([`crate::websocket`]); other protocol switches (101
@@ -86,7 +89,14 @@ mod h2;
 mod pool;
 #[cfg(feature = "redirect")]
 mod redirect;
-#[cfg(any(feature = "basic", feature = "bearer", feature = "digest-auth"))]
+#[cfg(feature = "scram")]
+mod scram;
+#[cfg(any(
+    feature = "basic",
+    feature = "bearer",
+    feature = "digest-auth",
+    feature = "scram"
+))]
 mod space;
 #[cfg(feature = "ws")]
 mod websocket;
@@ -118,7 +128,14 @@ pub use cache::MemoryCache;
 pub use digest::DigestAuthenticator;
 #[cfg(feature = "redirect")]
 pub use redirect::{RedirectAttempt, RedirectPolicy};
-#[cfg(any(feature = "basic", feature = "bearer", feature = "digest-auth"))]
+#[cfg(feature = "scram")]
+pub use scram::ScramAuthenticator;
+#[cfg(any(
+    feature = "basic",
+    feature = "bearer",
+    feature = "digest-auth",
+    feature = "scram"
+))]
 pub use space::ProtectionSpace;
 
 /// What the caller of [`Client::request_with_informational`] does with

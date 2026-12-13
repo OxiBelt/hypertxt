@@ -6,6 +6,33 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt`: SCRAM authentication (RFC 7804, SCRAM-SHA-256 of RFC 7677
+  over the messages of RFC 5802) in the Tokio client and server, with
+  `h1` and the `scram` feature (which now turns `auth` on, and takes
+  `zeroize` for the password and secret it holds).
+  `client::ScramAuthenticator` runs the two round trips of an exchange
+  through the request's `client::AuthSession` (its `respond` answers
+  nothing): a `SCRAM-SHA-256` challenge of its `client::ProtectionSpace`
+  gets the client-first-message (with the challenge's `realm`), the
+  challenge with `sid` and the server-first-message gets the
+  client-final-message (iteration counts bounded by `scram::Limits`), and
+  the response must carry the server-final-message in
+  `Authentication-Info` with a valid signature, or the request fails with
+  `ErrorKind::Authentication`, with no opt-out (a `304` revalidation is
+  checked too). `SCRAM-SHA-1` is answered only with `allow_sha1`, and
+  never when a `SCRAM-SHA-256` challenge is present; `http` origins only
+  with `allow_insecure_http`; `ScramAuthenticator::new` refuses names and
+  passwords that the PRECIS profiles refuse. `server::RequireScram`
+  answers the client-first-message with a session kept in a bounded
+  in-memory store (`server::DEFAULT_MAX_SESSIONS`, 4096, and 60 s by
+  default; the oldest session makes room when it is full, and each `sid`
+  is used once), looks the user up once per exchange, answers unknown
+  users with made-up credentials so that they get the same answers as a
+  wrong password, and adds `Authentication-Info` to verified responses.
+  Reauthentication (RFC 7804 §5.1) is not implemented.
+  `hypertxt-security`: `scram::StoredCredentials::fake` makes those
+  credentials (a salt from an HMAC of the name under a server secret of
+  at least `scram::MIN_SECRET_LEN` octets, random keys).
 - `hypertxt`: authentication over several round trips in the client.
   `client::Authenticator` gets a `session` method (by default `None`, which
   keeps the one answer of `respond`) that returns a

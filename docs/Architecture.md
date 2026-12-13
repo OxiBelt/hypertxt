@@ -857,6 +857,49 @@ With `h1`, `digest-auth` adds `client::DigestAuthenticator` and
   or `H(A1)` is synchronous, as `DigestServer::verify` calls it between
   steps whose timing it equalizes.
 
+With `h1`, `scram` adds `client::ScramAuthenticator` and
+`server::RequireScram` (RFC 7804, SCRAM-SHA-256 of RFC 7677 over the
+messages of RFC 5802):
+
+- The authenticator works only through the request's session, since an
+  exchange takes two round trips: a `SCRAM-SHA-256` challenge of its
+  protection space gets the client-first-message (with the challenge's
+  `realm`), and the challenge of the same mechanism with `sid` and the
+  server-first-message gets the client-final-message, after PBKDF2 with
+  the server's iteration count, bounded by `scram::Limits` (4096 to
+  1,000,000 by default). Nothing else is answered: a `401` to the
+  client-final-message, a malformed or unexpected challenge and any third
+  challenge go to the caller. `SCRAM-SHA-1` is answered only by opt-in,
+  and never when the `401` holds a `SCRAM-SHA-256` challenge. The
+  response to the client-final-message must carry the server-final-message
+  in `Authentication-Info` (field lines joined), with the exchange's `sid`
+  if it names one and a signature that verifies: otherwise the request
+  fails with `ErrorKind::Authentication`, with no opt-out, since RFC 5802
+  makes the server's authentication part of the exchange. A `304` that
+  confirms a stored response is checked the same way; a response the
+  cache answered on its own is not. Like the `Digest` authenticator, it
+  answers an `http` origin only after `allow_insecure_http`: an
+  eavesdropper can run an offline dictionary attack on an exchange (RFC
+  7804 §8). Reauthentication (RFC 7804 §5.1) is not implemented, so
+  every request runs a full exchange.
+- The wrapper offers `SCRAM-SHA-256` (and `SCRAM-SHA-1` if the caller adds
+  it) in a realm. A client-first-message is looked up once with the
+  caller's synchronous lookup, which returns the identity and the stored
+  credentials, so the server never runs PBKDF2; an unknown user gets
+  made-up credentials (`StoredCredentials::fake`: a salt from an HMAC of
+  the name under the server's secret, random keys, a configurable
+  iteration count), which the wrapper computes for every user, so that a
+  wrong password and an unknown user get the same answers. The state of
+  each exchange waits for its client-final-message in a bounded in-memory
+  store under its random `sid` (4096 sessions and 60 s by default), which
+  the client-final-message takes out whatever the outcome, so each `sid`
+  is used once. When the store is full, the oldest session is dropped,
+  which can only make its exchange fail; a client that starts more
+  exchanges per lifetime than the store holds makes those of others
+  fail. A verified exchange reaches the service with the identity, and
+  its response gets `Authentication-Info`; a failed one gets the first
+  challenge again, and a malformed message `400`.
+
 TLS-only rules, such as sending `Bearer` tokens over TLS only, wait for the
 TLS integration; until then the opt-in above stands in for them.
 

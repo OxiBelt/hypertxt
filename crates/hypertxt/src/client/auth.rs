@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use hypertxt_core::auth::{Challenge, Credentials};
 use hypertxt_core::{
-    HeaderMap, HeaderName, Request, RequestHead, Response, ResponseHead, StatusCode,
+    HeaderMap, HeaderName, HeaderValue, Request, RequestHead, Response, ResponseHead, StatusCode,
 };
 
 use super::{Client, OnInformational, Source};
@@ -294,4 +294,24 @@ fn parse_all(headers: &HeaderMap) -> Vec<Challenge> {
 pub(super) fn authorize(head: &mut RequestHead, credentials: &Credentials) {
     head.headers
         .insert(HeaderName::AUTHORIZATION, credentials.to_header_value());
+}
+
+/// The field lines of a list-based field as one value (RFC 9110 §5.3), or
+/// `None` without any.
+#[cfg_attr(
+    not(any(feature = "digest-auth", feature = "scram")),
+    allow(dead_code, reason = "only the Digest and SCRAM sessions read it")
+)]
+pub(super) fn join<'v>(lines: impl Iterator<Item = &'v HeaderValue>) -> Option<Vec<u8>> {
+    let mut joined: Option<Vec<u8>> = None;
+    for line in lines {
+        match &mut joined {
+            Some(joined) => {
+                joined.extend_from_slice(b", ");
+                joined.extend_from_slice(line.as_bytes());
+            }
+            None => joined = Some(line.as_bytes().to_vec()),
+        }
+    }
+    joined
 }

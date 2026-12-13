@@ -134,7 +134,8 @@
 //! when dropped and never shown by `Debug`. To avoid telling which users
 //! exist, a server should answer an unknown username as it answers a known
 //! one, with made-up credentials (a salt derived from the name and a
-//! server secret, random keys), and fail at the proof.
+//! server secret, random keys), and fail at the proof:
+//! [`StoredCredentials::fake`] makes them.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -157,7 +158,9 @@ mod tests;
 
 pub use client::{Client, ClientFinal};
 pub use http::{ScramChallenge, ScramCredentials, ScramInfo};
-pub use server::{ClientFirst, SALT_LEN, ServerFinal, ServerFirst, StoredCredentials};
+pub use server::{
+    ClientFirst, MIN_SECRET_LEN, SALT_LEN, ServerFinal, ServerFirst, StoredCredentials,
+};
 
 /// The number of random octets of a nonce: 24, written as 32 base64
 /// characters.
