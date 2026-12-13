@@ -4,14 +4,14 @@ use std::fmt;
 use std::sync::{Mutex, PoisonError};
 
 use hypertxt_core::auth::{Challenge, Credentials};
-use hypertxt_core::{HeaderName, HeaderValue, RequestHead, StatusCode};
+use hypertxt_core::{HeaderName, RequestHead, StatusCode};
 use hypertxt_security::crypto::{CryptoProvider, HashAlgorithm};
 use hypertxt_security::digest_auth::{
     self, Algorithm, Authorization, DigestChallenge, DigestClient, MutualAuth, Qop, ResponseCheck,
 };
 use zeroize::Zeroizing;
 
-use super::auth::{AuthError, AuthSession, Authenticator, Completed, Unauthorized};
+use super::auth::{AuthError, AuthSession, Authenticator, Completed, Unauthorized, join};
 use super::space::ProtectionSpace;
 
 /// The most realms of the origin whose sessions are kept; that of the
@@ -629,22 +629,6 @@ fn sent_nonce(request: &RequestHead) -> Option<Vec<u8>> {
         return None;
     }
     credentials.param("nonce").map(<[u8]>::to_vec)
-}
-
-/// The field lines of a list-based field as one value (RFC 9110 §5.3), or
-/// `None` without any.
-fn join<'v>(lines: impl Iterator<Item = &'v HeaderValue>) -> Option<Vec<u8>> {
-    let mut joined: Option<Vec<u8>> = None;
-    for line in lines {
-        match &mut joined {
-            Some(joined) => {
-                joined.extend_from_slice(b", ");
-                joined.extend_from_slice(line.as_bytes());
-            }
-            None => joined = Some(line.as_bytes().to_vec()),
-        }
-    }
-    joined
 }
 
 impl fmt::Debug for DigestAuthenticator {

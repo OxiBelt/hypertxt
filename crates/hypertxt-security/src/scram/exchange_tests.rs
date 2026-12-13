@@ -645,3 +645,51 @@ fn debug_hides_secrets() {
     let server = ServerFirst::with_nonce(provider(), &first, &stored, "d", "sid").unwrap();
     assert!(!format!("{server:?}").contains(&bytes.join(", ")));
 }
+
+/// Made-up credentials: a salt fixed by the secret, the mechanism and the
+/// name, random keys, and a proof that never verifies.
+#[test]
+fn fake_credentials() {
+    let secret = [7u8; MIN_SECRET_LEN];
+    let fake = |mechanism, secret: &[u8], name| {
+        StoredCredentials::fake(provider(), mechanism, secret, name, 4096).unwrap()
+    };
+    let sha256 = Mechanism::ScramSha256;
+    let a = fake(sha256, &secret, "user");
+    let b = fake(sha256, &secret, "user");
+    assert_eq!(a.mechanism(), sha256);
+    assert_eq!(a.iterations(), 4096);
+    assert_eq!(a.salt().len(), SALT_LEN);
+    assert_eq!(a.salt(), b.salt());
+    assert_eq!(a.stored_key().len(), 32);
+    assert_ne!(a.stored_key(), b.stored_key());
+    assert_ne!(a.server_key(), b.server_key());
+    assert_ne!(a.salt(), fake(sha256, &secret, "other").salt());
+    assert_ne!(a.salt(), fake(sha256, &[8; 32], "user").salt());
+    let sha1 = fake(Mechanism::ScramSha1, &secret, "user");
+    assert_eq!(sha1.salt().len(), SALT_LEN);
+    assert_eq!(sha1.stored_key().len(), 20);
+    assert_ne!(sha1.salt(), a.salt());
+    assert_eq!(
+        StoredCredentials::fake(provider(), sha256, &secret[1..], "user", 4096).unwrap_err(),
+        Error::Crypto(CryptoError::InvalidKey)
+    );
+    assert_eq!(
+        StoredCredentials::fake(provider(), sha256, &secret, "user", 0).unwrap_err(),
+        Error::IterationCount
+    );
+    // The right password does not verify against made-up keys.
+    let client = Client::new(provider(), sha256, "user", "pencil").unwrap();
+    let first =
+        ClientFirst::parse(sha256, client.client_first().as_bytes(), &Limits::default()).unwrap();
+    let server = ServerFirst::new(provider(), &first, &a).unwrap();
+    let client = client
+        .handle_server_first(server.server_first().as_bytes())
+        .unwrap();
+    assert_eq!(
+        server
+            .verify_client_final(client.client_final().as_bytes())
+            .unwrap_err(),
+        Error::InvalidProof
+    );
+}

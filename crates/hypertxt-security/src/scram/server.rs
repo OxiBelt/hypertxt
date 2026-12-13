@@ -15,11 +15,17 @@ use super::{
     Error, Keys, Limits, Mechanism, ScramChallenge, ScramCredentials, ScramInfo, auth_message,
     enforce_password, enforce_username, is_printable, random_nonce, xor,
 };
-use crate::crypto::{CryptoError, CryptoProvider, HashFunction, HmacKey, Output, constant_time_eq};
+use crate::crypto::{
+    CryptoError, CryptoProvider, HashFunction, HmacKey, MAX_HASH_LEN, Output, constant_time_eq,
+};
 
 /// The length of a salt that [`StoredCredentials::generate`] draws, in
 /// octets.
 pub const SALT_LEN: usize = 16;
+
+/// The shortest server secret that [`StoredCredentials::fake`] accepts,
+/// in octets.
+pub const MIN_SECRET_LEN: usize = 32;
 
 /// The number of random octets of a session identifier.
 const SID_LEN: usize = 12;
@@ -86,6 +92,74 @@ impl StoredCredentials {
         let mut salt = [0u8; SALT_LEN];
         provider.random.fill(&mut salt)?;
         Self::derive(provider, mechanism, password, &salt, iterations)
+    }
+
+    /// Made-up credentials for `username`, a user the server does not
+    /// know, so that it answers the client-first-message as for a known
+    /// user and fails only at the proof, without telling which users
+    /// exist (see the module's Security section).
+    ///
+    /// The salt is the first [`SALT_LEN`] octets of an HMAC, under the
+    /// mechanism's hash and keyed with `secret`, of the mechanism's name
+    /// and the username: the same for every exchange of the name, as a
+    /// real user's salt is, and unpredictable without the secret. The
+    /// keys are random from the provider, so no proof verifies against
+    /// them. Fakes pass for real credentials only if those have salts of
+    /// [`SALT_LEN`] octets (as [`generate`](Self::generate) draws them)
+    /// and `iterations` as their iteration count.
+    ///
+    /// `secret` is the server's: at least [`MIN_SECRET_LEN`] octets of
+    /// secret randomness, kept across restarts (a new secret changes the
+    /// salt of every unknown name). Fails with [`Error::Crypto`]
+    /// ([`CryptoError::InvalidKey`]) for a shorter secret, with
+    /// [`Error::IterationCount`] for a count of 0, and with
+    /// [`Error::Crypto`] if the provider lacks the hash or its random
+    /// source fails.
+    ///
+    /// ```
+    /// # #[cfg(feature = "rustcrypto")] {
+    /// use hypertxt_security::crypto::rustcrypto::provider;
+    /// use hypertxt_security::scram::{Mechanism, SALT_LEN, StoredCredentials};
+    ///
+    /// let secret = [0x42; 32];
+    /// let mechanism = Mechanism::ScramSha256;
+    /// let fake = StoredCredentials::fake(provider(), mechanism, &secret, "eve", 4096)?;
+    /// let again = StoredCredentials::fake(provider(), mechanism, &secret, "eve", 4096)?;
+    /// assert_eq!(fake.salt().len(), SALT_LEN);
+    /// assert_eq!(fake.salt(), again.salt());
+    /// assert_ne!(fake.stored_key(), again.stored_key());
+    /// # }
+    /// # Ok::<(), hypertxt_security::scram::Error>(())
+    /// ```
+    pub fn fake(
+        provider: &CryptoProvider,
+        mechanism: Mechanism,
+        secret: &[u8],
+        username: &str,
+        iterations: u32,
+    ) -> Result<Self, Error> {
+        if secret.len() < MIN_SECRET_LEN {
+            return Err(Error::Crypto(CryptoError::InvalidKey));
+        }
+        if iterations == 0 {
+            return Err(Error::IterationCount);
+        }
+        let hash = mechanism.hash_function(provider)?;
+        let mac = HmacKey::new(hash, secret).sign(&[
+            mechanism.scheme().as_bytes(),
+            b"\0",
+            username.as_bytes(),
+        ]);
+        let salt = mac
+            .as_bytes()
+            .get(..SALT_LEN)
+            .ok_or(CryptoError::InvalidLength)?;
+        let len = hash.algorithm().output_len();
+        let mut buf = zeroize::Zeroizing::new([0u8; 2 * MAX_HASH_LEN]);
+        let keys = buf.get_mut(..2 * len).ok_or(CryptoError::InvalidLength)?;
+        provider.random.fill(keys)?;
+        let (stored_key, server_key) = keys.split_at(len);
+        Self::from_parts(mechanism, salt, iterations, stored_key, server_key)
     }
 
     /// Credentials from their stored parts. Fails with

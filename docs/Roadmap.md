@@ -69,7 +69,7 @@ then in the high-level API
 | Encrypted content coding | RFC 8188 | Done |
 | Digest Fields | RFC 9530 | Done |
 | Message Signatures | RFC 9421 | Done |
-| High-level API | Client and server integration: `Basic`, `Bearer` and `Digest` authenticators and server wrappers done | In progress |
+| High-level API | Client and server integration: `Basic`, `Bearer`, `Digest` and SCRAM authenticators and server wrappers done | In progress |
 
 ## Header fields
 

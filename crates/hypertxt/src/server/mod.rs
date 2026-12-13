@@ -21,11 +21,12 @@
 //! With the `query` feature, [`query`] checks QUERY requests (RFC 10008)
 //! and builds the responses that refuse them.
 //!
-//! With the `basic`, `bearer` and `digest-auth` features,
-//! [`RequireBasic`], [`RequireBearer`] and [`RequireDigest`] wrap an
-//! [`AuthenticatedService`] so that only requests with credentials of
-//! that scheme (RFC 7617, RFC 6750, RFC 7616) that a caller's check
-//! accepts reach it; others get the scheme's challenge.
+//! With the `basic`, `bearer`, `digest-auth` and `scram` features,
+//! [`RequireBasic`], [`RequireBearer`], [`RequireDigest`] and
+//! [`RequireScram`] wrap an [`AuthenticatedService`] so that only
+//! requests with credentials of that scheme (RFC 7617, RFC 6750, RFC
+//! 7616, RFC 7804) that a caller's check accepts reach it; others get the
+//! scheme's challenge.
 //!
 //! Request and response bodies are never buffered whole: a service reads
 //! the request content as it arrives and can send its response, and
@@ -65,7 +66,12 @@
 //! # }
 //! ```
 
-#[cfg(any(feature = "basic", feature = "bearer", feature = "digest-auth"))]
+#[cfg(any(
+    feature = "basic",
+    feature = "bearer",
+    feature = "digest-auth",
+    feature = "scram"
+))]
 mod auth;
 #[cfg(feature = "basic")]
 mod basic;
@@ -87,6 +93,8 @@ mod negotiation;
 pub mod query;
 #[cfg(feature = "range")]
 mod range;
+#[cfg(feature = "scram")]
+mod scram;
 
 use std::future::Future;
 use std::io;
@@ -100,7 +108,12 @@ use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 
 use crate::body::Body;
 
-#[cfg(any(feature = "basic", feature = "bearer", feature = "digest-auth"))]
+#[cfg(any(
+    feature = "basic",
+    feature = "bearer",
+    feature = "digest-auth",
+    feature = "scram"
+))]
 pub use auth::AuthenticatedService;
 #[cfg(feature = "basic")]
 pub use basic::{BasicLogin, RequireBasic};
@@ -118,6 +131,8 @@ pub use informational::Informational;
 pub use negotiation::choose_media_type;
 #[cfg(feature = "range")]
 pub use range::{MAX_RANGES, respond_with_ranges};
+#[cfg(feature = "scram")]
+pub use scram::{DEFAULT_MAX_SESSIONS, MAX_CLIENT_FIRST_LEN, RequireScram};
 
 /// Answers requests.
 ///

@@ -130,10 +130,11 @@ security = ["dep:hypertxt-security"]
 # (`hypertxt::security::crypto::rustcrypto`); nothing without `security`.
 rustcrypto = ["hypertxt-security?/rustcrypto"]
 # The mechanisms of `hypertxt::security`, each with its module; see the
-# manifest of `hypertxt-security`. With `h1`, `basic`, `bearer` and
-# `digest-auth` also add an authenticator to the client (so they turn
-# `auth` on) and a wrapper that requires the scheme to the server;
-# `basic` and `digest-auth` take `zeroize` for the passwords they hold.
+# manifest of `hypertxt-security`. With `h1`, `basic`, `bearer`,
+# `digest-auth` and `scram` also add an authenticator to the client (so
+# they turn `auth` on) and a wrapper that requires the scheme to the
+# server; `basic`, `digest-auth` and `scram` take `zeroize` for the
+# passwords and secrets they hold.
 basic = ["security", "auth", "dep:zeroize", "hypertxt-security/basic"]
 bearer = ["security", "auth", "hypertxt-security/bearer"]
 digest-auth = ["security", "auth", "dep:zeroize", "hypertxt-security/digest-auth"]
@@ -142,7 +143,7 @@ ece = ["security", "hypertxt-security/ece"]
 hoba = ["security", "hypertxt-security/hoba"]
 mutual = ["security", "hypertxt-security/mutual"]
 precis = ["security", "hypertxt-security/precis"]
-scram = ["security", "hypertxt-security/scram"]
+scram = ["security", "auth", "dep:zeroize", "hypertxt-security/scram"]
 signatures = ["security", "hypertxt-security/signatures"]
 
 [dependencies]
@@ -151,9 +152,10 @@ hypertxt-h1 = { workspace = true, optional = true }
 hypertxt-h2 = { workspace = true, optional = true }
 hypertxt-security = { workspace = true, optional = true }
 hypertxt-ws = { workspace = true, optional = true }
-# Clears the passwords that the `Basic` and `Digest` authenticators of
-# the client and the `Basic` logins of the server hold when they are
-# dropped (`basic`, `digest-auth`).
+# Clears the passwords that the `Basic`, `Digest` and SCRAM
+# authenticators of the client, the `Basic` logins of the server and the
+# secret of its SCRAM wrapper hold when they are dropped (`basic`,
+# `digest-auth`, `scram`).
 zeroize = { version = "1.8", default-features = false, features = ["alloc"], optional = true }
 # The asynchronous runtime of the high-level API: TCP sockets, I/O traits,
 # tasks, channels and timers. The application starts the runtime.
