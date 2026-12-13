@@ -5,10 +5,11 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use super::kam::{self, VKC, VKS};
+use super::value::{checked_string, string_param};
 use super::window::{MAX_NC_WINDOW, NcWindow};
 use super::{
-    Algorithm, AuthRealm, AuthScope, Error, Init, KexC1, KexS1, Reason, Sid, Target, VfyC, VfyS,
-    enforce_password, enforce_username,
+    Algorithm, AuthRealm, AuthScope, Error, Init, KexC1, KexS1, Limits, Reason, Sid, Target, VfyC,
+    VfyS, enforce_password, enforce_username,
 };
 use crate::crypto::pake::KamSecret;
 use crate::crypto::{CryptoProvider, constant_time_eq};
@@ -163,8 +164,12 @@ impl Server {
     /// the algorithm, with [`Error::ValidationUnavailable`] for a TLS
     /// validation method without channel binding data, with
     /// [`Error::ScopeMismatch`] for a scope that does not cover `target`,
-    /// and with [`Error::Malformed`] for an `nc-window` of 0 or above
-    /// [`MAX_NC_WINDOW`], an `nc-max` of 0 or a `sid_len` of 0.
+    /// with [`Error::Malformed`] for an `nc-window` of 0 or above
+    /// [`MAX_NC_WINDOW`], an `nc-max` of 0, a `sid_len` of 0 or a `path`
+    /// that is no list of URIs or that clients refuse (a control character,
+    /// a leading byte order mark), and with
+    /// [`Error::TooLong`] for a `path` longer, as sent, than the default
+    /// [`Limits`] let clients accept (2048 octets).
     pub fn new(
         provider: &'static CryptoProvider,
         target: Target,
@@ -185,6 +190,17 @@ impl Server {
             || config.sid_len == 0
         {
             return Err(Error::Malformed);
+        }
+        if let Some(path) = &config.path {
+            // URIs hold no control characters, which clients would only
+            // read in the RFC 8187 syntax.
+            if path.chars().any(char::is_control) {
+                return Err(Error::Malformed);
+            }
+            checked_string(path)?;
+            if string_param("path", path)?.value().len() > Limits::DEFAULT.max_string_len {
+                return Err(Error::TooLong);
+            }
         }
         let decoy = KamSecret::new(group.client_share(provider.random)?.1);
         Ok(Self {

@@ -90,6 +90,29 @@ impl Target {
         }
     }
 
+    /// The path of an element of a `path` parameter (RFC 8120 §4.3) that
+    /// names a URI of this server: an absolute path, or an absolute URI
+    /// with this scheme, host and port (a default port omitted). `None`
+    /// for other elements and for any with a query or fragment.
+    pub(super) fn path_of<'a>(&self, element: &'a str) -> Option<&'a str> {
+        if element.contains(['?', '#']) {
+            return None;
+        }
+        if element.starts_with('/') {
+            return Some(element);
+        }
+        let (scheme, rest) = element.split_once("://")?;
+        let (authority, path) = match rest.find('/') {
+            Some(at) => rest.split_at(at),
+            None => (rest, "/"),
+        };
+        let (host, port) = split_port(authority).ok()?;
+        let scheme = scheme.to_ascii_lowercase();
+        let port = port.or_else(|| default_port(&scheme))?;
+        (scheme == self.scheme && host.eq_ignore_ascii_case(&self.host) && port == self.port)
+            .then_some(path)
+    }
+
     /// The value `vh` of a validation method (RFC 8120 §7):
     /// `<scheme>://<host>:<port>` for `host`, the channel binding data for
     /// the TLS methods. Fails with [`Error::ValidationUnavailable`] for a

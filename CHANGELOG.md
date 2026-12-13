@@ -6,6 +6,49 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `hypertxt`: Mutual authentication (RFC 8120, with the KAM3 algorithms of RFC
+  8121) in the Tokio client and server, with `h1` and the `mutual` feature
+  (which now turns `auth` on, and takes `zeroize` for the password it holds).
+  `client::MutualAuthenticator` runs the exchange through the request's
+  `client::AuthSession` (its `respond` answers nothing): a 401-INIT of its
+  `client::ProtectionSpace` with `validation=host` and an `auth-scope` that
+  covers the origin gets a req-KEX-C1, the 401-KEX-S1 of the realm a req-VFY-C,
+  and the response must carry a `vks` in `Authentication-Info` that verifies for
+  the session and nonce number, or the request fails with
+  `ErrorKind::Authentication` (a `304` revalidation is checked too), as does a
+  response other than `401` to a req-KEX-C1. A request sends at most one
+  req-KEX-C1 and no second guess of the password: a `401` to a req-VFY-C goes to
+  the caller, but for a 401-STALE to a reused session, which gets one new key
+  exchange, and a `401` to a reused session that holds only 401-INIT of other
+  realms, which keeps the session and is answered once as a request without
+  credentials would be. Verified sessions are kept (for the server's `time`, at
+  most 8, one per server and realm) behind a lock and reused: a request whose
+  path the 401-KEX-S1's `path` covers, or that the session authenticated before,
+  goes out with a req-VFY-C and the next nonce number, in one round trip, and a
+  401-INIT of the realm to a request without credentials gets the session's
+  req-VFY-C. `http` origins are answered only with `allow_insecure_http`: the
+  password is not exposed, but nothing protects the messages that Mutual
+  authenticates. `server::RequireMutual` drives a `mutual::Server` for one realm
+  at one `mutual::Target` with `validation=host`: 401-INIT, then 401-KEX-S1 with
+  a session kept in a bounded in-memory store
+  (`server::DEFAULT_MAX_MUTUAL_SESSIONS`, 4096, and the configuration's `time`,
+  at least 60 s, by default; when it is full, the oldest session still in its
+  key exchange makes room, and the oldest verified one only when there is none,
+  so that replayed or unauthenticated key exchanges push out a verified session
+  only when every session held is verified), then the service's response with
+  `vks` once `vkc` verified; 401-STALE for an unknown or expired session and a
+  repeated or out-of-window `nc`, 401-INIT with `auth-failed` for a wrong
+  verifier, the same for unknown users through the module's fake sessions, and
+  `400` for malformed credentials. A `path` with a control character, or that
+  clients would refuse, is refused when the wrapper is built
+  (`mutual::Server::new` now checks it). The caller's synchronous lookup gives
+  the stored credentials at the key exchange and the identity at each verified
+  request. `hypertxt-security`: `mutual::ClientSession::target` and
+  `mutual::ClientSession::covers`, which tells whether the `path` of the
+  401-KEX-S1 covers a request path; a string parameter that a quoted string
+  cannot hold (a control character, read in the RFC 8187 syntax) is written in
+  the RFC 8187 syntax, so that every Mutual message read can be written again
+  (it failed with `mutual::Error::Malformed` before, found by `sec_mutual`).
 - `hypertxt`: SCRAM authentication (RFC 7804, SCRAM-SHA-256 of RFC 7677
   over the messages of RFC 5802) in the Tokio client and server, with `h1` and
   the `scram` feature (which now turns `auth` on, and takes `zeroize` for the

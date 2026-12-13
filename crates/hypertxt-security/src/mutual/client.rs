@@ -96,6 +96,7 @@ impl Client {
         };
         let state = ClientKex {
             provider: self.provider,
+            target: self.target.clone(),
             space: space.clone(),
             vh,
             pi,
@@ -119,6 +120,7 @@ impl fmt::Debug for Client {
 /// exponent `S_c1` and the password-derived `pi`, cleared when dropped.
 pub struct ClientKex {
     provider: &'static CryptoProvider,
+    target: Target,
     space: AuthRealm,
     vh: Vec<u8>,
     pi: Output,
@@ -158,6 +160,7 @@ impl ClientKex {
         )?;
         Ok(ClientSession {
             provider: self.provider,
+            target: self.target,
             space: self.space,
             vh: self.vh,
             sid: message.sid.clone(),
@@ -187,6 +190,7 @@ impl fmt::Debug for ClientKex {
 /// the session; on a 401-STALE it starts one new key exchange.
 pub struct ClientSession {
     provider: &'static CryptoProvider,
+    target: Target,
     space: AuthRealm,
     vh: Vec<u8>,
     sid: Sid,
@@ -218,6 +222,46 @@ impl ClientSession {
     /// The `path` of the 401-KEX-S1: the URIs the realm likely covers.
     pub fn path(&self) -> Option<&str> {
         self.path.as_deref()
+    }
+
+    /// The server of the session: sessions are local to one scheme, host
+    /// and port (RFC 8120 §6).
+    pub fn target(&self) -> &Target {
+        &self.target
+    }
+
+    /// Whether the `path` of the 401-KEX-S1 covers `path`, the path of a
+    /// request to the session's [`target`](Self::target) (anything from
+    /// a `?` or `#` on is ignored), so that the client may send that
+    /// request with a req-VFY-C of this session before any challenge
+    /// (RFC 8120 §2.3, case B; §10.2, steps 1 to 3).
+    ///
+    /// An element of `path` (§4.3, the format of Digest's `domain`) is an
+    /// absolute path, or an absolute URI whose scheme, host and port are
+    /// the target's; others are ignored, including those outside the
+    /// target that the `auth-scope` would allow, since a session serves
+    /// one server only, and elements with a query or fragment. An element
+    /// covers a path that it is a prefix of segment by segment: `/api`
+    /// covers `/api` and `/api/x` but not `/apis`, and `/api/` covers
+    /// `/api/x`. Comparisons are octet by octet (percent-encodings are
+    /// not decoded), and a path with a `.` or `..` segment, which the
+    /// server may resolve elsewhere, is covered by nothing. Without
+    /// `path`, nothing is covered.
+    pub fn covers(&self, path: &str) -> bool {
+        let Some(list) = &self.path else {
+            return false;
+        };
+        let path = path.split(['?', '#']).next().unwrap_or_default();
+        if !path.starts_with('/') || has_dot_segment(path) {
+            return false;
+        }
+        list.split_ascii_whitespace()
+            .filter_map(|element| self.target.path_of(element))
+            .any(|prefix| {
+                path.strip_prefix(prefix).is_some_and(|rest| {
+                    rest.is_empty() || prefix.ends_with('/') || rest.starts_with('/')
+                })
+            })
     }
 
     /// Builds the req-VFY-C of the next request, with a new nonce number,
@@ -254,11 +298,20 @@ impl ClientSession {
 impl fmt::Debug for ClientSession {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ClientSession")
+            .field("target", &self.target)
             .field("space", &self.space)
             .field("sid", &self.sid)
             .field("next_nc", &self.next_nc)
             .finish_non_exhaustive()
     }
+}
+
+/// Whether `path` has a `.` or `..` segment, percent-encoded or not.
+fn has_dot_segment(path: &str) -> bool {
+    path.split('/').any(|segment| {
+        let segment = segment.to_ascii_lowercase().replace("%2e", ".");
+        segment == "." || segment == ".."
+    })
 }
 
 /// A req-VFY-C waiting for its 200-VFY-S.

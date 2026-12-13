@@ -51,7 +51,10 @@
 //! of SCRAM (RFC 7804) that way, and fails a request whose exchange
 //! started but whose response does not prove that the server holds the
 //! user's keys (a response to a request the server never challenged
-//! proves nothing).
+//! proves nothing). With the `mutual` feature, [`MutualAuthenticator`]
+//! does the same for Mutual authentication (RFC 8120), and keeps the
+//! sessions it establishes so that later requests in their realm take one
+//! round trip.
 //!
 //! With the `ws` feature, [`Client::websocket`] opens WebSocket
 //! connections ([`crate::websocket`]); other protocol switches (101
@@ -88,6 +91,8 @@ mod digest;
 mod exchange;
 #[cfg(feature = "h2")]
 mod h2;
+#[cfg(feature = "mutual")]
+mod mutual;
 mod pool;
 #[cfg(feature = "redirect")]
 mod redirect;
@@ -97,6 +102,7 @@ mod scram;
     feature = "basic",
     feature = "bearer",
     feature = "digest-auth",
+    feature = "mutual",
     feature = "scram"
 ))]
 mod space;
@@ -128,6 +134,8 @@ pub use bearer::BearerAuthenticator;
 pub use cache::MemoryCache;
 #[cfg(feature = "digest-auth")]
 pub use digest::DigestAuthenticator;
+#[cfg(feature = "mutual")]
+pub use mutual::MutualAuthenticator;
 #[cfg(feature = "redirect")]
 pub use redirect::{RedirectAttempt, RedirectPolicy};
 #[cfg(feature = "scram")]
@@ -136,6 +144,7 @@ pub use scram::ScramAuthenticator;
     feature = "basic",
     feature = "bearer",
     feature = "digest-auth",
+    feature = "mutual",
     feature = "scram"
 ))]
 pub use space::ProtectionSpace;

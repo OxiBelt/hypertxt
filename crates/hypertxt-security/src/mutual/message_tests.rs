@@ -386,6 +386,40 @@ fn extended_strings() {
 }
 
 #[test]
+fn control_characters_are_written_in_the_extended_syntax() {
+    // The RFC 8187 syntax carries characters that a quoted string cannot,
+    // so every string read can be written, and reads back equal.
+    let kex_c1 = format!(
+        "Mutual version=1, {P256}, realm=\"r\", kc1={}, user*=UTF-8''%0Fu",
+        kc1()
+    );
+    let Ok(MutualCredentials::KexC1(message)) = credentials(&kex_c1) else {
+        panic!("{kex_c1}");
+    };
+    assert_eq!(message.user, "\u{f}u");
+    let written = message.to_credentials().unwrap().to_header_value();
+    let written = core::str::from_utf8(written.as_bytes()).unwrap();
+    assert!(written.contains("user*=UTF-8''%0Fu"), "{written}");
+    assert_eq!(credentials(written), Ok(MutualCredentials::KexC1(message)));
+    let kex_s1 = format!(
+        "Mutual version=1, {P256}, realm=\"r\", sid=0123456789abcdef, ks1={}, \
+         nc-max=1, nc-window=1, time=1, path*=UTF-8''%0F%56",
+        kc1()
+    );
+    let message = challenge(&kex_s1).unwrap();
+    let MutualChallenge::KexS1(kex) = &message else {
+        panic!("{message:?}");
+    };
+    assert_eq!(kex.path.as_deref(), Some("\u{f}V"));
+    let written = kex.to_challenge().unwrap().to_header_value();
+    let written = core::str::from_utf8(written.as_bytes()).unwrap();
+    assert_eq!(challenge(written), Ok(message));
+    // HTAB fits a quoted string.
+    let tab = value::string_param("path", "/a\tb").unwrap();
+    assert!(tab.name() == "path" && tab.is_quoted());
+}
+
+#[test]
 fn integers() {
     assert_eq!(integer(b"0"), Ok(0));
     assert_eq!(integer(b"400"), Ok(400));
