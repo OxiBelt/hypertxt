@@ -40,6 +40,8 @@ class OutputTest(unittest.TestCase):
         self.assertIn("exited", security.check(scenario(), "1.1", 7, good, "x") or "")
         self.assertIn("body", security.check(
             scenario(), "1.1", 0, "other\n200\n1.1\n", "") or "")
+        mutual = "\n401\n1.1\nMutual version=1, reason=initial"
+        self.assertIsNone(security.check(scenario("mutual", wrong=True), "1.1", 0, mutual, ""))
         refused = 'denied\n401\n1.1\nBasic realm="hypertxt-e2e"'
         self.assertIsNone(security.check(scenario(wrong=True), "1.1", 0, refused, ""))
         self.assertIn("status", security.check(scenario(), "1.1", 0, refused, "") or "")
@@ -60,6 +62,11 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(bearer[:2], ["--oauth2-bearer", security.WRONG])
         digest = security.curl_arguments(scenario("digest"))
         self.assertEqual(digest[:3], ["--digest", "--user", "e2e-user:e2e-pencil"])
+        # No credentials for the schemes curl lacks, only the challenge.
+        scram = security.curl_arguments(scenario("scram", wrong=True))
+        self.assertEqual(scram[0], "--write-out")
+        with self.assertRaises(ValueError):
+            security.curl_arguments(scenario("mutual"))
 
 
 class ScenarioTest(unittest.TestCase):
@@ -79,6 +86,10 @@ class ScenarioTest(unittest.TestCase):
                             and s.client == "hypertxt" and s.server == "hypertxt"
                             for s in found
                         ))
+                for scheme in set(security.SCHEMES) - set(security.CURL_SCHEMES):
+                    curl = [s for s in found if s.client == "curl" and s.scheme == scheme]
+                    self.assertTrue(curl and all(s.wrong for s in curl))
+                    self.assertIn(f"curl -> hypertxt (http1, {scheme}, challenge)", names)
                 peer = {s.scheme for s in found if s.server == "peer"}
                 self.assertEqual(peer, set(security.SUITE_SCHEMES[suite]))
 

@@ -138,22 +138,28 @@ which run last, for the cleartext protocols hypertxt has (`http1`, `h2c`):
   `mod_auth_digest` has only `MD5` (the user of [htdigest](peer/htdigest)).
 - **hypertxt server**: curl and the hypertxt client against
   `hypertxt-e2e auth-server`, reachable as `auth-<protocol>` on port 8091,
-  for `Basic`, `Bearer` (RFC 6750) and `Digest` with `SHA-256`.
+  for `Basic`, `Bearer` (RFC 6750), `Digest` with `SHA-256`,
+  `SCRAM-SHA-256` (RFC 7804) and `Mutual` (RFC 8120, `validation=host`,
+  bound to the name `auth-<protocol>`). curl has neither SCRAM nor Mutual:
+  for those it only checks the scheme of the first challenge, and the
+  hypertxt client runs the exchanges.
 
 The hypertxt `Digest` client answers `MD5` too, for httpd, and requires
 the server's proof of the password (`rspauth` in `Authentication-Info`),
 which httpd and the hypertxt server both send.
 
-Every scenario runs twice: with the right secret, where the response must be 200
-with the plain scenarios' body, and with a wrong one, where it must be 401 (curl
-also checks the scheme of `WWW-Authenticate`). The hypertxt client answers the
-challenges with its authenticator, so its requests start without credentials;
-curl sends `Basic` and `Bearer` credentials on the first request and answers the
-`Digest` challenge. The credentials are test values: `allow_insecure_http` lets
-the hypertxt client send them over `http` on the run's own network until the TLS
+Except for curl's SCRAM and Mutual challenge checks, every scenario runs twice:
+with the right secret, where the response must be 200 with the plain scenarios'
+body, and with a wrong one, where it must be 401 (curl also checks the scheme of
+`WWW-Authenticate`). The hypertxt client answers the challenges with its
+authenticator, so its requests start without credentials; curl sends `Basic`
+and `Bearer` credentials on the first request and answers the `Digest`
+challenge. The credentials are test values: `allow_insecure_http` lets the
+hypertxt client send them over `http` on the run's own network until the TLS
 integration.
 
-The peer's commands are `auth-server <protocol> <port>` and
+The peer's commands are `auth-server <protocol> <port> <host>`, where `host`
+is the name the clients reach it by (Mutual binds its verifiers to it), and
 `auth-client <protocol> <scheme> <url> <secret>`, which prints the final
 status, a newline, the HTTP version, a newline and the body, and exits with
 1 only when no response came or the authenticator refused the response.

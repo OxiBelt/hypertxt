@@ -11,7 +11,8 @@ Tokio client and server, for the cleartext protocols hypertxt has:
   `rspauth`, which the hypertxt client requires;
 - `curl -> hypertxt` and `hypertxt -> hypertxt`: every scheme of `SCHEMES`
   against `hypertxt-e2e auth-server`, reachable as `auth-<protocol>` on
-  `PORT`.
+  `PORT`. curl has no SCRAM or Mutual: for those, it only checks the
+  first challenge of a request without credentials.
 
 Each runs with the right secret, which must get `BODY` with 200, and with
 a wrong one, which must get 401 (with the scheme's challenge, which curl
@@ -48,7 +49,9 @@ CLEARTEXT = ("http1", "h2c")
 # How long the hypertxt server may take to answer, in seconds.
 READY_TIMEOUT = 60
 
-SCHEMES = ("basic", "bearer", "digest")
+SCHEMES = ("basic", "bearer", "digest", "scram", "mutual")
+# The schemes curl can answer.
+CURL_SCHEMES = ("basic", "bearer", "digest")
 # The schemes each suite's server has.
 SUITE_SCHEMES: dict[str, tuple[str, ...]] = {
     "nginx": ("basic",), "httpd": ("basic", "digest"),
@@ -56,7 +59,10 @@ SUITE_SCHEMES: dict[str, tuple[str, ...]] = {
 # The path each scheme protects, on every server.
 PATHS = {scheme: f"/auth/{scheme}" for scheme in SCHEMES}
 # The auth-scheme of each scheme's challenge.
-CHALLENGES = {"basic": "Basic", "bearer": "Bearer", "digest": "Digest"}
+CHALLENGES = {
+    "basic": "Basic", "bearer": "Bearer", "digest": "Digest",
+    "scram": "SCRAM-SHA-256", "mutual": "Mutual",
+}
 
 
 @dataclass(frozen=True)
@@ -70,7 +76,7 @@ class Scenario:
     # "peer" or "hypertxt".
     server: str
     scheme: str
-    # Whether the client has a wrong secret, and must get 401.
+    # Whether the client has a wrong secret, or none, and must get 401.
     wrong: bool = False
 
     @property
@@ -98,6 +104,10 @@ def scenarios(suite: str, protocols: list[str]) -> list[Scenario]:
                 for client in ("curl", "hypertxt"):
                     for wrong in (False, True):
                         label = f"{scheme}, wrong secret" if wrong else scheme
+                        if client == "curl" and scheme not in CURL_SCHEMES:
+                            if not wrong:
+                                continue
+                            label = f"{scheme}, challenge"
                         result.append(Scenario(
                             f"{client} -> {target} ({protocol}, {label})",
                             protocol, client, server, scheme, wrong,
@@ -114,6 +124,9 @@ def curl_arguments(scenario: Scenario) -> list[str]:
         credentials = ["--oauth2-bearer", scenario.secret]
     elif scenario.scheme == "digest":
         credentials = ["--digest", "--user", f"{USER}:{scenario.secret}"]
+    elif scenario.scheme in SCHEMES and scenario.wrong:
+        # No credentials: the first challenge only.
+        credentials = []
     else:
         raise ValueError(f"curl has no scheme {scenario.scheme!r}")
     return [
@@ -236,7 +249,9 @@ def start(current: Any, image: str, host: str, protocol: str, spec: Any) -> str 
     """Start the hypertxt authentication server of `protocol` as `host`
     and wait until it answers; the failure, or None."""
     try:
-        current.start_server(image, host, "auth-server", spec.capability, str(PORT))
+        current.start_server(
+            image, host, "auth-server", spec.capability, str(PORT), host,
+        )
     except subprocess.CalledProcessError as error:
         return f"the authentication server did not start: {error}"
     url = f"{spec.scheme}://{host}:{PORT}{PATHS['basic']}"

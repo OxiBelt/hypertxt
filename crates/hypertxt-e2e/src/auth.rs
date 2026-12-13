@@ -1,12 +1,14 @@
 //! The authentication scenarios (`tests/e2e/security.py`).
 //!
-//! - `auth-server <protocol> <port>`: answers `GET` of [`Scheme::path`]
-//!   with [`BODY`] once the scheme's credentials check out, and with the
-//!   scheme's `401 (Unauthorized)` otherwise; other paths get `404 (Not
-//!   Found)`. Each scheme knows the user [`USER`] with the password
-//!   [`PASSWORD`] in the realm [`REALM`], and `Bearer` the token
-//!   [`TOKEN`]. `Digest` offers `SHA-256` with `qop=auth` and proves the
-//!   password with `rspauth`;
+//! - `auth-server <protocol> <port> <host>`: answers `GET` of
+//!   [`Scheme::path`] with [`BODY`] once the scheme's credentials check
+//!   out, and with the scheme's `401 (Unauthorized)` otherwise; other
+//!   paths get `404 (Not Found)`. Each scheme knows the user [`USER`]
+//!   with the password [`PASSWORD`] in the realm [`REALM`], and `Bearer`
+//!   the token [`TOKEN`]. `Digest` offers `SHA-256` with `qop=auth` and proves the
+//!   password with `rspauth`; SCRAM offers `SCRAM-SHA-256` and Mutual
+//!   `iso-kam3-ec-p256-sha256` with `validation=host`, for the `http`
+//!   origin of `host` and `port`, the name the clients reach it by;
 //! - `auth-client <protocol> <scheme> <url> <secret>`: sends `GET <url>`
 //!   with a client whose authenticator answers the scheme's challenges of
 //!   [`REALM`] as [`USER`] with `secret` (the password, or the token for
@@ -23,12 +25,18 @@
 use std::time::Duration;
 
 use hypertxt::client::{
-    BasicAuthenticator, BearerAuthenticator, Client, DigestAuthenticator, ProtectionSpace,
+    BasicAuthenticator, BearerAuthenticator, Client, DigestAuthenticator, MutualAuthenticator,
+    ProtectionSpace, ScramAuthenticator,
 };
 use hypertxt::security::bearer::{BearerChallenge, BearerToken, ErrorCode};
 use hypertxt::security::crypto::rustcrypto::provider;
 use hypertxt::security::digest_auth::{DigestServer, NonceKey, StoredSecret, Username};
-use hypertxt::server::{BasicLogin, RequireBasic, RequireBearer, RequireDigest, Server, Service};
+use hypertxt::security::mutual::{self, AuthRealm, ServerConfig, Target, Validation};
+use hypertxt::security::scram::{self, Mechanism};
+use hypertxt::server::{
+    BasicLogin, RequireBasic, RequireBearer, RequireDigest, RequireMutual, RequireScram, Server,
+    Service,
+};
 use hypertxt::{Body, HeaderName, HeaderValue, Request, Response, ResponseHead, StatusCode};
 
 use crate::{BODY, H2C, MAX_BODY};
@@ -58,6 +66,10 @@ pub(crate) enum Scheme {
     Bearer,
     /// `Digest` (RFC 7616).
     Digest,
+    /// `SCRAM-SHA-256` (RFC 7804, RFC 7677).
+    Scram,
+    /// `Mutual` (RFC 8120, RFC 8121).
+    Mutual,
 }
 
 impl Scheme {
@@ -67,6 +79,8 @@ impl Scheme {
             "basic" => Some(Self::Basic),
             "bearer" => Some(Self::Bearer),
             "digest" => Some(Self::Digest),
+            "scram" => Some(Self::Scram),
+            "mutual" => Some(Self::Mutual),
             _ => None,
         }
     }
@@ -78,6 +92,8 @@ impl Scheme {
             Self::Basic => "/auth/basic",
             Self::Bearer => "/auth/bearer",
             Self::Digest => "/auth/digest",
+            Self::Scram => "/auth/scram",
+            Self::Mutual => "/auth/mutual",
         }
     }
 }
@@ -112,6 +128,16 @@ pub(crate) async fn client(
                 .allow_md5(true)
                 .require_server_proof(true),
         ),
+        Scheme::Scram => builder.authenticator(
+            ScramAuthenticator::new(provider(), space, USER, secret)
+                .map_err(|error| format!("invalid credentials: {error}"))?
+                .allow_insecure_http(true),
+        ),
+        Scheme::Mutual => builder.authenticator(
+            MutualAuthenticator::new(provider(), space, USER, secret)
+                .map_err(|error| format!("invalid credentials: {error}"))?
+                .allow_insecure_http(true),
+        ),
     }
     .build();
     let exchange = async {
@@ -143,8 +169,9 @@ fn origin(url: &str) -> Result<&str, String> {
     Ok(&url[..end])
 }
 
-/// Serves the protected paths on `port` until it fails.
-pub(crate) async fn server(protocol: &str, port: u16) -> Result<(), String> {
+/// Serves the protected paths on `port` until it fails; clients reach it
+/// as `host`.
+pub(crate) async fn server(protocol: &str, port: u16, host: &str) -> Result<(), String> {
     let basic = RequireBasic::new(
         REALM,
         |login: BasicLogin| async move {
@@ -169,6 +196,8 @@ pub(crate) async fn server(protocol: &str, port: u16) -> Result<(), String> {
     )
     .map_err(|error| format!("cannot build the Bearer service: {error}"))?;
     let digest = digest()?;
+    let scram = scram()?;
+    let mutual = mutual(host, port)?;
     let server = Server::builder()
         .http2(protocol == H2C)
         .bind(("0.0.0.0", port))
@@ -180,6 +209,8 @@ pub(crate) async fn server(protocol: &str, port: u16) -> Result<(), String> {
             basic,
             bearer,
             digest,
+            scram,
+            mutual,
         })
         .await
         .map_err(|error| format!("server failed: {error}"))
@@ -187,11 +218,7 @@ pub(crate) async fn server(protocol: &str, port: u16) -> Result<(), String> {
 
 /// The `Digest` service: `SHA-256`, with nonces of a random key.
 fn digest() -> Result<impl Service, String> {
-    let mut key = [0; 32];
-    provider()
-        .random
-        .fill(&mut key)
-        .map_err(|error| format!("no randomness for the nonce key: {error}"))?;
+    let key = random_key()?;
     let nonces = NonceKey::new(provider(), &key)
         .map_err(|error| format!("cannot make the nonce key: {error}"))?;
     let server = DigestServer::new(provider(), REALM)
@@ -210,6 +237,58 @@ fn digest() -> Result<impl Service, String> {
     .map_err(|error| format!("cannot build the Digest service: {error}"))
 }
 
+/// The SCRAM service: `SCRAM-SHA-256`, with session identifiers of a
+/// random key.
+fn scram() -> Result<impl Service, String> {
+    let key = random_key()?;
+    let stored =
+        scram::StoredCredentials::generate(provider(), Mechanism::ScramSha256, PASSWORD, 4096)
+            .map_err(|error| format!("cannot derive the SCRAM credentials: {error}"))?;
+    RequireScram::new(
+        provider(),
+        REALM,
+        &key,
+        move |user: &str, mechanism: Mechanism| {
+            (user == USER && mechanism == stored.mechanism()).then(|| ((), stored.clone()))
+        },
+        protected,
+    )
+    .map_err(|error| format!("cannot build the SCRAM service: {error}"))
+}
+
+/// The Mutual service: `iso-kam3-ec-p256-sha256` with `validation=host`,
+/// for `http://host:port`.
+fn mutual(host: &str, port: u16) -> Result<impl Service, String> {
+    let target = Target::new("http", host, port)
+        .map_err(|error| format!("invalid Mutual target {host}:{port}: {error}"))?;
+    let realm = AuthRealm::new(
+        mutual::Algorithm::IsoKam3EcP256Sha256,
+        Validation::Host,
+        REALM.as_bytes(),
+    );
+    let stored = mutual::StoredCredentials::derive(provider(), &realm, &target, USER, PASSWORD)
+        .map_err(|error| format!("cannot derive the Mutual credentials: {error}"))?;
+    RequireMutual::new(
+        provider(),
+        target,
+        ServerConfig::new(realm),
+        move |user: &str| (user == USER).then(|| ((), stored.clone())),
+        protected,
+    )
+    .map_err(|error| format!("cannot build the Mutual service: {error}"))
+}
+
+/// 32 random octets from the provider: the secret key of nonces or
+/// session identifiers.
+fn random_key() -> Result<[u8; 32], String> {
+    let mut key = [0; 32];
+    provider()
+        .random
+        .fill(&mut key)
+        .map_err(|error| format!("no randomness for a key: {error}"))?;
+    Ok(key)
+}
+
 /// The answer to an authenticated request.
 async fn protected(_request: Request<Body>, (): ()) -> Response<Body> {
     let mut head = ResponseHead::new(StatusCode::OK);
@@ -221,13 +300,22 @@ async fn protected(_request: Request<Body>, (): ()) -> Response<Body> {
 }
 
 /// The services of the protected paths.
-struct Paths<B, R, D> {
+struct Paths<B, R, D, S, M> {
     basic: B,
     bearer: R,
     digest: D,
+    scram: S,
+    mutual: M,
 }
 
-impl<B: Service, R: Service, D: Service> Service for Paths<B, R, D> {
+impl<B, R, D, S, M> Service for Paths<B, R, D, S, M>
+where
+    B: Service,
+    R: Service,
+    D: Service,
+    S: Service,
+    M: Service,
+{
     async fn call(&self, request: Request<Body>) -> Response<Body> {
         let path = request.head.path.as_ref().map(|p| p.path().to_owned());
         eprintln!(
@@ -240,6 +328,8 @@ impl<B: Service, R: Service, D: Service> Service for Paths<B, R, D> {
             Some(path) if path == Scheme::Basic.path() => self.basic.call(request).await,
             Some(path) if path == Scheme::Bearer.path() => self.bearer.call(request).await,
             Some(path) if path == Scheme::Digest.path() => self.digest.call(request).await,
+            Some(path) if path == Scheme::Scram.path() => self.scram.call(request).await,
+            Some(path) if path == Scheme::Mutual.path() => self.mutual.call(request).await,
             _ => Response::new(ResponseHead::new(StatusCode::NOT_FOUND), Body::empty()),
         }
     }

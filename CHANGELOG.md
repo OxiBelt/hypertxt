@@ -14,7 +14,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   and a wrong one (401, and the scheme's challenge for curl). `Digest` (RFC
   7616) runs against httpd's `mod_auth_digest` (`MD5`, `peer/htdigest`) and
   the hypertxt server (`SHA-256`), with the hypertxt client requiring the
-  servers' `rspauth`.
+  servers' `rspauth`. `SCRAM-SHA-256` (RFC 7804) and `Mutual` (RFC 8120) run
+  between the hypertxt client and server, and curl checks their first
+  challenge.
 - `hypertxt`: Mutual authentication (RFC 8120, with the KAM3 algorithms of RFC
   8121) in the Tokio client and server, with `h1` and the `mutual` feature
   (which now turns `auth` on, and takes `zeroize` for the password it holds).

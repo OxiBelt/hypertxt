@@ -43,6 +43,8 @@ hypertxt = { path = "../hypertxt", default-features = false, features = [
     "basic",
     "bearer",
     "digest-auth",
+    "mutual",
+    "scram",
     "rustcrypto",
 ] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
