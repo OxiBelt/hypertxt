@@ -749,6 +749,18 @@ signatures and digests), one mechanism at a time; the protocol logic stays
 in `hypertxt-security`, and `hypertxt` moves it between requests,
 responses and bodies.
 
+With `h1`, the `auth` feature gives the client `client::Authenticator`.
+An authenticator answers one `401` per request with `respond`, or, by
+returning a `client::AuthSession` from `session`, drives the request's
+authentication over as many round trips as its scheme needs: credentials
+before any challenge (`initial`), an answer to each `401` (`respond`), and
+a check of the response returned to the caller (`finish`, which sees
+whether the client's cache answered). The client sends a request at most
+`client::MAX_ROUNDS` (4) more times, only while its body is held in
+memory, and never sends again credentials that the server refused. SCRAM
+and Mutual need these sessions, and the Digest authenticator uses one to
+check the server's proof.
+
 With `h1`, the `basic` and `bearer` features of `hypertxt` add:
 
 - to the client, `client::BasicAuthenticator` and
@@ -790,9 +802,16 @@ With `h1`, `digest-auth` adds `client::DigestAuthenticator` and
   session that is below the strongest algorithm, or without the
   `userhash`, the authenticator has used; such a refusal lasts until the
   server offers what it expects or the caller resets the authenticator
-  (`DigestAuthenticator::reset`). The client has no hook that shows
-  responses to an authenticator, so `rspauth` and `nextnonce` of
-  `Authentication-Info` are not used yet.
+  (`DigestAuthenticator::reset`). Each request gets a session
+  (`client::AuthSession`) that answers up to two challenges (the second
+  after a stale nonce) and checks the response: a `rspauth` in
+  `Authentication-Info` must prove the password, or the request fails with
+  `ErrorKind::Authentication`; a missing one fails only with
+  `require_server_proof`. Its `nextnonce` replaces the realm session's
+  nonce. With `preemptive`, a request to the challenge's `domain` (the
+  whole origin without one) goes out with credentials of the only
+  matching session before any challenge, which saves a round trip and
+  puts `nextnonce` to use.
 - The wrapper drives the caller's `DigestServer` with `qop=auth` only
   (`auth-int` would need whole bodies before the service runs and before
   the response head). Nonces come from the caller's `NonceKey`, bound to

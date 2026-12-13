@@ -51,6 +51,14 @@ pub enum ErrorKind {
     /// 100 (Continue) or 101 (Switching Protocols), which the server sends
     /// itself, or the final response was already sent.
     Informational,
+    /// An authenticator's session refused the response to an authenticated
+    /// request ([`AuthSession::finish`]): the server's proof in
+    /// `Authentication-Info` is wrong or missing, say. The response was
+    /// dropped.
+    ///
+    /// [`AuthSession::finish`]: crate::client::AuthSession::finish
+    #[cfg(all(feature = "auth", feature = "h1"))]
+    Authentication(crate::client::AuthError),
     /// The WebSocket opening handshake failed: the server refused it (the
     /// status is in [`HandshakeError::Status`]) or broke RFC 6455 §4.1,
     /// or the subprotocols to offer are invalid.
@@ -161,6 +169,8 @@ impl fmt::Display for Error {
                 write!(f, "WebSocket handshake failed: {error}")
             }
             ErrorKind::Informational => f.write_str("interim response not sent"),
+            #[cfg(all(feature = "auth", feature = "h1"))]
+            ErrorKind::Authentication(error) => write!(f, "authentication failed: {error}"),
             #[cfg(feature = "ws")]
             ErrorKind::WebSocket(error) => error.fmt(f),
             #[cfg(feature = "ws")]
@@ -179,6 +189,8 @@ impl std::error::Error for Error {
             ErrorKind::Http2(error) => Some(error),
             #[cfg(feature = "h2")]
             ErrorKind::Http2Send(error) => Some(error),
+            #[cfg(all(feature = "auth", feature = "h1"))]
+            ErrorKind::Authentication(error) => Some(&**error),
             #[cfg(feature = "ws")]
             ErrorKind::WebSocketHandshake(error) => Some(error),
             #[cfg(feature = "ws")]
