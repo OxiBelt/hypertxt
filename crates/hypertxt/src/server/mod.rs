@@ -132,7 +132,7 @@ pub use negotiation::choose_media_type;
 #[cfg(feature = "range")]
 pub use range::{MAX_RANGES, respond_with_ranges};
 #[cfg(feature = "scram")]
-pub use scram::{DEFAULT_MAX_SESSIONS, RequireScram};
+pub use scram::{DEFAULT_MAX_SESSIONS, MAX_CLIENT_FIRST_LEN, RequireScram};
 
 /// Answers requests.
 ///

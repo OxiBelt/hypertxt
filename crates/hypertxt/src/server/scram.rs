@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use hypertxt_core::auth::Challenge;
 use hypertxt_core::{HeaderName, Request, Response, ResponseHead, StatusCode};
 use hypertxt_security::crypto::CryptoProvider;
+use hypertxt_security::precis::UsernameCaseMapped;
 use hypertxt_security::scram::{
     self, ClientFirst, Limits, Mechanism, ScramChallenge, ScramCredentials, ServerFirst,
     StoredCredentials,
@@ -29,6 +30,12 @@ const DEFAULT_SESSION_LIFETIME: Duration = Duration::from_secs(60);
 /// The iteration count of the made-up credentials of unknown users by
 /// default: 4096, the minimum of RFC 7677 §4.
 const DEFAULT_UNKNOWN_USER_ITERATIONS: u32 = 4096;
+
+/// The largest client-first-message the server takes, in octets: a user
+/// name and a nonce of a few dozen octets each fit many times over, and
+/// it bounds what a session keeps for a client that has not proved
+/// anything.
+pub const MAX_CLIENT_FIRST_LEN: usize = 512;
 
 /// Wraps an [`AuthenticatedService`] so that only requests that complete
 /// a SCRAM exchange (RFC 7804, over the messages of RFC 5802) reach it,
@@ -69,10 +76,19 @@ const DEFAULT_UNKNOWN_USER_ITERATIONS: u32 = 4096;
 /// # Lookup
 ///
 /// The lookup gets the user name of the client-first-message (enforced
-/// with UsernameCasePreserved; apply `precis::UsernameCaseMapped` in the
-/// lookup for names without regard to case) and the mechanism, and
+/// with UsernameCasePreserved, and with UsernameCaseMapped too after
+/// [`username_case_mapped`](Self::username_case_mapped)) and the
+/// mechanism, and
 /// returns the identity to give the service and the user's
 /// `StoredCredentials` for that mechanism, or `None` for an unknown user.
+/// The made-up credentials of an unknown user derive from the same name,
+/// so the lookup must not map names any further (by case, say): two
+/// spellings of a known user would then get one salt, and two of an
+/// unknown user two, which tells them apart. Use
+/// [`username_case_mapped`](Self::username_case_mapped) for names without
+/// regard to case. Credentials of another mechanism than the one asked
+/// for count as an unknown user.
+///
 /// It runs once per client-first-message, synchronously: keep the
 /// credentials in memory, and make it take as long whether the user
 /// exists or not. The server does no key derivation: the stored
@@ -90,16 +106,17 @@ const DEFAULT_UNKNOWN_USER_ITERATIONS: u32 = 4096;
 /// (60 s by default) after its server-first-message.
 ///
 /// The store holds at most [`max_sessions`](Self::max_sessions)
-/// ([`DEFAULT_MAX_SESSIONS`] by default, a few hundred octets each, plus
-/// the identity). When a new exchange finds it full, the oldest session
-/// is dropped: its client-final-message then gets the first `401`, as an
-/// expired one does, and that request fails. Dropping a session can only
-/// refuse its exchange, never accept anything. Anyone can start
-/// exchanges without credentials, so a client that sends more than
-/// `max_sessions` client-first-messages per session lifetime makes the
-/// exchanges of others fail: size the store to the peak of exchanges per
-/// lifetime, and limit the rate of requests per client in front of the
-/// server where that matters.
+/// ([`DEFAULT_MAX_SESSIONS`] by default). A session keeps the messages of its
+/// exchange: with a client-first-message of at most [`MAX_CLIENT_FIRST_LEN`]
+/// octets, a few kilobytes at most, plus the identity, so about 8 MiB for a
+/// full default store. When a new exchange finds it full, the oldest session is
+/// dropped: its client-final-message then gets the first `401`, as an expired
+/// one does, and that request fails. Dropping a session can only refuse its
+/// exchange, never accept anything. Anyone can start exchanges without
+/// credentials, so a client that sends more than `max_sessions`
+/// client-first-messages per session lifetime makes the exchanges of others
+/// fail: size the store to the peak of exchanges per lifetime, and limit the
+/// rate of requests per client in front of the server where that matters.
 ///
 /// The one round-trip reauthentication of RFC 7804 §5.1 (`sr`, `ttl`) is
 /// not offered: every request runs a full exchange. The server speaks
@@ -145,6 +162,7 @@ pub struct RequireScram<S, F> {
     challenges: Vec<Challenge>,
     secret: Zeroizing<Vec<u8>>,
     unknown_user_iterations: u32,
+    case_mapped: bool,
     limits: Limits,
     lifetime: Duration,
     sessions: Mutex<Sessions>,
@@ -181,6 +199,7 @@ impl<S, F> RequireScram<S, F> {
             challenges,
             secret: Zeroizing::new(secret.to_vec()),
             unknown_user_iterations: DEFAULT_UNKNOWN_USER_ITERATIONS,
+            case_mapped: false,
             limits: Limits::DEFAULT,
             lifetime: DEFAULT_SESSION_LIFETIME,
             sessions: Mutex::new(Sessions::new(DEFAULT_MAX_SESSIONS)),
@@ -211,15 +230,27 @@ impl<S, F> RequireScram<S, F> {
     }
 
     /// The iteration count of the made-up credentials of unknown users
-    /// (default 4096; `0` is taken as 1): set it to that of the real
-    /// credentials, or the count tells unknown users from known ones.
+    /// (default 4096, and never less, the least that RFC 7677 §4 allows):
+    /// set it to that of the real credentials, or the count tells unknown
+    /// users from known ones.
     pub fn unknown_user_iterations(mut self, iterations: u32) -> Self {
-        self.unknown_user_iterations = iterations.max(1);
+        self.unknown_user_iterations = iterations.max(DEFAULT_UNKNOWN_USER_ITERATIONS);
+        self
+    }
+
+    /// Whether user names are matched without regard to case (default
+    /// `false`): the name of the client-first-message is enforced with
+    /// the UsernameCaseMapped profile (RFC 8265 §3.3) before the lookup
+    /// and the made-up credentials of unknown users get it. A name that
+    /// the profile refuses gets `400`.
+    pub fn username_case_mapped(mut self, mapped: bool) -> Self {
+        self.case_mapped = mapped;
         self
     }
 
     /// The bounds of the client's messages (default `Limits::DEFAULT`:
-    /// at most 4096 octets each).
+    /// at most 4096 octets each, and a client-first-message at most
+    /// [`MAX_CLIENT_FIRST_LEN`] whatever the limits).
     pub fn limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
         self
@@ -261,7 +292,9 @@ impl<S, F> RequireScram<S, F> {
         lookup: impl Fn(&str, Mechanism) -> Option<(I, StoredCredentials)>,
     ) -> Response<Body> {
         let mechanism = credentials.mechanism;
-        let Ok(first) = ClientFirst::parse(mechanism, &credentials.data, &self.limits) else {
+        let mut limits = self.limits;
+        limits.max_message_len = limits.max_message_len.min(MAX_CLIENT_FIRST_LEN);
+        let Ok(first) = ClientFirst::parse(mechanism, &credentials.data, &limits) else {
             return status(StatusCode::BAD_REQUEST);
         };
         if credentials.realm.as_ref().is_some_and(|r| *r != self.realm)
@@ -269,20 +302,32 @@ impl<S, F> RequireScram<S, F> {
         {
             return self.challenge();
         }
+        let name = if self.case_mapped {
+            match UsernameCaseMapped.enforce(first.username()) {
+                Ok(name) => Zeroizing::new(name),
+                Err(_) => return status(StatusCode::BAD_REQUEST),
+            }
+        } else {
+            Zeroizing::new(first.username().to_owned())
+        };
         // Made up for every user, so that known and unknown users cost
         // the same.
         let Ok(fake) = StoredCredentials::fake(
             self.provider,
             mechanism,
             &self.secret,
-            first.username(),
+            &name,
             self.unknown_user_iterations,
         ) else {
             return status(StatusCode::INTERNAL_SERVER_ERROR);
         };
-        let (identity, stored) = match lookup(first.username(), mechanism) {
-            Some((identity, stored)) => (Some(Box::new(identity) as Identity), stored),
-            None => (None, fake),
+        let (identity, stored) = match lookup(&name, mechanism) {
+            // Credentials of another mechanism would fail the exchange in
+            // another way than an unknown user's.
+            Some((identity, stored)) if stored.mechanism() == mechanism => {
+                (Some(Box::new(identity) as Identity), stored)
+            }
+            _ => (None, fake),
         };
         let state = match ServerFirst::new(self.provider, &first, &stored) {
             Ok(state) => state,
@@ -382,6 +427,7 @@ impl<S: fmt::Debug, F> fmt::Debug for RequireScram<S, F> {
             .field("realm", &self.realm.escape_ascii().to_string())
             .field("mechanisms", &self.mechanisms)
             .field("unknown_user_iterations", &self.unknown_user_iterations)
+            .field("username_case_mapped", &self.case_mapped)
             .field("limits", &self.limits)
             .field("lifetime", &self.lifetime)
             .finish_non_exhaustive()
@@ -442,9 +488,7 @@ impl Sessions {
         if let Some(old) = self.map.remove(&sid) {
             self.order.remove(&old.seq);
         }
-        while self.map.len() >= self.max {
-            self.drop_oldest();
-        }
+        while self.map.len() >= self.max && self.drop_oldest() {}
         let seq = self.next;
         self.next += 1;
         self.order.insert(seq, sid.clone());
@@ -467,10 +511,13 @@ impl Sessions {
         (now.saturating_duration_since(pending.created) < lifetime).then_some(pending)
     }
 
-    fn drop_oldest(&mut self) {
-        if let Some((_, sid)) = self.order.pop_first() {
-            self.map.remove(&sid);
-        }
+    /// Drops the oldest session; `false` when there is none.
+    fn drop_oldest(&mut self) -> bool {
+        let Some((_, sid)) = self.order.pop_first() else {
+            return false;
+        };
+        self.map.remove(&sid);
+        true
     }
 }
 
@@ -519,5 +566,24 @@ mod tests {
         sessions.insert(state("g"), None, later, lifetime);
         assert_eq!((sessions.map.len(), sessions.order.len()), (1, 1));
         assert_eq!(Sessions::new(0).max, 1);
+    }
+
+    #[test]
+    fn unknown_users_never_get_fewer_than_4096_iterations() {
+        let service = RequireScram::new(
+            provider(),
+            "r",
+            &[7; 32],
+            |_: &str, _: Mechanism| None::<((), StoredCredentials)>,
+            |_: Request<Body>, (): ()| async {
+                Response::new(ResponseHead::new(StatusCode::OK), Body::empty())
+            },
+        )
+        .unwrap();
+        assert_eq!(service.unknown_user_iterations, 4096);
+        let service = service.unknown_user_iterations(100);
+        assert_eq!(service.unknown_user_iterations, 4096);
+        let service = service.unknown_user_iterations(10_000);
+        assert_eq!(service.unknown_user_iterations, 10_000);
     }
 }

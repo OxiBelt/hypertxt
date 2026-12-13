@@ -57,9 +57,22 @@ use super::space::ProtectionSpace;
 ///
 /// The client derives the keys from the password (PBKDF2 with the
 /// server's iteration count, up to [`Limits::max_iterations`]) when the
-/// second challenge arrives, in the request's task: a high count costs
-/// the client time, which is SCRAM's intent, and a malicious server can
-/// make it spend up to the limit (RFC 7804 §8).
+/// second challenge arrives, synchronously in the request's task: a high
+/// count costs the client time, which is SCRAM's intent, and a malicious
+/// server (or anyone on the path, over `http`) can make each request
+/// spend up to the limit, which holds the runtime's worker thread
+/// meanwhile and delays the tasks that share it (RFC 7804 §8). Lower
+/// `max_iterations` for servers that use lower counts.
+///
+/// # What the proof covers
+///
+/// Once the client sent its client-final-message, the response must
+/// carry the server's proof, or the request fails; a response other than
+/// a `401` to the client-first-message fails it too, since the server
+/// left the exchange it asked for. A response to a request that the
+/// server never challenged is not authenticated at all: the client
+/// cannot tell the caller which responses were, so a caller that needs
+/// the server authenticated must know that the resource requires SCRAM.
 ///
 /// Each request runs a new exchange: the one round-trip reauthentication
 /// of RFC 7804 §5.1 (`sr`, `ttl`) is not implemented, and no credentials
@@ -290,11 +303,8 @@ impl AuthSession for ScramSession<'_> {
     }
 
     fn finish(&mut self, completed: &Completed<'_>) -> Result<(), AuthError> {
-        let State::Final { client, sid } = &self.state else {
-            return Ok(());
-        };
-        // The server's own answer to the client-final-message: the
-        // response, or the `304` that confirmed a stored one.
+        // The server's own answer to the last message: the response, or
+        // the `304` that confirmed a stored one.
         let response = match (completed.from_cache, completed.revalidated) {
             (false, _) => completed.response,
             (true, Some(confirmation)) => confirmation,
@@ -303,6 +313,14 @@ impl AuthSession for ScramSession<'_> {
         if response.status == StatusCode::UNAUTHORIZED {
             return Ok(());
         }
+        let (client, sid) = match &self.state {
+            State::Final { client, sid } => (client, sid),
+            // The server answered the client-first-message with something
+            // other than its server-first-message: the exchange it asked
+            // for did not happen, and nothing proves who answered.
+            State::First { .. } => return Err(SkippedExchange.into()),
+            State::Start | State::Done => return Ok(()),
+        };
         let info = join(response.headers.get_all(HeaderName::AUTHENTICATION_INFO))
             .ok_or(MissingServerFinal)?;
         let info = ScramInfo::parse(&info, &self.authenticator.limits)?;
@@ -328,6 +346,19 @@ impl fmt::Display for MissingServerFinal {
 }
 
 impl std::error::Error for MissingServerFinal {}
+
+/// The response to the client-first-message is not a `401`: the server
+/// left the exchange it had asked for.
+#[derive(Debug)]
+struct SkippedExchange;
+
+impl fmt::Display for SkippedExchange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SCRAM: the server answered the client-first-message without a challenge")
+    }
+}
+
+impl std::error::Error for SkippedExchange {}
 
 impl fmt::Debug for ScramAuthenticator {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

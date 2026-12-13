@@ -38,6 +38,8 @@ enum Mode {
     OtherSid,
     /// `Authentication-Info` in one field line per parameter.
     Split,
+    /// A `200` to the client-first-message, without the exchange.
+    Skip,
 }
 
 /// The `Authorization` and the body of each request the server got.
@@ -57,7 +59,13 @@ impl<S: Service> Service for Tamper<S> {
             .headers
             .get(HeaderName::AUTHORIZATION)
             .map(|v| Credentials::parse(v.as_bytes()).unwrap());
+        let first = credentials
+            .as_ref()
+            .is_some_and(|c| c.param("sid").is_none());
         self.seen.lock().unwrap().push((credentials, body.clone()));
+        if first && *self.mode.lock().unwrap() == Mode::Skip {
+            return Response::new(ResponseHead::new(StatusCode::OK), Body::from("skipped"));
+        }
         let mut response = self.inner.call(Request::new(head, Body::from(body))).await;
         let info = response
             .headers()
@@ -68,7 +76,7 @@ impl<S: Service> Service for Tamper<S> {
         };
         let mode = *self.mode.lock().unwrap();
         let changed = match mode {
-            Mode::Keep => return response,
+            Mode::Keep | Mode::Skip => return response,
             Mode::Strip => vec![],
             Mode::Corrupt => {
                 // `data` holds `v=` and the signature, in base64: a
@@ -102,6 +110,9 @@ struct Setup {
     mode: Mode,
     max_sessions: usize,
     lifetime: Duration,
+    case_mapped: bool,
+    /// The lookup answers with the credentials of the other mechanism.
+    wrong_mechanism: bool,
 }
 
 impl Default for Setup {
@@ -111,6 +122,8 @@ impl Default for Setup {
             mode: Mode::Keep,
             max_sessions: hypertxt::server::DEFAULT_MAX_SESSIONS,
             lifetime: Duration::from_secs(60),
+            case_mapped: false,
+            wrong_mechanism: false,
         }
     }
 }
@@ -125,9 +138,12 @@ async fn start(setup: Setup) -> (String, Seen, Arc<AtomicUsize>) {
         .collect();
     let lookups = Arc::new(AtomicUsize::new(0));
     let counter = lookups.clone();
+    let wrong = setup.wrong_mechanism;
     let lookup = move |user: &str, mechanism: Mechanism| {
         counter.fetch_add(1, Ordering::SeqCst);
-        let stored = stored.iter().find(|s| s.mechanism() == mechanism)?;
+        let stored = stored
+            .iter()
+            .find(|s| (s.mechanism() == mechanism) != wrong)?;
         (user == "user").then(|| (format!("{user}/{mechanism}"), stored.clone()))
     };
     let inner = RequireScram::new(
@@ -146,7 +162,8 @@ async fn start(setup: Setup) -> (String, Seen, Arc<AtomicUsize>) {
     .mechanisms(setup.mechanisms)
     .unwrap()
     .max_sessions(setup.max_sessions)
-    .session_lifetime(setup.lifetime);
+    .session_lifetime(setup.lifetime)
+    .username_case_mapped(setup.case_mapped);
     let seen = Seen::default();
     let service = Tamper {
         inner,
@@ -188,6 +205,10 @@ fn tries(seen: &Seen) -> Vec<Option<(String, bool)>> {
                 .map(|c| (c.scheme().to_owned(), c.param("sid").is_some()))
         })
         .collect()
+}
+
+fn space(base: &str) -> ProtectionSpace {
+    ProtectionSpace::new(base).unwrap().with_realm(REALM)
 }
 
 fn sha256(sid: bool) -> Option<(String, bool)> {
@@ -294,7 +315,12 @@ async fn wrong_passwords_and_unknown_users_get_the_same_answers() {
 }
 
 async fn unknown_salt(uri: &str) -> String {
-    let message = server_first(uri, "nobody").await.2;
+    salt(uri, "nobody").await
+}
+
+/// The salt that the server-first-message gives `user`.
+async fn salt(uri: &str, user: &str) -> String {
+    let message = server_first(uri, user).await.2;
     let salt = message.split(',').find_map(|a| a.strip_prefix("s="));
     salt.unwrap().to_owned()
 }
@@ -604,4 +630,68 @@ mod revalidation {
         *mode.lock().unwrap() = Mode::Keep;
         assert_eq!(get(&client, &uri).await.unwrap(), StatusCode::OK);
     }
+}
+
+#[tokio::test]
+async fn case_mapped_names_tell_no_users_apart() {
+    let (base, _, _) = start(Setup {
+        case_mapped: true,
+        ..Setup::default()
+    })
+    .await;
+    let uri = format!("{base}/r");
+    // The spellings of a known user and of an unknown one get one salt
+    // each, as they would with names compared without regard to case.
+    assert_eq!(salt(&uri, "user").await, salt(&uri, "USER").await);
+    assert_eq!(salt(&uri, "nobody").await, salt(&uri, "NoBody").await);
+    let response = client(authenticator(space(&base), "USER", "pencil"))
+        .request(request(Method::GET, &uri, ""))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(text(response).await, "user/SCRAM-SHA-256 ");
+}
+
+#[tokio::test]
+async fn credentials_of_another_mechanism_count_as_an_unknown_user() {
+    let (base, _, _) = start(Setup {
+        wrong_mechanism: true,
+        ..Setup::default()
+    })
+    .await;
+    let uri = format!("{base}/r");
+    // A server-first-message, not a `500`, and then the proof fails.
+    let response = client(authenticator(space(&base), "user", "pencil"))
+        .request(request(Method::GET, &uri, ""))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_skipped_exchange_fails_the_request() {
+    let (base, seen, _) = start(Setup {
+        mode: Mode::Skip,
+        ..Setup::default()
+    })
+    .await;
+    let error = client(authenticator(space(&base), "user", "pencil"))
+        .request(request(Method::GET, &format!("{base}/r"), ""))
+        .await
+        .unwrap_err();
+    assert_authentication_error(&error);
+    assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn long_client_first_messages_are_refused() {
+    let (base, _, lookups) = start(Setup::default()).await;
+    let nonce = "a".repeat(hypertxt::server::MAX_CLIENT_FIRST_LEN);
+    let data = format!("n,,n=user,r={nonce}").into_bytes();
+    let credentials = ScramCredentials::new(Mechanism::ScramSha256, data)
+        .to_credentials()
+        .unwrap();
+    let response = send(&format!("{base}/r"), &credentials).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(lookups.load(Ordering::SeqCst), 0);
 }

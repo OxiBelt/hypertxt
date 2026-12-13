@@ -48,8 +48,10 @@
 //! that needs several round trips, or checks the server's proof in the
 //! final response, drives each request through an [`AuthSession`]: with
 //! the `scram` feature, [`ScramAuthenticator`] runs the two round trips
-//! of SCRAM (RFC 7804) that way, and fails a request whose response does
-//! not prove that the server holds the user's keys.
+//! of SCRAM (RFC 7804) that way, and fails a request whose exchange
+//! started but whose response does not prove that the server holds the
+//! user's keys (a response to a request the server never challenged
+//! proves nothing).
 //!
 //! With the `ws` feature, [`Client::websocket`] opens WebSocket
 //! connections ([`crate::websocket`]); other protocol switches (101
