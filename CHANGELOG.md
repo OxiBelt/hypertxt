@@ -11,7 +11,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `/auth/basic` from nginx and httpd (`Basic`, RFC 7617, for a test user of
   `peer/htpasswd`), and `/auth/basic` and `/auth/bearer` (RFC 6750) from
   `hypertxt-e2e auth-server`, each with the right secret (200 and the body)
-  and a wrong one (401, and the scheme's challenge for curl).
+  and a wrong one (401, and the scheme's challenge for curl). `Digest` (RFC
+  7616) runs against httpd's `mod_auth_digest` (`MD5`, `peer/htdigest`) and
+  the hypertxt server (`SHA-256`), with the hypertxt client requiring the
+  servers' `rspauth`.
 - `hypertxt`: Mutual authentication (RFC 8120, with the KAM3 algorithms of RFC
   8121) in the Tokio client and server, with `h1` and the `mutual` feature
   (which now turns `auth` on, and takes `zeroize` for the password it holds).

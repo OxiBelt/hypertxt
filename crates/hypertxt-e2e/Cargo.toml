@@ -42,6 +42,8 @@ hypertxt = { path = "../hypertxt", default-features = false, features = [
     # The authentication scenarios (src/auth.rs).
     "basic",
     "bearer",
+    "digest-auth",
+    "rustcrypto",
 ] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 

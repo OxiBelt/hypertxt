@@ -5,7 +5,8 @@
 //!   scheme's `401 (Unauthorized)` otherwise; other paths get `404 (Not
 //!   Found)`. Each scheme knows the user [`USER`] with the password
 //!   [`PASSWORD`] in the realm [`REALM`], and `Bearer` the token
-//!   [`TOKEN`];
+//!   [`TOKEN`]. `Digest` offers `SHA-256` with `qop=auth` and proves the
+//!   password with `rspauth`;
 //! - `auth-client <protocol> <scheme> <url> <secret>`: sends `GET <url>`
 //!   with a client whose authenticator answers the scheme's challenges of
 //!   [`REALM`] as [`USER`] with `secret` (the password, or the token for
@@ -15,13 +16,19 @@
 //!
 //! The origin is `http`, so every authenticator needs
 //! `allow_insecure_http`: the scenarios run on a Docker network of their
-//! own.
+//! own. The Digest authenticator also answers `MD5`, the only algorithm of
+//! Apache httpd's `mod_auth_digest`, and requires the server's proof
+//! (`rspauth`), which both servers send.
 
 use std::time::Duration;
 
-use hypertxt::client::{BasicAuthenticator, BearerAuthenticator, Client, ProtectionSpace};
+use hypertxt::client::{
+    BasicAuthenticator, BearerAuthenticator, Client, DigestAuthenticator, ProtectionSpace,
+};
 use hypertxt::security::bearer::{BearerChallenge, BearerToken, ErrorCode};
-use hypertxt::server::{BasicLogin, RequireBasic, RequireBearer, Server, Service};
+use hypertxt::security::crypto::rustcrypto::provider;
+use hypertxt::security::digest_auth::{DigestServer, NonceKey, StoredSecret, Username};
+use hypertxt::server::{BasicLogin, RequireBasic, RequireBearer, RequireDigest, Server, Service};
 use hypertxt::{Body, HeaderName, HeaderValue, Request, Response, ResponseHead, StatusCode};
 
 use crate::{BODY, H2C, MAX_BODY};
@@ -49,6 +56,8 @@ pub(crate) enum Scheme {
     Basic,
     /// `Bearer` (RFC 6750).
     Bearer,
+    /// `Digest` (RFC 7616).
+    Digest,
 }
 
 impl Scheme {
@@ -57,6 +66,7 @@ impl Scheme {
         match name {
             "basic" => Some(Self::Basic),
             "bearer" => Some(Self::Bearer),
+            "digest" => Some(Self::Digest),
             _ => None,
         }
     }
@@ -67,6 +77,7 @@ impl Scheme {
         match self {
             Self::Basic => "/auth/basic",
             Self::Bearer => "/auth/bearer",
+            Self::Digest => "/auth/digest",
         }
     }
 }
@@ -94,6 +105,13 @@ pub(crate) async fn client(
                 BearerToken::new(secret).map_err(|error| format!("invalid token: {error}"))?;
             builder.authenticator(BearerAuthenticator::new(space, token).allow_insecure_http(true))
         }
+        Scheme::Digest => builder.authenticator(
+            DigestAuthenticator::new(provider(), space, USER, secret)
+                .map_err(|error| format!("invalid credentials: {error}"))?
+                .allow_insecure_http(true)
+                .allow_md5(true)
+                .require_server_proof(true),
+        ),
     }
     .build();
     let exchange = async {
@@ -150,6 +168,7 @@ pub(crate) async fn server(protocol: &str, port: u16) -> Result<(), String> {
         protected,
     )
     .map_err(|error| format!("cannot build the Bearer service: {error}"))?;
+    let digest = digest()?;
     let server = Server::builder()
         .http2(protocol == H2C)
         .bind(("0.0.0.0", port))
@@ -157,9 +176,38 @@ pub(crate) async fn server(protocol: &str, port: u16) -> Result<(), String> {
         .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
     eprintln!("listening on port {port} ({protocol}, authentication)");
     server
-        .serve(Paths { basic, bearer })
+        .serve(Paths {
+            basic,
+            bearer,
+            digest,
+        })
         .await
         .map_err(|error| format!("server failed: {error}"))
+}
+
+/// The `Digest` service: `SHA-256`, with nonces of a random key.
+fn digest() -> Result<impl Service, String> {
+    let mut key = [0; 32];
+    provider()
+        .random
+        .fill(&mut key)
+        .map_err(|error| format!("no randomness for the nonce key: {error}"))?;
+    let nonces = NonceKey::new(provider(), &key)
+        .map_err(|error| format!("cannot make the nonce key: {error}"))?;
+    let server = DigestServer::new(provider(), REALM)
+        .map_err(|error| format!("cannot build the Digest server: {error}"))?;
+    RequireDigest::new(
+        server,
+        nonces,
+        |user: &Username, _| match user {
+            Username::Plain(name) if name == USER => {
+                Some(((), StoredSecret::password(USER, PASSWORD)))
+            }
+            _ => None,
+        },
+        protected,
+    )
+    .map_err(|error| format!("cannot build the Digest service: {error}"))
 }
 
 /// The answer to an authenticated request.
@@ -173,12 +221,13 @@ async fn protected(_request: Request<Body>, (): ()) -> Response<Body> {
 }
 
 /// The services of the protected paths.
-struct Paths<B, R> {
+struct Paths<B, R, D> {
     basic: B,
     bearer: R,
+    digest: D,
 }
 
-impl<B: Service, R: Service> Service for Paths<B, R> {
+impl<B: Service, R: Service, D: Service> Service for Paths<B, R, D> {
     async fn call(&self, request: Request<Body>) -> Response<Body> {
         let path = request.head.path.as_ref().map(|p| p.path().to_owned());
         eprintln!(
@@ -190,6 +239,7 @@ impl<B: Service, R: Service> Service for Paths<B, R> {
         match path.as_deref() {
             Some(path) if path == Scheme::Basic.path() => self.basic.call(request).await,
             Some(path) if path == Scheme::Bearer.path() => self.bearer.call(request).await,
+            Some(path) if path == Scheme::Digest.path() => self.digest.call(request).await,
             _ => Response::new(ResponseHead::new(StatusCode::NOT_FOUND), Body::empty()),
         }
     }

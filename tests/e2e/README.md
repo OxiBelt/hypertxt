@@ -134,10 +134,15 @@ which run last, for the cleartext protocols hypertxt has (`http1`, `h2c`):
   schemes the suite's server has on `/auth/<scheme>`: `Basic` (RFC 7617)
   on nginx ([nginx-auth.conf](peer/nginx-auth.conf)) and httpd
   ([httpd.conf](peer/httpd.conf)), with the test user of
-  [htpasswd](peer/htpasswd).
+  [htpasswd](peer/htpasswd), and `Digest` (RFC 7616) on httpd, whose
+  `mod_auth_digest` has only `MD5` (the user of [htdigest](peer/htdigest)).
 - **hypertxt server**: curl and the hypertxt client against
   `hypertxt-e2e auth-server`, reachable as `auth-<protocol>` on port 8091,
-  for `Basic` and `Bearer` (RFC 6750).
+  for `Basic`, `Bearer` (RFC 6750) and `Digest` with `SHA-256`.
+
+The hypertxt `Digest` client answers `MD5` too, for httpd, and requires
+the server's proof of the password (`rspauth` in `Authentication-Info`),
+which httpd and the hypertxt server both send.
 
 Every scenario runs twice: with the right secret, where the response must
 be 200 with the plain scenarios' body, and with a wrong one, where it must

@@ -58,6 +58,8 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(basic[:3], ["--basic", "--user", "e2e-user:e2e-pencil"])
         bearer = security.curl_arguments(scenario("bearer", wrong=True))
         self.assertEqual(bearer[:2], ["--oauth2-bearer", security.WRONG])
+        digest = security.curl_arguments(scenario("digest"))
+        self.assertEqual(digest[:3], ["--digest", "--user", "e2e-user:e2e-pencil"])
 
 
 class ScenarioTest(unittest.TestCase):
@@ -118,7 +120,18 @@ class ScenarioTest(unittest.TestCase):
         httpd = (e2e.PEER_DIR / "httpd.conf").read_text()
         self.assertIn(f'<Location "{security.PATHS["basic"]}">', httpd)
         self.assertIn(f'AuthName "{security.REALM}"', httpd)
-        for module in ("auth_basic", "authn_core", "authn_file", "authz_user"):
+        digest = hashlib.md5(
+            f"{security.USER}:{security.REALM}:{security.PASSWORD}".encode()
+        ).hexdigest()
+        self.assertEqual(
+            (e2e.PEER_DIR / "htdigest").read_text(),
+            f"{security.USER}:{security.REALM}:{digest}\n",
+        )
+        self.assertIn(f'<Location "{security.PATHS["digest"]}">', httpd)
+        self.assertIn("COPY htdigest", (e2e.PEER_DIR / "httpd.Dockerfile").read_text())
+        for module in (
+            "auth_basic", "authn_core", "authn_file", "authz_user", "auth_digest",
+        ):
             self.assertRegex(httpd, re.compile(rf"^LoadModule {module}_module", re.M))
         for dockerfile in ("nginx.Dockerfile", "httpd.Dockerfile"):
             self.assertIn("COPY htpasswd", (e2e.PEER_DIR / dockerfile).read_text())
