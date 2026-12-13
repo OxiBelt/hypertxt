@@ -5,10 +5,10 @@
 //!   out, and with the scheme's `401 (Unauthorized)` otherwise; other
 //!   paths get `404 (Not Found)`. Each scheme knows the user [`USER`]
 //!   with the password [`PASSWORD`] in the realm [`REALM`], and `Bearer`
-//!   the token [`TOKEN`]. `Digest` offers `SHA-256` with `qop=auth` and proves the
-//!   password with `rspauth`; SCRAM offers `SCRAM-SHA-256` and Mutual
-//!   `iso-kam3-ec-p256-sha256` with `validation=host`, for the `http`
-//!   origin of `host` and `port`, the name the clients reach it by;
+//!   the token [`TOKEN`]. `Digest` offers `SHA-256` with `qop=auth` and
+//!   proves the password with `rspauth`; SCRAM offers `SCRAM-SHA-256` and
+//!   Mutual `iso-kam3-ec-p256-sha256` with `validation=host`, for the
+//!   `http` origin of `host` and `port`, the name the clients reach it by;
 //! - `auth-client <protocol> <scheme> <url> <secret>`: sends `GET <url>`
 //!   with a client whose authenticator answers the scheme's challenges of
 //!   [`REALM`] as [`USER`] with `secret` (the password, or the token for
