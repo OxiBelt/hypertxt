@@ -776,6 +776,57 @@ With `h1`, the `basic` and `bearer` features of `hypertxt` add:
   only for requests without a `Bearer` `Authorization`; a token in the
   query stays in the target that the service and its logs see.
 
+With `h1`, `digest-auth` adds `client::DigestAuthenticator` and
+`server::RequireDigest` in the same way:
+
+- The authenticator answers the strongest `Digest` challenge of its
+  protection space (`MD5` only by opt-in) with `qop=auth`, since it does not
+  see the request body. It keeps one `DigestClient` session per realm (at
+  most 8) behind a lock, so that the same challenge again continues the
+  nonce count instead of replaying it, `stale=true` renews the nonce, and
+  any other challenge starts a new session. Against forged challenges, it
+  refuses a challenge of a realm with a weaker algorithm or without the
+  `userhash` of the realm's session, and a challenge of a realm without a
+  session that is below the strongest algorithm, or without the
+  `userhash`, the authenticator has used; such a refusal lasts until the
+  server offers what it expects or the caller resets the authenticator
+  (`DigestAuthenticator::reset`). The client has no hook that shows
+  responses to an authenticator, so `rspauth` and `nextnonce` of
+  `Authentication-Info` are not used yet.
+- The wrapper drives the caller's `DigestServer` with `qop=auth` only
+  (`auth-int` would need whole bodies before the service runs and before
+  the response head). Nonces come from the caller's `NonceKey`, bound to
+  the realm and valid for a set lifetime. The nonce counts of verified
+  requests go into a bounded in-memory store (a window of 64 counts per
+  nonce, at most 16384 nonces by default), and so do those of requests
+  refused for the nonce's age or for a nonce from further in the future
+  than the key's clock skew. A nonce is forgotten once it is stale
+  anyway, or, when a new nonce of the same second or later needs room in
+  a full store, the oldest by issue time (from `NonceKey::check_issued`)
+  makes way. The store keeps the latest issue time of a nonce it forgot
+  or refused as stale without holding it, and answers any nonce it does
+  not hold that was issued then or before as stale, so a request it
+  recorded is never accepted again, whatever the system clock does. The
+  one request it does not record is one on a nonce further ahead of the
+  clock than both the skew and the lifetime (after the clock stepped
+  back by more than the lifetime, or from a server sharing the key whose
+  clock is that far ahead): it is refused, but accepted if replayed once
+  the clock is within the skew of the nonce's time. The client of this
+  crate answers one `401` per request, so a stale answer makes its
+  request fail: a client that can authenticate and sustains more than
+  `max_nonces` verified requests in one issue second makes other
+  clients' requests fail as stale, so servers size `max_nonces` to their
+  peak of verified requests per second and, when their users do not
+  trust each other, limit requests per identity (the default is far
+  above what one server verifies in practice). A server sharing the key
+  whose clock is ahead within the skew can push that issue time past the
+  clock, and the server's own nonces are then stale until its clock
+  catches up. Expired nonces get `stale=true`, other failures a new
+  challenge or `400`, and verified requests `Authentication-Info` with
+  `rspauth`. The lookup of passwords
+  or `H(A1)` is synchronous, as `DigestServer::verify` calls it between
+  steps whose timing it equalizes.
+
 TLS-only rules, such as sending `Bearer` tokens over TLS only, wait for the
 TLS integration; until then the opt-in above stands in for them.
 

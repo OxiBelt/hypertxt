@@ -198,6 +198,7 @@ mod rustcrypto {
         assert_eq!(values, [CHALLENGE_SHA256, CHALLENGE_MD5]);
         let stale = rfc_3_9_1_server().challenges(b"n2", true).unwrap();
         assert!(DigestChallenge::parse(&stale[0]).unwrap().stale());
+        assert_eq!(rfc_3_9_1_server().realm(), REALM.as_bytes());
     }
 
     #[test]
@@ -584,6 +585,8 @@ mod rustcrypto {
             .with_clock_skew(0);
         assert_eq!(strict.check(n, 1000, 60, b"realm"), NonceCheck::Valid);
         assert_eq!(strict.check(n, 999, 60, b"realm"), NonceCheck::Invalid);
+        assert_eq!(key.clock_skew(), DEFAULT_NONCE_CLOCK_SKEW);
+        assert_eq!(strict.clock_skew(), 0);
         let lenient = NonceKey::new(provider(), &[7; 32])
             .unwrap()
             .with_clock_skew(30);
@@ -602,11 +605,50 @@ mod rustcrypto {
                 key.check(tampered.as_bytes(), 1000, 60, b"realm"),
                 NonceCheck::Invalid
             );
+            assert_eq!(
+                key.check_issued(tampered.as_bytes(), 1000, 60, b"realm"),
+                (NonceCheck::Invalid, None)
+            );
             raw[i] ^= 1;
         }
         for bad in [&b""[..], b"abc", &n[..75], b"!!!!"] {
             assert_eq!(key.check(bad, 1000, 60, b"realm"), NonceCheck::Invalid);
+            assert_eq!(
+                key.check_issued(bad, 1000, 60, b"realm"),
+                (NonceCheck::Invalid, None)
+            );
         }
+        // The issue time, for every nonce of the key and context, and
+        // the same verdict as `check`.
+        let issued = |now, context: &[u8]| key.check_issued(n, now, 60, context);
+        assert_eq!(issued(1000, b"realm"), (NonceCheck::Valid, Some(1000)));
+        assert_eq!(issued(995, b"realm"), (NonceCheck::Valid, Some(1000)));
+        assert_eq!(issued(1060, b"realm"), (NonceCheck::Valid, Some(1000)));
+        assert_eq!(issued(1061, b"realm"), (NonceCheck::Stale, Some(1000)));
+        assert_eq!(issued(u64::MAX, b"realm"), (NonceCheck::Stale, Some(1000)));
+        // Further in the future than the skew: refused, but authentic.
+        assert_eq!(issued(994, b"realm"), (NonceCheck::Invalid, Some(1000)));
+        assert_eq!(issued(0, b"realm"), (NonceCheck::Invalid, Some(1000)));
+        assert_eq!(
+            strict.check_issued(n, 999, 60, b"realm"),
+            (NonceCheck::Invalid, Some(1000))
+        );
+        assert_eq!(issued(1000, b"other"), (NonceCheck::Invalid, None));
+        assert_eq!(issued(994, b"other"), (NonceCheck::Invalid, None));
+        for now in [0, 994, 995, 1000, 1060, 1061, u64::MAX] {
+            for context in [&b"realm"[..], b"other"] {
+                assert_eq!(issued(now, context).0, key.check(n, now, 60, context));
+            }
+        }
+        assert_eq!(
+            other_key.check_issued(n, 1000, 60, b"realm"),
+            (NonceCheck::Invalid, None)
+        );
+        let late = key.issue(u64::MAX, b"realm").unwrap();
+        assert_eq!(
+            key.check_issued(late.as_bytes(), u64::MAX, 0, b"realm"),
+            (NonceCheck::Valid, Some(u64::MAX))
+        );
         // Salts make nonces unique; a fixed salt is deterministic.
         assert_ne!(key.issue(1000, b"realm").unwrap(), nonce);
         let salt = [1; 16];
