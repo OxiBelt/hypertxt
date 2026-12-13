@@ -121,7 +121,7 @@ pub const TARGETS: &[Target] = &[
 /// control frames and a close frame, and sending.
 fn ws_conn() -> Vec<Vec<u8>> {
     use crate::input::put_field;
-    use hypertxt_ws::frame::{FrameHeader, OpCode, apply_mask};
+    use whitetext_ws::frame::{FrameHeader, OpCode, apply_mask};
 
     let frame = |masked: bool, fin: bool, opcode: u8, payload: &[u8]| {
         let mask = masked.then_some([1, 2, 3, 4]);

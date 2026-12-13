@@ -50,7 +50,7 @@
 //!
 //! ```
 //! use whitetext_core::auth::{Challenge, Credentials};
-//! use hypertxt_security::basic::{BasicChallenge, Charset, UserPass};
+//! use whitetext_security::basic::{BasicChallenge, Charset, UserPass};
 //!
 //! // Client: answer the challenge of RFC 7617 §2.1.
 //! let challenges = Challenge::parse_list(br#"Basic realm="foo", charset="UTF-8""#)?;

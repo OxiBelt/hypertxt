@@ -1,5 +1,5 @@
 [package]
-name = "hypertxt-security"
+name = "whitetext-security"
 description = "Sans-I/O HTTP authentication schemes, message signatures, digests and encrypted content coding for hypertxt"
 version.workspace = true
 edition.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 # Released by scripts/release/release_contract.py (RELEASE_CRATES).
 publish.workspace = true
-documentation = "https://docs.rs/hypertxt-security"
+documentation = "https://docs.rs/whitetext-security"
 readme = "README.md"
 keywords = ["http", "authentication", "signatures", "digest", "encryption"]
 categories = ["network-programming", "web-programming", "authentication", "cryptography", "no-std"]
@@ -19,7 +19,7 @@ all-features = true
 
 # Like browntls-core, the cryptography sits behind a provider interface
 # (`crypto::CryptoProvider`); each mechanism is a feature that adds its
-# module (docs/Architecture.md#security-hypertxt-security).
+# module (docs/Architecture.md#security-whitetext-security).
 [features]
 default = ["rustcrypto"]
 # The provider built on the RustCrypto crates: `crypto::rustcrypto`.

@@ -1,13 +1,13 @@
 //! `Bearer` tokens (RFC 6750, RFC 9700) of `sec_basic_bearer`.
 
-use hypertxt_security::bearer::{
-    self, BearerChallenge, BearerToken, Error, ErrorCode, MAX_TOKEN_LEN, TokenSources,
-};
 use whitetext_core::Method;
 use whitetext_core::StatusCode;
 use whitetext_core::auth::{Challenge, Credentials};
 use whitetext_core::field;
 use whitetext_core::media_type::MediaType;
+use whitetext_security::bearer::{
+    self, BearerChallenge, BearerToken, Error, ErrorCode, MAX_TOKEN_LEN, TokenSources,
+};
 
 use super::text;
 use crate::input::{Input, put_field, put_short_field};

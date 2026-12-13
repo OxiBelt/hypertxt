@@ -41,15 +41,15 @@ use super::oracle::{self, cached, p256_valid, t1_t2, verifier};
 use super::session;
 use super::{wire_challenge, wire_credentials};
 use crate::input::{Input, put_short_field};
-use hypertxt_security::crypto::pake::{KamGroup, KamSecret};
-use hypertxt_security::crypto::{CryptoProvider, HashFunction};
-use hypertxt_security::mutual::{
+use whitetext_core::encoding::BASE64;
+use whitetext_security::crypto::pake::{KamGroup, KamSecret};
+use whitetext_security::crypto::{CryptoProvider, HashFunction};
+use whitetext_security::mutual::{
     Algorithm, AuthRealm, Client, Error, KexC1, KexS1, Limits, MAX_NC_WINDOW, MutualChallenge,
     MutualCredentials, Reason, Server, ServerConfig, ServerSession, SessionState, Sid,
     StoredCredentials, Target, Validation, VfyC,
 };
-use hypertxt_security::precis::OpaqueString;
-use whitetext_core::encoding::BASE64;
+use whitetext_security::precis::OpaqueString;
 
 /// `VK_c` starts with octet 4, `VK_s` with octet 3 (RFC 8120 §12.2).
 pub(super) const VKC: u8 = 4;
@@ -367,7 +367,7 @@ fn received_elements(
         let result = server.key_exchange(&forged, Some(stored));
         assert_eq!(result.err(), Some(Error::InvalidElement));
     }
-    let provider = hypertxt_security::crypto::rustcrypto::provider();
+    let provider = whitetext_security::crypto::rustcrypto::provider();
     let from_bytes = StoredCredentials::from_bytes(provider, s.algorithm, &element);
     assert_eq!(from_bytes.is_ok(), valid);
     let mut other = message.clone();

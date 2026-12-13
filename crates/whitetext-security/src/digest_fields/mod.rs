@@ -84,8 +84,8 @@
 //!
 //! ```
 //! # #[cfg(feature = "rustcrypto")] {
-//! use hypertxt_security::crypto::rustcrypto::provider;
-//! use hypertxt_security::digest_fields::{Algorithm, DigestField, DigestHasher};
+//! use whitetext_security::crypto::rustcrypto::provider;
+//! use whitetext_security::digest_fields::{Algorithm, DigestField, DigestHasher};
 //!
 //! // Sending: digest the content as it is sent.
 //! let mut hasher = DigestHasher::new(provider(), &[Algorithm::Sha256])?;

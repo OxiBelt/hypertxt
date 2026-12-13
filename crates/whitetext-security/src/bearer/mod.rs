@@ -43,7 +43,7 @@
 //!
 //! ```
 //! use whitetext_core::auth::Credentials;
-//! use hypertxt_security::bearer::{BearerChallenge, BearerToken, ErrorCode, TokenSources};
+//! use whitetext_security::bearer::{BearerChallenge, BearerToken, ErrorCode, TokenSources};
 //!
 //! // Client: RFC 6750 §2.1.
 //! let token = BearerToken::new("mF_9.B5f-4.1JqM")?;

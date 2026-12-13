@@ -31,13 +31,13 @@
 use super::fields::check_base;
 use super::{Keys, Msg};
 use crate::input::Input;
-use hypertxt_security::signatures::{
-    self, Algorithm, ComponentId, Config, Derived, Error, SignKey, SignatureField,
-    SignatureInputField, SignatureParams, VerifyPolicy,
-};
 use whitetext_core::sf::{Dictionary, Key};
 use whitetext_core::{
     Authority, HeaderName, HeaderValue, Method, PathAndQuery, Scheme, StatusCode,
+};
+use whitetext_security::signatures::{
+    self, Algorithm, ComponentId, Config, Derived, Error, SignKey, SignatureField,
+    SignatureInputField, SignatureParams, VerifyPolicy,
 };
 
 /// The verifier's policy, at any time.

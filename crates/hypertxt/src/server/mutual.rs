@@ -5,12 +5,12 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hypertxt_security::crypto::CryptoProvider;
-use hypertxt_security::mutual::{
+use whitetext_core::{HeaderName, HeaderValue, Request, Response, ResponseHead, StatusCode};
+use whitetext_security::crypto::CryptoProvider;
+use whitetext_security::mutual::{
     self, KexC1, Limits, MutualCredentials, Reason, Server as MutualServer, ServerConfig,
     ServerSession, SessionState, Sid, StoredCredentials, Target, Validation, VfyC,
 };
-use whitetext_core::{HeaderName, HeaderValue, Request, Response, ResponseHead, StatusCode};
 
 use super::Service;
 use super::auth::{self, AuthenticatedService};
@@ -555,8 +555,8 @@ impl Sessions {
 #[cfg(test)]
 #[cfg(feature = "rustcrypto")]
 mod tests {
-    use hypertxt_security::crypto::rustcrypto::provider;
-    use hypertxt_security::mutual::{Algorithm, AuthRealm, Client};
+    use whitetext_security::crypto::rustcrypto::provider;
+    use whitetext_security::mutual::{Algorithm, AuthRealm, Client};
 
     use super::*;
 

@@ -188,8 +188,8 @@ impl NonceKey {
     /// ```
     /// # #[cfg(feature = "rustcrypto")]
     /// # {
-    /// use hypertxt_security::crypto::rustcrypto::provider;
-    /// use hypertxt_security::digest_auth::{NonceCheck, NonceKey};
+    /// use whitetext_security::crypto::rustcrypto::provider;
+    /// use whitetext_security::digest_auth::{NonceCheck, NonceKey};
     ///
     /// let key = NonceKey::new(provider(), &[7; 32])?.with_clock_skew(5);
     /// let nonce = key.issue(1000, b"realm")?;
@@ -201,7 +201,7 @@ impl NonceKey {
     /// assert_eq!(key.check(n, 990, 60, b"realm"), NonceCheck::Invalid);
     /// assert_eq!(key.check_issued(n, 1030, 60, b"other"), (NonceCheck::Invalid, None));
     /// # }
-    /// # Ok::<(), hypertxt_security::digest_auth::Error>(())
+    /// # Ok::<(), whitetext_security::digest_auth::Error>(())
     /// ```
     pub fn check_issued(
         &self,

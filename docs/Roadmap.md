@@ -6,11 +6,11 @@
 | Shared types | `whitetext-core`: RFC 9110 semantics | In progress |
 | HTTP/1.1 | `whitetext-h1`: RFC 9112 low-level layer | Done over TCP, in the Docker end-to-end matrix; TLS waits for browntls |
 | HTTP/2 | `whitetext-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | `h2c` done, in the Docker end-to-end matrix; `h2` waits for browntls |
-| Security mechanisms | `hypertxt-security`: HTTP authentication, message signatures, digests, encrypted content coding | In progress |
+| Security mechanisms | `whitetext-security`: HTTP authentication, message signatures, digests, encrypted content coding | In progress |
 | Header fields | Optional field syntaxes of `whitetext-core`: Structured Fields, links, content disposition, origins and related RFCs | In progress |
 | High-level API | `hypertxt`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
 | HTTP extensions | RFC 8441, RFC 9218, RFC 7838, RFC 8336 as cargo features | In progress |
-| WebSocket | `hypertxt-ws`: RFC 6455 over HTTP/1.1 and HTTP/2 (RFC 8441), and the `hypertxt` API | `ws://` done over HTTP/1.1 and `h2c`, in the Docker end-to-end matrix; `wss://` waits for browntls |
+| WebSocket | `whitetext-ws`: RFC 6455 over HTTP/1.1 and HTTP/2 (RFC 8441), and the `hypertxt` API | `ws://` done over HTTP/1.1 and `h2c`, in the Docker end-to-end matrix; `wss://` waits for browntls |
 | HTTP/3 | `whitetext-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
 ## Foundation
@@ -55,9 +55,9 @@ waits for the TLS integration. The low-level layers of
 
 ## Security mechanisms
 
-`hypertxt-security` lands one mechanism at a time, each sans-I/O first and
+`whitetext-security` lands one mechanism at a time, each sans-I/O first and
 then in the high-level API
-([Architecture](Architecture.md#security-hypertxt-security)):
+([Architecture](Architecture.md#security-whitetext-security)):
 
 | Step | Scope | Status |
 |---|---|---|
@@ -109,8 +109,8 @@ followed: RFC 9113 for RFC 7540, and RFC 9110 for RFC 7230 and RFC 7231.
 
 ## WebSocket
 
-The WebSocket Protocol (RFC 6455) lives in the published `hypertxt-ws`
-crate without I/O ([WebSocket](Architecture.md#websocket-hypertxt-ws)), and
+The WebSocket Protocol (RFC 6455) lives in the published `whitetext-ws`
+crate without I/O ([WebSocket](Architecture.md#websocket-whitetext-ws)), and
 the `hypertxt` crate adds the Tokio API on top. It lands in this order:
 
 | Step | Scope | Status |

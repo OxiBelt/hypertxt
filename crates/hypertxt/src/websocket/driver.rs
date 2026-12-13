@@ -3,11 +3,11 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use hypertxt_ws::conn::{Connection, Event, Message, Role};
-use hypertxt_ws::frame::CloseCode;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep_until};
+use whitetext_ws::conn::{Connection, Event, Message, Role};
+use whitetext_ws::frame::CloseCode;
 
 use super::{CLOSE_TIMEOUT, Command, Shared};
 use crate::body::{Body, BodySender, Frame};

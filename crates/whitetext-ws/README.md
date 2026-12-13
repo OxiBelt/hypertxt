@@ -1,4 +1,4 @@
-# hypertxt-ws
+# whitetext-ws
 
 The WebSocket Protocol (RFC 6455) of hypertxt, without I/O. Applications
 normally use it through the

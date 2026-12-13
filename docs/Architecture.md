@@ -20,22 +20,22 @@ which layers are implemented.
 | `whitetext-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads, field value syntax, dates, media types, entity tags (RFC 9110), URI references, resolution, normalization and percent-encoding (RFC 3986), data encodings (RFC 4648), and by feature authentication (`auth`), HTTP caching (`cache`), conditional requests (`conditional`), content negotiation (`negotiation`), range requests (`range`) and redirects (`redirect`); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
 | `whitetext-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
 | `whitetext-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
-| `hypertxt-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing, the connection state machine; `no_std` with `alloc` | yes |
+| `whitetext-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing, the connection state machine; `no_std` with `alloc` | yes |
 | `whitetext-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
-| `hypertxt-security` | low | HTTP authentication schemes, message signatures, digests and encrypted content coding, behind a cryptography provider interface | yes |
+| `whitetext-security` | low | HTTP authentication schemes, message signatures, digests and encrypted content coding, behind a cryptography provider interface | yes |
 | `hypertxt` | high | Client and server API; re-exports the low-level crates by feature | yes |
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
 The cargo-fuzz project in `fuzz/` is not a workspace member: it depends on
-`whitetext-core`, `whitetext-h1`, `whitetext-h2`, `hypertxt-ws` and
-`hypertxt-security` by path and fuzzes their untrusted-input surfaces
+`whitetext-core`, `whitetext-h1`, `whitetext-h2`, `whitetext-ws` and
+`whitetext-security` by path and fuzzes their untrusted-input surfaces
 ([Fuzz targets](../fuzz/README.md)).
 
 The dependency graph points one way: `hypertxt` depends on the protocol
 crates and re-exports `whitetext-core` at its root, and each protocol crate
 depends on `whitetext-core` once it has items. No protocol crate depends on
 another, and the shared types do not depend on any protocol.
-Of the workspace crates, `hypertxt-security` depends on `whitetext-core`
+Of the workspace crates, `whitetext-security` depends on `whitetext-core`
 only; it is re-exported as `hypertxt::security` by the `security`
 feature. Dependencies
 are declared when the first item that uses them lands (Cargo warns about
@@ -502,9 +502,9 @@ A request with content is not upgraded: RFC 7540 would have its content
 read in HTTP/1.1 before the switch while stream 1 is reported without
 content, an inconsistency that a proxy could forward.
 
-## WebSocket (`hypertxt-ws`)
+## WebSocket (`whitetext-ws`)
 
-`hypertxt-ws` holds the WebSocket Protocol (RFC 6455) without I/O, on the
+`whitetext-ws` holds the WebSocket Protocol (RFC 6455) without I/O, on the
 heads of `whitetext-core`; it does not depend on `whitetext-h1` or
 `whitetext-h2`, so the same code serves a connection opened with either.
 Its updates are followed: RFC 8441 carries the opening handshake in an
@@ -587,7 +587,7 @@ queued before it, whatever the output holds, and fails the senders still
 waiting, so its deadline starts at once. The task reads only while the
 application has room for events, takes commands only while less than 64
 KiB of output waits, answers pings and the closing handshake, and fails
-the connection as `hypertxt-ws` says. After a close frame it waits at most
+the connection as `whitetext-ws` says. After a close frame it waits at most
 `CLOSE_TIMEOUT` (10 s) for the peer; after both close frames the server
 closes the transport, and the client waits that long for it to (§7.1.1).
 Dropping every handle closes with 1000 once the queued commands are
@@ -698,9 +698,9 @@ the `hypertxt` crate re-exports:
 `Method::QUERY` is not behind `query`: a registered method's safety and
 idempotence (RFC 9110 §16.1) do not depend on the features of a build, so
 the client retries a QUERY request like any idempotent one in every build.
-## Security (`hypertxt-security`)
+## Security (`whitetext-security`)
 
-`hypertxt-security` holds the HTTP security mechanisms without I/O: it
+`whitetext-security` holds the HTTP security mechanisms without I/O: it
 parses and builds the field values of authentication, signatures and
 digests, keeps the state of a mechanism between messages where it has
 one, and transforms body bytes for encrypted content coding. The caller
@@ -746,7 +746,7 @@ digests are written in, belong to `whitetext-core`. The high-level API
 drives these modules for the client (answering challenges, signing,
 encrypting and digesting bodies) and the server (checking credentials,
 signatures and digests), one mechanism at a time; the protocol logic stays
-in `hypertxt-security`, and `hypertxt` moves it between requests,
+in `whitetext-security`, and `hypertxt` moves it between requests,
 responses and bodies.
 
 With `h1`, the `auth` feature gives the client `client::Authenticator`. An

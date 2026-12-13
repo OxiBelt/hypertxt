@@ -3,9 +3,9 @@
 use std::fmt;
 use std::future::Future;
 
-use hypertxt_security::bearer::{self, BearerChallenge, BearerToken, ErrorCode, TokenSources};
 use whitetext_core::media_type::MediaType;
 use whitetext_core::{HeaderName, HeaderValue, Request, Response, ResponseHead, StatusCode};
+use whitetext_security::bearer::{self, BearerChallenge, BearerToken, ErrorCode, TokenSources};
 
 use super::Service;
 use super::auth::{self, AuthenticatedService};

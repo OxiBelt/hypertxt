@@ -19,12 +19,12 @@ and HTTPS and `h2` wait for the TLS integration.
   ([README](crates/whitetext-h1/README.md)).
 - `crates/whitetext-h2`: the HTTP/2 low-level connection layer, for `h2` and
   `h2c` ([README](crates/whitetext-h2/README.md)).
-- `crates/hypertxt-security`: the sans-I/O HTTP security mechanisms
+- `crates/whitetext-security`: the sans-I/O HTTP security mechanisms
   (authentication schemes, message signatures, digests and encrypted
   content coding), as `hypertxt::security` with the `security` feature
-  ([README](crates/hypertxt-security/README.md)).
-- `crates/hypertxt-ws`: the WebSocket Protocol (RFC 6455) without I/O
-  ([README](crates/hypertxt-ws/README.md)).
+  ([README](crates/whitetext-security/README.md)).
+- `crates/whitetext-ws`: the WebSocket Protocol (RFC 6455) without I/O
+  ([README](crates/whitetext-ws/README.md)).
 - `crates/hypertxt-e2e`: the unpublished HTTP peer of the
   [Docker end-to-end tests](tests/e2e/README.md).
 - `crates/whitetext-h3`: a placeholder for HTTP/3, unpublished. HTTP/3 runs

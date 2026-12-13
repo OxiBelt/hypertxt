@@ -5,8 +5,8 @@ members = [
   "crates/whitetext-h1",
   "crates/whitetext-h2",
   "crates/whitetext-h3",
-  "crates/hypertxt-security",
-  "crates/hypertxt-ws",
+  "crates/whitetext-security",
+  "crates/whitetext-ws",
   "crates/hypertxt",
   "crates/hypertxt-e2e",
 ]
@@ -32,8 +32,8 @@ publish = false
 whitetext-core = { path = "crates/whitetext-core", version = "=0.0.0-dev" }
 whitetext-h1 = { path = "crates/whitetext-h1", version = "=0.0.0-dev" }
 whitetext-h2 = { path = "crates/whitetext-h2", version = "=0.0.0-dev" }
-hypertxt-security = { path = "crates/hypertxt-security", version = "=0.0.0-dev", default-features = false }
-hypertxt-ws = { path = "crates/hypertxt-ws", version = "=0.0.0-dev" }
+whitetext-security = { path = "crates/whitetext-security", version = "=0.0.0-dev", default-features = false }
+whitetext-ws = { path = "crates/whitetext-ws", version = "=0.0.0-dev" }
 # The lower bound is the newest Tokio LTS line, as in browntls
 # (docs/Maintenance.md#dependencies); crates add the features they need.
 tokio = { version = "1.53", default-features = false }

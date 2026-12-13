@@ -1,5 +1,5 @@
 //! `sec_basic_bearer` and `sec_digest_auth`: the password and token
-//! authentication schemes of `hypertxt_security`, `Basic` (RFC 7617),
+//! authentication schemes of `whitetext_security`, `Basic` (RFC 7617),
 //! `Bearer` (RFC 6750 as updated by RFC 9700) and Digest access
 //! authentication (RFC 7616).
 //!
@@ -64,7 +64,7 @@
 //!   the algorithm, `userhash` or `auth-int` is refused, and fuzzed
 //!   `Authentication-Info` values verify only with the right `rspauth`.
 
-use hypertxt_security::precis::{OpaqueString, UsernameCasePreserved};
+use whitetext_security::precis::{OpaqueString, UsernameCasePreserved};
 
 use crate::input::{Input, put_short_field};
 

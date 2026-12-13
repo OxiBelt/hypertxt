@@ -6,14 +6,14 @@ use std::fmt;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use hypertxt_security::crypto::CryptoProvider;
-use hypertxt_security::precis::UsernameCaseMapped;
-use hypertxt_security::scram::{
+use whitetext_core::auth::Challenge;
+use whitetext_core::{HeaderName, Request, Response, ResponseHead, StatusCode};
+use whitetext_security::crypto::CryptoProvider;
+use whitetext_security::precis::UsernameCaseMapped;
+use whitetext_security::scram::{
     self, ClientFirst, Limits, Mechanism, ScramChallenge, ScramCredentials, ServerFirst,
     StoredCredentials,
 };
-use whitetext_core::auth::Challenge;
-use whitetext_core::{HeaderName, Request, Response, ResponseHead, StatusCode};
 use zeroize::Zeroizing;
 
 use super::Service;
@@ -524,7 +524,7 @@ impl Sessions {
 #[cfg(test)]
 #[cfg(feature = "rustcrypto")]
 mod tests {
-    use hypertxt_security::crypto::rustcrypto::provider;
+    use whitetext_security::crypto::rustcrypto::provider;
 
     use super::*;
 

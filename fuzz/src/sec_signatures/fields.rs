@@ -15,11 +15,11 @@
 
 use super::{Keys, Msg};
 use crate::input::Input;
-use hypertxt_security::signatures::{
+use whitetext_core::sf::{Dictionary, Item};
+use whitetext_security::signatures::{
     self, AcceptSignatureField, ComponentId, Config, Error, Message, SignatureField,
     SignatureInputField, SignatureParams, VerifyPolicy,
 };
-use whitetext_core::sf::{Dictionary, Item};
 
 /// Checks the fields and the bases of their signatures; returns the
 /// parameters of the first label, if any.

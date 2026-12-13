@@ -1,4 +1,4 @@
-//! `sec_ece`: the `aes128gcm` content coding of `hypertxt_security::ece`
+//! `sec_ece`: the `aes128gcm` content coding of `whitetext_security::ece`
 //! (RFC 8188).
 //!
 //! The first byte chooses the mode.
@@ -19,9 +19,9 @@
 
 use crate::input::{Input, put_field, put_short_field};
 use crate::split;
-use hypertxt_security::crypto::rustcrypto;
-use hypertxt_security::ece::{self, Decoder, Encoder, Error, Header, MIN_RECORD_SIZE, SALT_LEN};
 use whitetext_core::encoding::BASE64URL_NOPAD;
+use whitetext_security::crypto::rustcrypto;
+use whitetext_security::ece::{self, Decoder, Encoder, Error, Header, MIN_RECORD_SIZE, SALT_LEN};
 
 /// The `sec_ece` fuzz target.
 pub fn sec_ece(data: &[u8]) {

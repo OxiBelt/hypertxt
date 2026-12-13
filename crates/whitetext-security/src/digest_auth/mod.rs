@@ -83,8 +83,8 @@
 //! ```
 //! # #[cfg(feature = "rustcrypto")] {
 //! use whitetext_core::auth::{Challenge, Credentials};
-//! use hypertxt_security::crypto::rustcrypto::provider;
-//! use hypertxt_security::digest_auth::{
+//! use whitetext_security::crypto::rustcrypto::provider;
+//! use whitetext_security::digest_auth::{
 //!     Algorithm, DigestChallenge, DigestClient, DigestCredentials, DigestServer,
 //!     MutualAuth, NonceCheck, RequestInfo, StoredSecret,
 //! };

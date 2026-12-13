@@ -34,9 +34,9 @@
 //! # #[cfg(feature = "rustcrypto")] {
 //! use whitetext_core::auth::Credentials;
 //! use whitetext_core::encoding::BASE64URL_NOPAD;
-//! use hypertxt_security::crypto::rustcrypto::provider;
-//! use hypertxt_security::crypto::{PublicKeyFormat, SignatureAlgorithm};
-//! use hypertxt_security::hoba::{ClientResult, HobaChallenge, IssuedChallenge};
+//! use whitetext_security::crypto::rustcrypto::provider;
+//! use whitetext_security::crypto::{PublicKeyFormat, SignatureAlgorithm};
+//! use whitetext_security::hoba::{ClientResult, HobaChallenge, IssuedChallenge};
 //!
 //! // The key registered for the kid, an SPKI (in base64url in the RFC).
 //! let spki = BASE64URL_NOPAD.decode(concat!(

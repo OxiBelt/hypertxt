@@ -370,38 +370,12 @@ dependencies = [
 name = "hypertxt-fuzz"
 version = "0.0.0"
 dependencies = [
- "hypertxt-security",
- "hypertxt-ws",
  "libfuzzer-sys",
  "whitetext-core",
  "whitetext-h1",
  "whitetext-h2",
-]
-
-[[package]]
-name = "hypertxt-security"
-version = "0.0.0-dev"
-dependencies = [
- "aes-gcm",
- "crypto-bigint",
- "ed25519-dalek",
- "getrandom",
- "md-5",
- "p256",
- "p384",
- "p521",
- "rsa",
- "sha1",
- "sha2",
- "whitetext-core",
- "zeroize",
-]
-
-[[package]]
-name = "hypertxt-ws"
-version = "0.0.0-dev"
-dependencies = [
- "whitetext-core",
+ "whitetext-security",
+ "whitetext-ws",
 ]
 
 [[package]]
@@ -803,6 +777,32 @@ dependencies = [
 
 [[package]]
 name = "whitetext-h2"
+version = "0.0.0-dev"
+dependencies = [
+ "whitetext-core",
+]
+
+[[package]]
+name = "whitetext-security"
+version = "0.0.0-dev"
+dependencies = [
+ "aes-gcm",
+ "crypto-bigint",
+ "ed25519-dalek",
+ "getrandom",
+ "md-5",
+ "p256",
+ "p384",
+ "p521",
+ "rsa",
+ "sha1",
+ "sha2",
+ "whitetext-core",
+ "zeroize",
+]
+
+[[package]]
+name = "whitetext-ws"
 version = "0.0.0-dev"
 dependencies = [
  "whitetext-core",

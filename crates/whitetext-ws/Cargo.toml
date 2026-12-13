@@ -1,5 +1,5 @@
 [package]
-name = "hypertxt-ws"
+name = "whitetext-ws"
 description = "The WebSocket Protocol (RFC 6455) of hypertxt, without I/O"
 version.workspace = true
 edition.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 # Released by scripts/release/release_contract.py (RELEASE_CRATES).
 publish.workspace = true
-documentation = "https://docs.rs/hypertxt-ws"
+documentation = "https://docs.rs/whitetext-ws"
 readme = "README.md"
 keywords = ["websocket", "http"]
 categories = ["network-programming", "web-programming::websocket"]

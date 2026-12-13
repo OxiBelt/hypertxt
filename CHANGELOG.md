@@ -43,7 +43,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   clients would refuse, is refused when the wrapper is built
   (`mutual::Server::new` now checks it). The caller's synchronous lookup gives
   the stored credentials at the key exchange and the identity at each verified
-  request. `hypertxt-security`: `mutual::ClientSession::target` and
+  request. `whitetext-security`: `mutual::ClientSession::target` and
   `mutual::ClientSession::covers`, which tells whether the `path` of the
   401-KEX-S1 covers a request path; a string parameter that a quoted string
   cannot hold (a control character, read in the RFC 8187 syntax) is written in
@@ -75,7 +75,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   mechanism, with made-up credentials derived from the same name so that they
   get the same answers as a wrong password, and adds `Authentication-Info` to
   verified responses. Reauthentication (RFC 7804 §5.1) is not implemented.
-  `hypertxt-security`: `scram::StoredCredentials::fake` makes those credentials
+  `whitetext-security`: `scram::StoredCredentials::fake` makes those credentials
   (a salt from an HMAC of the name under a server secret of at least
   `scram::MIN_SECRET_LEN` octets, random keys).
 - `hypertxt`: authentication over several round trips in the client.
@@ -98,7 +98,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   nonce within the request but not a refusal of its credentials, and with
   `preemptive` sends credentials before any challenge to a request in the
   challenge's `domain` once the server accepted the realm's credentials.
-  `hypertxt-security`: `digest_auth::ResponseCheck::verify` checks
+  `whitetext-security`: `digest_auth::ResponseCheck::verify` checks
   `Authentication-Info` without a session.
 - `hypertxt`: Digest access authentication (RFC 7616) in the Tokio client
   and server, with `h1` and the `digest-auth` feature (which now turns
@@ -131,7 +131,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   fails its request: a client that sustains more than `max_nonces`
   verified requests per issue second can make other clients' requests
   fail, so `max_nonces` is sized to the peak of verified requests per
-  second. `hypertxt-security` adds `DigestServer::realm`,
+  second. `whitetext-security` adds `DigestServer::realm`,
   `NonceKey::clock_skew` and `NonceKey::check_issued`, which gives the
   issue time of every nonce of the key, those from further in the future
   than the clock skew included.
@@ -154,7 +154,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   dropped, which adds `zeroize` as a dependency of `hypertxt` with
   `basic`.
 - Fuzzing: the `security` topic, with the fuzz project depending on
-  `hypertxt-security` with every mechanism feature, and its targets
+  `whitetext-security` with every mechanism feature, and its targets
   `sec_precis` (the PRECIS profiles of RFC 8265), `sec_ece` (the
   `aes128gcm` content coding of RFC 8188, decoding untrusted bodies and
   round trips with truncated and corrupted records), `sec_digest_fields`
@@ -177,7 +177,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   KAM3 of RFC 8121: its messages, scopes and received key shares) and
   `sec_mutual_exchange` (Mutual authentication: the nonce window of a
   session, and exchanges with tampered values).
-- `hypertxt-security`: Mutual authentication (RFC 8120) in the `mutual`
+- `whitetext-security`: Mutual authentication (RFC 8120) in the `mutual`
   module (feature `mutual`), with the KAM3 algorithms of RFC 8121
   (`iso-kam3-dl-2048-sha256`, `iso-kam3-dl-4096-sha512`,
   `iso-kam3-ec-p256-sha256`, `iso-kam3-ec-p521-sha512`): the 401-INIT,
@@ -193,7 +193,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   RustCrypto implementation checks every received element (range and
   subgroup of the MODP groups, curve points) and refuses identity
   results; it adds the `p521` and `crypto-bigint` dependencies.
-- `hypertxt-security`: Digest access authentication (RFC 7616) in the
+- `whitetext-security`: Digest access authentication (RFC 7616) in the
   `digest_auth` module (feature `digest-auth`): `MD5`, `SHA-256`,
   `SHA-512-256` and their `-sess` variants through the crypto provider,
   `qop` `auth` and `auth-int` (with an incremental entity digest),
@@ -209,13 +209,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
   hook for nonce freshness and replays, builds `Authentication-Info`, and
   offers stateless HMAC-SHA-256 nonces with a timestamp and a small
   clock-skew allowance. Parameter counts and sizes are bounded.
-- `hypertxt-security`: the `Basic` authentication scheme (RFC 7617) in
+- `whitetext-security`: the `Basic` authentication scheme (RFC 7617) in
   the `basic` module (feature `basic`): challenges with `realm` and
   `charset="UTF-8"`, client credentials with the PRECIS
   UsernameCasePreserved and OpaqueString profiles (RFC 8265) under
   `charset="UTF-8"`, and strict decoding of received credentials, bounded
   to 4096 octets by default, with a constant-time password comparison.
-- `hypertxt-security`: `Bearer` tokens (RFC 6750 as updated by RFC 9700)
+- `whitetext-security`: `Bearer` tokens (RFC 6750 as updated by RFC 9700)
   in the `bearer` module (feature `bearer`): `b64token` checks,
   `Authorization: Bearer` credentials, the `access_token` of form bodies
   (refused with a body that is not ASCII or with `GET`, `HEAD`, `DELETE`,
@@ -225,7 +225,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   it, RFC 9700 §4.3.2), one method per request, and `WWW-Authenticate`
   challenges with `realm`, `scope`, `error`, `error_description` and
   `error_uri` and the status code of each error.
-- `hypertxt-security`: HTTP Origin-Bound Authentication (RFC 7486) in the
+- `whitetext-security`: HTTP Origin-Bound Authentication (RFC 7486) in the
   `hoba` module (feature `hoba`): the `challenge`, `max-age` and `realm`
   parameters of the challenge, the to-be-signed blob of RFC 7486 §2, the
   `kid.challenge.nonce.sig` client result in the `result` parameter,
@@ -239,7 +239,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `Hobareg` field and the fresh challenge body, with bounds on every
   field. Registration, logout and HOBA-js are
   left to applications.
-- `hypertxt-security`: SCRAM authentication (RFC 7804) in the `scram`
+- `whitetext-security`: SCRAM authentication (RFC 7804) in the `scram`
   module (feature `scram`): SCRAM-SHA-256 and the legacy SCRAM-SHA-1,
   client and server state machines over the messages of RFC 5802
   without channel binding (a GS2 header other than `n` is refused, as
@@ -538,38 +538,38 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `whitetext-core`: the RFC 4648 data encodings (`encoding`): base64,
   base64url, base32, base32hex and base16, with and without padding, and
   strict canonical decoding.
-- `hypertxt-security`: HTTP Message Signatures (RFC 9421) in the
+- `whitetext-security`: HTTP Message Signatures (RFC 9421) in the
   `signatures` module (feature `signatures`): derived and field component
   values (`sf`, `key`, `bs`, `tr`, `req`), signature bases,
   `Signature-Input`, `Signature` and `Accept-Signature`, signing with the
   provider's algorithms or HMAC-SHA256, and verification against a policy
   (required components, algorithms, age and expiry against a time the
   caller gives, tag) with bounds on labels, components and base size.
-- `hypertxt-security`: digital signatures in the crypto provider: the
+- `whitetext-security`: digital signatures in the crypto provider: the
   `SignatureScheme` table of `CryptoProvider` (RSASSA-PSS with SHA-512,
   RSASSA-PKCS1-v1_5 with SHA-256 and SHA-1, ECDSA P-256 and P-384 with
   fixed-length `r || s` signatures, Ed25519), with keys loaded from
   PKCS #8, PKCS #1, SEC 1, SPKI and raw encodings, and the RustCrypto
   implementation on `rsa`, `p256`, `p384` and `ed25519-dalek`.
-- `hypertxt-security`: Digest Fields (RFC 9530) in the `digest_fields`
+- `whitetext-security`: Digest Fields (RFC 9530) in the `digest_fields`
   module, behind the `digest-fields` feature: parsing of `Content-Digest`,
   `Repr-Digest` and their `Want-*` preference fields, incremental
   `sha-256` and `sha-512` digests with the crypto provider, canonical
   field values, constant-time verification and the choice of algorithm
   from a preference field. The deprecated algorithms of the registry are
   recognized but never computed nor accepted.
-- `hypertxt-security`: a new sans-I/O crate for the HTTP security
+- `whitetext-security`: a new sans-I/O crate for the HTTP security
   mechanisms, re-exported as `hypertxt::security` with the `security`
   feature. Its `crypto` module holds the `CryptoProvider` interface
   (hashes, AES-128-GCM, random numbers), HMAC, HKDF, PBKDF2 and
   constant-time comparison, and the RustCrypto provider (feature
   `rustcrypto`, on by default).
-- `hypertxt-security`: the `precis` module (feature `precis`), with the
+- `whitetext-security`: the `precis` module (feature `precis`), with the
   PRECIS username and password profiles of RFC 8265
   (`UsernameCaseMapped`, `UsernameCasePreserved`, `OpaqueString`) over
   the string classes of RFC 8264, on Unicode 18.0 tables generated by
   `scripts/unicode/generate_tables.py`.
-- `hypertxt-security`: the `aes128gcm` encrypted content coding (RFC 8188)
+- `whitetext-security`: the `aes128gcm` encrypted content coding (RFC 8188)
   as the sans-I/O `ece` module (feature `ece`): a streaming `Encoder` and
   `Decoder` with key lookup by key ID, `encrypt` and `decrypt`, and a
   record size limit for the decoder (1 MiB by default).
@@ -650,14 +650,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
   (`server::Builder::alt_svc`) and the client keeps what servers advertise
   (`Client::alternatives`, `Client::network_changed`) without connecting
   to them.
-- The WebSocket Protocol (RFC 6455) in the new crate `hypertxt-ws`, without
+- The WebSocket Protocol (RFC 6455) in the new crate `whitetext-ws`, without
   I/O: the opening handshake over HTTP/1.1 and over an HTTP/2 extended
   `CONNECT` (`handshake::ClientHandshake`, `handshake::ServerHandshake`),
   frame headers, masking and close payloads (`frame`), and the connection
   state machine (`conn::Connection`): messages, fragments, control
   frames, UTF-8 checks, a message size limit and the closing handshake.
 - WebSocket connections on Tokio, feature `ws` of `hypertxt` (which also
-  re-exports `hypertxt-ws` as `hypertxt::ws`): `websocket::WebSocket`
+  re-exports `whitetext-ws` as `hypertxt::ws`): `websocket::WebSocket`
   with its `Sender` and `Receiver` halves, `Client::websocket` and
   `Client::websocket_with` for `ws://` URIs, and `websocket::Accept` and
   `websocket::Upgrade` for services, over HTTP/1.1 `Upgrade` and, with

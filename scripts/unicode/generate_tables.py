@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the Unicode tables of hypertxt-security's PRECIS module.
+"""Generate the Unicode tables of whitetext-security's PRECIS module.
 
 The PRECIS framework (RFC 8264) and its username and password profiles
 (RFC 8265) follow the current Unicode version. This script writes, in
-`crates/hypertxt-security/src/precis/unicode/`:
+`crates/whitetext-security/src/precis/unicode/`:
 
 - `nfc.rs` and `nfc_data.rs`: normalisation form C;
 - `property.rs`: the derived property of RFC 8264 §8 (categories §9) for
@@ -14,7 +14,7 @@ The PRECIS framework (RFC 8264) and its username and password profiles
 - `mapping.rs`: the width mapping (RFC 8265 §3.3.1, the <wide> and
   <narrow> decompositions) and the Unicode toLowerCase() mapping (simple
   lowercase mappings and the unconditional ones of SpecialCasing.txt);
-- `expected.rs` and `crates/hypertxt-security/tests/fixtures/precis/
+- `expected.rs` and `crates/whitetext-security/tests/fixtures/precis/
   normalization.txt`: test oracles. The form C expectations come from the
   Unicode conformance file `NormalizationTest.txt`, the profile ones from
   reference implementations over the generated data (whose form C passes
@@ -55,7 +55,7 @@ SOURCES = {
 }
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-CRATE = REPO / "crates/hypertxt-security"
+CRATE = REPO / "crates/whitetext-security"
 OUT = CRATE / "src/precis/unicode"
 FIXTURE = CRATE / "tests/fixtures/precis/normalization.txt"
 

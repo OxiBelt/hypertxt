@@ -39,8 +39,8 @@
 //!
 //! ```
 //! # #[cfg(feature = "rustcrypto")] {
-//! use hypertxt_security::crypto::rustcrypto::provider;
-//! use hypertxt_security::scram::{
+//! use whitetext_security::crypto::rustcrypto::provider;
+//! use whitetext_security::scram::{
 //!     Client, ClientFirst, Limits, Mechanism, ServerFirst, StoredCredentials,
 //! };
 //!
@@ -59,7 +59,7 @@
 //! let done = server.verify_client_final(client.client_final().as_bytes())?;
 //! client.verify_server_final(done.server_final().as_bytes())?;
 //! # }
-//! # Ok::<(), hypertxt_security::scram::Error>(())
+//! # Ok::<(), whitetext_security::scram::Error>(())
 //! ```
 //!
 //! # Mechanisms
