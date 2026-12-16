@@ -20,7 +20,9 @@ The scenarios of HTTP semantics and caching (conditional requests, ranges,
 redirects, negotiation, HTTP/1.0 and the client cache) run after them;
 `semantics.py` defines their checks. Scenarios of HTTP extensions (WebDAV
 and Early Hints) run the same way as the plain ones, for the HTTP protocols
-whitetext has; `extensions.py` defines their requests and checks.
+whitetext has; `extensions.py` defines their requests and checks. The
+proxy and tunnel scenarios (Forwarded, Proxy-Status, CDN-Loop, well-known
+URIs, UDP proxying, binary HTTP) are `proxy.py`'s.
 
 The WebSocket protocols have no server among the peers: the suite's server
 is a proxy to a `whitetext-e2e` server, so their curl scenario through the
@@ -51,6 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import extensions
+import proxy
 import semantics
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -233,6 +236,9 @@ class Scenario:
         needed = set()
         if "whitetext" in (self.client, self.server) and spec.capability:
             needed.add(spec.capability)
+        if self.extension in proxy.PROXY_EXTENSIONS and spec.capability:
+            # The suite's proxy forwards to the whitetext peer.
+            needed.add(spec.capability)
         if self.server == "peer" and spec.backend is not None:
             backend = PROTOCOLS[spec.backend].capability
             if backend:
@@ -328,6 +334,12 @@ def extension_scenarios(suite: str) -> list[Scenario]:
                 f"{client} -> {target} ({name}, hints)", name, client, server,
                 extension="hints",
             ))
+    protocols = [
+        name for name in SUITES[suite].ports
+        if PROTOCOLS[name].capability is not None and not PROTOCOLS[name].websocket
+    ]
+    for name, protocol, client, server, extension in proxy.scenarios(suite, protocols):
+        result.append(Scenario(name, protocol, client, server, extension=extension))
     return result
 
 
@@ -474,6 +486,19 @@ class Run:
             CLIENT_IMAGE, "--silent", "--show-error", "--max-time", "10",
             "--cacert", "/pki/ca.crt", *flags, *args,
         )
+
+    def start_whitetext_proxy_server(self, protocol: str) -> str:
+        """Start the `whitetext-e2e` proxy server of `protocol`; return its
+        host."""
+        spec = PROTOCOLS[protocol]
+        assert spec.capability is not None
+        alias = proxy.host(protocol)
+        self.start_server(
+            whitetext_image(self.arch), alias,
+            "proxy-server", spec.capability, str(proxy.WHITETEXT_PORT),
+        )
+        wait_ready(self, protocol, proxy.WHITETEXT_PORT, proxy.WELL_KNOWN_PATH, alias)
+        return alias
 
     def start_whitetext_dav_server(self, protocol: str) -> str:
         """Start the `whitetext-e2e` WebDAV server of `protocol` on an empty
@@ -631,6 +656,8 @@ def check_output(
         )
     if scenario.extension == "hints":
         return extensions.check_hints(scenario.client, spec.version, status, output, errors)
+    if scenario.extension in proxy.PROXY_EXTENSIONS:
+        return check_proxy(scenario, status, output, errors)
     body, _, negotiated = output.rpartition("\n")
     if status != 0:
         return f"{scenario.client} exited with {status}: {errors.strip()}"
@@ -638,6 +665,22 @@ def check_output(
         return (f"HTTP/{negotiated} {body!r}, "
                 f"expected HTTP/{spec.version} {BODY!r}")
     return None
+
+
+def check_proxy(scenario: Scenario, status: int, output: str, errors: str) -> str | None:
+    """Check the result of a proxy scenario (`proxy.py`)."""
+    version = PROTOCOLS[scenario.protocol].version
+    extension = scenario.extension
+    if extension == "well-known":
+        return proxy.check_well_known(scenario.client, version, status, output, errors)
+    if extension in ("cdn-loop", "proxy-status"):
+        return proxy.check_status_fields(extension, version, status, output, errors)
+    if extension == "bhttp":
+        return proxy.check_bhttp(version, status, output, errors, BODY)
+    if extension == "connect-udp":
+        return proxy.check_udp(version, status, output, errors, BODY)
+    suite = scenario.name.split(" -> ")[1]
+    return proxy.check_forwarded(suite, status, output, errors)
 
 
 def check_fields_output(
@@ -709,14 +752,19 @@ def run_scenario(
 
 
 def whitetext_server(
-    current: Run, protocol: str, servers: dict[str, str | None], dav: bool = False
+    current: Run, protocol: str, servers: dict[str, str | None], dav: bool = False,
+    proxy_server: bool = False,
 ) -> str:
-    """The host of the whitetext server (or WebDAV server) of `protocol`,
-    started at the first call; see `run_scenario`."""
-    key = f"dav:{protocol}" if dav else protocol
+    """The host of the whitetext server (or WebDAV or proxy server) of
+    `protocol`, started at the first call; see `run_scenario`."""
+    key = f"dav:{protocol}" if dav else f"proxy:{protocol}" if proxy_server else protocol
     if key not in servers:
         servers[key] = None
-        start = current.start_whitetext_dav_server if dav else current.start_whitetext_server
+        start = (
+            current.start_whitetext_dav_server if dav
+            else current.start_whitetext_proxy_server if proxy_server
+            else current.start_whitetext_server
+        )
         try:
             servers[key] = start(protocol)
         except subprocess.CalledProcessError as error:
@@ -734,6 +782,8 @@ def run_extension(
     protocol = scenario.protocol
     spec = PROTOCOLS[protocol]
     capability = spec.capability or ""
+    if scenario.extension in proxy.PROXY_EXTENSIONS:
+        return run_proxy(current, suite, scenario, servers)
     if scenario.extension == "hints":
         if scenario.server == "whitetext":
             host, port = whitetext_server(current, protocol, servers), WHITETEXT_PORT
@@ -761,6 +811,61 @@ def run_extension(
         if failure is not None:
             return 1, "\n".join(session.passed), f"step {step.name} failed: {failure}"
     return 0, "\n".join(session.passed), ""
+
+
+def run_proxy(
+    current: Run, suite: Suite, scenario: Scenario, servers: dict[str, str | None]
+) -> tuple[int, str, str]:
+    """Run a proxy scenario's client (`proxy.py`), as `run_scenario` does."""
+    protocol = scenario.protocol
+    spec = PROTOCOLS[protocol]
+    capability = spec.capability or ""
+    host = whitetext_server(current, protocol, servers, proxy_server=True)
+    if scenario.server == "peer":
+        base = f"http://server:{proxy.SUITE_PROXY_PORT}"
+    else:
+        base = f"http://{host}:{proxy.WHITETEXT_PORT}"
+    image = whitetext_image(current.arch)
+    extension = scenario.extension
+    if extension == "connect-udp":
+        return current.client(
+            image, "udp-client", capability, base + proxy.TEMPLATE_PATH, proxy.UDP_TARGET
+        )
+    if extension == "well-known":
+        url = base + proxy.WELL_KNOWN_PATH
+        if scenario.client == "whitetext":
+            return current.client(image, "client", capability, url)
+        status, output, errors = current.curl_with(
+            protocol, "--fail", "--write-out", "\n%{http_version}", url
+        )
+        if status != 0:
+            return status, output, errors
+        post, posted, post_errors = current.curl_with(
+            protocol, "--request", "POST", "--output", "/dev/null",
+            "--write-out", "%{http_code}", url,
+        )
+        return post, f"{output}\n{posted}", post_errors
+    if extension == "forwarded":
+        return current.curl_with(
+            protocol, "--fail", "--write-out", "\n%{http_version}", base + "/forwarded"
+        )
+    if extension == "bhttp":
+        target = f"server:{suite.ports['http1']}"
+        request = proxy.encode_request(
+            "GET", "http", target, suite.path, [("user-agent", "whitetext-e2e harness")]
+        )
+        flags = spec.curl_flags or ()
+        status, raw, errors = proxy.curl_bytes(
+            current.network, current.volume, CLIENT_IMAGE, flags,
+            ("--header", "Content-Type: message/bhttp", "--data-binary", "@-",
+             "--write-out", "\n%{http_code} %{http_version}", base + "/gateway"),
+            request,
+        )
+        if status != 0:
+            return status, "", errors
+        return proxy.summarize_bhttp(raw)
+    path = "/unreachable" if extension == "proxy-status" else "/"
+    return current.curl_with(protocol, *proxy.curl_arguments(extension, base + path))
 
 
 def check_host(arch_name: str) -> None:
