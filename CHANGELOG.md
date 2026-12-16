@@ -47,7 +47,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
   stored response is in one of the groups of an origin (the same String,
   compared case-sensitively, and the same origin). Both fields are Lists of
   Strings: other members are skipped, parameters ignored, and a field that
-  does not parse counts as absent. `CacheOptions::is_safe` tells whether a
+  does not parse counts as absent; each field gives at most
+  `cache::MAX_GROUPS` (256) groups. `CacheOptions::is_safe` tells whether a
   method is known to be safe.
 - `whitetext`: with the `targeted-cache-control` feature, `client::MemoryCache`
   obeys the targeted fields (RFC 9213) of the target list of its
