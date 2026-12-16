@@ -22,14 +22,19 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "api-catalog",
   "auth",
   "cache",
+  "cache-groups",
+  "cache-status",
   "client-hints",
   "conditional",
   "content-disposition",
   "delta",
   "deprecation",
+  "immutable",
   "incremental",
   "iri",
   "link-template",
+  "live-ranges",
+  "memento",
   "negotiation",
   "origin",
   "patch",
@@ -37,7 +42,9 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "query",
   "range",
   "redirect",
+  "stale-content",
   "sunset",
+  "targeted-cache-control",
   "tcn",
   "webdav",
 ] }
@@ -83,6 +90,27 @@ bench = false
 [[bin]]
 name = "core_cache"
 path = "fuzz_targets/core_cache.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_cache_extensions"
+path = "fuzz_targets/core_cache_extensions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_live_ranges"
+path = "fuzz_targets/core_live_ranges.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_memento"
+path = "fuzz_targets/core_memento.rs"
 test = false
 doc = false
 bench = false

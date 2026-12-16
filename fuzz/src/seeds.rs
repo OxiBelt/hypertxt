@@ -5,7 +5,7 @@
 //! `cargo fuzz`. `scripts/fuzz/plan.py check` keeps [`TARGETS`] in step
 //! with `targets.toml` and the `[[bin]]` targets of `Cargo.toml`.
 
-use crate::input::put_short_field;
+use crate::input::{put_field, put_short_field};
 
 /// A target name, its harness and its seeds.
 pub type Target = (&'static str, fn(&[u8]), fn() -> Vec<Vec<u8>>);
@@ -15,6 +15,17 @@ pub const TARGETS: &[Target] = &[
     ("core_types", crate::core_types, core_types),
     ("core_auth", crate::core_auth, core_auth),
     ("core_cache", crate::core_cache, core_cache),
+    (
+        "core_cache_extensions",
+        crate::core_cache_extensions,
+        core_cache_extensions,
+    ),
+    (
+        "core_live_ranges",
+        crate::core_live_ranges,
+        core_live_ranges,
+    ),
+    ("core_memento", crate::core_memento, core_memento),
     (
         "core_conditional",
         crate::core_conditional,
@@ -390,6 +401,112 @@ fn core_uri() -> Vec<Vec<u8>> {
     .iter()
     .map(|s| s.to_vec())
     .collect()
+}
+
+fn core_cache_extensions() -> Vec<Vec<u8>> {
+    let program = |status: &[&[u8]], fields: [&[u8]; 6], length: u16| {
+        let mut out = vec![u8::try_from(status.len()).unwrap()];
+        for line in status {
+            put_short_field(&mut out, line);
+        }
+        for value in fields {
+            put_short_field(&mut out, value);
+        }
+        out.extend_from_slice(&length.to_be_bytes());
+        out
+    };
+    let date = b"Sun, 09 Sep 2001 01:46:40 GMT";
+    vec![
+        program(
+            &[
+                b"ExampleCache; hit; ttl=376",
+                b"Origin; fwd=stale; fwd-status=304; stored",
+            ],
+            [
+                b"max-age=600",
+                b"\"a\", \"b\"",
+                b"",
+                b"max-age=60, stale-while-revalidate=30",
+                b"\"v1\"",
+                date,
+            ],
+            5,
+        ),
+        program(
+            &[b"C; fwd=uri-miss; key=\"k\"; detail=x; ext=?1"],
+            [
+                b"no-store",
+                b"\"a\", \"a\", 1",
+                b"\"a\"",
+                b"retain=3600, im, no-store",
+                b"W/\"v\"",
+                b"",
+            ],
+            0,
+        ),
+        program(
+            &[b"bad ;"],
+            [
+                b"max-age=\"1\", stale-if-error",
+                b"",
+                b"",
+                b"retain, stale-if-error=5",
+                b"",
+                b"",
+            ],
+            65535,
+        ),
+    ]
+}
+
+fn core_live_ranges() -> Vec<Vec<u8>> {
+    let program =
+        |range: &[u8], content_range: &[u8], start: u32, shift: u8, held: u16, growing: bool| {
+            let mut out = Vec::new();
+            put_short_field(&mut out, range);
+            put_short_field(&mut out, content_range);
+            out.extend_from_slice(&start.to_be_bytes());
+            out.push(shift);
+            out.extend_from_slice(&held.to_be_bytes());
+            out.push(u8::from(growing));
+            out
+        };
+    vec![
+        program(
+            b"bytes=5-9007199254740991",
+            b"bytes 5-9007199254740991/*",
+            0,
+            0,
+            10,
+            true,
+        ),
+        program(b"bytes=0-", b"bytes 0-9/*", 100, 0, 10, true),
+        program(b"bytes=-5", b"bytes 0-9/10", 0, 0, 10, false),
+        program(b"bytes=0-1,5-6", b"bytes */10", 0, 0, 10, true),
+        program(b"bytes=200-300", b"bytes 1-0/*", 1, 32, 100, true),
+    ]
+}
+
+fn core_memento() -> Vec<Vec<u8>> {
+    let program = |body: &[u8], datetime: &[u8], link: &[u8]| {
+        let mut out = Vec::new();
+        put_field(&mut out, body);
+        put_short_field(&mut out, datetime);
+        out.extend_from_slice(link);
+        out
+    };
+    let map: &[u8] = b"<http://a.example.org>;rel=\"original\",\r\n\
+<http://arxiv.example.net/timegate/http://a.example.org>; rel=\"timegate\",\r\n\
+<http://arxiv.example.net/web/20000620180259/http://a.example.org>\r\n\
+  ; rel=\"first memento\";datetime=\"Tue, 20 Jun 2000 18:02:59 GMT\",\r\n\
+<http://arxiv.example.net/web/20091027204954/http://a.example.org>\r\n\
+  ; rel=\"last memento\";datetime=\"Tue, 27 Oct 2009 20:49:54 GMT\"";
+    vec![
+        program(map, b"Thu, 31 May 2007 20:35:00 GMT", b"<http://a.example.org>; rel=original"),
+        program(map, b"Thursday, 31-May-07 20:35:00 GMT", b""),
+        program(map, b"", b"<m>; rel=memento; datetime=\"Sat, 01 Jan 2000 00:00:00 GMT\"\n<g>; rel=timegate; anchor=x"),
+        program(b"<a>; rel=original", b"Sat, 01 Jan 2000 00:00:00 GMT", b"<a>; rel=original, <b>; rel=original"),
+    ]
 }
 
 fn core_cache() -> Vec<Vec<u8>> {
