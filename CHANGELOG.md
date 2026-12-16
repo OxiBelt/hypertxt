@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with `h1` and the `cdn-loop` feature (which now enables
+  `proxy-status`), `server::DetectCdnLoop` wraps a service so that a
+  request whose `CDN-Loop` field already holds the CDN's identifier
+  `max_hops` times (once by default) gets 502 with
+  `Proxy-Status: <id>; error=proxy_loop_detected`, and the others reach
+  the service with the CDN's entry appended (RFC 8586 §2).
 - `whitetext-core`: the `CDN-Loop` field (RFC 8586) in the `cdn_loop`
   module and feature (passed on by `whitetext`, off by default): `CdnLoop`
   and `CdnInfo` with host or pseudonym identifiers and parameters,

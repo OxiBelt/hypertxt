@@ -137,8 +137,10 @@ forwarded = ["whitetext-core/forwarded"]
 # The `Proxy-Status` field (RFC 9209, RFC 9532): `whitetext::proxy_status`;
 # enables `sf`.
 proxy-status = ["sf", "whitetext-core/proxy-status"]
-# Loop detection in CDNs (RFC 8586): `whitetext::cdn_loop`.
-cdn-loop = ["whitetext-core/cdn-loop"]
+# Loop detection in CDNs (RFC 8586): `whitetext::cdn_loop`, and with `h1`
+# `server::DetectCdnLoop`, which answers loops with `Proxy-Status`, so it
+# enables `proxy-status`.
+cdn-loop = ["proxy-status", "whitetext-core/cdn-loop"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `whitetext::security`
