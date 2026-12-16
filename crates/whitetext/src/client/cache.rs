@@ -65,6 +65,14 @@ const OWN_PRECONDITIONS: [HeaderName; 6] = [
 /// [`with_options`](Self::with_options), and only for content whose end
 /// was known (not read until the connection closed).
 ///
+/// With the `stale-content` feature (RFC 5861), a response stale by no
+/// more than its `stale-while-revalidate` is served at once and
+/// revalidated in the background, once at a time (requests with
+/// `Authorization` revalidate in the foreground instead, so that an
+/// authentication session sees the answer); and when revalidation fails
+/// (an error or a `5xx`), a stale response is served only within the
+/// `stale-if-error` of the request, else of the response.
+///
 /// A private cache serves stored responses whatever the request's
 /// credentials: do not share one between users. When the cache holds
 /// more than its size, the least recently used responses are dropped.
@@ -83,6 +91,10 @@ struct Store {
     bytes: usize,
     max_bytes: usize,
     clock: u64,
+    /// The stored responses being revalidated in the background (RFC
+    /// 5861 §3).
+    #[cfg(feature = "stale-content")]
+    revalidating: std::collections::BTreeSet<u64>,
 }
 
 #[derive(Debug)]
@@ -113,6 +125,8 @@ impl MemoryCache {
                 bytes: 0,
                 max_bytes,
                 clock: 0,
+                #[cfg(feature = "stale-content")]
+                revalidating: std::collections::BTreeSet::new(),
             })),
             options: CacheOptions::private(),
             max_body: max_bytes / 8,
@@ -333,6 +347,19 @@ pub(super) async fn send(
         BeforeRequest::Fresh | BeforeRequest::Stale => {
             return Ok((hit.response(&hit.policy, now, &head.method), Source::Stored));
         }
+        // Requests with credentials revalidate in the foreground, where
+        // an authentication session checks the answer.
+        #[cfg(feature = "stale-content")]
+        BeforeRequest::StaleWhileRevalidate
+            if !head.headers.contains(HeaderName::AUTHORIZATION) =>
+        {
+            let served = hit.response(&hit.policy, now, &head.method);
+            let no_store = control
+                .as_ref()
+                .is_some_and(|control| control.contains("no-store"));
+            revalidate_in_background(client, cache, key, head, body, &hit, no_store);
+            return Ok((served, Source::Stored));
+        }
         _ if only_if_cached => return Ok((gateway_timeout(), Source::Stored)),
         _ => {}
     }
@@ -399,6 +426,64 @@ pub(super) async fn send(
             fetch(client, cache, key, head, replay, on_informational).await
         }
     }
+}
+
+/// Revalidates the stored response of `hit` for `request` without
+/// making the caller wait (RFC 5861 §3), unless it is being revalidated
+/// already: a `304` updates it (unless `no_store`), a new response
+/// replaces it if it may be stored, a `304` for another response removes
+/// it, and errors (including `5xx`) leave it as it is.
+#[cfg(feature = "stale-content")]
+fn revalidate_in_background(
+    client: &Client,
+    cache: &MemoryCache,
+    key: CacheKey,
+    mut request: RequestHead,
+    body: Body,
+    hit: &Hit,
+    no_store: bool,
+) {
+    if !cache.lock().revalidating.insert(hit.id) {
+        return;
+    }
+    // A `HEAD` served from a stored `GET` revalidates the `GET`.
+    let body = if request.method == Method::HEAD {
+        request.method = hit.policy.method().clone();
+        Body::empty()
+    } else {
+        body
+    };
+    let (client, cache, policy, id) = (client.clone(), cache.clone(), hit.policy.clone(), hit.id);
+    tokio::spawn(async move {
+        let conditional = policy.revalidation_request(&request);
+        let sent = clock::now();
+        let result = client
+            .transmit(Request::new(conditional.clone(), body), None)
+            .await;
+        let received = clock::now();
+        if let Ok(response) = result
+            && !response.status().is_server_error()
+        {
+            match policy.after_revalidation(&conditional, &response.head, sent, received) {
+                Revalidation::NotModified(_) if no_store => {}
+                Revalidation::NotModified(updated) if updated.is_storable() => {
+                    cache.update(id, updated);
+                }
+                Revalidation::Modified(policy) => {
+                    let (response, commit) = store(&cache, key, &request, policy, response);
+                    if let Some(commit) = commit {
+                        commit();
+                    }
+                    // Read the body to its end, without keeping it, so
+                    // that the copy is stored.
+                    let mut body = response.body;
+                    while let Some(Ok(_)) = body.frame().await {}
+                }
+                _ => cache.remove(id),
+            }
+        }
+        cache.lock().revalidating.remove(&id);
+    });
 }
 
 /// A response from the server, not the cache.
