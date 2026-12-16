@@ -46,6 +46,20 @@ published crate of the workspace (docs/Maintenance.md#releases).
   default as §5.2 asks), whether `host` and `proto` are added, and whether
   the incoming field is kept or removed (`server::Incoming`).
   `Forwarding::apply` does the same for callers of `serve_connection`.
+- The WebSocket client of `whitetext` (feature `ws`) draws its
+  `Sec-WebSocket-Key` nonces and masking keys from the operating system
+  through `getrandom` (RFC 6455 §10.3), instead of SipHash over a counter;
+  `getrandom` becomes an optional dependency of `whitetext`, enabled by
+  `ws`. `Client::websocket` refuses invalid `ws` URIs, such as one with a
+  fragment, with `ErrorKind::InvalidUri` (§3, §4.1). Over HTTP/1.1, the
+  client opens at most one WebSocket connection at a time to each IP
+  address and port (§4.1): a handshake waits for the one before it to the
+  same address.
+- `whitetext_ws::uri`: `WebSocketUri` parses `ws` and `wss` URIs (RFC 6455
+  §3), refusing fragments, and gives the host, the port, the resource name,
+  the secure flag and the request head of the handshake; `well_known_name`
+  and `WebSocketUri::well_known` read and build their well-known URIs (RFC
+  8307, RFC 8615).
 - `whitetext-core`: the `Forwarded` field (RFC 7239) in the `forwarded`
   module and feature (passed on by `whitetext`, off by default):
   `Forwarded` lists from one or several field lines, `Element`s with the
