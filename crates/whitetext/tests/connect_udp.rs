@@ -225,6 +225,21 @@ async fn datagrams_too_long_for_the_proxy_are_dropped() {
     assert_eq!(recv(&mut tunnel).await.unwrap(), b"echo:short");
     tunnel.finish().await.unwrap();
     assert_eq!(recv(&mut tunnel).await, None);
+
+    // One too long for any UDP payload aborts the stream (RFC 9298 §5).
+    let uri = template.expand(&target(peer)).unwrap();
+    let (mut raw, _) = Client::new()
+        .open_tunnel(
+            RequestHead::from_uri(Method::GET, uri),
+            "connect-udp",
+            Config::default(),
+        )
+        .await
+        .unwrap();
+    raw.send(&Capsule::datagram(vec![0; 65_530])).await.unwrap();
+    // The proxy drops the connection: an end or a reset, not a capsule.
+    let end = tokio::time::timeout(LIMIT, raw.recv()).await.unwrap();
+    assert!(!matches!(end, Some(Ok(_))), "{end:?}");
 }
 
 #[tokio::test]
@@ -302,4 +317,51 @@ async fn payloads_are_bounded() {
     raw.send(&Capsule::datagram(datagram)).await.unwrap();
     let end = tokio::time::timeout(LIMIT, raw.recv()).await.unwrap();
     assert!(end.is_none(), "{end:?}");
+}
+
+/// A UDP peer that, once a datagram arrives, sends datagrams of `size`
+/// bytes back for two seconds.
+async fn flood_peer(size: usize) -> SocketAddr {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut buf = vec![0; 65536];
+        let Ok((_, from)) = socket.recv_from(&mut buf).await else {
+            return;
+        };
+        let payload = vec![7; size];
+        let until = tokio::time::Instant::now() + Duration::from_secs(2);
+        while tokio::time::Instant::now() < until {
+            let _ = socket.send_to(&payload, from).await;
+            tokio::time::sleep(Duration::from_micros(200)).await;
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn finishing_waits_for_a_payload_being_written() {
+    let template = start().await;
+    let peer = flood_peer(60_000).await;
+    let mut tunnel = Client::new()
+        .connect_udp(&template, &target(peer))
+        .await
+        .unwrap();
+    tunnel.send(b"go").await.unwrap();
+    // Unread payloads fill the connection, so the proxy is in the middle
+    // of writing one when the client ends its side.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    tunnel.finish().await.unwrap();
+    let mut received = 0;
+    loop {
+        match tokio::time::timeout(LIMIT, tunnel.recv()).await.unwrap() {
+            Some(Ok(payload)) => {
+                assert_eq!(payload.len(), 60_000);
+                received += 1;
+            }
+            Some(Err(error)) => panic!("after {received} payloads: {error:?}"),
+            None => break,
+        }
+    }
+    assert!(received > 0);
 }

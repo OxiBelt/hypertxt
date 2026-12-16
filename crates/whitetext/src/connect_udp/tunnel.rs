@@ -1,7 +1,9 @@
 //! UDP payloads over a `connect-udp` tunnel.
 
 use whitetext_core::capsule::{DATAGRAM, Event};
-use whitetext_core::connect_udp::{Datagram, DatagramError, decode_datagram, encode_udp_payload};
+use whitetext_core::connect_udp::{
+    Datagram, DatagramError, MAX_UDP_PAYLOAD, decode_datagram, encode_udp_payload,
+};
 
 use crate::capsule::{Receiver, Sender, Tunnel};
 use crate::error::Error;
@@ -111,9 +113,10 @@ impl UdpReceiver {
     /// must then be aborted (RFC 9298 §5), so drop the tunnel without
     /// finishing it. A `DATAGRAM` capsule longer than the tunnel's
     /// [`max_value_len`](crate::capsule::Config::max_value_len) is
-    /// skipped without being read, so its context is unknown; it is
-    /// dropped. Otherwise it fails as [`Receiver::recv`] does. After
-    /// an error it returns `None`. It is cancel safe.
+    /// skipped without being read, so its context is unknown: one that
+    /// could hold a UDP payload is dropped, a longer one fails as above.
+    /// Otherwise it fails as [`Receiver::recv`] does. After an error it
+    /// returns `None`. It is cancel safe.
     pub async fn recv(&mut self) -> Option<Result<Vec<u8>, Error>> {
         if self.failed {
             return None;
@@ -132,11 +135,18 @@ impl UdpReceiver {
                         Err(error) => return Some(Err(self.fail(error.into()))),
                     }
                 }
-                // Capsules of other types (§3.2 of RFC 9297), and
-                // `DATAGRAM` capsules longer than the tunnel's
-                // `max_value_len`, whose context is unknown since they
-                // are not buffered: dropped, as a datagram may be on the
-                // way (RFC 9297 §5).
+                // A skipped `DATAGRAM` capsule was not buffered, so its
+                // context is unknown. One too long for any UDP payload of
+                // context 0 is taken as one (no extension contexts are
+                // known), which aborts the stream (RFC 9298 §5); a
+                // shorter one is dropped, as datagrams may be.
+                Event::Skipped {
+                    capsule_type: DATAGRAM,
+                    length,
+                } if length > 1 + MAX_UDP_PAYLOAD as u64 => {
+                    return Some(Err(self.fail(DatagramError::TooLong.into())));
+                }
+                // Capsules of other types (§3.2 of RFC 9297).
                 _ => {}
             }
         }

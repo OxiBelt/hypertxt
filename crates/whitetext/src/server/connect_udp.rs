@@ -5,7 +5,7 @@ use std::future::Future;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use tokio::net::UdpSocket;
@@ -25,6 +25,9 @@ use crate::connect_udp::UdpTunnel;
 const MAX_PAYLOAD: usize = connect_udp::MAX_UDP_PAYLOAD;
 /// How long resolving a target's name may take.
 const DNS_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a relay that is ending waits for a payload it is writing to
+/// the client, before it aborts the stream instead.
+const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Which destination addresses a [`UdpProxy`] may send to.
 type Allow = Arc<dyn Fn(SocketAddr) -> bool + Send + Sync>;
@@ -52,9 +55,11 @@ type Allow = Arc<dyn Fn(SocketAddr) -> bool + Send + Sync>;
 /// up what it sends, until the client ends its stream, the socket fails
 /// (an ICMP error, say, §3.1), or the tunnel is idle for
 /// [`idle_timeout`](Self::idle_timeout) if one is set; then it ends the
-/// response stream. Payloads too large for the socket are dropped (§3.1),
-/// and so are those that arrive from the target while the client has not
-/// read the earlier ones and the socket's buffer is full. The socket's
+/// response stream, once a payload it is writing to the client is written
+/// (within 10 seconds, or the stream is aborted instead). Payloads too
+/// large for the socket are dropped (§3.1), and so are those that arrive
+/// from the target while the client has not read the earlier ones and the
+/// socket's buffer is full. The socket's
 /// don't-fragment bit is the operating system's default, which on Linux is
 /// set for UDP when path MTU discovery is on.
 ///
@@ -277,55 +282,84 @@ async fn relay(upgrade: Upgrade, socket: UdpSocket, idle: Option<Duration>) {
         let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
         last.store(elapsed, Ordering::Relaxed);
     };
-    let outgoing = async {
-        loop {
-            match receiver.recv().await {
-                Some(Ok(payload)) => {
-                    touch();
-                    if let Err(error) = socket.send(&payload).await
-                        && is_fatal(&error)
-                    {
-                        return End::Finish;
+    // Whether a payload is being written to the client, and whether the
+    // relay is ending: a write cut short would leave part of a capsule on
+    // the stream, which must then be aborted rather than finished.
+    let sending = AtomicBool::new(false);
+    let stop = AtomicBool::new(false);
+    let end = {
+        let outgoing = async {
+            loop {
+                match receiver.recv().await {
+                    Some(Ok(payload)) => {
+                        touch();
+                        if let Err(error) = socket.send(&payload).await
+                            && is_fatal(&error)
+                        {
+                            return End::Finish;
+                        }
                     }
+                    // The client ended its stream.
+                    None => return End::Finish,
+                    // A malformed stream: abort it (RFC 9298 §5).
+                    Some(Err(_)) => return End::Abort,
                 }
-                // The client ended its stream.
-                None => return End::Finish,
-                // A malformed stream: abort it (RFC 9298 §5).
-                Some(Err(_)) => return End::Abort,
             }
-        }
-    };
-    let incoming = async {
-        let mut buf = vec![0; MAX_PAYLOAD];
-        loop {
-            match socket.recv(&mut buf).await {
-                Ok(n) => {
-                    touch();
-                    if sender.send(&buf[..n]).await.is_err() {
-                        return End::Abort;
-                    }
-                }
-                Err(error) if is_fatal(&error) => return End::Finish,
-                Err(_) => {}
-            }
-        }
-    };
-    let expiry = async {
-        let Some(idle) = idle else {
-            return std::future::pending().await;
         };
-        loop {
-            let at = start + Duration::from_millis(last.load(Ordering::Relaxed)) + idle;
-            if Instant::now() >= at {
-                return End::Finish;
+        let incoming = async {
+            let mut buf = vec![0; MAX_PAYLOAD];
+            loop {
+                match socket.recv(&mut buf).await {
+                    Ok(n) => {
+                        touch();
+                        sending.store(true, Ordering::Relaxed);
+                        let sent = sender.send(&buf[..n]).await;
+                        sending.store(false, Ordering::Relaxed);
+                        if sent.is_err() {
+                            return End::Abort;
+                        }
+                        touch();
+                        if stop.load(Ordering::Relaxed) {
+                            return End::Finish;
+                        }
+                    }
+                    Err(error) if is_fatal(&error) => return End::Finish,
+                    Err(_) => {}
+                }
             }
-            sleep_until(at).await;
+        };
+        let expiry = async {
+            let Some(idle) = idle else {
+                return std::future::pending().await;
+            };
+            loop {
+                let since = Duration::from_millis(last.load(Ordering::Relaxed));
+                // A deadline past what `Instant` holds never comes.
+                let Some(at) = start.checked_add(since).and_then(|t| t.checked_add(idle)) else {
+                    return std::future::pending().await;
+                };
+                if Instant::now() >= at {
+                    return End::Finish;
+                }
+                sleep_until(at).await;
+            }
+        };
+        tokio::pin!(outgoing, incoming, expiry);
+        let end = tokio::select! {
+            end = &mut outgoing => end,
+            end = &mut incoming => end,
+            end = &mut expiry => end,
+        };
+        // `incoming` is still running unless it ended the relay. If it is
+        // writing, let that write complete before finishing.
+        if end == End::Finish && sending.load(Ordering::Relaxed) {
+            stop.store(true, Ordering::Relaxed);
+            tokio::time::timeout(FLUSH_TIMEOUT, &mut incoming)
+                .await
+                .unwrap_or(End::Abort)
+        } else {
+            end
         }
-    };
-    let end = tokio::select! {
-        end = outgoing => end,
-        end = incoming => end,
-        end = expiry => end,
     };
     // The socket is no longer usable, or the tunnel is done: close the
     // request stream (§3.1).
