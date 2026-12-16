@@ -148,7 +148,7 @@ sans-I/O part in `whitetext-core` and the Tokio part in `whitetext`
 | Targeted cache control | RFC 9213: `CDN-Cache-Control` and other targeted fields in the cache policy | Sans-I/O done |
 | Targeted cache control in the client | RFC 9213: `MemoryCache` with a target list | Done |
 | Cache groups | RFC 9875: `Cache-Groups` and `Cache-Group-Invalidation` in the cache policy | Sans-I/O done |
-| Cache groups in the client | RFC 9875: group invalidation in `MemoryCache` | Planned |
+| Cache groups in the client | RFC 9875: group invalidation in `MemoryCache` | Done |
 
 ## HTTP/3
 

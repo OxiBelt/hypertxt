@@ -3,6 +3,8 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+#[cfg(feature = "cache-groups")]
+use whitetext_core::cache::group_invalidations;
 use whitetext_core::cache::{
     BeforeRequest, CacheControl, CacheKey, CacheOptions, CachePolicy, Revalidation, invalidated,
 };
@@ -89,6 +91,13 @@ const OWN_PRECONDITIONS: [HeaderName; 6] = [
 /// the targeted fields of [`CacheOptions::targets`]: a cache that serves
 /// as a CDN would set `[HeaderName::CDN_CACHE_CONTROL]`. A client's cache
 /// is no CDN, so the list is empty unless set.
+///
+/// With the `cache-groups` feature (RFC 9875), invalidating a stored
+/// response (§4.4 of RFC 9111, after a successful unsafe request)
+/// invalidates the responses of the same origin that share one of its
+/// `Cache-Groups`, and a response to an unsafe request invalidates the
+/// groups of its `Cache-Group-Invalidation` for the origin of the
+/// request's target, whatever its status. Neither cascades further.
 ///
 /// A private cache serves stored responses whatever the request's
 /// credentials: do not share one between users. When the cache holds
@@ -298,8 +307,33 @@ impl MemoryCache {
 
     /// Drops the responses stored for `uri`, whatever their request
     /// content.
+    /// With `cache-groups`, the responses that share a group with one of
+    /// them go too, without cascading further (RFC 9875 §2.2.1).
     fn invalidate(&self, uri: &Reference) {
-        self.lock().remove_where(|entry| entry.key.uri() == uri);
+        let mut store = self.lock();
+        #[cfg(feature = "cache-groups")]
+        let grouped: Vec<(CacheKey, Vec<String>)> = store
+            .entries
+            .iter()
+            .filter(|entry| entry.key.uri() == uri && !entry.policy.groups().is_empty())
+            .map(|entry| (entry.key.clone(), entry.policy.groups().to_vec()))
+            .collect();
+        store.remove_where(|entry| entry.key.uri() == uri);
+        #[cfg(feature = "cache-groups")]
+        for (key, groups) in grouped {
+            store.remove_where(|entry| entry.policy.in_groups(&entry.key, &key, &groups));
+        }
+    }
+
+    /// Drops the responses in one of `groups` of the origin of `origin`
+    /// (RFC 9875 §3).
+    #[cfg(feature = "cache-groups")]
+    fn invalidate_groups(&self, origin: &CacheKey, groups: &[String]) {
+        if groups.is_empty() {
+            return;
+        }
+        self.lock()
+            .remove_where(|entry| entry.policy.in_groups(&entry.key, origin, groups));
     }
 }
 
@@ -589,6 +623,11 @@ async fn forward(
     if let Some(request_head) = request_head {
         for key in invalidated(&cache.options, &request_head, &response.head) {
             cache.invalidate(key.uri());
+        }
+        #[cfg(feature = "cache-groups")]
+        if let Some(origin) = CacheKey::new(&request_head) {
+            let groups = group_invalidations(&cache.options, &request_head, &response.head);
+            cache.invalidate_groups(&origin, &groups);
         }
     }
     Ok(response)
