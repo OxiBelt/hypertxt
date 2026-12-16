@@ -29,6 +29,8 @@
 //! |---|---|---|
 //! | `immutable` | Immutable responses (RFC 8246) | A reload (request `max-age`) does not revalidate a fresh `immutable` response: [`CachePolicy::is_immutable`] |
 //! | `stale-content` | `stale-while-revalidate` and `stale-if-error` (RFC 5861) | A response within its `stale-while-revalidate` is served while it is revalidated (`BeforeRequest::StaleWhileRevalidate`); `stale-if-error` bounds [`CachePolicy::serves_stale_on_error`] |
+//! | `cache-groups` | Cache groups (RFC 9875) | [`CachePolicy::groups`] from `Cache-Groups`, [`group_invalidations`] from `Cache-Group-Invalidation`, and [`CachePolicy::in_groups`] to find the stored responses of a group |
+//! | `targeted-cache-control` | Targeted cache control (RFC 9213) | The first field of [`CacheOptions::targets`] that a response has, such as `CDN-Cache-Control`, replaces its `Cache-Control` and `Expires`: [`targeted_control`] |
 //!
 //! [`is_storable`]: CachePolicy::is_storable
 //! [`before_request`]: CachePolicy::before_request
@@ -60,16 +62,25 @@
 //! ```
 
 mod control;
+#[cfg(feature = "cache-groups")]
+mod groups;
+mod head;
 #[cfg(feature = "immutable")]
 mod immutable;
 mod policy;
 #[cfg(feature = "stale-content")]
 mod stale;
+#[cfg(feature = "targeted-cache-control")]
+mod targeted;
 
 use alloc::vec::Vec;
 
 pub use control::{CacheControl, Directive, FieldNames};
+#[cfg(feature = "cache-groups")]
+pub use groups::{MAX_GROUPS, group_invalidations, groups};
 pub use policy::{BeforeRequest, CacheKey, CacheOptions, CachePolicy, Revalidation, invalidated};
+#[cfg(feature = "targeted-cache-control")]
+pub use targeted::targeted_control;
 
 use crate::HeaderMap;
 use crate::HeaderName;
@@ -138,6 +149,10 @@ pub fn age(headers: &HeaderMap) -> Option<u64> {
 mod tests;
 
 #[cfg(test)]
+#[path = "cache/head_tests.rs"]
+mod head_tests;
+
+#[cfg(test)]
 #[cfg(feature = "immutable")]
 #[path = "cache/immutable_tests.rs"]
 mod immutable_tests;
@@ -146,3 +161,13 @@ mod immutable_tests;
 #[cfg(feature = "stale-content")]
 #[path = "cache/stale_tests.rs"]
 mod stale_tests;
+
+#[cfg(test)]
+#[cfg(feature = "cache-groups")]
+#[path = "cache/groups_tests.rs"]
+mod groups_tests;
+
+#[cfg(test)]
+#[cfg(feature = "targeted-cache-control")]
+#[path = "cache/targeted_tests.rs"]
+mod targeted_tests;

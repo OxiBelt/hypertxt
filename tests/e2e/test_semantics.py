@@ -120,6 +120,8 @@ class ScenarioTest(unittest.TestCase):
                 names = semantics.scenario_names(suite, list(spec.ports))
                 self.assertIn(f"whitetext -> {suite} (http1, semantics)", names)
                 self.assertIn("curl -> whitetext (h2c, semantics redirect)", names)
+                self.assertIn("whitetext -> whitetext (h2c, caching)", names)
+                self.assertIn("curl -> whitetext (http1, semantics memento-timegate)", names)
                 self.assertEqual(len(names), len(set(names)))
                 self.assertFalse(any("tls" in name for name in names))
 
@@ -133,6 +135,10 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(semantics.LAST_MODIFIED, formatdate(seconds, usegmt=True))
         for path in ("/e2e.txt", "/redirect", "/negotiate"):
             self.assertIn(f'"{path}"', source)
+        caching = (PEER_SOURCE.parent / "caching.rs").read_text()
+        for check in semantics.CURL_CHECKS:
+            if check.path.startswith("/caching/"):
+                self.assertIn(f'"{check.path}"', caching)
 
     def test_peers_serve_the_file_and_the_redirect(self) -> None:
         nginx = (e2e.PEER_DIR / "nginx.conf").read_text()

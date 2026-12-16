@@ -36,9 +36,13 @@
 //! | `cache` | `whitetext::cache` (RFC 9111) | `client::Builder::cache` with a `client::MemoryCache` |
 //! | `immutable` | `whitetext::cache` (RFC 8246) | `client::MemoryCache` serves fresh `immutable` responses to reloads |
 //! | `stale-content` | `whitetext::cache` (RFC 5861) | `client::MemoryCache` honours `stale-while-revalidate` and `stale-if-error` |
+//! | `cache-groups` | `whitetext::cache` (RFC 9875) | `client::MemoryCache` invalidates the groups of invalidated responses and those of `Cache-Group-Invalidation` |
+//! | `targeted-cache-control` | `whitetext::cache` (RFC 9213) | `client::MemoryCache` obeys the targeted fields of its `CacheOptions::targets` |
 //! | `conditional` | `whitetext::conditional` (RFC 9110 §13) | `server::check_preconditions` answers `304` and `412` |
 //! | `negotiation` | `whitetext::negotiation` (RFC 9110 §12) | `server::choose_media_type` answers `406` |
 //! | `range` | `whitetext::range` (RFC 9110 §14) | `server::respond_with_ranges` answers `206` and `416` |
+//! | `live-ranges` | `whitetext::range::live` (RFC 8673) | `server::LiveContent` serves growing content, `client::Client::get_live` asks for it |
+//! | `memento` | `whitetext::memento` (RFC 7089) | `server::timegate_response` and `server::timemap_response` serve a TimeGate and a TimeMap, `client::Client::get_memento` finds a Memento |
 //! | `redirect` | `whitetext::redirect` (RFC 9110 §15.4) | `client::Builder::follow_redirects` |
 //! | `iri` | `whitetext::iri` (RFC 3987) | |
 //! | `origin` | `whitetext::origin` (RFC 6454) | |
@@ -62,7 +66,7 @@
 //! | `linkset` (default) | `whitetext::linkset` | Link sets (RFC 9264) |
 //! | `query` (default) | `whitetext::query` | The QUERY method's fields and checks (RFC 10008) |
 //! | `incremental` (default) | `whitetext::incremental` | Incremental forwarding of messages (RFC 10036) |
-//! | `cache-status` | `whitetext::cache_status` | The `Cache-Status` field (RFC 9211) |
+//! | `cache-status` | `whitetext::cache_status` | The `Cache-Status` field (RFC 9211); with `cache`, `client::MemoryCache::cache_status` |
 //! | `api-catalog` (default) | `whitetext::api_catalog` | API catalogs (RFC 9727) |
 //!
 //! HTTP extensions are features too, off by default; each enables the

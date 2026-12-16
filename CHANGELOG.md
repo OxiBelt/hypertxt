@@ -6,6 +6,123 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: `client::MemoryCache` freshens a stored `GET` response with a
+  `200` to the `HEAD` request that revalidated it (RFC 9111 §4.3.5): when it
+  describes the same representation, the stored response takes its fields
+  and freshness instead of being replaced by the `HEAD` response; otherwise
+  the stored response is removed and the `HEAD` response is stored, without
+  sending the request again.
+- `whitetext-core`: `cache::CachePolicy::after_head` freshens a stored `GET`
+  response with a `200` to `HEAD` (RFC 9111 §4.3.5): when both have the same
+  `ETag` and `Last-Modified` (each equal or absent from both) and the `HEAD`
+  response's `Content-Length`, if any, is the stored content's length, it
+  returns the stored response updated with the `HEAD` response's fields
+  (`Revalidation::NotModified`), else `Revalidation::Unmatched`, the stored
+  response being stale. Other answers are new responses, as with
+  `after_revalidation`.
+- `whitetext-core`: the cache policy no longer stores 226 (IM Used)
+  responses, which only a cache that knows their instance manipulations may
+  use (RFC 3229 §10.6); before, a 226 with explicit freshness was storable and
+  could answer a later request that did not ask for a delta. An `im`
+  directive does not lift `no-store` (§10.8.2). With `delta` and `cache`,
+  `delta::retain` reads the `retain` hint of a response (§10.8.1) as a
+  `delta::Retain`, whose `is_base_at` tells whether its instance is still
+  worth naming as a delta base.
+- `whitetext`: Memento (RFC 7089) with `h1` and the `memento` feature.
+  `server::timegate_response` answers a TimeGate request with the `302` to the
+  closest Memento (`400` for an invalid `Accept-Datetime`, `404` without
+  Mementos), `server::timemap_response` serves a `TimeMap` as
+  `application/link-format`; both answer `405` to methods other than `GET`
+  and `HEAD`. `client::Client::get_memento` sends `Accept-Datetime` and
+  follows redirects and an Original Resource's `timegate` link to the
+  Memento, at most `client::MAX_MEMENTO_REQUESTS` requests, and returns the
+  last response with its Memento links in `client::MementoResponse`.
+- `whitetext-core`: Memento (RFC 7089), time-based access to past states of
+  resources, in the `memento` module with the `memento` feature (which
+  enables `link`; passed through by `whitetext`). `accept_datetime`,
+  `memento_datetime` and `parse_datetime` read datetimes, which must be
+  IMF-fixdates in GMT exactly as RFC 7089 writes them, and `ask` sets
+  `Accept-Datetime`. `TimeMap` holds the Mementos of an Original Resource in
+  the order of their datetimes, reads and writes the `application/link-format`
+  serialization (§5), and `select` chooses the Memento closest to a datetime
+  (the earlier of two equally close, the most recent one without a datetime).
+  `timegate_redirect` builds a TimeGate's `302` with `Location`,
+  `Vary: accept-datetime` and the first, last and chosen Mementos as links,
+  `400` for an invalid `Accept-Datetime` and `404` for an empty TimeMap;
+  `memento_fields` adds `Memento-Datetime` and the navigation links of a
+  Memento's response, `original_links` the links of an Original Resource,
+  and `Links::from_headers` reads them back.
+- `whitetext`: live content (RFC 8673) with `h1` and the `live-ranges`
+  feature. `server::LiveContent` holds content that grows while it is served,
+  as a shift buffer of the last `max_held` bytes (`append`, `finish`, `held`),
+  and `respond` answers a `GET` or `HEAD`: a range that ends beyond what is
+  held gets a `206` with `Content-Range: bytes first-last/*` and the content as
+  it is appended, until that position or `finish`; another range what is held
+  now with an unknown length (`416` when nothing of it is held); no range, or
+  several, a `200` with what is held, `no-store` once the buffer dropped bytes.
+  A live response whose reader falls behind what the buffer still holds ends
+  incomplete. `client::Client::get_live` asks for content from a position with
+  `bytes=first-9007199254740991` and tells in `client::LiveResponse` whether
+  the server sends it live.
+- `whitetext-core`: random access to live content (RFC 8673) in
+  `range::live`, with the `live-ranges` feature (which enables `range`;
+  passed through by `whitetext`). `LIVE_LAST_BYTE_POS` is 2^53 - 1, the last
+  position that §4 recommends; `ByteRanges::live` and `ByteRanges::live_to`
+  ask for content as it is appended; `accessible` reads the positions of a
+  `bytes a-b/*` answer and `is_live_response` whether a server sends live
+  content (it repeats the requested last position). `resolve` decides a
+  server's answer from the positions it holds now and whether the content
+  still grows: `LiveResolution::Live` (`Content-Range: bytes start-last/*`)
+  for a range that ends beyond what is held and starts at most at its end,
+  `Available` for what is held now (a shift buffer starts at its first held
+  position, §3.2; a complete length only for finished content that starts at
+  0), `Unsatisfiable`, or `Ignore` for several ranges.
+- `whitetext`: with the `cache-groups` feature, `client::MemoryCache`
+  invalidates cache groups (RFC 9875): invalidating a stored response after an
+  unsafe request (RFC 9111 §4.4) also invalidates the responses of the same
+  origin that share one of its `Cache-Groups`, and a response to an unsafe
+  request invalidates the groups named in its `Cache-Group-Invalidation` for
+  the origin of the request's target. Neither cascades further.
+- `whitetext-core`: cache groups (RFC 9875) in the `cache` module, with the
+  `cache-groups` feature (which enables `cache` and `sf`; passed through by
+  `whitetext`). `cache::groups` reads `Cache-Groups` and
+  `CachePolicy::groups` keeps the groups of a stored response (a `304`
+  updates them); `cache::group_invalidations` reads `Cache-Group-Invalidation`
+  from a response to an unsafe method (none for a safe one, including those of
+  `CacheOptions::safe_method`); `CachePolicy::in_groups` tells whether a
+  stored response is in one of the groups of an origin (the same String,
+  compared case-sensitively, and the same origin). Both fields are Lists of
+  Strings: other members are skipped, parameters ignored, and a field that
+  does not parse counts as absent; each field gives at most
+  `cache::MAX_GROUPS` (256) groups. `CacheOptions::is_safe` tells whether a
+  method is known to be safe.
+- `whitetext`: with the `targeted-cache-control` feature, `client::MemoryCache`
+  obeys the targeted fields (RFC 9213) of the target list of its
+  `CacheOptions`, such as `CDN-Cache-Control` for a cache that serves as a
+  CDN; the list is empty unless set.
+- `whitetext-core`: targeted cache control (RFC 9213) in the `cache` module,
+  with the `targeted-cache-control` feature (which enables `cache` and `sf`;
+  passed through by `whitetext`). `CacheOptions::targets` sets the target list
+  (empty by default); the first field of it that a response has with a valid,
+  non-empty Dictionary, such as `CDN-Cache-Control`, replaces the response's
+  `Cache-Control` and `Expires` for the policy, and a `304` reads it again.
+  `targeted_control` maps a targeted field to `CacheControl` directives:
+  Booleans true become directives without arguments, Integers, Tokens and
+  Strings their arguments, and values that break the type of their directive
+  (a `max-age` that is not a non-negative Integer, a `no-store` that is not
+  true, a `no-cache` that is neither true nor a String) or of no directive
+  (false, Decimals, Byte Sequences, Dates, Display Strings, inner lists) are
+  ignored, with parameters.
+- `whitetext`: with the `cache` and `cache-status` features,
+  `client::MemoryCache::cache_status(name)` makes the client's cache add its
+  `Cache-Status` member (RFC 9211) to each response, after those of the caches
+  before: `hit` with the `ttl` left (negative when stale) for a stored
+  response, including one served while it revalidates or because the server
+  failed; else `fwd` (`uri-miss`, `vary-miss`, `stale`, `request` when the
+  request's directives refused a fresh response, `method`, `bypass` for
+  requests with their own preconditions or `Range`), `fwd-status=304` for a
+  revalidation, the `ttl` of a response it may store, and `stored`. The `504`
+  that the cache makes for `only-if-cached` gets no member.
 - `whitetext-core`: `bhttp::decode` no longer accepts a truncated header
   section, only empty content and trailer sections (RFC 9292 §3.8), and
   refuses `:protocol` outside a `CONNECT` request and an extended

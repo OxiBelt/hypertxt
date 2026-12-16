@@ -63,6 +63,19 @@ stale-content = ["cache", "whitetext-core/stale-content"]
 # The `Cache-Status` field (RFC 9211): `whitetext::cache_status`, and with
 # `cache` a member for `client::MemoryCache` (`MemoryCache::cache_status`).
 cache-status = ["sf", "whitetext-core/cache-status"]
+# Targeted cache control (RFC 9213): `whitetext::cache` and
+# `client::MemoryCache` obey the fields of `CacheOptions::targets`.
+targeted-cache-control = ["cache", "sf", "whitetext-core/targeted-cache-control"]
+# Cache groups (RFC 9875): `whitetext::cache` reads `Cache-Groups` and
+# `Cache-Group-Invalidation`, and `client::MemoryCache` invalidates groups.
+cache-groups = ["cache", "sf", "whitetext-core/cache-groups"]
+# Random access to live content (RFC 8673): `whitetext::range::live`, and
+# with `h1` `server::LiveContent`, which serves growing content.
+live-ranges = ["range", "whitetext-core/live-ranges"]
+# Memento (RFC 7089), time-based access to past states of resources:
+# `whitetext::memento`, and with `h1` a TimeGate and TimeMap in the server
+# and `client::Client::get_memento`.
+memento = ["link", "whitetext-core/memento"]
 # Conditional requests (RFC 9110 §13): `whitetext::conditional`, and
 # `server::check_preconditions` (with `h1`).
 conditional = ["whitetext-core/conditional"]

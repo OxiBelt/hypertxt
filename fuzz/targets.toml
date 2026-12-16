@@ -31,6 +31,18 @@ sources = [
   "crates/whitetext-core/src/field.rs",
 ]
 
+[targets.core_cache_extensions]
+topic = "core"
+sources = [
+  "crates/whitetext-core/src/cache.rs",
+  "crates/whitetext-core/src/cache/**",
+  "crates/whitetext-core/src/cache_status.rs",
+  "crates/whitetext-core/src/cache_status_tests.rs",
+  "crates/whitetext-core/src/delta.rs",
+  "crates/whitetext-core/src/delta/**",
+  "crates/whitetext-core/src/sf/**",
+]
+
 [targets.core_conditional]
 topic = "core"
 sources = [
@@ -88,6 +100,18 @@ sources = [
 [targets.core_incremental]
 topic = "core"
 sources = ["crates/whitetext-core/src/incremental/**", "crates/whitetext-core/src/sf/**"]
+
+[targets.core_live_ranges]
+topic = "core"
+sources = ["crates/whitetext-core/src/range.rs", "crates/whitetext-core/src/range/**"]
+
+[targets.core_memento]
+topic = "core"
+sources = [
+  "crates/whitetext-core/src/date.rs",
+  "crates/whitetext-core/src/link/**",
+  "crates/whitetext-core/src/memento/**",
+]
 
 [targets.core_semantics]
 topic = "core"

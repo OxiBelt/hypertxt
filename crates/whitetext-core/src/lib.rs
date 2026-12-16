@@ -20,9 +20,13 @@
 //! | `cache` | `cache` | HTTP caching (RFC 9111) |
 //! | `immutable` | `cache` | Immutable responses (RFC 8246); enables `cache` |
 //! | `stale-content` | `cache` | `stale-while-revalidate` and `stale-if-error` (RFC 5861); enables `cache` |
+//! | `cache-groups` | `cache` | Cache groups (RFC 9875); enables `cache` and `sf` |
+//! | `targeted-cache-control` | `cache` | Targeted cache control such as `CDN-Cache-Control` (RFC 9213); enables `cache` and `sf` |
 //! | `conditional` | `conditional` | Conditional requests (RFC 9110 §13) |
 //! | `negotiation` | `negotiation` | Content negotiation (RFC 9110 §12) |
 //! | `range` | `range` | Range requests (RFC 9110 §14) |
+//! | `live-ranges` | `range::live` | Random access to live content (RFC 8673); enables `range` |
+//! | `memento` | `memento` | Time-based access to past states of resources, Memento (RFC 7089); enables `link` |
 //! | `redirect` | `redirect` | Following redirects (RFC 9110 §15.4) |
 //! | `iri` | `iri` | Internationalized Resource Identifiers (RFC 3987) |
 //! | `origin` | `origin` | The Web origin concept and the `Origin` field (RFC 6454) |
@@ -175,6 +179,8 @@ pub mod linkset;
 #[cfg(any(feature = "connect-udp", feature = "connect-ip"))]
 mod masque;
 pub mod media_type;
+#[cfg(feature = "memento")]
+pub mod memento;
 mod message;
 mod method;
 #[cfg(feature = "negotiation")]

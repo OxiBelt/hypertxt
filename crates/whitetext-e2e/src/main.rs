@@ -42,6 +42,8 @@
 //! - `semantics-client <protocol> <base>` and
 //!   `semantics-server <protocol> <port>`: conditional requests, ranges,
 //!   redirects, negotiation and caching ([`semantics`]).
+//! - `caching-client <protocol> <base>`: the caching extensions, live
+//!   content and Memento against the semantics server ([`caching`]).
 //!
 //! The WebSocket capabilities are `ws` (RFC 6455 over HTTP/1.1) and
 //! `ws-h2c` (RFC 8441 over `h2c` with prior knowledge). Their client takes
@@ -50,6 +52,7 @@
 //! accepts WebSocket handshakes, as [`websocket`] describes, and answers
 //! other requests like the `http/1.1` or `h2c` server.
 
+mod caching;
 mod fields;
 mod hints;
 mod proxy;
@@ -103,6 +106,7 @@ const USAGE: &str = "usage: whitetext-e2e <capabilities | version | \
                      dav-client <protocol> <url> <basic | class2> | \
                      dav-server <protocol> <port> <root> | \
                      semantics-client <protocol> <base> | \
+                     caching-client <protocol> <base> | \
                      semantics-server <protocol> <port>>";
 
 fn main() -> ExitCode {
@@ -176,6 +180,10 @@ fn main() -> ExitCode {
         },
         ["semantics-client", protocol, base] => match check_protocol(protocol) {
             Ok(()) => runtime(report(semantics::client(protocol, base))),
+            Err(code) => code,
+        },
+        ["caching-client", protocol, base] => match check_protocol(protocol) {
+            Ok(()) => runtime(report(caching::client(protocol, base))),
             Err(code) => code,
         },
         ["semantics-server", protocol, port] => {

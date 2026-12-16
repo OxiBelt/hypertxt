@@ -24,8 +24,11 @@ and HTTP Datagrams (RFC 9297); `connect-udp`, proxying UDP in HTTP (RFC 9298);
 `connect-ip`, proxying IP in HTTP (RFC 9484); `bhttp`, binary HTTP messages (RFC
 9292).
 Extensions of the `cache` module (RFC 9111) come by feature as well:
-`immutable` (RFC 8246), `stale-content` (RFC 5861), and so does the
-`Cache-Status` field, `cache-status` (RFC 9211).
+`immutable` (RFC 8246), `stale-content` (RFC 5861), `targeted-cache-control`
+(RFC 9213), `cache-groups` (RFC 9875), and so does the `Cache-Status` field,
+`cache-status` (RFC 9211); `live-ranges` adds ranges of live content to the
+`range` module (RFC 8673), and `memento` time-based access to past states of
+resources (RFC 7089).
 The crate is `no_std` (it needs `alloc`) and has no dependencies. See the
 [project
 README](https://github.com/OxiBelt/whitetext#readme).

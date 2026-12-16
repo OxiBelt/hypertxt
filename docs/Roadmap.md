@@ -146,7 +146,17 @@ sans-I/O part in `whitetext-core` and the Tokio part in `whitetext`
 | Stale content | RFC 5861: `stale-while-revalidate` and `stale-if-error` in the cache policy | Sans-I/O done |
 | Stale content in the client | RFC 5861: background revalidation and stale answers on errors in `MemoryCache` | Done |
 | Cache status | RFC 9211: the `Cache-Status` field, `cache_status` module | Sans-I/O done |
-| Cache status in the client | RFC 9211: a member for each response of `MemoryCache` | Planned |
+| Cache status in the client | RFC 9211: a member for each response of `MemoryCache` | Done |
+| Targeted cache control | RFC 9213: `CDN-Cache-Control` and other targeted fields in the cache policy | Sans-I/O done |
+| Targeted cache control in the client | RFC 9213: `MemoryCache` with a target list | Done |
+| Freshening with `HEAD` | RFC 9111 §4.3.5: `CachePolicy::after_head` | Sans-I/O done |
+| Freshening with `HEAD` in the client | RFC 9111 §4.3.5: `MemoryCache` | Done |
+| Cache groups | RFC 9875: `Cache-Groups` and `Cache-Group-Invalidation` in the cache policy | Sans-I/O done |
+| Cache groups in the client | RFC 9875: group invalidation in `MemoryCache` | Done |
+| Live content | RFC 8673: ranges of growing content, `range::live` | Sans-I/O done |
+| Live content in the server and client | RFC 8673: serving growing content (`server::LiveContent`), asking for it (`Client::get_live`) | Done |
+| Memento | RFC 7089: datetimes, TimeMaps, TimeGate answers, `memento` | Sans-I/O done |
+| Memento in the server and client | RFC 7089: TimeGate and TimeMap responses, `Client::get_memento` | Done |
 
 ## Proxies and tunnels
 
