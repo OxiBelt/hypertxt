@@ -43,7 +43,8 @@
 //!   `semantics-server <protocol> <port>`: conditional requests, ranges,
 //!   redirects, negotiation and caching ([`semantics`]);
 //! - `auth-client <protocol> <scheme> <url> <secret>` and
-//!   `auth-server <protocol> <port>`: HTTP authentication ([`auth`]).
+//!   `auth-server <protocol> <port> <host>`: HTTP authentication
+//!   ([`auth`]).
 //!
 //! The WebSocket capabilities are `ws` (RFC 6455 over HTTP/1.1) and
 //! `ws-h2c` (RFC 8441 over `h2c` with prior knowledge). Their client takes
@@ -108,7 +109,7 @@ const USAGE: &str = "usage: whitetext-e2e <capabilities | version | \
                      semantics-client <protocol> <base> | \
                      semantics-server <protocol> <port> | \
                      auth-client <protocol> <scheme> <url> <secret> | \
-                     auth-server <protocol> <port>>";
+                     auth-server <protocol> <port> <host>>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -214,9 +215,9 @@ fn main() -> ExitCode {
                 }
             })
         }
-        ["auth-server", protocol, port] => {
+        ["auth-server", protocol, port, host] => {
             match check_protocol(protocol).and_then(|()| parse_port(port)) {
-                Ok(port) => runtime(report(auth::server(protocol, port))),
+                Ok(port) => runtime(report(auth::server(protocol, port, host))),
                 Err(code) => code,
             }
         }

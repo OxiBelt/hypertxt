@@ -43,6 +43,8 @@ whitetext = { path = "../whitetext", default-features = false, features = [
     "basic",
     "bearer",
     "digest-auth",
+    "mutual",
+    "scram",
     "rustcrypto",
     # The proxy and tunnel scenarios (src/proxy.rs).
     "bhttp",

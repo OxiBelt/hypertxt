@@ -14,7 +14,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   and a wrong one (401, and the scheme's challenge for curl). `Digest` (RFC
   7616) runs against httpd's `mod_auth_digest` (`MD5`, `peer/htdigest`) and
   the whitetext server (`SHA-256`), with the whitetext client requiring the
-  servers' `rspauth`.
+  servers' `rspauth`. `SCRAM-SHA-256` (RFC 7804) and `Mutual` (RFC 8120) run
+  between the whitetext client and server, and curl checks their first
+  challenge.
 - `whitetext-core`: `bhttp::decode` no longer accepts a truncated header
   section, only empty content and trailer sections (RFC 9292 §3.8), and
   refuses `:protocol` outside a `CONNECT` request and an extended
