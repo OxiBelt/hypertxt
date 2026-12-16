@@ -87,7 +87,9 @@ async fn members_tell_how_the_cache_handled_requests() {
     let entry = mine(&entries).unwrap();
     assert_eq!(entry.forward, Some(Forward::UriMiss));
     assert_eq!(entry.stored, Some(true));
-    assert_eq!(entry.ttl, Some(60));
+    // Request and response times count whole seconds: the exchange may
+    // cross one, which ages the response by a second.
+    assert!(entry.ttl.is_some_and(|ttl| ttl == 60 || ttl == 59));
     assert!(!entry.hit);
 
     let entries = status(&client, Method::GET, &fresh, &[]).await;
