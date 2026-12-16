@@ -93,6 +93,8 @@ mod exchange;
 mod h2;
 #[cfg(feature = "live-ranges")]
 mod live;
+#[cfg(feature = "memento")]
+mod memento;
 #[cfg(feature = "mutual")]
 mod mutual;
 mod pool;
@@ -138,6 +140,8 @@ pub use cache::MemoryCache;
 pub use digest::DigestAuthenticator;
 #[cfg(feature = "live-ranges")]
 pub use live::LiveResponse;
+#[cfg(feature = "memento")]
+pub use memento::{MAX_MEMENTO_REQUESTS, MementoResponse};
 #[cfg(feature = "mutual")]
 pub use mutual::MutualAuthenticator;
 #[cfg(feature = "redirect")]

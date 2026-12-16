@@ -154,6 +154,7 @@ sans-I/O part in `whitetext-core` and the Tokio part in `whitetext`
 | Live content | RFC 8673: ranges of growing content, `range::live` | Sans-I/O done |
 | Live content in the server and client | RFC 8673: serving growing content (`server::LiveContent`), asking for it (`Client::get_live`) | Done |
 | Memento | RFC 7089: datetimes, TimeMaps, TimeGate answers, `memento` | Sans-I/O done |
+| Memento in the server and client | RFC 7089: TimeGate and TimeMap responses, `Client::get_memento` | Done |
 
 ## HTTP/3
 
