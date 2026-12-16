@@ -14,11 +14,12 @@
 set -euo pipefail
 
 if ! command -v rustup >/dev/null 2>&1; then
-  # musl hosts (Alpine Linux, scripts/ci/alpine.sh) have its dynamic loader.
+  # musl hosts, such as Alpine Linux (scripts/ci/alpine.sh), get the musl
+  # rustup. Only musl's ldd names musl in its version output.
   libc=gnu
-  if compgen -G '/lib/ld-musl-*.so.1' >/dev/null; then
-    libc=musl
-  fi
+  case "$(ldd --version 2>&1 || true)" in
+    *musl*) libc=musl ;;
+  esac
   case "$(uname -m)" in
     x86_64) host="x86_64-unknown-linux-${libc}" ;;
     aarch64) host="aarch64-unknown-linux-${libc}" ;;
