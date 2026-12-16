@@ -12,7 +12,11 @@
 //!
 //! The delta codings (`vcdiff`, `diffe`, `gdiff`) and compressions are
 //! formats the application computes and applies; whitetext implements
-//! neither, and does not cache 226 responses (RFC 3229 §10.6).
+//! neither. Its cache knows no instance manipulation, so it never stores
+//! a 226 response (RFC 3229 §10.6) and keeps to `no-store` when a response
+//! also has the `im` directive (§10.8.2). With the `cache` feature,
+//! [`retain`] reads the `retain` hint of a response (§10.8.1), how long
+//! the server keeps its instance as a base.
 //!
 //! ```
 //! use whitetext_core::delta::{self, AcceptIm, DeltaRequest, Im};
@@ -30,9 +34,15 @@
 //! assert_eq!(head.status.as_u16(), 226);
 //! ```
 
+#[cfg(feature = "cache")]
+mod retain;
+
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
+
+#[cfg(feature = "cache")]
+pub use retain::{Retain, retain};
 
 use crate::syntax::{
     is_entity_tag, quoted_end, qvalue, split_entity_tags, split_list, trim_ows, write_qvalue,

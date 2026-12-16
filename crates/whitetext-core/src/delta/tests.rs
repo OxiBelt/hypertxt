@@ -246,3 +246,19 @@ fn writes_weights() {
         assert_eq!(qvalue(out.as_bytes()), Some(q), "{out}");
     }
 }
+
+#[cfg(feature = "cache")]
+#[test]
+fn reads_retain() {
+    use crate::cache::CacheControl;
+    let read = |text: &str| retain(&CacheControl::parse(text.as_bytes()).unwrap());
+    assert_eq!(read("max-age=60"), None);
+    assert_eq!(read("retain"), Some(Ok(Retain::Unbounded)));
+    assert_eq!(read("retain=3600, max-age=0"), Some(Ok(Retain::For(3600))));
+    assert_eq!(read("retain=\"10\""), Some(Ok(Retain::For(10))));
+    assert_eq!(read("retain=soon"), Some(Err(InvalidDelta)));
+    assert!(Retain::Unbounded.is_base_at(u64::MAX));
+    assert!(Retain::For(3600).is_base_at(3599));
+    assert!(!Retain::For(3600).is_base_at(3600));
+    assert!(!Retain::For(0).is_base_at(0));
+}

@@ -402,6 +402,12 @@ impl CachePolicy {
         if status.is_informational() || self.vary == Vary::Never {
             return false;
         }
+        // A 226 entry may only answer requests by a cache that knows its
+        // instance manipulations (RFC 3229 §10.6); this one knows none, so
+        // it also keeps to `no-store` despite an `im` directive (§10.8.2).
+        if status == StatusCode::IM_USED {
+            return false;
+        }
         // `must-understand` replaces `no-store` for an understood status
         // (§5.2.2.3); `206` and `304` are stored only when understood.
         if control.contains("must-understand") || matches!(status.as_u16(), 206 | 304) {
