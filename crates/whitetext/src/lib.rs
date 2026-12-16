@@ -91,7 +91,8 @@
 //! the negotiation of delta encoding (RFC 3229); `tcn` adds
 //! `whitetext::tcn`, transparent content negotiation (RFC 2295);
 //! `forwarded` adds `whitetext::forwarded`, the `Forwarded` field of
-//! proxies (RFC 7239).
+//! proxies (RFC 7239), and with `h1` `server::Builder::forwarded`, which
+//! adds an element for each request's connection.
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
@@ -136,6 +137,8 @@ pub mod clock;
 mod error;
 #[cfg(all(feature = "h1", feature = "h2"))]
 mod http2;
+#[cfg(all(feature = "forwarded", feature = "h1"))]
+mod random;
 #[cfg(feature = "h1")]
 pub mod server;
 #[cfg(feature = "webdav")]

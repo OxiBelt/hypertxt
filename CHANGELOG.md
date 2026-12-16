@@ -6,6 +6,15 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with `h1` and the `forwarded` feature,
+  `server::Builder::forwarded` adds a `Forwarded` element (RFC 7239) to
+  every request before the service sees it. `server::Forwarding` sets what
+  `for` and `by` disclose of the connection's peer and local addresses
+  (`server::Disclose`: nothing, `unknown`, a new obfuscated identifier per
+  request, the IP address, or the address and port; `for` is obfuscated by
+  default as §5.2 asks), whether `host` and `proto` are added, and whether
+  the incoming field is kept or removed (`server::Incoming`).
+  `Forwarding::apply` does the same for callers of `serve_connection`.
 - `whitetext-core`: the `Cache-Status` field (RFC 9211) in the
   `cache_status` module and feature (which enables `sf`; passed through by
   `whitetext`), and `HeaderName` constants for the fields of RFC 9211, RFC
