@@ -2,8 +2,9 @@
 //! requests, ranges, redirects, content negotiation and the client cache.
 //!
 //! - `semantics-server <protocol> <port>` serves [`FILE`] with validators,
-//!   preconditions and ranges, [`REDIRECT`] to it and [`NEGOTIATE`],
-//!   which offers JSON and plain text;
+//!   preconditions and ranges, [`REDIRECT`] to it, [`NEGOTIATE`], which
+//!   offers JSON and plain text, and the caching extension routes
+//!   ([`crate::caching`]);
 //! - `semantics-client <protocol> <base>` runs the client checks against
 //!   a server that has [`FILE`] and [`REDIRECT`] (the suites' servers and
 //!   the semantics server), and prints a `PASS` or `FAIL` line per check;
@@ -236,6 +237,7 @@ pub(crate) async fn server(protocol: &str, port: u16) -> Result<(), Failure> {
         .await
         .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
     eprintln!("semantics server on port {port} ({protocol})");
+    crate::caching::start();
     server
         .serve(answer)
         .await
@@ -259,6 +261,9 @@ async fn answer(request: Request<Body>) -> Response<Body> {
             Response::new(head, Body::empty())
         }
         NEGOTIATE => negotiate(&request.head),
+        path if path.starts_with(crate::caching::PREFIX) => {
+            crate::caching::answer(&request.head, path)
+        }
         _ => Response::new(ResponseHead::new(StatusCode::NOT_FOUND), Body::empty()),
     }
 }
