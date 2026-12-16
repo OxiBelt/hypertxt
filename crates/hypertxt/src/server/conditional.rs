@@ -1,7 +1,7 @@
 //! Answering conditional requests (RFC 9110 §13).
 
-use hypertxt_core::conditional::{Outcome, Preconditions, Validators, not_modified};
-use hypertxt_core::{RequestHead, Response, ResponseHead, StatusCode};
+use whitetext_core::conditional::{Outcome, Preconditions, Validators, not_modified};
+use whitetext_core::{RequestHead, Response, ResponseHead, StatusCode};
 
 use crate::body::Body;
 

@@ -1,12 +1,12 @@
 //! Answering range requests (RFC 9110 §14).
 
-use hypertxt_core::conditional::{Preconditions, Validators};
 use std::hash::{BuildHasher, RandomState};
+use whitetext_core::conditional::{Preconditions, Validators};
 
-use hypertxt_core::range::{
+use whitetext_core::range::{
     Boundary, ByteRanges, ContentRange, Resolution, write_end, write_part_head,
 };
-use hypertxt_core::{
+use whitetext_core::{
     HeaderName, HeaderValue, Method, RequestHead, Response, ResponseHead, StatusCode,
 };
 

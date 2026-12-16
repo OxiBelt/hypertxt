@@ -5,12 +5,12 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hypertxt_core::{HeaderName, HeaderValue, Request, Response, ResponseHead, StatusCode};
 use hypertxt_security::crypto::CryptoProvider;
 use hypertxt_security::mutual::{
     self, KexC1, Limits, MutualCredentials, Reason, Server as MutualServer, ServerConfig,
     ServerSession, SessionState, Sid, StoredCredentials, Target, Validation, VfyC,
 };
+use whitetext_core::{HeaderName, HeaderValue, Request, Response, ResponseHead, StatusCode};
 
 use super::Service;
 use super::auth::{self, AuthenticatedService};

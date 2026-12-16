@@ -1,8 +1,8 @@
 //! Choosing a representation by the request's `Accept` (RFC 9110 §12).
 
-use hypertxt_core::media_type::MediaType;
-use hypertxt_core::negotiation::{Accept, add_vary};
-use hypertxt_core::{HeaderName, RequestHead, Response, ResponseHead, StatusCode};
+use whitetext_core::media_type::MediaType;
+use whitetext_core::negotiation::{Accept, add_vary};
+use whitetext_core::{HeaderName, RequestHead, Response, ResponseHead, StatusCode};
 
 use crate::body::Body;
 

@@ -10,7 +10,7 @@
 
 use std::fmt;
 
-use hypertxt_core::{Method, RequestHead};
+use whitetext_core::{Method, RequestHead};
 
 use super::stream::{Half, Stream};
 use super::{Config, Connection, Event, Role, fields};
@@ -121,7 +121,7 @@ impl Connection {
         #[cfg(feature = "priority")]
         conn.init_priority(
             UPGRADE_STREAM,
-            hypertxt_core::priority::Priority::of_request(&head.headers),
+            whitetext_core::priority::Priority::of_request(&head.headers),
             None,
         );
         conn.push_event(Event::Request {

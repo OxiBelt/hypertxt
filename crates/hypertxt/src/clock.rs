@@ -1,6 +1,6 @@
 //! The system clock for [`HttpDate`]s.
 //!
-//! `hypertxt-core` has no clock: its [`HttpDate`] is a number of seconds
+//! `whitetext-core` has no clock: its [`HttpDate`] is a number of seconds
 //! that callers supply. This module converts between it and
 //! [`SystemTime`], for the `Date` field the server sends and for the
 //! caller's own date fields.
@@ -16,7 +16,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use hypertxt_core::date::HttpDate;
+use whitetext_core::date::HttpDate;
 
 /// The current time, to the second.
 pub fn now() -> HttpDate {

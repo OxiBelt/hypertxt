@@ -6,8 +6,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hypertxt_core::webdav::Write;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use whitetext_core::webdav::Write;
 
 use super::path::{self, DavPath, TEMPORARY};
 use super::{

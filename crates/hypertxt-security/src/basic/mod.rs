@@ -46,10 +46,10 @@
 //!
 //! The decoded user-pass is held in a buffer cleared when dropped, and no
 //! `Debug` output shows it. The base64 `token68` of the [`Credentials`]
-//! is a `String` of `hypertxt-core`, which is not cleared.
+//! is a `String` of `whitetext-core`, which is not cleared.
 //!
 //! ```
-//! use hypertxt_core::auth::{Challenge, Credentials};
+//! use whitetext_core::auth::{Challenge, Credentials};
 //! use hypertxt_security::basic::{BasicChallenge, Charset, UserPass};
 //!
 //! // Client: answer the challenge of RFC 7617 §2.1.
@@ -71,9 +71,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use hypertxt_core::auth::{AuthData, AuthParam, Challenge, Credentials};
-use hypertxt_core::encoding::BASE64;
-use hypertxt_core::field;
+use whitetext_core::auth::{AuthData, AuthParam, Challenge, Credentials};
+use whitetext_core::encoding::BASE64;
+use whitetext_core::field;
 use zeroize::Zeroizing;
 
 use crate::crypto::constant_time_eq;

@@ -367,33 +367,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "hypertxt-core"
-version = "0.0.0-dev"
-
-[[package]]
 name = "hypertxt-fuzz"
 version = "0.0.0"
 dependencies = [
- "hypertxt-core",
  "hypertxt-h1",
  "hypertxt-h2",
  "hypertxt-security",
  "hypertxt-ws",
  "libfuzzer-sys",
+ "whitetext-core",
 ]
 
 [[package]]
 name = "hypertxt-h1"
 version = "0.0.0-dev"
 dependencies = [
- "hypertxt-core",
+ "whitetext-core",
 ]
 
 [[package]]
 name = "hypertxt-h2"
 version = "0.0.0-dev"
 dependencies = [
- "hypertxt-core",
+ "whitetext-core",
 ]
 
 [[package]]
@@ -404,7 +400,6 @@ dependencies = [
  "crypto-bigint",
  "ed25519-dalek",
  "getrandom",
- "hypertxt-core",
  "md-5",
  "p256",
  "p384",
@@ -412,6 +407,7 @@ dependencies = [
  "rsa",
  "sha1",
  "sha2",
+ "whitetext-core",
  "zeroize",
 ]
 
@@ -419,7 +415,7 @@ dependencies = [
 name = "hypertxt-ws"
 version = "0.0.0-dev"
 dependencies = [
- "hypertxt-core",
+ "whitetext-core",
 ]
 
 [[package]]
@@ -807,6 +803,10 @@ dependencies = [
  "crypto-common",
  "ctutils",
 ]
+
+[[package]]
+name = "whitetext-core"
+version = "0.0.0-dev"
 
 [[package]]
 name = "wnaf"

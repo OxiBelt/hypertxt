@@ -12,14 +12,14 @@
 //! make progress on every event, write heads that parse back, and report
 //! responses only for requests that were sent.
 
-use hypertxt_core::{
-    Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead,
-    Scheme, StatusCode, Version,
-};
 use hypertxt_h1::Limits;
 use hypertxt_h1::conn::{ClientConnection, ClientEvent, ServerConnection, ServerEvent};
 use hypertxt_h1::parse::{parse_request, parse_response};
 use hypertxt_h1::write::TargetForm;
+use whitetext_core::{
+    Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead,
+    Scheme, StatusCode, Version,
+};
 
 use crate::h1_limits;
 use crate::input::{Input, put_field, put_short_field};

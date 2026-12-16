@@ -4,8 +4,8 @@
 use alloc::string::String;
 use core::fmt;
 
-use hypertxt_core::header::HeaderName;
-use hypertxt_core::sf::{BareItem, Item, Key, Parameters};
+use whitetext_core::header::HeaderName;
+use whitetext_core::sf::{BareItem, Item, Key, Parameters};
 
 use super::Error;
 

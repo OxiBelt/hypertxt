@@ -1,6 +1,6 @@
 use super::*;
 use crate::ErrorKind;
-use hypertxt_core::PathAndQuery;
+use whitetext_core::PathAndQuery;
 
 fn events(conn: &mut ServerConnection) -> Vec<ServerEvent> {
     let mut events = Vec::new();

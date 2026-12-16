@@ -90,7 +90,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --all-features --no-deps --locked
 
-      # hypertxt-core refuses x86-64 builds below x86-64-v3
+      # whitetext-core refuses x86-64 builds below x86-64-v3
       # (docs/Maintenance.md#cpu-baseline). RUSTFLAGS replaces the flags of
       # .cargo/config.toml, so this build targets x86-64-v2 and must fail
       # with the guard's message.

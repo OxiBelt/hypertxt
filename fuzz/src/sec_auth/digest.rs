@@ -2,16 +2,16 @@
 //! values from arbitrary bytes, and the digests of §3.4 computed
 //! independently of the library.
 
-use hypertxt_core::auth::{AuthData, Challenge, Credentials};
-use hypertxt_core::encoding::BASE64;
-use hypertxt_core::ext_value::ExtValue;
-use hypertxt_core::field;
 use hypertxt_security::crypto::{HashAlgorithm, rustcrypto};
 use hypertxt_security::digest_auth::{
     Algorithm, DigestChallenge, DigestCredentials, DigestServer, EntityDigest, Error,
     MAX_DOMAIN_URIS, MAX_PARAM_LEN, MAX_PARAMS, NonceCheck, NonceKey, Qop, RequestInfo,
     StoredSecret, Username,
 };
+use whitetext_core::auth::{AuthData, Challenge, Credentials};
+use whitetext_core::encoding::BASE64;
+use whitetext_core::ext_value::ExtValue;
+use whitetext_core::field;
 
 use super::put_u64;
 use crate::input::Input;

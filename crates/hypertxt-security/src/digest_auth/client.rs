@@ -5,10 +5,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use hypertxt_core::auth::{self, AuthData, AuthParam, Credentials};
-use hypertxt_core::encoding::BASE64;
-use hypertxt_core::ext_value::ExtValue;
-use hypertxt_core::field;
+use whitetext_core::auth::{self, AuthData, AuthParam, Credentials};
+use whitetext_core::encoding::BASE64;
+use whitetext_core::ext_value::ExtValue;
+use whitetext_core::field;
 use zeroize::Zeroizing;
 
 use super::challenge::check_quoted;

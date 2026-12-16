@@ -3,9 +3,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hypertxt_core::StatusCode;
-use hypertxt_core::auth::{AuthData, AuthParam, Challenge};
-use hypertxt_core::field;
+use whitetext_core::StatusCode;
+use whitetext_core::auth::{AuthData, AuthParam, Challenge};
+use whitetext_core::field;
 
 use super::{Error, SCHEME};
 

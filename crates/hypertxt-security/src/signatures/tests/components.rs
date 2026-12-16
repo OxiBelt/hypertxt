@@ -3,8 +3,8 @@
 
 use alloc::string::String;
 
-use hypertxt_core::sf::{BareItem, Item, Key, Token};
-use hypertxt_core::{Authority, Method, RequestHead, Scheme};
+use whitetext_core::sf::{BareItem, Item, Key, Token};
+use whitetext_core::{Authority, Method, RequestHead, Scheme};
 
 use super::super::*;
 use super::{REQUEST_DIGEST, base, headers, request, response, section_2_4, test_request};
@@ -221,7 +221,7 @@ fn binary_wrapped_fields_section_2_1_3() {
     let mut latin1 = request("GET", "/", &[]);
     latin1.headers.append(
         HeaderName::from_static("x-latin1"),
-        hypertxt_core::HeaderValue::from_bytes(b" caf\xe9 ").unwrap(),
+        whitetext_core::HeaderValue::from_bytes(b" caf\xe9 ").unwrap(),
     );
     let m = Message::from(&latin1);
     assert_eq!(
@@ -325,7 +325,7 @@ fn request_target_section_2_2_5() {
         absolute
     );
     // CONNECT: the authority form.
-    let mut connect = RequestHead::new(Method::CONNECT, hypertxt_core::PathAndQuery::ROOT);
+    let mut connect = RequestHead::new(Method::CONNECT, whitetext_core::PathAndQuery::ROOT);
     connect.path = None;
     connect.authority = Some(Authority::try_from("www.example.com:80").unwrap());
     connect.headers = headers(&[("Host", "www.example.com")]);

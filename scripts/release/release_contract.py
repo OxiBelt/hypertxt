@@ -41,7 +41,7 @@ ORIGINS = {
 DEV = "0.0.0-dev"
 # The released crates, in publication (dependency) order.
 RELEASE_CRATES = (
-    "hypertxt-core",
+    "whitetext-core",
     "hypertxt-h1",
     "hypertxt-h2",
     "hypertxt-security",

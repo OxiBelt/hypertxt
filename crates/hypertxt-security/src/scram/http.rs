@@ -11,12 +11,12 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use hypertxt_core::HeaderValue;
-use hypertxt_core::auth::{
+use whitetext_core::HeaderValue;
+use whitetext_core::auth::{
     AuthData, AuthParam, Challenge, Credentials, params_to_header_value, parse_params,
 };
-use hypertxt_core::encoding::BASE64;
-use hypertxt_core::field::is_token;
+use whitetext_core::encoding::BASE64;
+use whitetext_core::field::is_token;
 
 use super::{Error, Limits, Mechanism, is_printable};
 

@@ -2,7 +2,7 @@
 
 use std::io;
 
-use hypertxt_core::webdav::{
+use whitetext_core::webdav::{
     Depth, MultiStatus, Response as DavResponse, Write, parse_destination, parse_overwrite,
 };
 

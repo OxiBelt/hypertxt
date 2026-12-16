@@ -3,11 +3,11 @@
 | Milestone | Scope | Status |
 |---|---|---|
 | Foundation | Workspace and crate layout, MSRV, CI, Docker end-to-end matrix, release workflow | In progress |
-| Shared types | `hypertxt-core`: RFC 9110 semantics | In progress |
+| Shared types | `whitetext-core`: RFC 9110 semantics | In progress |
 | HTTP/1.1 | `hypertxt-h1`: RFC 9112 low-level layer | Done over TCP, in the Docker end-to-end matrix; TLS waits for browntls |
 | HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | `h2c` done, in the Docker end-to-end matrix; `h2` waits for browntls |
 | Security mechanisms | `hypertxt-security`: HTTP authentication, message signatures, digests, encrypted content coding | In progress |
-| Header fields | Optional field syntaxes of `hypertxt-core`: Structured Fields, links, content disposition, origins and related RFCs | In progress |
+| Header fields | Optional field syntaxes of `whitetext-core`: Structured Fields, links, content disposition, origins and related RFCs | In progress |
 | High-level API | `hypertxt`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
 | HTTP extensions | RFC 8441, RFC 9218, RFC 7838, RFC 8336 as cargo features | In progress |
 | WebSocket | `hypertxt-ws`: RFC 6455 over HTTP/1.1 and HTTP/2 (RFC 8441), and the `hypertxt` API | `ws://` done over HTTP/1.1 and `h2c`, in the Docker end-to-end matrix; `wss://` waits for browntls |
@@ -30,7 +30,7 @@ library functionality:
 
 ## Shared types
 
-`hypertxt-core` holds the types that the protocol layers and the
+`whitetext-core` holds the types that the protocol layers and the
 high-level API share: methods, status codes, versions, header fields, the
 target URI components and the request and response heads. It is `no_std`
 with `alloc` and has no dependencies. Message bodies stay with the layers
@@ -73,7 +73,7 @@ then in the high-level API
 
 ## Header fields
 
-Field syntaxes land in `hypertxt-core` as optional modules
+Field syntaxes land in `whitetext-core` as optional modules
 ([Architecture](Architecture.md#header-fields)), each with its high-level
 use in `hypertxt` where one is needed:
 

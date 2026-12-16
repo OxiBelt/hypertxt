@@ -1,7 +1,7 @@
 //! Alternative services (RFC 7838) on a connection: `ALTSVC` frames, which
 //! a client receives as [`Event::AltSvc`] and a server sends.
 
-use hypertxt_core::alt_svc::{AltSvc, Cache};
+use whitetext_core::alt_svc::{AltSvc, Cache};
 
 use super::stream::Half;
 use super::{Connection, ConnectionError, Event, Role, SendError};

@@ -2,12 +2,12 @@
 
 use std::fmt;
 
-use hypertxt_core::auth::Credentials;
-use hypertxt_core::{HeaderName, RequestHead, StatusCode};
 use hypertxt_security::crypto::CryptoProvider;
 use hypertxt_security::scram::{
     self, Client as ScramClient, ClientFinal, Limits, Mechanism, ScramChallenge, ScramInfo,
 };
+use whitetext_core::auth::Credentials;
+use whitetext_core::{HeaderName, RequestHead, StatusCode};
 use zeroize::Zeroizing;
 
 use super::auth::{AuthError, AuthSession, Authenticator, Completed, Unauthorized, join};

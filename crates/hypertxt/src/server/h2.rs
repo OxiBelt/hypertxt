@@ -11,10 +11,6 @@ use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use hypertxt_core::{
-    HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
-    StatusCode,
-};
 use hypertxt_h2::frame::{ErrorCode, StreamId};
 #[cfg(feature = "priority")]
 use hypertxt_h2::priority::{Priority, PriorityParams, Scheduler};
@@ -22,6 +18,10 @@ use hypertxt_h2::{Connection, Event};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, Sleep, sleep_until};
+use whitetext_core::{
+    HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
+    StatusCode,
+};
 
 use super::{Config, Service};
 use crate::body::Body;
@@ -575,7 +575,7 @@ fn advertise(
     plain_connect: bool,
     head: &mut ResponseHead,
 ) {
-    use hypertxt_core::alt_svc::AltSvc;
+    use whitetext_core::alt_svc::AltSvc;
 
     let Some((alt_svc, value)) = &config.alt_svc else {
         return;

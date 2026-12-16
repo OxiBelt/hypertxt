@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use hypertxt_core::StatusCode;
+use whitetext_core::StatusCode;
 
 /// An error of an HTTP/1.1 connection.
 ///

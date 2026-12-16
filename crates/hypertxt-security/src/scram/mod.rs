@@ -431,7 +431,7 @@ fn is_printable(s: &str) -> bool {
 fn random_nonce(provider: &CryptoProvider) -> Result<String, Error> {
     let mut bytes = [0u8; NONCE_LEN];
     provider.random.fill(&mut bytes)?;
-    Ok(hypertxt_core::encoding::BASE64.encode(&bytes))
+    Ok(whitetext_core::encoding::BASE64.encode(&bytes))
 }
 
 /// The keys derived from a password (RFC 5802 §3).

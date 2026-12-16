@@ -42,11 +42,11 @@ mod oracle;
 mod session;
 
 use crate::input::{Input, put_short_field};
-use hypertxt_core::auth::{AuthParam, Challenge, Credentials};
 use hypertxt_security::mutual::{
     Algorithm, AuthRealm, AuthScope, Client, Error, Init, Limits, MutualChallenge,
     MutualCredentials, Reason, Server, ServerConfig, StoredCredentials, Target, Validation, VfyS,
 };
+use whitetext_core::auth::{AuthParam, Challenge, Credentials};
 
 /// The `sec_mutual` fuzz target.
 pub fn sec_mutual(data: &[u8]) {
@@ -125,9 +125,9 @@ fn has_foreign(params: &[AuthParam], response: bool) -> bool {
     })
 }
 
-fn params(data: &hypertxt_core::auth::AuthData) -> &[AuthParam] {
+fn params(data: &whitetext_core::auth::AuthData) -> &[AuthParam] {
     match data {
-        hypertxt_core::auth::AuthData::Params(params) => params,
+        whitetext_core::auth::AuthData::Params(params) => params,
         _ => &[],
     }
 }
@@ -244,7 +244,7 @@ fn info(input: &mut Input<'_>) {
     assert!(matches!(info.vks.len(), 32 | 64));
     let sid = info.sid.as_bytes();
     assert!(!sid.is_empty() && sid.len() <= limits.max_sid_len);
-    let params = hypertxt_core::auth::parse_params(data).unwrap();
+    let params = whitetext_core::auth::parse_params(data).unwrap();
     assert!(!has_foreign(&params, true));
     let value = info.to_header_value().unwrap();
     assert_eq!(VfyS::parse(value.as_bytes(), &limits), Ok(info));

@@ -3,8 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
-use hypertxt_core::auth::{Challenge, Credentials};
-use hypertxt_core::{
+use whitetext_core::auth::{Challenge, Credentials};
+use whitetext_core::{
     HeaderMap, HeaderName, HeaderValue, Request, RequestHead, Response, ResponseHead, StatusCode,
 };
 

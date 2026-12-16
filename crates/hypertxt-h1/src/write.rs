@@ -4,7 +4,9 @@
 //! (`Content-Length`, `Transfer-Encoding`) and the connection options is
 //! the job of the connection state machines, which call these writers.
 
-use hypertxt_core::{Authority, HeaderMap, HeaderName, Method, RequestHead, ResponseHead, Version};
+use whitetext_core::{
+    Authority, HeaderMap, HeaderName, Method, RequestHead, ResponseHead, Version,
+};
 
 use crate::error::{Error, UserError};
 use crate::parse::is_field_byte;
@@ -129,7 +131,7 @@ pub fn write_response_head(head: &ResponseHead, out: &mut Vec<u8>) -> Result<(),
 /// trailing whitespace (RFC 9110 §5.5). [`HeaderValue`] allows more, for
 /// the other HTTP versions.
 ///
-/// [`HeaderValue`]: hypertxt_core::HeaderValue
+/// [`HeaderValue`]: whitetext_core::HeaderValue
 pub fn check_fields(fields: &HeaderMap) -> Result<(), Error> {
     for (_, value) in fields {
         let bytes = value.as_bytes();
@@ -167,7 +169,7 @@ mod tests {
     use super::*;
     use crate::limits::Limits;
     use crate::parse::{parse_request, parse_response};
-    use hypertxt_core::{Authority, HeaderValue, PathAndQuery, StatusCode, Uri};
+    use whitetext_core::{Authority, HeaderValue, PathAndQuery, StatusCode, Uri};
 
     fn written(head: &RequestHead, form: TargetForm) -> Result<String, Error> {
         let mut out = Vec::new();
@@ -238,7 +240,7 @@ mod tests {
         cases.push(head);
         let mut head = ok.clone();
         head.method = Method::CONNECT;
-        head.protocol = Some(hypertxt_core::Protocol::WEBSOCKET);
+        head.protocol = Some(whitetext_core::Protocol::WEBSOCKET);
         cases.push(head);
         for value in [&b"a\x01"[..], b" a", b"a\t", b"a\x7f"] {
             let mut head = ok.clone();

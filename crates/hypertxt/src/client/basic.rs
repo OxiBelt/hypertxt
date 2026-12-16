@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-use hypertxt_core::auth::Credentials;
 use hypertxt_security::basic::{self, BasicChallenge};
+use whitetext_core::auth::Credentials;
 use zeroize::Zeroizing;
 
 use super::auth::{Authenticator, Unauthorized};

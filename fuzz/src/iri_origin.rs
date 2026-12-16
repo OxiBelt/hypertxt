@@ -1,5 +1,5 @@
-//! `iri_origin`: IRI references of `hypertxt_core::iri` (RFC 3987) and
-//! origins of `hypertxt_core::origin` (RFC 6454).
+//! `iri_origin`: IRI references of `whitetext_core::iri` (RFC 3987) and
+//! origins of `whitetext_core::origin` (RFC 6454).
 //!
 //! The input is parsed whole as an IRI, a URI, a serialized origin and an
 //! `Origin` field value; split at the first line feed, its two parts are a
@@ -11,9 +11,9 @@
 //! the same origin and do not change when the URI is normalized, and
 //! `Origin` field values write back to values that parse equal.
 
-use hypertxt_core::iri::Iri;
-use hypertxt_core::origin::{Origin, OriginList};
-use hypertxt_core::uri::Reference;
+use whitetext_core::iri::Iri;
+use whitetext_core::origin::{Origin, OriginList};
+use whitetext_core::uri::Reference;
 
 /// The `iri_origin` fuzz target.
 pub fn iri_origin(data: &[u8]) {

@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hypertxt_core::webdav::xml::Element;
-use hypertxt_core::webdav::{
+use whitetext_core::webdav::xml::Element;
+use whitetext_core::webdav::{
     ActiveLock, Condition, Depth, IfHeader, LockDiscovery, LockError, LockInfo, NewLock,
     SupportedLock, Timeout, Write, condition, parse_lock_token, urn_uuid,
 };
@@ -220,7 +220,7 @@ fn grant(timeout: Timeout) -> Timeout {
 }
 
 /// The lock as `DAV:lockdiscovery` reports it, with the time left.
-fn active(lock: &hypertxt_core::webdav::Lock, now: u64) -> ActiveLock {
+fn active(lock: &whitetext_core::webdav::Lock, now: u64) -> ActiveLock {
     let mut active = lock.to_active_lock(now);
     if let Some(Timeout::Seconds(left)) = &mut active.timeout {
         *left = left.saturating_sub(1);

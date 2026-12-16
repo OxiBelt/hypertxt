@@ -4,8 +4,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use hypertxt_core::sf::{BareItem, Dictionary, Item, List};
-use hypertxt_core::{Authority, HeaderMap};
+use whitetext_core::sf::{BareItem, Dictionary, Item, List};
+use whitetext_core::{Authority, HeaderMap};
 
 use super::Error;
 use super::base::{Config, StructuredType};

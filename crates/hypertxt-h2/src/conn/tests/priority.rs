@@ -1,8 +1,8 @@
 //! Extensible priorities (RFC 9218): the setting, `PRIORITY_UPDATE` and
 //! the priority of each stream.
 
-use hypertxt_core::priority::Priority;
-use hypertxt_core::{ResponseHead, StatusCode};
+use whitetext_core::priority::Priority;
+use whitetext_core::{ResponseHead, StatusCode};
 
 use super::*;
 use crate::conn::SendError;

@@ -1,6 +1,8 @@
 //! Connections started from an HTTP/1.1 upgrade to `h2c`.
 
-use hypertxt_core::{Method, PathAndQuery, RequestHead, ResponseHead, Scheme, StatusCode, Version};
+use whitetext_core::{
+    Method, PathAndQuery, RequestHead, ResponseHead, Scheme, StatusCode, Version,
+};
 
 use super::*;
 use crate::conn::UpgradeError;

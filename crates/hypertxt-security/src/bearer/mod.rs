@@ -39,10 +39,10 @@
 //!
 //! [`BearerToken`] keeps the token in a buffer cleared when dropped, and
 //! its `Debug` output does not show it. The [`Credentials`] built from it
-//! hold a `String` of `hypertxt-core`, which is not cleared.
+//! hold a `String` of `whitetext-core`, which is not cleared.
 //!
 //! ```
-//! use hypertxt_core::auth::Credentials;
+//! use whitetext_core::auth::Credentials;
 //! use hypertxt_security::bearer::{BearerChallenge, BearerToken, ErrorCode, TokenSources};
 //!
 //! // Client: RFC 6750 §2.1.
@@ -73,8 +73,8 @@
 use alloc::string::String;
 use core::fmt;
 
-use hypertxt_core::Method;
-use hypertxt_core::auth::{self, AuthData, Credentials};
+use whitetext_core::Method;
+use whitetext_core::auth::{self, AuthData, Credentials};
 use zeroize::Zeroizing;
 
 mod challenge;

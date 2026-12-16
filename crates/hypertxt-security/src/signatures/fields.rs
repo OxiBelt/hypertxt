@@ -4,8 +4,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hypertxt_core::header::HeaderValue;
-use hypertxt_core::sf::{BareItem, Dictionary, Item, Key, ListEntry};
+use whitetext_core::header::HeaderValue;
+use whitetext_core::sf::{BareItem, Dictionary, Item, Key, ListEntry};
 
 use super::Error;
 use super::params::{SignatureParams, SignatureRequest};
@@ -139,7 +139,7 @@ labeled_field! {
 }
 
 /// The Inner List of a member, which must be one.
-fn inner_list(member: &ListEntry) -> Result<&hypertxt_core::sf::InnerList, Error> {
+fn inner_list(member: &ListEntry) -> Result<&whitetext_core::sf::InnerList, Error> {
     member
         .as_inner_list()
         .ok_or(Error::InvalidField("member is not an Inner List"))

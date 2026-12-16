@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 use core::cmp::Reverse;
 use core::fmt;
 
-use hypertxt_core::header::HeaderValue;
-use hypertxt_core::sf::{BareItem, Dictionary, Key, ListEntry, ParseError};
+use whitetext_core::header::HeaderValue;
+use whitetext_core::sf::{BareItem, Dictionary, Key, ListEntry, ParseError};
 
 use super::{Algorithm, Error, MAX_PREFERENCE};
 

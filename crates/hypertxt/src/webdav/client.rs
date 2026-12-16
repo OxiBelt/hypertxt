@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-use hypertxt_core::webdav::xml::{Element, Limits};
-use hypertxt_core::webdav::{
+use whitetext_core::webdav::xml::{Element, Limits};
+use whitetext_core::webdav::{
     Bind, BodyError, ComplianceClass, Condition, Depth, IfCondition, IfGroup, IfHeader, IfState,
     LockDiscovery, LockInfo, MultiStatus, Outcome, PropFind, PropPatch, Resource, Timeout,
     is_segment, lock_token_value, overwrite_value, parse_dav, parse_destination, parse_lock_token,
@@ -107,7 +107,7 @@ pub struct Granted {
 
 /// A WebDAV client (RFC 4918, RFC 5842): the methods of WebDAV on a
 /// [`Client`], with their bodies and fields read and written by
-/// [`hypertxt_core::webdav`].
+/// [`whitetext_core::webdav`].
 ///
 /// URIs are absolute `http` URIs. Write methods take the `If` field
 /// that submits lock tokens and makes the request conditional

@@ -1,5 +1,5 @@
 //! `core_conditional`: conditional requests with
-//! `hypertxt_core::conditional` (RFC 9110 §13).
+//! `whitetext_core::conditional` (RFC 9110 §13).
 //!
 //! The first byte picks the method (`OPTIONS` among them, which
 //! preconditions never stop) and the resource state; the rest is
@@ -9,10 +9,10 @@
 //! `If-Match` for a missing resource, and does not depend on fields other
 //! than the preconditions; `not_modified` keeps only the allowed fields.
 
-use hypertxt_core::conditional::{Condition, Outcome, Preconditions, Validators, not_modified};
-use hypertxt_core::date::HttpDate;
-use hypertxt_core::etag::EntityTag;
-use hypertxt_core::{HeaderMap, HeaderName, HeaderValue, Method, ResponseHead, StatusCode};
+use whitetext_core::conditional::{Condition, Outcome, Preconditions, Validators, not_modified};
+use whitetext_core::date::HttpDate;
+use whitetext_core::etag::EntityTag;
+use whitetext_core::{HeaderMap, HeaderName, HeaderValue, Method, ResponseHead, StatusCode};
 
 const METHODS: [Method; 4] = [Method::GET, Method::HEAD, Method::PUT, Method::OPTIONS];
 

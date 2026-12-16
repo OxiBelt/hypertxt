@@ -3,8 +3,8 @@
 
 use std::future::Future;
 
-use hypertxt_core::early_data;
-use hypertxt_core::{Request, Response};
+use whitetext_core::early_data;
+use whitetext_core::{Request, Response};
 
 use super::Service;
 use crate::body::Body;
@@ -12,7 +12,7 @@ use crate::body::Body;
 /// Wraps a [`Service`] so that requests marked as sent in early data
 /// (`Early-Data`) with a method that is not safe get 425 (Too Early)
 /// without reaching it, as
-/// [`early_data::must_reject`](hypertxt_core::early_data::must_reject)
+/// [`early_data::must_reject`](whitetext_core::early_data::must_reject)
 /// decides; the client repeats them after its TLS handshake (RFC 8470
 /// §5.2). `Early-Data` is removed from the service's responses, where it
 /// must not appear (§5.1).

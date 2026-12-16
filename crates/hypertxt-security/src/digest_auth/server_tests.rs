@@ -5,7 +5,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use hypertxt_core::auth::{AuthData, Credentials};
+use whitetext_core::auth::{AuthData, Credentials};
 
 use super::tests::{rfc_3_9_1, rfc_3_9_2};
 use super::*;
@@ -158,8 +158,8 @@ mod rustcrypto {
     use alloc::vec::Vec;
     use core::cell::Cell;
 
-    use hypertxt_core::StatusCode;
-    use hypertxt_core::auth::Challenge;
+    use whitetext_core::StatusCode;
+    use whitetext_core::auth::Challenge;
 
     use super::super::tests;
     use super::*;
@@ -624,10 +624,10 @@ mod rustcrypto {
         let other_key = NonceKey::new(provider(), &[8; 32]).unwrap();
         assert_eq!(other_key.check(n, 1000, 60, b"realm"), NonceCheck::Invalid);
         // Tampering with the timestamp, the salt or the tag.
-        let mut raw = hypertxt_core::encoding::BASE64.decode(n).unwrap();
+        let mut raw = whitetext_core::encoding::BASE64.decode(n).unwrap();
         for i in [0, 7, 8, 23, 24, 55] {
             raw[i] ^= 1;
-            let tampered = hypertxt_core::encoding::BASE64.encode(&raw);
+            let tampered = whitetext_core::encoding::BASE64.encode(&raw);
             assert_eq!(
                 key.check(tampered.as_bytes(), 1000, 60, b"realm"),
                 NonceCheck::Invalid

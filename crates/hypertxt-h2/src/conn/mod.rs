@@ -42,7 +42,7 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
-use hypertxt_core::{HeaderMap, RequestHead, ResponseHead};
+use whitetext_core::{HeaderMap, RequestHead, ResponseHead};
 
 use crate::frame::{
     self, DEFAULT_HEADER_TABLE_SIZE, DEFAULT_INITIAL_WINDOW_SIZE, DEFAULT_MAX_FRAME_SIZE,
@@ -113,7 +113,7 @@ pub struct Config {
     /// Whether a server accepts extended `CONNECT` requests (RFC 8441):
     /// it sends `SETTINGS_ENABLE_CONNECT_PROTOCOL` 1, and requests with a
     /// `:protocol` pseudo-header field reach the application with
-    /// [`RequestHead::protocol`](hypertxt_core::RequestHead::protocol)
+    /// [`RequestHead::protocol`](whitetext_core::RequestHead::protocol)
     /// set. A client ignores it: whether it may send such requests is the
     /// server's setting, see [`Connection::peer_enables_connect_protocol`].
     /// Default off.
@@ -302,7 +302,7 @@ pub enum Event {
         /// The stream of the request.
         stream_id: StreamId,
         /// The priority now asked for.
-        priority: hypertxt_core::priority::Priority,
+        priority: whitetext_core::priority::Priority,
     },
     /// A client received an `ALTSVC` frame (RFC 7838 §4): the server
     /// advertises `alt_svc`, which replaces what the origin advertised
@@ -310,17 +310,17 @@ pub enum Event {
     /// must ignore unless it considers the connection authoritative for
     /// it; on another stream it is for the origin of that stream's
     /// request, and `origin` is `None`. At most
-    /// [`Cache::MAX_ALTERNATIVES`](hypertxt_core::alt_svc::Cache::MAX_ALTERNATIVES)
+    /// [`Cache::MAX_ALTERNATIVES`](whitetext_core::alt_svc::Cache::MAX_ALTERNATIVES)
     /// alternatives are kept, the first ones.
     #[cfg(feature = "alt-svc")]
     AltSvc {
         /// The stream of the frame: 0, or a request's.
         stream_id: StreamId,
         /// The origin, in its ASCII serialization
-        /// ([`hypertxt_core::alt_svc::origin`]), for stream 0.
+        /// ([`whitetext_core::alt_svc::origin`]), for stream 0.
         origin: Option<String>,
         /// The alternative services.
-        alt_svc: hypertxt_core::alt_svc::AltSvc,
+        alt_svc: whitetext_core::alt_svc::AltSvc,
     },
 }
 

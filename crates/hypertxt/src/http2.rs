@@ -12,11 +12,11 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use hypertxt_core::HeaderMap;
 use hypertxt_h2::Connection;
 use hypertxt_h2::frame::StreamId;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::mpsc;
+use whitetext_core::HeaderMap;
 
 use crate::body::{Body, BodySender, Frame};
 use crate::error::{Error, ErrorKind};

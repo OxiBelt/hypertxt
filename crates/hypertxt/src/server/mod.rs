@@ -105,9 +105,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hypertxt_core::{Request, RequestHead, Response};
 use hypertxt_h1::Limits;
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
+use whitetext_core::{Request, RequestHead, Response};
 
 use crate::body::Body;
 
@@ -227,7 +227,7 @@ pub struct Config {
     pub(crate) http2: Option<hypertxt_h2::Config>,
     /// The alternative services advertised, and their field value.
     #[cfg(feature = "alt-svc")]
-    pub(crate) alt_svc: Option<(hypertxt_core::alt_svc::AltSvc, hypertxt_core::HeaderValue)>,
+    pub(crate) alt_svc: Option<(whitetext_core::alt_svc::AltSvc, whitetext_core::HeaderValue)>,
     on_upgrade: Option<UpgradeHook>,
 }
 
@@ -355,10 +355,10 @@ impl Builder {
     /// past 16 authorities.
     ///
     /// `None` (the default) or an empty list advertises nothing;
-    /// [`AltSvc::Clear`](hypertxt_core::alt_svc::AltSvc::Clear) asks
+    /// [`AltSvc::Clear`](whitetext_core::alt_svc::AltSvc::Clear) asks
     /// clients to forget earlier advertisements.
     #[cfg(feature = "alt-svc")]
-    pub fn alt_svc(mut self, alt_svc: Option<hypertxt_core::alt_svc::AltSvc>) -> Self {
+    pub fn alt_svc(mut self, alt_svc: Option<whitetext_core::alt_svc::AltSvc>) -> Self {
         self.config.alt_svc = alt_svc.and_then(|a| {
             let value = a.to_header_value().ok()?;
             Some((a, value))

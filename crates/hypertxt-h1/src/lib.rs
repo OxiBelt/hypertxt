@@ -1,7 +1,7 @@
 //! The HTTP/1.1 low-level layer of hypertxt (RFC 9112).
 //!
 //! This crate implements the HTTP/1.1 message syntax without doing any
-//! I/O: it turns bytes into the message types of `hypertxt-core` and back.
+//! I/O: it turns bytes into the message types of `whitetext-core` and back.
 //! It is meant to be usable on its own by applications, proxies and test
 //! tools that drive the I/O themselves; the high-level API of the
 //! `hypertxt` crate builds on it.
@@ -50,9 +50,9 @@ pub mod parse;
 pub mod write;
 
 pub use error::{Error, ErrorKind, UserError};
+pub use limits::Limits;
 /// The shared HTTP types this crate reads and writes.
 #[doc(no_inline)]
-pub use hypertxt_core::{
+pub use whitetext_core::{
     HeaderMap, HeaderName, HeaderValue, Method, RequestHead, ResponseHead, StatusCode, Version,
 };
-pub use limits::Limits;

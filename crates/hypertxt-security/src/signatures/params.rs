@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hypertxt_core::sf::{BareItem, InnerList, Key, Parameters};
+use whitetext_core::sf::{BareItem, InnerList, Key, Parameters};
 
 use super::component::ComponentId;
 use super::{Algorithm, Error};

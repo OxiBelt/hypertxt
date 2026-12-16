@@ -1,6 +1,6 @@
 //! The client side of an HTTP/1.1 connection.
 
-use hypertxt_core::{
+use whitetext_core::{
     HeaderMap, HeaderName, Method, RequestHead, ResponseHead, StatusCode, Version,
 };
 

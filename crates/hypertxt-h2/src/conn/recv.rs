@@ -8,7 +8,7 @@ use crate::frame::{
     MAX_WINDOW_SIZE, PREFACE, Ping, RstStream, SettingId, SettingsFrame, StreamId, WindowUpdate,
 };
 use crate::hpack::DecodeError;
-use hypertxt_core::Method;
+use whitetext_core::Method;
 
 /// What a received frame's stream identifier refers to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,7 +428,7 @@ impl Connection {
         stream.head_request = head.method == Method::HEAD;
         self.streams.insert(id, stream);
         #[cfg(feature = "priority")]
-        let field = hypertxt_core::priority::Priority::of_request(&head.headers);
+        let field = whitetext_core::priority::Priority::of_request(&head.headers);
         self.push_event(Event::Request {
             stream_id: id,
             head,
@@ -443,8 +443,8 @@ impl Connection {
     /// resets it if the peer may still send on it. The stream never
     /// reaches the application.
     fn refuse_too_large(&mut self, id: StreamId) -> Result<(), ConnectionError> {
-        let status = hypertxt_core::StatusCode::from_u16(431).unwrap_or_default();
-        let head = hypertxt_core::ResponseHead::new(status);
+        let status = whitetext_core::StatusCode::from_u16(431).unwrap_or_default();
+        let head = whitetext_core::ResponseHead::new(status);
         let before = self.send_buf.len();
         let open = match self.streams.get_mut(&id) {
             Some(s) => {

@@ -3,7 +3,7 @@
 use alloc::format;
 use alloc::vec;
 
-use hypertxt_core::auth::{AuthData, AuthParam, Challenge, Credentials};
+use whitetext_core::auth::{AuthData, AuthParam, Challenge, Credentials};
 
 use super::*;
 

@@ -7,8 +7,8 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use hypertxt_core::alt_svc::{AltSvc, Alternative, Cache};
-use hypertxt_core::{HeaderName, ResponseHead};
+use whitetext_core::alt_svc::{AltSvc, Alternative, Cache};
+use whitetext_core::{HeaderName, ResponseHead};
 
 use super::pool::Key;
 
@@ -92,7 +92,7 @@ fn age(head: &ResponseHead) -> u64 {
     let Some(value) = head.headers.get(HeaderName::AGE) else {
         return 0;
     };
-    let Some(bytes) = hypertxt_core::field::list(value.as_bytes()).next() else {
+    let Some(bytes) = whitetext_core::field::list(value.as_bytes()).next() else {
         return 0;
     };
     if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
@@ -106,7 +106,7 @@ fn age(head: &ResponseHead) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hypertxt_core::{HeaderValue, StatusCode};
+    use whitetext_core::{HeaderValue, StatusCode};
 
     #[test]
     fn origins_match_the_core_form() {
@@ -117,10 +117,10 @@ mod tests {
         assert_eq!(origin_of(&key("example.com", 80)), "http://example.com");
         assert_eq!(origin_of(&key("a", 8080)), "http://a:8080");
         assert_eq!(origin_of(&key("::1", 80)), "http://[::1]");
-        let authority = hypertxt_core::Authority::from_bytes(b"[::1]:8080").unwrap();
+        let authority = whitetext_core::Authority::from_bytes(b"[::1]:8080").unwrap();
         assert_eq!(
             origin_of(&key("::1", 8080)),
-            hypertxt_core::alt_svc::origin(&hypertxt_core::Scheme::HTTP, &authority)
+            whitetext_core::alt_svc::origin(&whitetext_core::Scheme::HTTP, &authority)
         );
     }
 

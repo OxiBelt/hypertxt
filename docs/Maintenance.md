@@ -2,7 +2,7 @@
 
 ## Current baseline
 
-hypertxt has a Cargo workspace (`hypertxt-core`, `hypertxt-h1`,
+hypertxt has a Cargo workspace (`whitetext-core`, `hypertxt-h1`,
 `hypertxt-h2`, `hypertxt-security`, `hypertxt-ws`, the unpublished
 placeholder `hypertxt-h3`, the crate
 applications depend on, `hypertxt`, and the unpublished end-to-end peer
@@ -36,7 +36,7 @@ default CPU of their target.
 Cargo reads `.cargo/config.toml` from the directory it runs in and its
 parents, not from dependencies, so the file does not reach applications
 that depend on hypertxt from crates.io. The baseline holds for them too:
-`hypertxt-core`, which every hypertxt crate depends on, fails to compile
+`whitetext-core`, which every hypertxt crate depends on, fails to compile
 with `compile_error!` when `target_arch` is `x86_64` and any target feature
 of x86-64-v3 is missing. Applications pass `-C target-cpu=x86-64-v3` in
 their own build configuration, as the crate READMEs show. Rustdoc does not
@@ -49,7 +49,7 @@ A `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` environment variable replaces
 the flags of the configuration file instead of adding to them: include
 `-C target-cpu=x86-64-v3` when setting one for an x86-64 build here.
 Changing the baseline is a deliberate change: update the configuration
-file, the check in `hypertxt-core`, the crate READMEs and this section in
+file, the check in `whitetext-core`, the crate READMEs and this section in
 the same commit and note it in the release notes.
 
 ## CI and automation
@@ -101,7 +101,7 @@ unassigned (RFC 8264 §13.4).
 dependency for its features, sources, build scripts, licences, maintenance
 and `unsafe` code, and record the reason for it here.
 
-`hypertxt-core`, `hypertxt-h1`, `hypertxt-h2` and `hypertxt-ws` have no
+`whitetext-core`, `hypertxt-h1`, `hypertxt-h2` and `hypertxt-ws` have no
 external dependencies. `hypertxt-security` keeps its cryptography behind a
 provider interface, like browntls; its RustCrypto provider (feature
 `rustcrypto`) holds the cryptographic dependencies until the project's own
@@ -135,7 +135,7 @@ browntls primitives are released and can back a second provider.
 ### Fuzzing
 
 [`fuzz/`](../fuzz/README.md) holds cargo-fuzz targets for the parsers of
-`hypertxt-core`, the HTTP/1.1 heads, framing, chunked coding and connection
+`whitetext-core`, the HTTP/1.1 heads, framing, chunked coding and connection
 state machines, the HTTP/2 frames, HPACK and connection state machine,
 the WebSocket protocol and the security mechanisms of `hypertxt-security`.
 CI builds the harnesses with the pinned stable toolchain and runs them over
@@ -169,7 +169,7 @@ The workspace version on `main` is always `0.0.0-dev`, the exact pins
 between the workspace crates are `=0.0.0-dev`, and nothing is published
 (`publish = false` in `[workspace.package]`). The released crates are listed
 in publication order in `RELEASE_CRATES` of
-`scripts/release/release_contract.py`: `hypertxt-core`, `hypertxt-h1`,
+`scripts/release/release_contract.py`: `whitetext-core`, `hypertxt-h1`,
 `hypertxt-h2`, `hypertxt-security`, `hypertxt-ws`, then `hypertxt`.
 `hypertxt-h3` and `hypertxt-e2e` are not released. The repository checks
 run `release_contract.py check-dev` on every change, and the Rust
@@ -248,7 +248,7 @@ same staged archives:
 
    ```sh
    cd "$release_tmp/stage"
-   for crate in hypertxt-core hypertxt-h1 hypertxt-h2 hypertxt-security hypertxt-ws hypertxt; do
+   for crate in whitetext-core hypertxt-h1 hypertxt-h2 hypertxt-security hypertxt-ws hypertxt; do
      cargo publish --package "$crate" --allow-dirty --locked \
        --registry crates-io --no-verify --target-dir "$release_tmp/target"
    done

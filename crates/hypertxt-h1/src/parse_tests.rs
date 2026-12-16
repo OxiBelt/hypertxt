@@ -1,5 +1,5 @@
 use super::*;
-use hypertxt_core::Scheme;
+use whitetext_core::Scheme;
 
 fn request(bytes: &[u8]) -> Result<RequestHead, Error> {
     match parse_request(bytes, &Limits::DEFAULT)? {

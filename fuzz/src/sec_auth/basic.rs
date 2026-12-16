@@ -1,12 +1,12 @@
 //! The `Basic` scheme (RFC 7617) of `sec_basic_bearer`.
 
-use hypertxt_core::auth::{AuthData, Challenge, Credentials};
-use hypertxt_core::encoding::BASE64;
-use hypertxt_core::field;
 use hypertxt_security::basic::{
     self, BasicChallenge, Charset, DEFAULT_MAX_USER_PASS_LEN, Error, UserPass,
 };
 use hypertxt_security::precis::OpaqueString;
+use whitetext_core::auth::{AuthData, Challenge, Credentials};
+use whitetext_core::encoding::BASE64;
+use whitetext_core::field;
 
 use super::{enforce_username, has_control, prepare, text};
 use crate::input::Input;

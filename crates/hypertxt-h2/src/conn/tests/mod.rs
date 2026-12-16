@@ -14,7 +14,7 @@ mod priority;
 mod upgrade;
 mod violations;
 
-use hypertxt_core::{
+use whitetext_core::{
     Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, Scheme,
 };
 

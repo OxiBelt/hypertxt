@@ -29,10 +29,6 @@ mod seeds;
 use std::sync::OnceLock;
 
 use crate::input::Input;
-use hypertxt_core::{
-    Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead,
-    Scheme, StatusCode, Uri,
-};
 use hypertxt_security::crypto::rustcrypto;
 use hypertxt_security::crypto::{
     HashAlgorithm, HmacKey, PrivateKeyFormat, SignatureAlgorithm, SigningKey, VerifyingKey,
@@ -40,6 +36,10 @@ use hypertxt_security::crypto::{
 use hypertxt_security::signatures::{
     Config, KeyLookup, Message, RequestContext, ResponseContext, SIGNATURE, SIGNATURE_INPUT,
     StructuredType, VerifyKey,
+};
+use whitetext_core::{
+    Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead,
+    Scheme, StatusCode, Uri,
 };
 
 pub(crate) use seeds::seeds;

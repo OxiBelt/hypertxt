@@ -106,8 +106,8 @@
 
 use core::fmt;
 
-use hypertxt_core::header::HeaderName;
-use hypertxt_core::sf::SerializeError;
+use whitetext_core::header::HeaderName;
+use whitetext_core::sf::SerializeError;
 
 use crate::crypto::{CryptoError, HashAlgorithm};
 

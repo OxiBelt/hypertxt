@@ -27,16 +27,16 @@ mod seeds;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use hypertxt_core::{
-    Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead,
-    Scheme, StatusCode,
-};
 use hypertxt_h2::frame::{
     self, DEFAULT_INITIAL_WINDOW_SIZE, ErrorCode, MAX_MAX_FRAME_SIZE, MAX_WINDOW_SIZE, PREFACE,
     StreamId,
 };
 use hypertxt_h2::origin::OriginSet;
 use hypertxt_h2::{Config, Connection, Event, Role};
+use whitetext_core::{
+    Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead,
+    Scheme, StatusCode,
+};
 
 use crate::input::Input;
 
@@ -394,9 +394,9 @@ impl Driver {
                     assert!(origin.is_none());
                     assert!(self.streams.contains(&stream_id));
                 }
-                if let hypertxt_core::alt_svc::AltSvc::Alternatives(list) = alt_svc {
+                if let whitetext_core::alt_svc::AltSvc::Alternatives(list) = alt_svc {
                     assert!(!list.is_empty());
-                    assert!(list.len() <= hypertxt_core::alt_svc::Cache::MAX_ALTERNATIVES);
+                    assert!(list.len() <= whitetext_core::alt_svc::Cache::MAX_ALTERNATIVES);
                 }
             }
             Event::PriorityUpdate { stream_id, .. } => {

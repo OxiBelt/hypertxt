@@ -5,7 +5,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use hypertxt_core::auth::{Challenge, Credentials};
+use whitetext_core::auth::{Challenge, Credentials};
 
 use super::value::{extensive_token, hex_number, integer};
 use super::*;
@@ -202,9 +202,9 @@ fn hex_numbers_of_the_curves() {
 #[test]
 fn base64_numbers_of_the_modp_groups() {
     let base = format!("Mutual version=1, {DL}, realm=\"r\", user=\"u\"");
-    let good = hypertxt_core::encoding::BASE64.encode(&[7u8; 256]);
+    let good = whitetext_core::encoding::BASE64.encode(&[7u8; 256]);
     credentials(&format!("{base}, kc1=\"{good}\"")).unwrap();
-    let short = hypertxt_core::encoding::BASE64.encode(&[7u8; 255]);
+    let short = whitetext_core::encoding::BASE64.encode(&[7u8; 255]);
     let unpadded = good.trim_end_matches('=').to_string();
     // Non-zero pad bits: the last character before the padding.
     let mut pad_bits = good.clone();

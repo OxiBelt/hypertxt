@@ -8,7 +8,7 @@
 //! and trailers and replaced with SP in responses (§5.2), and field values
 //! hold no control characters other than HTAB.
 
-use hypertxt_core::{
+use whitetext_core::{
     Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead,
     StatusCode, Uri, Version,
 };

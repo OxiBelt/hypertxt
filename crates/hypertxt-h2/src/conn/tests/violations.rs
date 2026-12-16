@@ -2,7 +2,7 @@
 //! for in each case.
 
 use super::*;
-use hypertxt_core::Method;
+use whitetext_core::Method;
 
 use crate::frame::{FrameHeader, FrameType, Setting, SettingId, flags};
 
@@ -444,7 +444,7 @@ fn errors_on_answered_streams_are_not_cancellations() {
         p.conn
             .send_response(
                 sid(id),
-                &hypertxt_core::ResponseHead::new(hypertxt_core::StatusCode::OK),
+                &whitetext_core::ResponseHead::new(whitetext_core::StatusCode::OK),
                 true,
             )
             .unwrap();
@@ -472,7 +472,7 @@ fn completed_streams_earn_cancellations() {
         p.conn
             .send_response(
                 sid(id),
-                &hypertxt_core::ResponseHead::new(hypertxt_core::StatusCode::OK),
+                &whitetext_core::ResponseHead::new(whitetext_core::StatusCode::OK),
                 true,
             )
             .unwrap();
@@ -605,7 +605,7 @@ fn frames_after_end_stream_both_ways_are_errors() {
     let mut p = Peer::server(Config::default());
     p.request(1, true);
     p.flush().unwrap();
-    let ok = hypertxt_core::ResponseHead::new(hypertxt_core::StatusCode::OK);
+    let ok = whitetext_core::ResponseHead::new(whitetext_core::StatusCode::OK);
     p.conn.send_response(sid(1), &ok, true).unwrap();
     p.answer();
     // Allowed for a while after END_STREAM.
@@ -754,7 +754,7 @@ fn frames_in_flight_after_goaway_are_ignored() {
         })
     ));
     // Stream 1 still completes.
-    let ok = hypertxt_core::ResponseHead::new(hypertxt_core::StatusCode::OK);
+    let ok = whitetext_core::ResponseHead::new(whitetext_core::StatusCode::OK);
     p.conn.send_response(sid(1), &ok, true).unwrap();
     p.conn.release_capacity(sid(1), 4);
     assert!(p.conn.is_closed());

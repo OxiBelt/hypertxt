@@ -1,6 +1,6 @@
 //! What the application sends.
 
-use hypertxt_core::{HeaderMap, HeaderName, Method, RequestHead, ResponseHead};
+use whitetext_core::{HeaderMap, HeaderName, Method, RequestHead, ResponseHead};
 
 use super::fields;
 use super::stream::{Half, Stream};

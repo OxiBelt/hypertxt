@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hypertxt_core::sf::{Dictionary, Key};
+use whitetext_core::sf::{Dictionary, Key};
 
 use super::base::{Config, signature_base};
 use super::component::ComponentId;

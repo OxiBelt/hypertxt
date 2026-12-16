@@ -82,7 +82,7 @@
 //!
 //! ```
 //! # #[cfg(feature = "rustcrypto")] {
-//! use hypertxt_core::auth::{Challenge, Credentials};
+//! use whitetext_core::auth::{Challenge, Credentials};
 //! use hypertxt_security::crypto::rustcrypto::provider;
 //! use hypertxt_security::digest_auth::{
 //!     Algorithm, DigestChallenge, DigestClient, DigestCredentials, DigestServer,
@@ -122,7 +122,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use core::fmt;
 
-use hypertxt_core::auth::{AuthData, AuthParam};
+use whitetext_core::auth::{AuthData, AuthParam};
 use zeroize::Zeroize;
 
 use crate::crypto::{

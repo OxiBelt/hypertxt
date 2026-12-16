@@ -99,7 +99,7 @@ pub fn sec_digest_auth(data: &[u8]) {
 
 /// The `Basic` and `Bearer` challenges of a `WWW-Authenticate` value.
 fn challenges(value: &[u8]) {
-    let Ok(list) = hypertxt_core::auth::Challenge::parse_list(value) else {
+    let Ok(list) = whitetext_core::auth::Challenge::parse_list(value) else {
         return;
     };
     for challenge in &list {

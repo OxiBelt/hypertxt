@@ -4,8 +4,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hypertxt_core::auth::{AuthData, Challenge, Credentials};
-use hypertxt_core::{Method, StatusCode};
+use whitetext_core::auth::{AuthData, Challenge, Credentials};
+use whitetext_core::{Method, StatusCode};
 
 use super::*;
 

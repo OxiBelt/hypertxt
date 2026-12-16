@@ -23,7 +23,7 @@ Current layout:
 - `crates/hypertxt/`: the crate applications depend on; the high-level API
   and, by feature, the low-level crates as `hypertxt::h1` and
   `hypertxt::h2`.
-- `crates/hypertxt-core/`: protocol-independent HTTP types.
+- `crates/whitetext-core/`: protocol-independent HTTP types.
 - `crates/hypertxt-h1/`: HTTP/1.1 low-level connection layer.
 - `crates/hypertxt-h2/`: HTTP/2 low-level connection layer (`h2`, `h2c`).
 - `crates/hypertxt-security/`: sans-I/O HTTP security mechanisms

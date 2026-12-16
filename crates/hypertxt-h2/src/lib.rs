@@ -15,7 +15,7 @@
 //!   per direction, with bounded decoding of untrusted field blocks.
 //! - [`conn`]: the connection state machine (RFC 9113 §3 to §8): the
 //!   preface, settings, streams, flow control, field validation and the
-//!   mapping of messages onto `hypertxt-core` heads, for clients and
+//!   mapping of messages onto `whitetext-core` heads, for clients and
 //!   servers.
 //!
 //! Extensions of HTTP/2 are cargo features, off by default:

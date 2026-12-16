@@ -28,12 +28,12 @@
 
 use crate::input::{Input, put_short_field};
 use crate::split;
-use hypertxt_core::sf::{BareItem, Dictionary, Key, ListEntry};
 use hypertxt_security::crypto::rustcrypto;
 use hypertxt_security::digest_fields::{
     Algorithm, DigestField, DigestHasher, Digests, Error, FieldError, MAX_PREFERENCE, VerifyError,
     WantDigest,
 };
+use whitetext_core::sf::{BareItem, Dictionary, Key, ListEntry};
 
 /// The `sec_digest_fields` fuzz target.
 pub fn sec_digest_fields(data: &[u8]) {

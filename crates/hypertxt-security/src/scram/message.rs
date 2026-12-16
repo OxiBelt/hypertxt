@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::str::Split;
 
-use hypertxt_core::encoding::BASE64;
+use whitetext_core::encoding::BASE64;
 
 use super::{Error, Limits, is_printable, unescape_saslname};
 

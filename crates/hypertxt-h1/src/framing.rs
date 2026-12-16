@@ -13,7 +13,7 @@
 //! - `Content-Length` values must be digits and, when repeated, equal
 //!   (RFC 9110 §8.6).
 
-use hypertxt_core::{
+use whitetext_core::{
     HeaderMap, HeaderName, Method, RequestHead, ResponseHead, StatusCode, Version,
 };
 
@@ -203,7 +203,7 @@ fn parse_length(digits: &[u8]) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hypertxt_core::{HeaderValue, PathAndQuery};
+    use whitetext_core::{HeaderValue, PathAndQuery};
 
     fn request(version: Version, fields: &[(&'static str, &'static str)]) -> RequestHead {
         let mut head = RequestHead::new(Method::POST, PathAndQuery::ROOT);
