@@ -5,7 +5,10 @@ Tokio client and server, for the cleartext protocols whitetext has:
 
 - `curl -> <suite>` and `whitetext -> <suite>`: the schemes the suite's
   server has (`SUITE_SCHEMES`), on `PATHS` (`peer/nginx-auth.conf`,
-  `peer/httpd.conf`). curl's runs check the peer's configuration;
+  `peer/httpd.conf`). curl's runs check the peer's configuration. Apache
+  httpd's `Digest` has only `MD5`, which the whitetext client answers
+  there only (the whitetext server offers `SHA-256`); both servers send
+  `rspauth`, which the whitetext client requires;
 - `curl -> whitetext` and `whitetext -> whitetext`: every scheme of `SCHEMES`
   against `whitetext-e2e auth-server`, reachable as `auth-<protocol>` on
   `PORT`.
@@ -31,7 +34,7 @@ from typing import Any, Callable
 # The body of a protected resource, the same as the plain scenarios'.
 BODY = "whitetext-e2e\n"
 # The realm, user, password and token of every server
-# (crates/whitetext-e2e/src/auth.rs, peer/htpasswd).
+# (crates/whitetext-e2e/src/auth.rs, peer/htpasswd, peer/htdigest).
 REALM = "whitetext-e2e"
 USER = "e2e-user"
 PASSWORD = "e2e-pencil"
@@ -45,13 +48,15 @@ CLEARTEXT = ("http1", "h2c")
 # How long the whitetext server may take to answer, in seconds.
 READY_TIMEOUT = 60
 
-SCHEMES = ("basic", "bearer")
+SCHEMES = ("basic", "bearer", "digest")
 # The schemes each suite's server has.
-SUITE_SCHEMES: dict[str, tuple[str, ...]] = {"nginx": ("basic",), "httpd": ("basic",)}
+SUITE_SCHEMES: dict[str, tuple[str, ...]] = {
+    "nginx": ("basic",), "httpd": ("basic", "digest"),
+}
 # The path each scheme protects, on every server.
 PATHS = {scheme: f"/auth/{scheme}" for scheme in SCHEMES}
 # The auth-scheme of each scheme's challenge.
-CHALLENGES = {"basic": "Basic", "bearer": "Bearer"}
+CHALLENGES = {"basic": "Basic", "bearer": "Bearer", "digest": "Digest"}
 
 
 @dataclass(frozen=True)
@@ -107,6 +112,8 @@ def curl_arguments(scenario: Scenario) -> list[str]:
         credentials = ["--basic", "--user", f"{USER}:{scenario.secret}"]
     elif scenario.scheme == "bearer":
         credentials = ["--oauth2-bearer", scenario.secret]
+    elif scenario.scheme == "digest":
+        credentials = ["--digest", "--user", f"{USER}:{scenario.secret}"]
     else:
         raise ValueError(f"curl has no scheme {scenario.scheme!r}")
     return [

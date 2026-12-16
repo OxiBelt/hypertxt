@@ -11,7 +11,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `/auth/basic` from nginx and httpd (`Basic`, RFC 7617, for a test user of
   `peer/htpasswd`), and `/auth/basic` and `/auth/bearer` (RFC 6750) from
   `whitetext-e2e auth-server`, each with the right secret (200 and the body)
-  and a wrong one (401, and the scheme's challenge for curl).
+  and a wrong one (401, and the scheme's challenge for curl). `Digest` (RFC
+  7616) runs against httpd's `mod_auth_digest` (`MD5`, `peer/htdigest`) and
+  the whitetext server (`SHA-256`), with the whitetext client requiring the
+  servers' `rspauth`.
 - `whitetext-core`: `bhttp::decode` no longer accepts a truncated header
   section, only empty content and trailer sections (RFC 9292 §3.8), and
   refuses `:protocol` outside a `CONNECT` request and an extended

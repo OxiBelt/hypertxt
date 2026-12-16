@@ -42,6 +42,8 @@ whitetext = { path = "../whitetext", default-features = false, features = [
     # The authentication scenarios (src/auth.rs).
     "basic",
     "bearer",
+    "digest-auth",
+    "rustcrypto",
     # The proxy and tunnel scenarios (src/proxy.rs).
     "bhttp",
     "cdn-loop",
