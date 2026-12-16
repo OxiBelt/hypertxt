@@ -192,8 +192,10 @@ resources (CORS, content sniffing, `X-Content-Type-Options`, framing);
   space, and HTTP/2 coalescing (RFC 8336 `ORIGIN`) waits for TLS.
 - The E2E proxy peer allows UDP tunnels only to its own loopback echo;
   `server::UdpProxy` refuses unspecified, broadcast and multicast
-  destinations always and leaves the rest to the application's `allow`
-  filter, so a deployment decides which networks a proxy reaches.
+  destinations always, loopback and link-local ones by default (checking
+  IPv4-mapped IPv6 addresses as IPv4), and leaves the rest to the
+  application's `allow` filter, so a deployment decides which networks a
+  proxy reaches.
   **Partial**: nothing in the library helps applications set browser
   defences (for example a helper for `X-Content-Type-Options`).
 
