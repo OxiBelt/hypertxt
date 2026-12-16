@@ -132,6 +132,9 @@ proxy-status = ["sf", "whitetext-core/proxy-status"]
 cdn-loop = ["proxy-status", "whitetext-core/cdn-loop"]
 # Well-known URIs (RFC 8615): `whitetext::well_known`.
 well-known = ["whitetext-core/well-known"]
+# The Capsule Protocol and HTTP Datagrams (RFC 9297): `whitetext::capsule`;
+# enables `sf`.
+capsule = ["sf", "whitetext-core/capsule"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `whitetext::security`

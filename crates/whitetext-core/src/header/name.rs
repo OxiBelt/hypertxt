@@ -219,6 +219,8 @@ header_names! {
     FORWARDED = "forwarded";
     /// `cdn-loop` (RFC 8586 §2).
     CDN_LOOP = "cdn-loop";
+    /// `capsule-protocol` (RFC 9297 §3.4).
+    CAPSULE_PROTOCOL = "capsule-protocol";
 }
 
 impl HeaderName {

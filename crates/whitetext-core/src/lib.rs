@@ -63,6 +63,7 @@
 //! | `forwarded` | [`forwarded`] | The `Forwarded` field of proxies (RFC 7239) |
 //! | `cdn-loop` | [`cdn_loop`] | The `CDN-Loop` field (RFC 8586) |
 //! | `well-known` | [`well_known`] | Well-known URIs (RFC 8615) |
+//! | `capsule` | [`capsule`] | The Capsule Protocol and HTTP Datagrams (RFC 9297); enables `sf` |
 //! | `proxy-status` | [`proxy_status`] | The `Proxy-Status` field (RFC 9209, RFC 9532); enables `sf` |
 //!
 //! Without a feature, since it needs no more than a status code and a
@@ -119,6 +120,8 @@ pub mod api_catalog;
 pub mod auth;
 #[cfg(feature = "cache")]
 pub mod cache;
+#[cfg(feature = "capsule")]
+pub mod capsule;
 #[cfg(feature = "cdn-loop")]
 pub mod cdn_loop;
 #[cfg(feature = "client-hints")]

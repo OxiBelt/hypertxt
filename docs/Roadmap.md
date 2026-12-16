@@ -147,6 +147,7 @@ need TLS wait for browntls.
 | `CDN-Loop` in the server | RFC 8586: `server::DetectCdnLoop` refuses loops and adds the entry | Done |
 | Well-known URIs | RFC 8615: names, paths, URIs, `well_known` module (sans-I/O) | Done |
 | Well-known URIs in the client and server | RFC 8615: `server::WellKnownRoutes`, `Client::well_known` | Done |
+| Capsule Protocol | RFC 9297: capsules, `DATAGRAM`, `Capsule-Protocol`, `capsule` module (sans-I/O); HTTP/3 datagrams wait for HTTP/3 | Done |
 
 ## HTTP/3
 

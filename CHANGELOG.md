@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the Capsule Protocol and HTTP Datagrams (RFC 9297) in
+  the `capsule` module and feature (needs `sf`; passed on by `whitetext`,
+  off by default): `capsule::varint` (RFC 9000 §16), `Capsule` and the
+  `DATAGRAM` type, a streaming `Decoder` that skips capsules above a
+  maximum length without buffering them and reports a truncated data
+  stream, `Capsule-Protocol` (`is_signaled`, `header_value`) and the
+  message checks of §3.2; `HeaderName::CAPSULE_PROTOCOL`.
 - `whitetext`: with `h1` and the `well-known` feature,
   `server::WellKnownRoutes` wraps a service so that well-known URIs (RFC
   8615) are answered by fixed documents (`GET` and `HEAD`, 405 with
