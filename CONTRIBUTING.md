@@ -121,6 +121,7 @@ cargo clippy -p whitetext --all-targets --no-default-features --features h1,quer
 cargo clippy -p whitetext --all-targets --no-default-features --features h1,incremental --locked -- -D warnings
 cargo clippy -p whitetext --all-targets --no-default-features --features h1,cache --locked -- -D warnings
 cargo clippy -p whitetext --all-targets --no-default-features --features h1,immutable --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,stale-content --locked -- -D warnings
 cargo clippy -p whitetext-security --all-targets --no-default-features --features digest-auth --locked -- -D warnings
 cargo clippy -p whitetext-security --all-targets --no-default-features --features digest-fields --locked -- -D warnings
 cargo clippy -p whitetext-security --all-targets --no-default-features --features ece --locked -- -D warnings
