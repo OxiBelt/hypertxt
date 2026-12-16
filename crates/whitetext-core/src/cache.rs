@@ -22,6 +22,13 @@
 //! The times are [`HttpDate`]s from the caller's clock, to the second;
 //! durations are seconds that saturate at 2^31 (§1.2.2).
 //!
+//! Extensions of HTTP caching are features of their own, which add to
+//! this module:
+//!
+//! | Feature | Specification | What the policy does |
+//! |---|---|---|
+//! | `immutable` | Immutable responses (RFC 8246) | A reload (request `max-age`) does not revalidate a fresh `immutable` response: [`CachePolicy::is_immutable`] |
+//!
 //! [`is_storable`]: CachePolicy::is_storable
 //! [`before_request`]: CachePolicy::before_request
 //! [`response_head`]: CachePolicy::response_head
@@ -52,6 +59,8 @@
 //! ```
 
 mod control;
+#[cfg(feature = "immutable")]
+mod immutable;
 mod policy;
 
 use alloc::vec::Vec;
@@ -124,3 +133,8 @@ pub fn age(headers: &HeaderMap) -> Option<u64> {
 #[cfg(test)]
 #[path = "cache_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[cfg(feature = "immutable")]
+#[path = "cache/immutable_tests.rs"]
+mod immutable_tests;

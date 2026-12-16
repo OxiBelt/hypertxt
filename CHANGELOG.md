@@ -6,6 +6,17 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: immutable responses (RFC 8246) in the `cache` module,
+  with the `immutable` feature (which enables `cache`; passed through by
+  `whitetext`). `CachePolicy::before_request` serves a fresh response with
+  `Cache-Control: immutable` to a reload (a request `max-age`, such as
+  `max-age=0`) instead of revalidating it, while a force reload (request
+  `no-cache`) and a `min-fresh` beyond the lifetime still revalidate, and a
+  stale response is revalidated as before. `CachePolicy::is_immutable` tells
+  whether the directive applies: as RFC 8246 §3 asks, only for `https`
+  targets, unless `CacheOptions::immutable_over_http` allows `http` ones, and
+  only for content with a known end (a `Content-Length`, a final `chunked`
+  coding, or HTTP/2 and HTTP/3 framing).
 - The project is renamed from hypertxt to whitetext, with its repository
   (`OxiBelt/whitetext`). The crates are `whitetext`, `whitetext-core`,
   `whitetext-h1`, `whitetext-h2`, `whitetext-security`, `whitetext-ws` and the
