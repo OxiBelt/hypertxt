@@ -34,6 +34,8 @@
 //! |---|---|---|
 //! | `auth` | `whitetext::auth` (RFC 9110 §11) | `client::Authenticator` answers `401` challenges |
 //! | `cache` | `whitetext::cache` (RFC 9111) | `client::Builder::cache` with a `client::MemoryCache` |
+//! | `immutable` | `whitetext::cache` (RFC 8246) | `client::MemoryCache` serves fresh `immutable` responses to reloads |
+//! | `stale-content` | `whitetext::cache` (RFC 5861) | `client::MemoryCache` honours `stale-while-revalidate` and `stale-if-error` |
 //! | `conditional` | `whitetext::conditional` (RFC 9110 §13) | `server::check_preconditions` answers `304` and `412` |
 //! | `negotiation` | `whitetext::negotiation` (RFC 9110 §12) | `server::choose_media_type` answers `406` |
 //! | `range` | `whitetext::range` (RFC 9110 §14) | `server::respond_with_ranges` answers `206` and `416` |
@@ -60,6 +62,7 @@
 //! | `linkset` (default) | `whitetext::linkset` | Link sets (RFC 9264) |
 //! | `query` (default) | `whitetext::query` | The QUERY method's fields and checks (RFC 10008) |
 //! | `incremental` (default) | `whitetext::incremental` | Incremental forwarding of messages (RFC 10036) |
+//! | `cache-status` | `whitetext::cache_status` | The `Cache-Status` field (RFC 9211) |
 //! | `api-catalog` (default) | `whitetext::api_catalog` | API catalogs (RFC 9727) |
 //!
 //! HTTP extensions are features too, off by default; each enables the
