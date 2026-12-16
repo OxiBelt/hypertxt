@@ -16,10 +16,10 @@
 //! `max-age` or `min-fresh` and without `max-stale` wants no stale
 //! response (§5.2.1.1, §5.2.1.3), so `stale-while-revalidate` does not
 //! serve it; on errors, as for a disconnected cache (§4.2.4), a request
-//! `max-age` bounds the age of what is served instead. The `Warning` field that RFC 5861
-//! asks stale responses to carry was obsoleted by RFC 9111 and is not
-//! added; stale responses carry their `Age`. Directive arguments that are
-//! not `delta-seconds` are ignored.
+//! `max-age` bounds the age of what is served instead. The `Warning`
+//! field that RFC 5861 asks stale responses to carry was obsoleted by RFC
+//! 9111 and is not added; stale responses carry their `Age`. Directive
+//! arguments that are not `delta-seconds` are ignored.
 
 use super::CacheControl;
 use super::policy::CachePolicy;
