@@ -298,6 +298,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ws_uri"
+path = "fuzz_targets/ws_uri.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "core_query"
 path = "fuzz_targets/core_query.rs"
 test = false
