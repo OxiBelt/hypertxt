@@ -65,11 +65,15 @@ fn same_representation(stored: &HeaderMap, head: &HeaderMap, stored_length: u64)
     let mut lengths = head.get_all(HeaderName::CONTENT_LENGTH);
     let length_matches = match (lengths.next(), lengths.next()) {
         (None, _) => true,
+        // Digits only: `str::parse` would also take a sign.
         (Some(length), None) => {
-            core::str::from_utf8(length.as_bytes())
-                .ok()
-                .and_then(|text| text.parse::<u64>().ok())
-                == Some(stored_length)
+            let digits = length.as_bytes();
+            !digits.is_empty()
+                && digits.iter().all(u8::is_ascii_digit)
+                && core::str::from_utf8(digits)
+                    .ok()
+                    .and_then(|text| text.parse::<u64>().ok())
+                    == Some(stored_length)
         }
         (Some(_), Some(_)) => false,
     };
