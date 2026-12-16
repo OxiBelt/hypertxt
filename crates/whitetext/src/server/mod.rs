@@ -195,7 +195,7 @@ pub struct Upgraded<T> {
     /// Bytes already received from the peer in the new protocol.
     pub read_buf: Vec<u8>,
     /// Where the response asked the connection to go.
-    #[cfg_attr(not(feature = "ws"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "ws", feature = "capsule")), allow(dead_code))]
     pub(crate) claim: Option<crate::body::Claim>,
 }
 
@@ -209,25 +209,22 @@ impl<T: std::fmt::Debug> std::fmt::Debug for Upgraded<T> {
     }
 }
 
-#[cfg(feature = "ws")]
+#[cfg(any(feature = "ws", feature = "capsule"))]
 impl<T> Upgraded<T>
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
 {
-    /// Hands the connection to the [`websocket::Upgrade`] of the response
-    /// that switched protocols, as [`Server`] does before it calls the
-    /// [`on_upgrade`](Builder::on_upgrade) hook. Gives the connection
-    /// back when the response did not come from
-    /// [`Accept`](crate::websocket::Accept); if its `Upgrade` was dropped,
-    /// the connection is closed.
-    ///
-    /// [`websocket::Upgrade`]: crate::websocket::Upgrade
+    /// Hands the connection to the `Upgrade` of the response that
+    /// switched protocols, as [`Server`] does before it calls the
+    /// [`on_upgrade`](Builder::on_upgrade) hook: that of a WebSocket
+    /// `Accept` (feature `ws`) or a Capsule Protocol `Accept` (feature
+    /// `capsule`). Gives the connection back when the response came from
+    /// neither; if its `Upgrade` was dropped, the connection is closed.
     pub fn deliver(mut self) -> Option<Self> {
         match self.claim.take() {
             Some(claim) => {
-                // A WebSocket whose `Upgrade` is gone is dropped: the
-                // connection switched to it, so no other protocol can
-                // take over.
+                // A connection whose `Upgrade` is gone is dropped: it
+                // switched to that protocol, so no other can take over.
                 let _ = claim.send((Box::new(self.io), self.read_buf));
                 None
             }
@@ -511,7 +508,7 @@ impl Server {
                 let Ok(Some(upgraded)) = served else {
                     return;
                 };
-                #[cfg(feature = "ws")]
+                #[cfg(any(feature = "ws", feature = "capsule"))]
                 let Some(upgraded) = upgraded.deliver() else {
                     return;
                 };

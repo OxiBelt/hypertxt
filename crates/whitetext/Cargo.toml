@@ -143,7 +143,9 @@ proxy-status = ["sf", "whitetext-core/proxy-status"]
 cdn-loop = ["proxy-status", "whitetext-core/cdn-loop"]
 # Well-known URIs (RFC 8615): `whitetext::well_known`.
 well-known = ["whitetext-core/well-known"]
-# The Capsule Protocol and HTTP Datagrams (RFC 9297): `whitetext::capsule`;
+# The Capsule Protocol and HTTP Datagrams (RFC 9297): `whitetext::capsule`,
+# and with `h1` its tunnels over HTTP/1.1 `Upgrade` and, with
+# `extended-connect`, `h2c`: `capsule::Accept` and `Client::open_tunnel`;
 # enables `sf`.
 capsule = ["sf", "whitetext-core/capsule"]
 

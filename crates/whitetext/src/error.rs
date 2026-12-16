@@ -74,6 +74,16 @@ pub enum ErrorKind {
     /// closed, or a control frame is invalid.
     #[cfg(feature = "ws")]
     WebSocketSend(whitetext_ws::conn::SendError),
+    /// A Capsule Protocol data stream is malformed (it ended inside a
+    /// capsule, RFC 9297 §3.3), a capsule is too large to encode, or the
+    /// response that opened a tunnel breaks the protocol (§3.2).
+    #[cfg(feature = "capsule")]
+    Capsule(whitetext_core::capsule::CapsuleError),
+    /// The server did not switch to the protocol of a tunnel: its final
+    /// response, without the body. Over HTTP/1.1 a tunnel needs 101
+    /// (Switching Protocols), over HTTP/2 a 2xx status.
+    #[cfg(feature = "capsule")]
+    TunnelRefused(Box<whitetext_core::ResponseHead>),
 }
 
 impl Error {
@@ -146,6 +156,13 @@ impl From<whitetext_ws::conn::SendError> for Error {
     }
 }
 
+#[cfg(feature = "capsule")]
+impl From<whitetext_core::capsule::CapsuleError> for Error {
+    fn from(error: whitetext_core::capsule::CapsuleError) -> Self {
+        Self::new(ErrorKind::Capsule(error))
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
@@ -175,6 +192,10 @@ impl fmt::Display for Error {
             ErrorKind::WebSocket(error) => error.fmt(f),
             #[cfg(feature = "ws")]
             ErrorKind::WebSocketSend(error) => error.fmt(f),
+            #[cfg(feature = "capsule")]
+            ErrorKind::Capsule(error) => write!(f, "Capsule Protocol error: {error}"),
+            #[cfg(feature = "capsule")]
+            ErrorKind::TunnelRefused(head) => write!(f, "tunnel refused with {}", head.status),
         }
     }
 }
@@ -197,6 +218,8 @@ impl std::error::Error for Error {
             ErrorKind::WebSocket(error) => Some(error),
             #[cfg(feature = "ws")]
             ErrorKind::WebSocketSend(error) => Some(error),
+            #[cfg(feature = "capsule")]
+            ErrorKind::Capsule(error) => Some(error),
             _ => None,
         }
     }
