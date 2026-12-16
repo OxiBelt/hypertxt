@@ -90,6 +90,9 @@ pub(super) fn revalidate_in_background(
                             read = read.saturating_add(data.len());
                         }
                         if read > cache.max_body {
+                            // Too large to keep: the origin replaced the
+                            // stored response, which goes too.
+                            cache.remove(id);
                             break;
                         }
                     }
