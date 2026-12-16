@@ -72,7 +72,8 @@ cache-groups = ["cache", "sf", "whitetext-core/cache-groups"]
 # with `h1` `server::LiveContent`, which serves growing content.
 live-ranges = ["range", "whitetext-core/live-ranges"]
 # Memento (RFC 7089), time-based access to past states of resources:
-# `whitetext::memento`.
+# `whitetext::memento`, and with `h1` a TimeGate and TimeMap in the server
+# and `client::Client::get_memento`.
 memento = ["link", "whitetext-core/memento"]
 # Conditional requests (RFC 9110 §13): `whitetext::conditional`, and
 # `server::check_preconditions` (with `h1`).

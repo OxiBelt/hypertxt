@@ -90,6 +90,8 @@ mod h2;
 mod informational;
 #[cfg(feature = "live-ranges")]
 mod live;
+#[cfg(feature = "memento")]
+mod memento;
 #[cfg(feature = "mutual")]
 mod mutual;
 #[cfg(feature = "negotiation")]
@@ -135,6 +137,8 @@ pub use early_data::RejectEarlyData;
 pub use informational::Informational;
 #[cfg(feature = "live-ranges")]
 pub use live::LiveContent;
+#[cfg(feature = "memento")]
+pub use memento::{timegate_response, timemap_response};
 #[cfg(feature = "mutual")]
 pub use mutual::{DEFAULT_MAX_MUTUAL_SESSIONS, RequireMutual};
 #[cfg(feature = "negotiation")]

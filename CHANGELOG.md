@@ -6,6 +6,15 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: Memento (RFC 7089) with `h1` and the `memento` feature.
+  `server::timegate_response` answers a TimeGate request with the `302` to the
+  closest Memento (`400` for an invalid `Accept-Datetime`, `404` without
+  Mementos), `server::timemap_response` serves a `TimeMap` as
+  `application/link-format`; both answer `405` to methods other than `GET`
+  and `HEAD`. `client::Client::get_memento` sends `Accept-Datetime` and
+  follows redirects and an Original Resource's `timegate` link to the
+  Memento, at most `client::MAX_MEMENTO_REQUESTS` requests, and returns the
+  last response with its Memento links in `client::MementoResponse`.
 - `whitetext-core`: Memento (RFC 7089), time-based access to past states of
   resources, in the `memento` module with the `memento` feature (which
   enables `link`; passed through by `whitetext`). `accept_datetime`,
