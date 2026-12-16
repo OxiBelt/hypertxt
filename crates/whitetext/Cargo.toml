@@ -53,6 +53,16 @@ auth = ["whitetext-core/auth"]
 # HTTP caching (RFC 9111): `whitetext::cache`, and `client::MemoryCache`
 # for `client::Builder::cache` (with `h1`).
 cache = ["whitetext-core/cache"]
+# Immutable responses (RFC 8246): `whitetext::cache` honours `immutable`, and
+# so does `client::MemoryCache` on a reload.
+immutable = ["cache", "whitetext-core/immutable"]
+# Serving stale responses (RFC 5861): `whitetext::cache` honours
+# `stale-while-revalidate` and `stale-if-error`, and so does
+# `client::MemoryCache`.
+stale-content = ["cache", "whitetext-core/stale-content"]
+# The `Cache-Status` field (RFC 9211): `whitetext::cache_status`, and with
+# `cache` a member for `client::MemoryCache` (`MemoryCache::cache_status`).
+cache-status = ["sf", "whitetext-core/cache-status"]
 # Conditional requests (RFC 9110 §13): `whitetext::conditional`, and
 # `server::check_preconditions` (with `h1`).
 conditional = ["whitetext-core/conditional"]
@@ -122,6 +132,35 @@ tcn = ["whitetext-core/tcn"]
 query = ["sf", "whitetext-core/query"]
 # Incremental forwarding (RFC 10036): `whitetext::incremental`; enables `sf`.
 incremental = ["sf", "whitetext-core/incremental"]
+# The `Forwarded` field of proxies (RFC 7239): `whitetext::forwarded`.
+forwarded = ["whitetext-core/forwarded"]
+# The `Proxy-Status` field (RFC 9209, RFC 9532): `whitetext::proxy_status`;
+# enables `sf`.
+proxy-status = ["sf", "whitetext-core/proxy-status"]
+# Loop detection in CDNs (RFC 8586): `whitetext::cdn_loop`, and with `h1`
+# `server::DetectCdnLoop`, which answers loops with `Proxy-Status`, so it
+# enables `proxy-status`.
+cdn-loop = ["proxy-status", "whitetext-core/cdn-loop"]
+# Well-known URIs (RFC 8615): `whitetext::well_known`.
+well-known = ["whitetext-core/well-known"]
+# The Capsule Protocol and HTTP Datagrams (RFC 9297): `whitetext::capsule`,
+# and with `h1` its tunnels over HTTP/1.1 `Upgrade` and, with
+# `extended-connect`, `h2c`: `capsule::Accept` and `Client::open_tunnel`;
+# enables `sf`.
+capsule = ["sf", "whitetext-core/capsule"]
+# Proxying UDP in HTTP (RFC 9298): `whitetext::connect_udp`, and with `h1`
+# UDP tunnels: `Client::connect_udp` and the `server::UdpProxy` service,
+# which reports failures in `Proxy-Status`; enables `capsule` and
+# `proxy-status`.
+connect-udp = ["capsule", "proxy-status", "whitetext-core/connect-udp"]
+# Proxying IP in HTTP (RFC 9484): `whitetext::connect_ip`, without I/O. The
+# client and server wait for TLS, which IP proxying requires (§4); enables
+# `capsule`.
+connect-ip = ["capsule", "whitetext-core/connect-ip"]
+# Binary Representation of HTTP Messages (RFC 9292): `whitetext::bhttp`,
+# with conversions from and to requests and responses, and with `h1`
+# `Client::send_binary`.
+bhttp = ["whitetext-core/bhttp"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `whitetext::security`

@@ -192,9 +192,47 @@ configuration:
   from a proxied backend and httpd none on HTTP/1.1, so those have no
   hints scenarios.
 
+## Proxy and tunnel scenarios
+
+[`proxy.py`](proxy.py) defines the scenarios of intermediaries, for the
+cleartext protocols whitetext has (`http1`, `h2c`). Their server is
+`whitetext-e2e proxy-server` (`crates/whitetext-e2e/src/proxy.rs`), which
+the harness starts per protocol as `whitetext-proxy-<protocol>`: a CDN-loop
+check, well-known routes and a UDP proxy wrapped around a few routes.
+
+- **Well-known URIs** (RFC 8615): curl and the whitetext client `GET
+  /.well-known/whitetext-e2e` and get its document; curl's `POST` there gets
+  405.
+- **CDN-Loop** (RFC 8586): curl sends `CDN-Loop: other.example,
+  whitetext-e2e` and gets 502 with `Proxy-Status: whitetext-e2e;
+  error=proxy_loop_detected`.
+- **Proxy-Status** (RFC 9209): curl's `GET /unreachable`, which the peer
+  forwards to a `.invalid` host, gets 502 with `error=dns_error`.
+- **Binary HTTP** (RFC 9292): the harness encodes a binary `GET` of the
+  suite's file with its own encoder, curl posts it to `/gateway` as
+  `message/bhttp`, the peer sends it to the suite's server with
+  `Client::send_binary` and answers with the binary response, which the
+  harness decodes: 200 with `BODY`.
+- **UDP proxying** (RFC 9298): `whitetext-e2e udp-client` opens a tunnel
+  with the default template to the UDP echo on the peer's loopback
+  (`127.0.0.1:9000`, the only destination it allows), sends `BODY` and
+  expects `echo:` and `BODY` back; over `h2c` with the extended `CONNECT`.
+- **Through the suites' proxies**: nginx and httpd proxy port 8083 to
+  `whitetext-proxy-http1` over HTTP/1.1, adding a `Forwarded` element
+  (RFC 7239: `for` the client's address, `by` an obfuscated `_nginx` or
+  `_httpd`, `proto`) and passing `Upgrade: connect-udp` on (nginx with
+  `$http_upgrade`, httpd with `upgrade=connect-udp`). curl's `GET
+  /forwarded` gets the element as whitetext parsed and wrote it, and the
+  whitetext UDP client tunnels through them. Neither proxy forwards an
+  HTTP/2 extended `CONNECT`, so `h2c` tunnels reach the peer directly.
+
 The httpd suite uses the Debian image of httpd: mod_dav_fs keeps dead
 properties in a database of APR's default DBM driver, which the Alpine
 image lacks.
+
+The peer's proxy commands are `proxy-server <capability> <port>` and
+`udp-client <capability> <template> <target>`, which prints the echo, a
+newline and the HTTP version.
 
 The peer's extension commands are `dav-server <capability> <port> <root>`
 (the harness starts one per protocol, as `whitetext-dav-<protocol>`, on an
