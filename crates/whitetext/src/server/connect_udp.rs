@@ -82,7 +82,8 @@ type Allow = Arc<dyn Fn(SocketAddr) -> bool + Send + Sync>;
 ///     Response::new(ResponseHead::new(StatusCode::NOT_FOUND), Body::empty())
 /// })
 /// .allow(|addr| addr.port() == 53 && !addr.ip().is_loopback());
-/// Server::builder().extended_connect(true).bind("0.0.0.0:8080").await?.serve(proxy).await?;
+/// // HTTP/1.1 upgrades only; for h2c add `Builder::extended_connect(true)`.
+/// Server::bind("0.0.0.0:8080").await?.serve(proxy).await?;
 /// # Ok(())
 /// # }
 /// ```
