@@ -91,14 +91,7 @@ fn request(input: &mut Input<'_>, known: bool) -> Result<BinaryRequest, InvalidM
     let (headers, protocol) = section(input, known, Pseudo::Request)?;
     head.headers = headers;
     head.protocol = protocol;
-    // The rules of the HTTP/2 pseudo-header fields (RFC 9113 §8.3.1).
-    let tunnel = head.method == Method::CONNECT && head.protocol.is_none();
-    let valid = if tunnel {
-        head.scheme.is_none() && head.path.is_none() && head.authority.is_some()
-    } else {
-        head.scheme.is_some() && head.path.is_some()
-    };
-    if !valid {
+    if !valid_control_data(&head) {
         return Err(InvalidMessage("invalid request control data"));
     }
     let content = content(input, known)?;
@@ -108,6 +101,17 @@ fn request(input: &mut Input<'_>, known: bool) -> Result<BinaryRequest, InvalidM
         content,
         trailers,
     })
+}
+
+/// Whether the control data follow the rules of the HTTP/2 pseudo-header
+/// fields (§3.4, RFC 9113 §8.3.1): a `CONNECT` request (without a
+/// protocol) has only an authority; others have a scheme and a path.
+pub(super) fn valid_control_data(head: &RequestHead) -> bool {
+    if head.method == Method::CONNECT && head.protocol.is_none() {
+        head.scheme.is_none() && head.path.is_none() && head.authority.is_some()
+    } else {
+        head.scheme.is_some() && head.path.is_some()
+    }
 }
 
 fn optional<T, E>(

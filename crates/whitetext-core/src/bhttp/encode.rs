@@ -26,8 +26,15 @@ impl BinaryRequest {
     /// trailer fields, without padding or truncation. Connection-specific
     /// fields and those that `Connection` names are left out (§3.6).
     ///
+    /// The control data must follow the HTTP/2 rules (§3.4): a `CONNECT`
+    /// request without a protocol has only an authority, others have a
+    /// scheme and a path.
+    ///
     /// [`RequestHead::protocol`]: crate::RequestHead::protocol
     pub fn encode(&self, framing: Framing, out: &mut Vec<u8>) -> Result<(), InvalidMessage> {
+        if !super::decode::valid_control_data(&self.head) {
+            return Err(InvalidMessage("invalid request control data"));
+        }
         let known = framing == Framing::KnownLength;
         push_varint(if known { 0 } else { 2 }, out)?;
         let head = &self.head;

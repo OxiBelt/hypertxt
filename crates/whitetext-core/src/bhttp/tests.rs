@@ -294,6 +294,20 @@ fn invalid_messages() {
             .encode(Framing::KnownLength, &mut Vec::new())
             .is_err()
     );
+    // Neither can a request without a scheme, or a CONNECT with a path.
+    let no_scheme = BinaryRequest::new(RequestHead::new(Method::GET, PathAndQuery::ROOT));
+    assert!(
+        no_scheme
+            .encode(Framing::KnownLength, &mut Vec::new())
+            .is_err()
+    );
+    let mut connect = RequestHead::new(Method::CONNECT, PathAndQuery::ROOT);
+    connect.authority = Some(Authority::from_bytes(b"example.com:443").unwrap());
+    assert!(
+        BinaryRequest::new(connect)
+            .encode(Framing::KnownLength, &mut Vec::new())
+            .is_err()
+    );
 }
 
 #[test]
