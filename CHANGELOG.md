@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: `well_known` refuses the names `.` and `..`, and
+  `Proxy-Status` refuses members named by an empty String. `whitetext`:
+  a `WellKnownRoutes` document answers only at its own URI (404 below
+  it); `proxy_status::error_type` maps an unusable local address to
+  `proxy_internal_error` and a name that resolves to no address to
+  `dns_error`.
 - `whitetext-core`: `cdn_loop::count` no longer treats a quote as the
   start of a quoted string, so an unterminated one on another line cannot
   hide this CDN's entry; `Forwarded::push` ignores elements without

@@ -106,8 +106,9 @@ impl Forwarding {
         self
     }
 
-    /// Whether to add `host`, the authority the request was sent to: its
-    /// `Host` field, or the authority of its target.
+    /// Whether to add `host`, the authority the request was sent to: the
+    /// authority of its target (absolute or authority form, or `:authority`)
+    /// if it has one, its `Host` field otherwise (RFC 9112 §3.2.2).
     pub fn host(mut self, enabled: bool) -> Self {
         self.host = enabled;
         self
