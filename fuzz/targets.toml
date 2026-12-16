@@ -241,6 +241,10 @@ sources = ["crates/whitetext-ws/src/lib.rs", "crates/whitetext-ws/src/handshake.
 topic = "ws"
 sources = ["crates/whitetext-ws/src/lib.rs", "crates/whitetext-ws/src/conn.rs", "crates/whitetext-ws/src/conn_tests.rs", "crates/whitetext-ws/src/frame.rs"]
 
+[targets.ws_uri]
+topic = "ws"
+sources = ["crates/whitetext-ws/src/lib.rs", "crates/whitetext-ws/src/uri.rs", "crates/whitetext-ws/src/uri_tests.rs", "crates/whitetext-core/src/uri.rs", "crates/whitetext-core/src/uri/**", "crates/whitetext-core/src/message.rs"]
+
 [targets.webdav_xml]
 topic = "extensions"
 sources = ["crates/whitetext-core/src/**"]

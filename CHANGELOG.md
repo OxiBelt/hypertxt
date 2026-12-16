@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext_ws::uri`: `WebSocketUri` parses `ws` and `wss` URIs (RFC 6455
+  §3), refusing fragments, and gives the host, the port, the resource name,
+  the secure flag and the request head of the handshake; `well_known_name`
+  and `WebSocketUri::well_known` read and build their well-known URIs (RFC
+  8307, RFC 8615).
 - The project is renamed from hypertxt to whitetext, with its repository
   (`OxiBelt/whitetext`). The crates are `whitetext`, `whitetext-core`,
   `whitetext-h1`, `whitetext-h2`, `whitetext-security`, `whitetext-ws` and the
