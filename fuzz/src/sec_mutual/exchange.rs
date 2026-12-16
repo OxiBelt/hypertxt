@@ -42,6 +42,7 @@ use super::session;
 use super::{wire_challenge, wire_credentials};
 use crate::input::{Input, put_short_field};
 use hypertxt_core::encoding::BASE64;
+use hypertxt_core::ext_value::ExtValue;
 use hypertxt_security::crypto::pake::{KamGroup, KamSecret};
 use hypertxt_security::crypto::{CryptoProvider, HashFunction};
 use hypertxt_security::mutual::{
@@ -206,17 +207,25 @@ pub(super) fn exchange(input: &mut Input<'_>) {
         || c.path
             .as_ref()
             .is_some_and(|p| p.chars().any(char::is_control));
+    // A `path` other than ASCII is sent in the RFC 8187 syntax, which may
+    // exceed what clients read by default; an ASCII one of a short field
+    // never does.
+    let too_long = c.path.as_ref().is_some_and(|p| {
+        !p.is_ascii() && ExtValue::new(p.clone()).encode().len() > Limits::DEFAULT.max_string_len
+    });
     let server = match &*server {
         Ok(server) => {
-            assert!(!malformed);
+            assert!(!malformed && !too_long);
             server
         }
         Err(e) => {
             if s.vh.is_none() {
                 assert_eq!(*e, Error::ValidationUnavailable);
-            } else {
-                assert!(malformed);
+            } else if malformed {
                 assert_eq!(*e, Error::Malformed);
+            } else {
+                assert!(too_long);
+                assert_eq!(*e, Error::TooLong);
             }
             return;
         }
