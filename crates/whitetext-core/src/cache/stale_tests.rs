@@ -171,6 +171,11 @@ fn requests_that_want_fresh_responses_are_not_served_stale() {
             "{control}"
         );
     }
+    // An invalid `max-stale` is ignored.
+    assert_eq!(
+        policy.before_request(&get(Some("max-age=100, max-stale=soon")), at(70)),
+        BeforeRequest::Revalidate
+    );
     // `max-stale` allows stale responses again.
     assert_eq!(
         policy.before_request(&get(Some("max-age=100, max-stale=5")), at(70)),
