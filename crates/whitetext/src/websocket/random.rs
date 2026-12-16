@@ -5,8 +5,8 @@
 //!
 //! Both come from the operating system through `getrandom`. A key that
 //! cannot be drawn fails the handshake, and so does the first batch of
-//! masking keys, drawn before the connection starts (over HTTP/2, before
-//! the request). If a later batch still fails, the connection goes on
+//! masking keys, drawn before the handshake request over HTTP/1.1 and
+//! HTTP/2 alike. If a later batch still fails, the connection goes on
 //! with keys from SipHash, keyed with the random keys of the standard
 //! library's `RandomState`, over a counter, rather than stop
 //! mid-connection.
