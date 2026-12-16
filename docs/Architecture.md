@@ -705,6 +705,19 @@ separately; the 102 (Processing) status it defined was removed by RFC
 | `whitetext::webdav::DavClient` (Tokio) | The WebDAV and binding methods on `Client`, with `If` conditions, `DAV:error` conditions and 207 answers reported as errors, XML limits and a response body size limit | Done |
 | `whitetext::webdav::FileSystem` (Tokio) | A class 1 and 2 WebDAV `Service` over a directory: `GET`, `HEAD`, `PUT` (written to a temporary file and renamed), `DELETE`, `MKCOL`, `COPY`, `MOVE`, `PROPFIND` (depth 0 and 1), `PROPPATCH` with dead properties kept in memory, `If` entity tags and lock tokens; `LOCK` (new, refresh, unmapped paths) and `UNLOCK` on a `LockTable` in memory, with 423 and `DAV:lock-token-submitted` for writes without the tokens, `DAV:lockdiscovery` and `DAV:supportedlock`, lock count and timeout limits; paths are decoded once and checked segment by segment, symbolic links below the root and names Windows cannot hold (device names, on Windows) are refused, and request, upload, listing and property sizes are bounded | Done |
 
+## Caching extensions
+
+Extensions of HTTP caching (RFC 9111) extend the `cache` module of
+`whitetext-core`, each behind a Cargo feature of its own that enables
+`cache` and that the `whitetext` crate passes through, adding what its
+`client::MemoryCache` does with it. The policy stays sans-I/O: it decides
+from request and response heads and the caller's clock, and the client's
+cache acts on its decisions.
+
+| Feature | Specification | Policy (`whitetext-core`) | Client cache (`whitetext`) |
+|---|---|---|---|
+| `immutable` | Immutable responses (RFC 8246) | A fresh response with `immutable` is not revalidated on a reload (request `max-age`), only on a force reload (`no-cache`); honoured for `https` targets and content with a known end (§3), for `http` targets only with `CacheOptions::immutable_over_http` | Planned |
+
 ## Smaller extensions
 
 These follow the same split, each in a module of `whitetext-core` that

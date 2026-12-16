@@ -6,6 +6,17 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: immutable responses (RFC 8246) in the `cache` module,
+  with the `immutable` feature (which enables `cache`; passed through by
+  `whitetext`). `CachePolicy::before_request` serves a fresh response with
+  `Cache-Control: immutable` to a reload (a request `max-age`, such as
+  `max-age=0`) instead of revalidating it, while a force reload (request
+  `no-cache`) and a `min-fresh` beyond the lifetime still revalidate, and a
+  stale response is revalidated as before. `CachePolicy::is_immutable` tells
+  whether the directive applies: as RFC 8246 §3 asks, only for `https`
+  targets, unless `CacheOptions::immutable_over_http` allows `http` ones, and
+  only for content with a known end (a `Content-Length`, a final `chunked`
+  coding, or HTTP/2 and HTTP/3 framing).
 - The WebSocket client of `whitetext` (feature `ws`) draws its
   `Sec-WebSocket-Key` nonces and masking keys from the operating system
   through `getrandom` (RFC 6455 §10.3), instead of SipHash over a counter;

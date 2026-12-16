@@ -34,6 +34,7 @@
 //! |---|---|---|
 //! | `auth` | `whitetext::auth` (RFC 9110 §11) | `client::Authenticator` answers `401` challenges |
 //! | `cache` | `whitetext::cache` (RFC 9111) | `client::Builder::cache` with a `client::MemoryCache` |
+//! | `immutable` | `whitetext::cache` (RFC 8246) | `client::MemoryCache` serves fresh `immutable` responses to reloads |
 //! | `conditional` | `whitetext::conditional` (RFC 9110 §13) | `server::check_preconditions` answers `304` and `412` |
 //! | `negotiation` | `whitetext::negotiation` (RFC 9110 §12) | `server::choose_media_type` answers `406` |
 //! | `range` | `whitetext::range` (RFC 9110 §14) | `server::respond_with_ranges` answers `206` and `416` |

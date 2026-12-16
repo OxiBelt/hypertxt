@@ -18,6 +18,7 @@
 //! |---|---|---|
 //! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
 //! | `cache` | `cache` | HTTP caching (RFC 9111) |
+//! | `immutable` | `cache` | Immutable responses (RFC 8246); enables `cache` |
 //! | `conditional` | `conditional` | Conditional requests (RFC 9110 §13) |
 //! | `negotiation` | `negotiation` | Content negotiation (RFC 9110 §12) |
 //! | `range` | `range` | Range requests (RFC 9110 §14) |

@@ -25,6 +25,9 @@ all-features = true
 auth = []
 # HTTP caching (RFC 9111): `whitetext_core::cache`.
 cache = []
+# Immutable responses (RFC 8246): the `immutable` directive in
+# `whitetext_core::cache`.
+immutable = ["cache"]
 # Conditional requests (RFC 9110 §13): `whitetext_core::conditional`.
 conditional = []
 # Content negotiation (RFC 9110 §12): `whitetext_core::negotiation`.

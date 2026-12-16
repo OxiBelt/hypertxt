@@ -53,6 +53,9 @@ auth = ["whitetext-core/auth"]
 # HTTP caching (RFC 9111): `whitetext::cache`, and `client::MemoryCache`
 # for `client::Builder::cache` (with `h1`).
 cache = ["whitetext-core/cache"]
+# Immutable responses (RFC 8246): `whitetext::cache` honours `immutable`, and
+# so does `client::MemoryCache` on a reload.
+immutable = ["cache", "whitetext-core/immutable"]
 # Conditional requests (RFC 9110 §13): `whitetext::conditional`, and
 # `server::check_preconditions` (with `h1`).
 conditional = ["whitetext-core/conditional"]

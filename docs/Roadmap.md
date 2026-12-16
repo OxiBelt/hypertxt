@@ -10,6 +10,7 @@
 | Header fields | Optional field syntaxes of `whitetext-core`: Structured Fields, links, content disposition, origins and related RFCs | In progress |
 | High-level API | `whitetext`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
 | HTTP extensions | RFC 8441, RFC 9218, RFC 7838, RFC 8336 as cargo features | In progress |
+| Caching extensions | RFC 8246, RFC 5861, RFC 9211, RFC 9213, RFC 9875 on the RFC 9111 cache; RFC 8673, RFC 7089 | In progress |
 | WebSocket | `whitetext-ws`: RFC 6455 over HTTP/1.1 and HTTP/2 (RFC 8441), and the `whitetext` API | `ws://` done over HTTP/1.1 and `h2c`, in the Docker end-to-end matrix; `wss://` waits for browntls |
 | HTTP/3 | `whitetext-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
@@ -131,6 +132,17 @@ the `whitetext` crate adds the Tokio API on top. It lands in this order:
 | QUERY in the high-level API | RFC 10008: `Client::query`, `server::query`, client caching keyed on the content (`cache`), end-to-end scenarios | Done |
 | Incremental forwarding | RFC 10036: `Incremental` field and refusals, `incremental` module (sans-I/O) | Done |
 | Incremental forwarding in the high-level API | RFC 10036: streaming both ways without buffering, end-to-end scenarios | Done |
+
+## Caching extensions
+
+Extensions of HTTP caching and related RFCs, each a Cargo feature with a
+sans-I/O part in `whitetext-core` and the Tokio part in `whitetext`
+([Caching extensions](Architecture.md#caching-extensions)):
+
+| Step | Scope | Status |
+|---|---|---|
+| Immutable responses | RFC 8246: `immutable` in the cache policy | Sans-I/O done |
+| Immutable responses in the client | RFC 8246: `MemoryCache` on reloads | Planned |
 
 ## HTTP/3
 
