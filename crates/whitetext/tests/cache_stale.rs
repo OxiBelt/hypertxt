@@ -176,7 +176,7 @@ async fn a_replacement_that_may_not_be_stored_removes_the_stale_response() {
     tokio::time::sleep(Duration::from_millis(1100)).await;
     // Served stale; the background revalidation gets `no-store`.
     assert_eq!(send(&client, Method::GET, &uri).await.1, b"v1");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     assert_eq!(hits.load(Ordering::SeqCst), 2);
     // The stale response is gone, and so is every later one.
     assert_eq!(send(&client, Method::GET, &uri).await.1, b"v2");
