@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the cache policy no longer stores 226 (IM Used)
+  responses, which only a cache that knows their instance manipulations may
+  use (RFC 3229 §10.6); before, a 226 with explicit freshness was storable and
+  could answer a later request that did not ask for a delta. An `im`
+  directive does not lift `no-store` (§10.8.2). With `delta` and `cache`,
+  `delta::retain` reads the `retain` hint of a response (§10.8.1) as a
+  `delta::Retain`, whose `is_base_at` tells whether its instance is still
+  worth naming as a delta base.
 - `whitetext`: Memento (RFC 7089) with `h1` and the `memento` feature.
   `server::timegate_response` answers a TimeGate request with the `302` to the
   closest Memento (`400` for an invalid `Accept-Datetime`, `404` without

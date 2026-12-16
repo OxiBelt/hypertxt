@@ -184,6 +184,19 @@ fn storable() {
         &req,
         response(299, &[(CC, "max-age=5, must-understand")])
     ));
+    // 226 (IM Used): never, since the cache knows no instance
+    // manipulation (RFC 3229 §10.6), and `im` does not lift `no-store`.
+    for control in [
+        "max-age=60",
+        "public, max-age=60",
+        "max-age=60, must-understand",
+        "no-store, im, max-age=30",
+    ] {
+        let mut res = ResponseHead::new(StatusCode::IM_USED);
+        res.headers.append(CC, HeaderValue::from_static(control));
+        assert!(!storable(&private, &req, res.clone()), "{control}");
+        assert!(!storable(&shared, &req, res), "{control}");
+    }
     // private.
     assert!(storable(&private, &req, response(302, &[(CC, "private")])));
     assert!(!storable(&shared, &req, response(200, &[(CC, "private")])));
