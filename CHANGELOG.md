@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with the `cache-groups` feature, `client::MemoryCache`
+  invalidates cache groups (RFC 9875): invalidating a stored response after an
+  unsafe request (RFC 9111 §4.4) also invalidates the responses of the same
+  origin that share one of its `Cache-Groups`, and a response to an unsafe
+  request invalidates the groups named in its `Cache-Group-Invalidation` for
+  the origin of the request's target. Neither cascades further.
 - `whitetext-core`: cache groups (RFC 9875) in the `cache` module, with the
   `cache-groups` feature (which enables `cache` and `sf`; passed through by
   `whitetext`). `cache::groups` reads `Cache-Groups` and

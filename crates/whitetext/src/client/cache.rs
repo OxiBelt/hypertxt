@@ -3,6 +3,8 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+#[cfg(feature = "cache-groups")]
+use whitetext_core::cache::group_invalidations;
 use whitetext_core::cache::{
     BeforeRequest, CacheControl, CacheKey, CacheOptions, CachePolicy, Revalidation, invalidated,
 };
@@ -13,12 +15,21 @@ use whitetext_core::{
 };
 
 use super::{Client, Commit, Confirmation, OnInformational, Source};
+#[cfg(feature = "stale-content")]
+#[path = "cache_background.rs"]
+mod background;
+#[path = "cache_handling.rs"]
+mod handling;
 #[cfg(feature = "cache-status")]
 #[path = "cache_status.rs"]
 mod status;
+
 use crate::body::{Body, Frame};
 use crate::clock;
 use crate::error::Error;
+#[cfg(feature = "stale-content")]
+use background::revalidate_in_background;
+use handling::{Handling, Miss, Reason, ttl};
 use tokio::sync::oneshot;
 
 /// Request fields with which the caller validates or selects on its own:
@@ -80,6 +91,13 @@ const OWN_PRECONDITIONS: [HeaderName; 6] = [
 /// the targeted fields of [`CacheOptions::targets`]: a cache that serves
 /// as a CDN would set `[HeaderName::CDN_CACHE_CONTROL]`. A client's cache
 /// is no CDN, so the list is empty unless set.
+///
+/// With the `cache-groups` feature (RFC 9875), invalidating a stored
+/// response (§4.4 of RFC 9111, after a successful unsafe request)
+/// invalidates the responses of the same origin that share one of its
+/// `Cache-Groups`, and a response to an unsafe request invalidates the
+/// groups of its `Cache-Group-Invalidation` for the origin of the
+/// request's target, whatever its status. Neither cascades further.
 ///
 /// A private cache serves stored responses whatever the request's
 /// credentials: do not share one between users. When the cache holds
@@ -289,8 +307,33 @@ impl MemoryCache {
 
     /// Drops the responses stored for `uri`, whatever their request
     /// content.
+    /// With `cache-groups`, the responses that share a group with one of
+    /// them go too, without cascading further (RFC 9875 §2.2.1).
     fn invalidate(&self, uri: &Reference) {
-        self.lock().remove_where(|entry| entry.key.uri() == uri);
+        let mut store = self.lock();
+        #[cfg(feature = "cache-groups")]
+        let grouped: Vec<(CacheKey, Vec<String>)> = store
+            .entries
+            .iter()
+            .filter(|entry| entry.key.uri() == uri && !entry.policy.groups().is_empty())
+            .map(|entry| (entry.key.clone(), entry.policy.groups().to_vec()))
+            .collect();
+        store.remove_where(|entry| entry.key.uri() == uri);
+        #[cfg(feature = "cache-groups")]
+        for (key, groups) in grouped {
+            store.remove_where(|entry| entry.policy.in_groups(&entry.key, &key, &groups));
+        }
+    }
+
+    /// Drops the responses in one of `groups` of the origin of `origin`
+    /// (RFC 9875 §3).
+    #[cfg(feature = "cache-groups")]
+    fn invalidate_groups(&self, origin: &CacheKey, groups: &[String]) {
+        if groups.is_empty() {
+            return;
+        }
+        self.lock()
+            .remove_where(|entry| entry.policy.in_groups(&entry.key, origin, groups));
     }
 }
 
@@ -519,196 +562,6 @@ async fn handle(
     }
 }
 
-/// Why a stored response could not be found for a request.
-#[derive(Clone, Copy, Debug)]
-enum Miss {
-    /// Nothing is stored for its key.
-    Uri,
-    /// Responses are stored for its key, but `Vary` (or the method)
-    /// selected none.
-    Vary,
-}
-
-/// How the cache handled a request, for `Cache-Status` (RFC 9211 §2).
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-    not(feature = "cache-status"),
-    allow(dead_code, reason = "read only to write `Cache-Status`")
-)]
-enum Handling {
-    /// A stored response answered, fresh or stale (`ttl` seconds of
-    /// freshness left, negative when stale).
-    Hit { ttl: i64 },
-    /// The request went forward.
-    Forwarded {
-        reason: Reason,
-        /// The status of the next hop, when it is not the response's.
-        status: Option<u16>,
-        ttl: Option<i64>,
-        /// Whether the cache keeps a copy of the response to store.
-        stored: Option<bool>,
-    },
-    /// The cache made the response itself (`504` for `only-if-cached`).
-    Local,
-}
-
-impl Handling {
-    fn forwarded(reason: Reason) -> Self {
-        Self::Forwarded {
-            reason,
-            status: None,
-            ttl: None,
-            stored: None,
-        }
-    }
-
-    /// A response received at `received` for a forwarded request, with
-    /// its freshness if it may be stored.
-    fn received(reason: Reason, policy: &CachePolicy, received: HttpDate) -> Self {
-        Self::Forwarded {
-            reason,
-            status: None,
-            ttl: policy.is_storable().then(|| ttl(policy, received)),
-            stored: None,
-        }
-    }
-
-    fn with_stored(mut self, kept: bool) -> Self {
-        if let Self::Forwarded { stored, .. } = &mut self {
-            *stored = Some(kept);
-        }
-        self
-    }
-}
-
-/// Why a request went forward (RFC 9211 §2.2).
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-    not(feature = "cache-status"),
-    allow(dead_code, reason = "read only to write `Cache-Status`")
-)]
-enum Reason {
-    /// The request is one the cache does not handle: its own
-    /// preconditions or `Range`, or a target it does not store.
-    Bypass,
-    /// A method the cache does not store responses to.
-    Method,
-    UriMiss,
-    VaryMiss,
-    /// A fresh response was stored, but the request asked for more.
-    Request,
-    Stale,
-}
-
-/// The freshness left at `now`, negative when stale.
-fn ttl(policy: &CachePolicy, now: HttpDate) -> i64 {
-    // Both are at most 2^31.
-    policy.freshness_lifetime() as i64 - policy.age(now) as i64
-}
-
-/// How long a background revalidation may take, its response body
-/// included; after that it is dropped and the stored response stays.
-#[cfg(feature = "stale-content")]
-const BACKGROUND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// Marks a stored response as being revalidated in the background until
-/// dropped, also when the task is cancelled.
-#[cfg(feature = "stale-content")]
-struct Revalidating {
-    cache: MemoryCache,
-    id: u64,
-}
-
-#[cfg(feature = "stale-content")]
-impl Drop for Revalidating {
-    fn drop(&mut self) {
-        self.cache.lock().revalidating.remove(&self.id);
-    }
-}
-
-/// Revalidates the stored response of `hit` for `request` without
-/// making the caller wait (RFC 5861 §3), unless it is being revalidated
-/// already: a `304` updates it (unless `no_store`), a new response
-/// replaces it if it may be stored and removes it otherwise, a `304` for
-/// another response removes it, and errors (including `5xx`) and
-/// revalidations that take longer than [`BACKGROUND_TIMEOUT`] leave it as
-/// it is.
-#[cfg(feature = "stale-content")]
-fn revalidate_in_background(
-    client: &Client,
-    cache: &MemoryCache,
-    key: CacheKey,
-    mut request: RequestHead,
-    body: Body,
-    hit: &Hit,
-    no_store: bool,
-) {
-    if !cache.lock().revalidating.insert(hit.id) {
-        return;
-    }
-    // A `HEAD` served from a stored `GET` revalidates the `GET`.
-    let body = if request.method == Method::HEAD {
-        request.method = hit.policy.method().clone();
-        Body::empty()
-    } else {
-        body
-    };
-    let (client, cache, policy, id) = (client.clone(), cache.clone(), hit.policy.clone(), hit.id);
-    let marked = Revalidating {
-        cache: cache.clone(),
-        id,
-    };
-    let revalidation = async move {
-        let conditional = policy.revalidation_request(&request);
-        let sent = clock::now();
-        let result = client
-            .transmit(Request::new(conditional.clone(), body), None)
-            .await;
-        let received = clock::now();
-        if let Ok(response) = result
-            && !response.status().is_server_error()
-        {
-            match policy.after_revalidation(&conditional, &response.head, sent, received) {
-                Revalidation::NotModified(_) if no_store => {}
-                Revalidation::NotModified(updated) if updated.is_storable() => {
-                    cache.update(id, updated);
-                }
-                Revalidation::Modified(policy) => {
-                    let (response, commit) = store(&cache, key, &request, policy, response);
-                    let Some(commit) = commit else {
-                        // The origin replaced the stored response with one
-                        // that may not be stored: neither is served.
-                        cache.remove(id);
-                        return;
-                    };
-                    commit();
-                    // Read the body to its end, without keeping it, so
-                    // that the copy is stored; past the largest body the
-                    // cache keeps, the copy is gone and reading stops.
-                    let mut body = response.body;
-                    let mut read = 0usize;
-                    while let Some(Ok(frame)) = body.frame().await {
-                        if let Frame::Data(data) = &frame {
-                            read = read.saturating_add(data.len());
-                        }
-                        if read > cache.max_body {
-                            // Too large to keep: the origin replaced the
-                            // stored response, which goes too.
-                            cache.remove(id);
-                            break;
-                        }
-                    }
-                }
-                _ => cache.remove(id),
-            }
-        }
-    };
-    tokio::spawn(async move {
-        let _marked = marked;
-        let _ = tokio::time::timeout(BACKGROUND_TIMEOUT, revalidation).await;
-    });
-}
-
 /// The fields that describe request content (RFC 9110 §8), which the key
 /// of a QUERY request covers with the content (RFC 10008 §2.7).
 const CONTENT_FIELDS: [HeaderName; 4] = [
@@ -770,6 +623,11 @@ async fn forward(
     if let Some(request_head) = request_head {
         for key in invalidated(&cache.options, &request_head, &response.head) {
             cache.invalidate(key.uri());
+        }
+        #[cfg(feature = "cache-groups")]
+        if let Some(origin) = CacheKey::new(&request_head) {
+            let groups = group_invalidations(&cache.options, &request_head, &response.head);
+            cache.invalidate_groups(&origin, &groups);
         }
     }
     Ok(response)
