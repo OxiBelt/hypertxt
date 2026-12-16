@@ -84,6 +84,8 @@ mod auth;
 mod basic;
 #[cfg(feature = "bearer")]
 mod bearer;
+#[cfg(feature = "bhttp")]
+mod bhttp;
 #[cfg(feature = "cache")]
 mod cache;
 #[cfg(feature = "capsule")]

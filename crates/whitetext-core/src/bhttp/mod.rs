@@ -37,10 +37,15 @@
 //! own, `cookie` lines included: a recipient that forwards them over
 //! HTTP/1.1 joins `cookie` lines with `; `.
 //!
+//! A gateway that forwards a decoded message removes those fields and
+//! checks its framing with [`BinaryRequest::prepare_forwarding`] or
+//! [`BinaryResponse::prepare_forwarding`].
+//!
 //! The whole message is in memory: bound its size before decoding.
 
 mod decode;
 mod encode;
+mod forward;
 #[cfg(test)]
 mod tests;
 // The capsule module's varint code, shared without the capsule feature.
@@ -58,6 +63,7 @@ use crate::header::HeaderMap;
 use crate::message::{RequestHead, ResponseHead};
 
 pub use decode::decode;
+pub use encode::remove_connection_fields;
 
 /// The media type of binary HTTP messages (§7).
 pub const MEDIA_TYPE: &str = "message/bhttp";

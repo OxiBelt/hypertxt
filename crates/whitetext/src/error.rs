@@ -88,6 +88,10 @@ pub enum ErrorKind {
     /// sent, or it arrived and the tunnel must be aborted.
     #[cfg(feature = "connect-udp")]
     Datagram(whitetext_core::connect_udp::DatagramError),
+    /// A binary HTTP message (RFC 9292) cannot be encoded, or cannot be
+    /// sent as a request or response.
+    #[cfg(feature = "bhttp")]
+    BinaryMessage(whitetext_core::bhttp::InvalidMessage),
 }
 
 impl Error {
@@ -174,6 +178,13 @@ impl From<whitetext_core::connect_udp::DatagramError> for Error {
     }
 }
 
+#[cfg(feature = "bhttp")]
+impl From<whitetext_core::bhttp::InvalidMessage> for Error {
+    fn from(error: whitetext_core::bhttp::InvalidMessage) -> Self {
+        Self::new(ErrorKind::BinaryMessage(error))
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
@@ -209,6 +220,8 @@ impl fmt::Display for Error {
             ErrorKind::TunnelRefused(head) => write!(f, "tunnel refused with {}", head.status),
             #[cfg(feature = "connect-udp")]
             ErrorKind::Datagram(error) => error.fmt(f),
+            #[cfg(feature = "bhttp")]
+            ErrorKind::BinaryMessage(error) => error.fmt(f),
         }
     }
 }
@@ -235,6 +248,8 @@ impl std::error::Error for Error {
             ErrorKind::Capsule(error) => Some(error),
             #[cfg(feature = "connect-udp")]
             ErrorKind::Datagram(error) => Some(error),
+            #[cfg(feature = "bhttp")]
+            ErrorKind::BinaryMessage(error) => Some(error),
             _ => None,
         }
     }

@@ -336,3 +336,102 @@ fn truncation_at_section_boundaries() {
     };
     assert_eq!(response.content, b"hi");
 }
+
+fn field(name: &str, value: &'static str) -> (HeaderName, HeaderValue) {
+    (
+        HeaderName::from_bytes(name.as_bytes()).unwrap(),
+        HeaderValue::from_static(value),
+    )
+}
+
+#[test]
+fn remove_connection_fields_keeps_the_rest() {
+    let mut fields = HeaderMap::new();
+    for (name, value) in [
+        field("connection", "x-hop"),
+        field("x-hop", "1"),
+        field("keep-alive", "timeout=5"),
+        field("upgrade", "h2c"),
+        field("accept", "*/*"),
+        field("x-hop", "2"),
+    ] {
+        fields.append(name, value);
+    }
+    remove_connection_fields(&mut fields);
+    let names: Vec<&str> = fields.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["accept"]);
+}
+
+#[test]
+fn requests_are_prepared_for_forwarding() {
+    // The authority comes from Host, and Content-Length must match.
+    let mut head = RequestHead::new(Method::POST, PathAndQuery::from_bytes(b"/").unwrap());
+    head.scheme = Some(Scheme::HTTP);
+    for (name, value) in [
+        field("host", "example.com:8080"),
+        field("content-length", "3, 3"),
+        field("te", "trailers"),
+    ] {
+        head.headers.append(name, value);
+    }
+    let mut request = BinaryRequest::new(head);
+    request.content = b"abc".to_vec();
+    let mut ready = request.clone();
+    ready.prepare_forwarding().unwrap();
+    assert_eq!(
+        ready.head.authority.as_ref().map(Authority::as_str),
+        Some("example.com:8080")
+    );
+    assert!(!ready.head.headers.contains("te"));
+    assert!(ready.head.headers.contains("content-length"));
+
+    // With trailers, Content-Length goes, so HTTP/1.1 can send them.
+    let mut with_trailers = request.clone();
+    let (name, value) = field("x-checksum", "1");
+    with_trailers.trailers.append(name, value);
+    with_trailers.prepare_forwarding().unwrap();
+    assert!(!with_trailers.head.headers.contains("content-length"));
+
+    for length in ["4", "3, 4", "", "-3", "x"] {
+        let mut wrong = request.clone();
+        let (name, value) = field("content-length", length);
+        wrong.head.headers.insert(name, value);
+        assert!(wrong.prepare_forwarding().is_err(), "{length:?}");
+    }
+    let mut two_hosts = request.clone();
+    two_hosts.head.headers.remove("content-length");
+    let (name, value) = field("host", "other.example");
+    two_hosts.head.headers.append(name, value);
+    two_hosts.prepare_forwarding().unwrap();
+    assert!(two_hosts.head.authority.is_none());
+    let mut bad_host = BinaryRequest::new(RequestHead::new(Method::GET, PathAndQuery::ROOT));
+    let (name, value) = field("host", "a b");
+    bad_host.head.headers.append(name, value);
+    assert!(bad_host.prepare_forwarding().is_err());
+}
+
+#[test]
+fn responses_are_prepared_for_forwarding() {
+    let mut head = ResponseHead::new(StatusCode::OK);
+    let (name, value) = field("content-length", "10");
+    head.headers.append(name, value);
+    let mut interim = ResponseHead::new(StatusCode::from_u16(103).unwrap());
+    let (name, value) = field("connection", "close");
+    interim.headers.append(name, value);
+    let mut response = BinaryResponse::new(head);
+    response.informational.push(interim);
+    // A response to HEAD keeps the length of the content it would have.
+    let mut to_head = response.clone();
+    to_head.prepare_forwarding(&Method::HEAD).unwrap();
+    assert!(to_head.informational[0].headers.is_empty());
+    assert!(to_head.head.headers.contains("content-length"));
+    // A response to GET must hold that content.
+    assert!(response.clone().prepare_forwarding(&Method::GET).is_err());
+    response.content = vec![b'x'; 10];
+    response.clone().prepare_forwarding(&Method::GET).unwrap();
+    assert!(response.prepare_forwarding(&Method::HEAD).is_err());
+    let mut not_modified = BinaryResponse::new(ResponseHead::new(StatusCode::NOT_MODIFIED));
+    let (name, value) = field("x-checksum", "1");
+    not_modified.trailers.append(name, value);
+    assert!(not_modified.prepare_forwarding(&Method::GET).is_err());
+}
