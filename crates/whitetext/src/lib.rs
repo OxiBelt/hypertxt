@@ -36,6 +36,7 @@
 //! | `cache` | `whitetext::cache` (RFC 9111) | `client::Builder::cache` with a `client::MemoryCache` |
 //! | `immutable` | `whitetext::cache` (RFC 8246) | `client::MemoryCache` serves fresh `immutable` responses to reloads |
 //! | `stale-content` | `whitetext::cache` (RFC 5861) | `client::MemoryCache` honours `stale-while-revalidate` and `stale-if-error` |
+//! | `cache-groups` | `whitetext::cache` (RFC 9875) | `client::MemoryCache` invalidates the groups of invalidated responses and those of `Cache-Group-Invalidation` |
 //! | `targeted-cache-control` | `whitetext::cache` (RFC 9213) | `client::MemoryCache` obeys the targeted fields of its `CacheOptions::targets` |
 //! | `conditional` | `whitetext::conditional` (RFC 9110 §13) | `server::check_preconditions` answers `304` and `412` |
 //! | `negotiation` | `whitetext::negotiation` (RFC 9110 §12) | `server::choose_media_type` answers `406` |

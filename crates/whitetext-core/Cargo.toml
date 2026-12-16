@@ -36,6 +36,9 @@ cache-status = ["sf"]
 # Targeted cache control (RFC 9213), such as `CDN-Cache-Control`, in
 # `whitetext_core::cache`.
 targeted-cache-control = ["cache", "sf"]
+# Cache groups (RFC 9875): `Cache-Groups` and `Cache-Group-Invalidation` in
+# `whitetext_core::cache`.
+cache-groups = ["cache", "sf"]
 # Conditional requests (RFC 9110 §13): `whitetext_core::conditional`.
 conditional = []
 # Content negotiation (RFC 9110 §12): `whitetext_core::negotiation`.

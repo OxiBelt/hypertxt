@@ -124,6 +124,12 @@ impl CacheOptions {
     pub fn methods(&self) -> &[Method] {
         &self.methods
     }
+
+    /// Whether `method` is known to be safe: by RFC 9110 or by
+    /// [`safe_method`](Self::safe_method).
+    pub fn is_safe(&self, method: &Method) -> bool {
+        method.is_safe() || self.safe_methods.contains(method)
+    }
 }
 
 /// What a cache looks a response up by (§2): the target URI, normalized
@@ -324,6 +330,9 @@ pub struct CachePolicy {
     /// Whether `control` comes from a targeted field (RFC 9213).
     #[cfg(feature = "targeted-cache-control")]
     targeted: bool,
+    /// The groups of `Cache-Groups` (RFC 9875 §2).
+    #[cfg(feature = "cache-groups")]
+    pub(super) groups: Vec<alloc::string::String>,
 }
 
 impl CachePolicy {
@@ -359,6 +368,8 @@ impl CachePolicy {
             immutable_context,
             #[cfg(feature = "targeted-cache-control")]
             targeted,
+            #[cfg(feature = "cache-groups")]
+            groups: super::groups::groups(&response.headers),
         }
     }
 
@@ -674,6 +685,10 @@ impl CachePolicy {
         // The `304` may change `Vary`: match later requests against the
         // fields of this one.
         updated.vary = Vary::of(&updated.head.headers, &request.headers);
+        #[cfg(feature = "cache-groups")]
+        {
+            updated.groups = super::groups::groups(&updated.head.headers);
+        }
         #[cfg_attr(not(feature = "targeted-cache-control"), allow(unused_variables))]
         let (control, targeted) = response_control(&updated.options, &updated.head.headers);
         updated.control = control;
@@ -780,7 +795,7 @@ fn update_head(stored: &mut HeaderMap, new: &HeaderMap, received: HttpDate) {
 }
 
 /// Whether `a` and `b` have the same origin (RFC 9110 §4.3.1).
-fn same_origin(a: &Reference, b: &Reference) -> bool {
+pub(super) fn same_origin(a: &Reference, b: &Reference) -> bool {
     fn port(r: &Reference) -> Option<u16> {
         r.port_u16().or(match r.scheme()? {
             s if s.eq_ignore_ascii_case("http") => Some(80),
@@ -807,10 +822,7 @@ pub fn invalidated(
     response: &ResponseHead,
 ) -> Vec<CacheKey> {
     let status = response.status;
-    if request.method.is_safe()
-        || options.safe_methods.contains(&request.method)
-        || !(status.is_success() || status.is_redirection())
-    {
+    if options.is_safe(&request.method) || !(status.is_success() || status.is_redirection()) {
         return Vec::new();
     }
     let Some(target) = CacheKey::new(request) else {
