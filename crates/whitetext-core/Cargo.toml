@@ -93,6 +93,9 @@ query = ["sf"]
 incremental = ["sf"]
 # The `Forwarded` field of proxies (RFC 7239): `whitetext_core::forwarded`.
 forwarded = []
+# The `Proxy-Status` field (RFC 9209) with `next-hop-aliases` (RFC 9532):
+# `whitetext_core::proxy_status`.
+proxy-status = ["sf"]
 
 [[test]]
 name = "sf_suite"

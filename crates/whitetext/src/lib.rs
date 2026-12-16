@@ -89,7 +89,9 @@
 //! `whitetext::tcn`, transparent content negotiation (RFC 2295);
 //! `forwarded` adds `whitetext::forwarded`, the `Forwarded` field of
 //! proxies (RFC 7239), and with `h1` `server::Builder::forwarded`, which
-//! adds an element for each request's connection.
+//! adds an element for each request's connection; `proxy-status` adds
+//! `whitetext::proxy_status`, the `Proxy-Status` field (RFC 9209, RFC
+//! 9532).
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography

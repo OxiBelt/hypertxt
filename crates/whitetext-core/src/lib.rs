@@ -61,6 +61,7 @@
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
 //! | `tcn` | [`tcn`] | Transparent content negotiation (RFC 2295) |
 //! | `forwarded` | [`forwarded`] | The `Forwarded` field of proxies (RFC 7239) |
+//! | `proxy-status` | [`proxy_status`] | The `Proxy-Status` field (RFC 9209, RFC 9532); enables `sf` |
 //!
 //! Without a feature, since it needs no more than a status code and a
 //! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers
@@ -164,6 +165,8 @@ pub mod priority;
 #[cfg(feature = "problem-details")]
 pub mod problem_details;
 mod protocol;
+#[cfg(feature = "proxy-status")]
+pub mod proxy_status;
 #[cfg(feature = "query")]
 pub mod query;
 #[cfg(feature = "range")]

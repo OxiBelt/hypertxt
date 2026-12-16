@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the `Proxy-Status` field (RFC 9209) with the
+  `next-hop-aliases` parameter (RFC 9532), in the `proxy_status` module and
+  feature (needs `sf`; passed on by `whitetext`, off by default):
+  `ProxyStatus` lists of `Member`s, typed `error` (`ErrorType`, every
+  registered proxy error type with its recommended status), `next-hop`,
+  `next-protocol`, `received-status`, `details` and `next-hop-aliases`, raw
+  access to other parameters, `proxy_status::append` and trailer promotion
+  (`proxy_status::promote`).
 - `whitetext`: with `h1` and the `forwarded` feature,
   `server::Builder::forwarded` adds a `Forwarded` element (RFC 7239) to
   every request before the service sees it. `server::Forwarding` sets what
