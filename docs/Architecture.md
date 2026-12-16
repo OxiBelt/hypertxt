@@ -717,6 +717,7 @@ cache acts on its decisions.
 | Feature | Specification | Policy (`whitetext-core`) | Client cache (`whitetext`) |
 |---|---|---|---|
 | `immutable` | Immutable responses (RFC 8246) | A fresh response with `immutable` is not revalidated on a reload (request `max-age`), only on a force reload (`no-cache`); honoured for `https` targets and content with a known end (§3), for `http` targets only with `CacheOptions::immutable_over_http` | Reloads served from the cache, force reloads revalidated |
+| `stale-content` | `stale-while-revalidate` and `stale-if-error` (RFC 5861) | `BeforeRequest::StaleWhileRevalidate` within the response's window; `stale-if-error` of the request, else of the response, bounds `serves_stale_on_error`; RFC 9111 wins where it forbids stale responses (`must-revalidate`, `no-cache`, shared `proxy-revalidate` and `s-maxage`, request `no-cache`, `max-age`, `min-fresh`), and no `Warning` is added | Planned |
 
 ## Smaller extensions
 

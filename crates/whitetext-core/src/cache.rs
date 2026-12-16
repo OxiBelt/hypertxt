@@ -28,6 +28,7 @@
 //! | Feature | Specification | What the policy does |
 //! |---|---|---|
 //! | `immutable` | Immutable responses (RFC 8246) | A reload (request `max-age`) does not revalidate a fresh `immutable` response: [`CachePolicy::is_immutable`] |
+//! | `stale-content` | `stale-while-revalidate` and `stale-if-error` (RFC 5861) | A response within its `stale-while-revalidate` is served while it is revalidated (`BeforeRequest::StaleWhileRevalidate`); `stale-if-error` bounds [`CachePolicy::serves_stale_on_error`] |
 //!
 //! [`is_storable`]: CachePolicy::is_storable
 //! [`before_request`]: CachePolicy::before_request
@@ -62,6 +63,8 @@ mod control;
 #[cfg(feature = "immutable")]
 mod immutable;
 mod policy;
+#[cfg(feature = "stale-content")]
+mod stale;
 
 use alloc::vec::Vec;
 
@@ -138,3 +141,8 @@ mod tests;
 #[cfg(feature = "immutable")]
 #[path = "cache/immutable_tests.rs"]
 mod immutable_tests;
+
+#[cfg(test)]
+#[cfg(feature = "stale-content")]
+#[path = "cache/stale_tests.rs"]
+mod stale_tests;
