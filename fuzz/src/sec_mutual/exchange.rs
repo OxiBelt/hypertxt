@@ -67,7 +67,8 @@ struct Setup {
 }
 
 /// `text` without ASCII controls (which a quoted string cannot hold) and
-/// without a leading byte order mark (which RFC 8120 §3.2.2 refuses).
+/// without a leading byte order mark (which RFC 8120 §3.2.2 refuses). It
+/// keeps the C1 controls, which a realm may hold and a `path` may not.
 fn printable(text: &[u8]) -> String {
     let text = String::from_utf8_lossy(text);
     let text: String = text.chars().filter(|c| !c.is_ascii_control()).collect();
@@ -195,12 +196,22 @@ pub(super) fn exchange(input: &mut Input<'_>) {
         Server::new(provider, s.target.clone(), s.config.clone())
     });
     let provider = oracle::provider(0);
+    let c = &s.config;
+    // `printable` keeps the C1 controls (U+0080 to U+009F), which a server
+    // refuses in a `path` as it does the ASCII ones.
+    let malformed = c.nc_window == 0
+        || c.nc_window > MAX_NC_WINDOW
+        || c.nc_max == 0
+        || c.sid_len == 0
+        || c.path
+            .as_ref()
+            .is_some_and(|p| p.chars().any(char::is_control));
     let server = match &*server {
-        Ok(server) => server,
+        Ok(server) => {
+            assert!(!malformed);
+            server
+        }
         Err(e) => {
-            let c = &s.config;
-            let malformed =
-                c.nc_window == 0 || c.nc_window > MAX_NC_WINDOW || c.nc_max == 0 || c.sid_len == 0;
             if s.vh.is_none() {
                 assert_eq!(*e, Error::ValidationUnavailable);
             } else {
@@ -264,7 +275,6 @@ pub(super) fn exchange(input: &mut Input<'_>) {
     assert_eq!(kex_s1.sid.as_bytes().len(), s.config.sid_len);
     assert_eq!(kex_s1.ks1.len(), s.algorithm.group().element_len());
     assert_eq!(group.check_element(&kex_s1.ks1), Ok(()));
-    let c = &s.config;
     assert_eq!(
         (kex_s1.nc_max, kex_s1.nc_window, kex_s1.time),
         (c.nc_max, u64::from(c.nc_window), c.time)
