@@ -515,6 +515,7 @@ class Run:
         elif method == "POST":
             request = ("--header", "Incremental: ?1", "--data-binary", BODY)
         if spec.websocket:
+            assert method == "GET", "WebSocket handshakes are GET requests"
             request = (
                 "--header", f"Sec-WebSocket-Extensions: {WS_EXTENSION_OFFER}",
                 "--dump-header", "-",
