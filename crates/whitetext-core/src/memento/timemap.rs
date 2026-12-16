@@ -35,13 +35,11 @@ impl Memento {
     }
 
     /// The Memento of a link with the relation type `memento` and a valid
-    /// `datetime` attribute (§2.2.4).
+    /// `datetime` attribute (§2.2.4), whose target a link can hold again
+    /// (the parser takes some that [`Link::new`] refuses).
     pub(super) fn from_link(link: &Link) -> Option<Self> {
         let datetime = parse_datetime(link.attribute("datetime")?.value().as_bytes()).ok()?;
-        Some(Self {
-            uri: String::from(link.target()),
-            datetime,
-        })
+        Self::new(link.target(), datetime).ok()
     }
 
     /// A link to the Memento with the relation types `rels`.
@@ -206,7 +204,9 @@ impl TimeMap {
 
     /// Reads a TimeMap in the link-value serialization (§5): the link with
     /// the relation type `original` (exactly one), the TimeGates, and the
-    /// Mementos with a valid `datetime`. Line breaks between links are
+    /// Mementos with a valid `datetime`, each with a target that
+    /// [`Link::new`] takes, so that [`serialize`](Self::serialize) writes
+    /// all of them. Line breaks between links are
     /// taken as spaces; links with an `anchor` are about another context
     /// and are left out, as are other links (`self` and paging
     /// `timemap`s, which [`Links`](super::Links) reads from fields).
@@ -228,7 +228,7 @@ impl TimeMap {
                 }
                 map = Some(Self::new(link.target())?);
             }
-            if link.has_rel(TIMEGATE) {
+            if link.has_rel(TIMEGATE) && Link::new(link.target()).is_ok() {
                 timegates.push(String::from(link.target()));
             }
             if link.has_rel(MEMENTO)
