@@ -12,11 +12,20 @@
 //!   and close frame payloads;
 //! - [`conn`]: a connection after the handshake (§5 to §7): messages,
 //!   fragments, control frames, UTF-8 checks and the closing handshake,
-//!   for clients and servers.
+//!   for clients and servers;
+//! - [`uri`]: `ws` and `wss` URIs (§3) and their well-known URIs (RFC
+//!   8307).
 //!
 //! The `wss` scheme needs TLS, which whitetext does not have yet; nothing
-//! here depends on the transport. No extension (§9), such as compression,
-//! is negotiated.
+//! here depends on the transport.
+//!
+//! No extension (§9) is negotiated. That includes the compression
+//! extension `permessage-deflate` (RFC 7692), which whitetext does not
+//! implement yet: a server declines it by answering without
+//! `Sec-WebSocket-Extensions` (RFC 7692 §5), a client does not offer it,
+//! and the reserved bits of frames stay zero (§5.2). Subprotocols are
+//! tokens chosen by the application; their IANA registry (§11.5, with the
+//! procedures of RFC 7936) has no bearing on the protocol.
 //!
 //! Every function that reads peer data returns an error for invalid input
 //! and never panics on it.
@@ -28,3 +37,4 @@ pub mod conn;
 pub mod frame;
 pub mod handshake;
 mod sha1;
+pub mod uri;
