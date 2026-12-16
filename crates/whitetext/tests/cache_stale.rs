@@ -53,6 +53,17 @@ async fn start(hits: Arc<AtomicUsize>) -> String {
                     }
                     "v1"
                 }
+                "/gone" if n == 0 => {
+                    set(
+                        HeaderName::CACHE_CONTROL,
+                        "max-age=1, stale-while-revalidate=60",
+                    );
+                    "v1"
+                }
+                "/gone" => {
+                    set(HeaderName::CACHE_CONTROL, "no-store");
+                    "v2"
+                }
                 "/error" if n == 0 => {
                     set(HeaderName::CACHE_CONTROL, "max-age=1, stale-if-error=2");
                     "v1"
@@ -153,4 +164,44 @@ async fn stale_if_error_bounds_stale_answers_to_errors() {
     let (status, _) = get(&client, &uri).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(hits.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn a_replacement_that_may_not_be_stored_removes_the_stale_response() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let base = start(hits.clone()).await;
+    let client = Client::builder().cache(MemoryCache::new(1 << 20)).build();
+    let uri = format!("{base}/gone");
+    assert_eq!(send(&client, Method::GET, &uri).await.1, b"v1");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    // Served stale; the background revalidation gets `no-store`.
+    assert_eq!(send(&client, Method::GET, &uri).await.1, b"v1");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    // The stale response is gone, and so is every later one.
+    assert_eq!(send(&client, Method::GET, &uri).await.1, b"v2");
+    assert_eq!(send(&client, Method::GET, &uri).await.1, b"v2");
+    assert_eq!(hits.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test]
+async fn requests_with_credentials_revalidate_in_the_foreground() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let base = start(hits.clone()).await;
+    let client = Client::builder().cache(MemoryCache::new(1 << 20)).build();
+    let uri = format!("{base}/swr");
+    let get = || {
+        let mut head = RequestHead::from_uri(Method::GET, Uri::from_bytes(uri.as_bytes()).unwrap());
+        head.headers.append(
+            HeaderName::AUTHORIZATION,
+            HeaderValue::from_static("Bearer e2e"),
+        );
+        Request::new(head, Body::empty())
+    };
+    let first = client.request(get()).await.unwrap();
+    assert_eq!(first.body.collect().await.unwrap(), b"v1");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    // Not served stale: the caller waits for the new response.
+    let second = client.request(get()).await.unwrap();
+    assert_eq!(second.body.collect().await.unwrap(), b"v2");
 }
