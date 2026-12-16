@@ -401,6 +401,8 @@ impl Builder {
                 h2: h2::Connections::default(),
                 #[cfg(feature = "alt-svc")]
                 alt_svc: Arc::new(alt_svc::Known::new(self.config.alt_svc_origins)),
+                #[cfg(feature = "ws")]
+                websockets: websocket::Pending::default(),
                 config: self.config,
             }),
         }
@@ -421,6 +423,9 @@ struct Inner {
     h2: h2::Connections,
     #[cfg(feature = "alt-svc")]
     alt_svc: Arc<alt_svc::Known>,
+    /// The addresses that WebSocket handshakes are connecting to.
+    #[cfg(feature = "ws")]
+    websockets: websocket::Pending,
 }
 
 impl Default for Client {
@@ -756,14 +761,19 @@ impl Client {
                 .map_err(|_| ErrorKind::Timeout)??,
             None => connect.await?,
         };
+        Ok(self.pooled(stream))
+    }
+
+    /// A new HTTP/1.1 connection over `stream`.
+    fn pooled(&self, stream: TcpStream) -> pool::Pooled {
         let _ = stream.set_nodelay(true);
-        Ok(pool::Pooled {
+        pool::Pooled {
             io: stream,
             conn: ClientConnection::with_options(
                 self.inner.config.limits,
                 whitetext_h1::write::TargetForm::Origin,
             ),
-        })
+        }
     }
 }
 
