@@ -84,8 +84,14 @@ mod auth;
 mod basic;
 #[cfg(feature = "bearer")]
 mod bearer;
+#[cfg(feature = "bhttp")]
+mod bhttp;
 #[cfg(feature = "cache")]
 mod cache;
+#[cfg(feature = "capsule")]
+mod capsule;
+#[cfg(feature = "connect-udp")]
+mod connect_udp;
 #[cfg(feature = "digest-auth")]
 mod digest;
 mod exchange;
@@ -108,6 +114,8 @@ mod scram;
 mod space;
 #[cfg(feature = "ws")]
 mod websocket;
+#[cfg(feature = "well-known")]
+mod well_known;
 
 use std::sync::Arc;
 use std::time::Duration;

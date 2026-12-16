@@ -36,6 +36,9 @@
 //!   responses first ([`hints`]);
 //! - `dav-server <protocol> <port> <root>` and
 //!   `dav-client <protocol> <url> <profile>`: WebDAV ([`webdav`]);
+//! - `proxy-server <protocol> <port>` and
+//!   `udp-client <protocol> <template> <target>`: the proxy and tunnel
+//!   scenarios ([`proxy`]);
 //! - `semantics-client <protocol> <base>` and
 //!   `semantics-server <protocol> <port>`: conditional requests, ranges,
 //!   redirects, negotiation and caching ([`semantics`]);
@@ -52,6 +55,7 @@
 mod auth;
 mod fields;
 mod hints;
+mod proxy;
 mod semantics;
 mod webdav;
 mod websocket;
@@ -165,6 +169,16 @@ fn main() -> ExitCode {
                 Err(code) => code,
             }
         }
+        ["proxy-server", protocol, port] => {
+            match check_proxy_protocol(protocol).and_then(|()| parse_port(port)) {
+                Ok(port) => runtime(proxy::server(*protocol == H2C, port)),
+                Err(code) => code,
+            }
+        }
+        ["udp-client", protocol, template, target] => match check_proxy_protocol(protocol) {
+            Ok(()) => runtime(proxy::udp_client(*protocol == H2C, template, target)),
+            Err(code) => code,
+        },
         ["semantics-client", protocol, base] => match check_protocol(protocol) {
             Ok(()) => runtime(report(semantics::client(protocol, base))),
             Err(code) => code,
@@ -232,6 +246,16 @@ fn check_protocol(protocol: &str) -> Result<(), ExitCode> {
         eprintln!("unsupported protocol `{protocol}`");
         Err(ExitCode::from(2))
     }
+}
+
+/// The proxy scenarios run over `http/1.1` and `h2c` only.
+fn check_proxy_protocol(protocol: &str) -> Result<(), ExitCode> {
+    check_protocol(protocol)?;
+    if protocol == WS || protocol == WS_H2C {
+        eprintln!("no proxy scenarios over {protocol}");
+        return Err(ExitCode::from(2));
+    }
+    Ok(())
 }
 
 fn parse_port(port: &str) -> Result<u16, ExitCode> {

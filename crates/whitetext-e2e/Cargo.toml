@@ -44,6 +44,13 @@ whitetext = { path = "../whitetext", default-features = false, features = [
     "bearer",
     "digest-auth",
     "rustcrypto",
+    # The proxy and tunnel scenarios (src/proxy.rs).
+    "bhttp",
+    "cdn-loop",
+    "connect-udp",
+    "forwarded",
+    "proxy-status",
+    "well-known",
 ] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 

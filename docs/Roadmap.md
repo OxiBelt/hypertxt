@@ -10,6 +10,7 @@
 | Header fields | Optional field syntaxes of `whitetext-core`: Structured Fields, links, content disposition, origins and related RFCs | In progress |
 | High-level API | `whitetext`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
 | HTTP extensions | RFC 8441, RFC 9218, RFC 7838, RFC 8336 as cargo features | In progress |
+| Caching extensions | RFC 8246, RFC 5861, RFC 9211, RFC 9213, RFC 9875 on the RFC 9111 cache; RFC 8673, RFC 7089 | In progress |
 | WebSocket | `whitetext-ws`: RFC 6455 over HTTP/1.1 and HTTP/2 (RFC 8441), and the `whitetext` API | `ws://` done over HTTP/1.1 and `h2c`, in the Docker end-to-end matrix; `wss://` waits for browntls |
 | HTTP/3 | `whitetext-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
@@ -131,6 +132,48 @@ the `whitetext` crate adds the Tokio API on top. It lands in this order:
 | QUERY in the high-level API | RFC 10008: `Client::query`, `server::query`, client caching keyed on the content (`cache`), end-to-end scenarios | Done |
 | Incremental forwarding | RFC 10036: `Incremental` field and refusals, `incremental` module (sans-I/O) | Done |
 | Incremental forwarding in the high-level API | RFC 10036: streaming both ways without buffering, end-to-end scenarios | Done |
+
+## Caching extensions
+
+Extensions of HTTP caching and related RFCs, each a Cargo feature with a
+sans-I/O part in `whitetext-core` and the Tokio part in `whitetext`
+([Caching extensions](Architecture.md#caching-extensions)):
+
+| Step | Scope | Status |
+|---|---|---|
+| Immutable responses | RFC 8246: `immutable` in the cache policy | Sans-I/O done |
+| Immutable responses in the client | RFC 8246: `MemoryCache` on reloads | Done |
+| Stale content | RFC 5861: `stale-while-revalidate` and `stale-if-error` in the cache policy | Sans-I/O done |
+| Stale content in the client | RFC 5861: background revalidation and stale answers on errors in `MemoryCache` | Done |
+| Cache status | RFC 9211: the `Cache-Status` field, `cache_status` module | Sans-I/O done |
+| Cache status in the client | RFC 9211: a member for each response of `MemoryCache` | Planned |
+
+## Proxies and tunnels
+
+The RFCs that intermediaries and tunnels use, each a cargo feature with a
+sans-I/O module in `whitetext-core` and the Tokio part in `whitetext`
+([proxies and tunnels](Architecture.md#proxies-and-tunnels)). Parts that
+need TLS wait for browntls.
+
+| Step | Scope | Status |
+|---|---|---|
+| `Forwarded` field | RFC 7239: elements, node identifiers, `forwarded` module (sans-I/O) | Done |
+| `Forwarded` in the server | RFC 7239: `server::Builder::forwarded` adds an element for each connection, parameters configured one by one | Done |
+| `Proxy-Status` field | RFC 9209 and RFC 9532: members, parameters, error types, `next-hop-aliases`, `proxy_status` module (sans-I/O) | Done |
+| `Proxy-Status` for gateways | RFC 9209: client errors mapped to proxy error types, error responses | Done |
+| `CDN-Loop` field | RFC 8586: entries, identifiers, counting, `cdn_loop` module (sans-I/O) | Done |
+| `CDN-Loop` in the server | RFC 8586: `server::DetectCdnLoop` refuses loops and adds the entry | Done |
+| Well-known URIs | RFC 8615: names, paths, URIs, `well_known` module (sans-I/O) | Done |
+| Well-known URIs in the client and server | RFC 8615: `server::WellKnownRoutes`, `Client::well_known` | Done |
+| Capsule Protocol | RFC 9297: capsules, `DATAGRAM`, `Capsule-Protocol`, `capsule` module (sans-I/O); HTTP/3 datagrams wait for HTTP/3 | Done |
+| Capsule Protocol tunnels | RFC 9297: `capsule::Tunnel` over HTTP/1.1 `Upgrade` and `h2c` extended `CONNECT`, `capsule::Accept`, `Client::open_tunnel` | Done |
+| UDP proxying | RFC 9298: URI templates, targets, request and response rules, UDP payloads in HTTP Datagrams, `connect_udp` module (sans-I/O) | Done |
+| UDP proxying in the client and server | RFC 9298: `Client::connect_udp`, `connect_udp::UdpTunnel`, `server::UdpProxy`; setting the IPv4 don't-fragment bit explicitly needs a socket option outside Tokio | Done |
+| IP proxying | RFC 9484: URI templates, scopes, address and route capsules, IP packet checks, `connect_ip` module (sans-I/O) | Done |
+| IP proxying in the client and server | RFC 9484 requires TLS or QUIC (§4), and an IP proxy needs a TUN device or raw sockets | Waits for browntls |
+| Binary HTTP messages | RFC 9292: known- and indeterminate-length encoding, strict decoding, `bhttp` module (sans-I/O) | Done |
+| Binary HTTP messages in the client and server | RFC 9292: conversions from and to requests and responses with trailers and interim responses, `Client::send_binary`; Oblivious HTTP (RFC 9458) needs HPKE and is not planned here | Done |
+| Building protocols with HTTP | RFC 9205 (BCP 56): a review of the library and its extensions against the guidance, with gaps, in [Building on HTTP](BuildingOnHttp.md) | Done |
 
 ## HTTP/3
 

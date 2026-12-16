@@ -38,6 +38,12 @@ impl Protocol {
     /// `websocket`: the WebSocket Protocol (RFC 8441 §5).
     pub const WEBSOCKET: Self = Self(ProtocolRepr::Static("websocket"));
 
+    /// `connect-udp`: proxying UDP in HTTP (RFC 9298 §3.4).
+    pub const CONNECT_UDP: Self = Self(ProtocolRepr::Static("connect-udp"));
+
+    /// `connect-ip`: proxying IP in HTTP (RFC 9484 §4.4).
+    pub const CONNECT_IP: Self = Self(ProtocolRepr::Static("connect-ip"));
+
     /// The protocol `bytes`, which must be a token (RFC 9110 §5.6.2).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, InvalidProtocol> {
         if !is_token(bytes) {
