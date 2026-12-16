@@ -616,11 +616,14 @@ impl CachePolicy {
         match asked.max_stale() {
             Some(Ok(None)) => BeforeRequest::Stale,
             Some(Ok(Some(max))) if age - lifetime <= max => BeforeRequest::Stale,
+            // Without `max-stale`, a request with `max-age` or
+            // `min-fresh` wants no stale response (§5.2.1.1, §5.2.1.3).
             #[cfg(feature = "stale-content")]
-            _ if control
-                .stale_while_revalidate()
-                .and_then(Result::ok)
-                .is_some_and(|window| age - lifetime <= window) =>
+            _ if !wants_fresh(&asked)
+                && control
+                    .stale_while_revalidate()
+                    .and_then(Result::ok)
+                    .is_some_and(|window| age - lifetime <= window) =>
             {
                 BeforeRequest::StaleWhileRevalidate
             }
@@ -761,6 +764,13 @@ fn response_control(options: &CacheOptions, headers: &HeaderMap) -> (Option<Cach
     #[cfg(not(feature = "targeted-cache-control"))]
     let _ = options;
     (CacheControl::from_headers(headers).ok(), false)
+}
+
+/// Whether request directives `asked` refuse stale responses: `max-age`
+/// or `min-fresh` without `max-stale` (RFC 9111 §5.2.1.1, §5.2.1.3).
+#[cfg(feature = "stale-content")]
+fn wants_fresh(asked: &CacheControl) -> bool {
+    (asked.max_age().is_some() || asked.min_fresh().is_some()) && asked.max_stale().is_none()
 }
 
 /// Adds a `Date` of when the response was received to a response
