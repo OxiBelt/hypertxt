@@ -9,10 +9,10 @@ the shared types, the low-level layer and the high-level client and server
 on Tokio. HTTP/2 over cleartext (`h2c`) is implemented in the same layers,
 and HTTPS and `h2` wait for the TLS integration.
 
-- `crates/hypertxt`: the crate applications depend on. It holds the
+- `crates/whitetext`: the crate applications depend on. It holds the
   high-level client and server API and re-exports the low-level protocol
-  crates as `hypertxt::h1` and `hypertxt::h2` (features `h1` and `h2`, both
-  on by default) ([README](crates/hypertxt/README.md)).
+  crates as `whitetext::h1` and `whitetext::h2` (features `h1` and `h2`, both
+  on by default) ([README](crates/whitetext/README.md)).
 - `crates/whitetext-core`: protocol-independent HTTP types shared by every
   layer ([README](crates/whitetext-core/README.md)).
 - `crates/whitetext-h1`: the HTTP/1.1 low-level connection layer
@@ -21,7 +21,7 @@ and HTTPS and `h2` wait for the TLS integration.
   `h2c` ([README](crates/whitetext-h2/README.md)).
 - `crates/whitetext-security`: the sans-I/O HTTP security mechanisms
   (authentication schemes, message signatures, digests and encrypted
-  content coding), as `hypertxt::security` with the `security` feature
+  content coding), as `whitetext::security` with the `security` feature
   ([README](crates/whitetext-security/README.md)).
 - `crates/whitetext-ws`: the WebSocket Protocol (RFC 6455) without I/O
   ([README](crates/whitetext-ws/README.md)).

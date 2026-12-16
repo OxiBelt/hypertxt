@@ -17,15 +17,15 @@
 use std::fmt;
 use std::time::Duration;
 
-use hypertxt::client::Client;
-use hypertxt::server::Server;
-use hypertxt::webdav::FileSystem;
-use hypertxt::webdav::xml::{Element, Name};
-use hypertxt::webdav::{
+use whitetext::client::Client;
+use whitetext::server::Server;
+use whitetext::webdav::FileSystem;
+use whitetext::webdav::xml::{Element, Name};
+use whitetext::webdav::{
     ComplianceClass, DavClient, DavError, Depth, LockInfo, LockScope, PropFind, PropPatch,
     Resource, Timeout, Transfer,
 };
-use hypertxt::{Body, HeaderName, HeaderValue, Method, Request, RequestHead, StatusCode, Uri};
+use whitetext::{Body, HeaderName, HeaderValue, Method, Request, RequestHead, StatusCode, Uri};
 
 /// The namespace of the dead property the steps set.
 const NAMESPACE: &str = "urn:hypertxt-e2e";

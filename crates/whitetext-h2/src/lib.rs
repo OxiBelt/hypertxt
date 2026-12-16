@@ -29,7 +29,7 @@
 //!
 //! See the
 //! [roadmap](https://github.com/OxiBelt/whitetext/blob/main/docs/Roadmap.md).
-//! The high-level API of the `hypertxt` crate builds on this crate.
+//! The high-level API of the `whitetext` crate builds on this crate.
 
 pub mod conn;
 pub mod frame;

@@ -14,7 +14,7 @@
 //!
 //! The methods (such as [`Method::PROPFIND`](crate::Method::PROPFIND)),
 //! status codes and field names are in the crate root, since they are
-//! registered for HTTP as a whole. The `hypertxt` crate builds its WebDAV
+//! registered for HTTP as a whole. The `whitetext` crate builds its WebDAV
 //! client and server on this module.
 //!
 //! RFC 2518, the first WebDAV specification, is obsoleted by RFC 4918 and

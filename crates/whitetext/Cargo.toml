@@ -1,0 +1,168 @@
+[package]
+name = "whitetext"
+description = "An HTTP/1.1 and HTTP/2 library with high-level and low-level APIs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Released by scripts/release/release_contract.py (RELEASE_CRATES).
+publish.workspace = true
+documentation = "https://docs.rs/whitetext"
+readme = "README.md"
+keywords = ["http", "http1", "http2", "h2", "h2c"]
+categories = ["network-programming", "web-programming::http-client", "web-programming::http-server"]
+include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+# Each protocol is a feature that adds its low-level crate as a module
+# (docs/Architecture.md).
+[features]
+default = ["h1", "h2", "sf", "ext-value", "content-disposition", "link", "uri-template", "link-template", "client-hints", "deprecation", "sunset", "json", "problem-details", "linkset", "api-catalog", "iri", "origin", "query", "incremental", "rustcrypto"]
+# HTTP/1.1: `whitetext::h1` (`whitetext-h1`).
+h1 = ["dep:whitetext-h1"]
+# HTTP/2 over TLS (h2) and cleartext (h2c): `whitetext::h2` (`whitetext-h2`).
+h2 = ["dep:whitetext-h2"]
+# Extended CONNECT (RFC 8441) over `h2c`: `whitetext::h2` gets it, and with
+# `h1` (which the client and server need) `server::Builder::extended_connect`
+# and requests with `RequestHead::protocol` in the client, which carry a
+# tunnel such as a WebSocket in the bodies.
+extended-connect = ["h2", "whitetext-h2/extended-connect"]
+# Extensible priorities (RFC 9218): `whitetext::priority` and the
+# `whitetext::h2` part, and with `h1` the `h2c` server sends responses in the
+# order of their priorities.
+priority = ["h2", "whitetext-core/priority", "whitetext-h2/priority"]
+# The `ORIGIN` frame (RFC 8336): `whitetext::h2` gets the frame and the
+# Origin Set of a connection. They apply to `h2` only, so the `h2c` client
+# and server leave them off until TLS support.
+origin-frame = ["h2", "whitetext-h2/origin-frame"]
+# The WebSocket Protocol (RFC 6455): `whitetext::ws` (`whitetext-ws`), and
+# with `h1` `whitetext::websocket`, WebSocket connections of the client
+# (`ws://`) and the server over HTTP/1.1 `Upgrade`, and over `h2c` with
+# `extended-connect` (RFC 8441).
+ws = ["dep:whitetext-ws"]
+
+# Optional HTTP semantics: the sans-I/O module of `whitetext-core` with the
+# same name, plus what the client and server do with it.
+# The authentication framework (RFC 9110 §11): `whitetext::auth`, and
+# `client::Authenticator` for answering `401` challenges.
+auth = ["whitetext-core/auth"]
+# HTTP caching (RFC 9111): `whitetext::cache`, and `client::MemoryCache`
+# for `client::Builder::cache` (with `h1`).
+cache = ["whitetext-core/cache"]
+# Conditional requests (RFC 9110 §13): `whitetext::conditional`, and
+# `server::check_preconditions` (with `h1`).
+conditional = ["whitetext-core/conditional"]
+# Content negotiation (RFC 9110 §12): `whitetext::negotiation`, and
+# `server::choose_media_type` (with `h1`).
+negotiation = ["whitetext-core/negotiation"]
+# Range requests (RFC 9110 §14): `whitetext::range`, and
+# `server::respond_with_ranges` (with `h1`; it needs `If-Range`, so
+# `conditional`).
+range = ["whitetext-core/range", "conditional"]
+# Following redirects (RFC 9110 §15.4): `whitetext::redirect`, and
+# `client::Builder::follow_redirects`.
+redirect = ["whitetext-core/redirect"]
+# Internationalized Resource Identifiers (RFC 3987): `whitetext::iri`.
+iri = ["whitetext-core/iri"]
+# The Web origin concept and the `Origin` field (RFC 6454):
+# `whitetext::origin`.
+origin = ["whitetext-core/origin"]
+# Optional header field syntaxes of `whitetext-core`, passed through; see its
+# manifest.
+# Structured Field Values (RFC 9651): `whitetext::sf`.
+sf = ["whitetext-core/sf"]
+# Extended parameter values (RFC 8187): `whitetext::ext_value`.
+ext-value = ["whitetext-core/ext-value"]
+# `Content-Disposition` (RFC 6266): `whitetext::content_disposition`.
+content-disposition = ["ext-value", "whitetext-core/content-disposition"]
+# The `Link` field (RFC 8288): `whitetext::link`.
+link = ["ext-value", "whitetext-core/link"]
+# URI Templates (RFC 6570): `whitetext::uri_template`.
+uri-template = ["whitetext-core/uri-template"]
+# The `Link-Template` field (RFC 9652): `whitetext::link_template`.
+link-template = ["sf", "uri-template", "link", "whitetext-core/link-template"]
+# The `Accept-CH` field (RFC 8942): `whitetext::client_hints`.
+client-hints = ["sf", "whitetext-core/client-hints"]
+# The `Deprecation` field (RFC 9745): `whitetext::deprecation`.
+deprecation = ["sf", "whitetext-core/deprecation"]
+# The `Sunset` field (RFC 8594): `whitetext::sunset`.
+sunset = ["whitetext-core/sunset"]
+# JSON (RFC 8259): `whitetext::json`.
+json = ["whitetext-core/json"]
+# Problem Details for HTTP APIs (RFC 9457): `whitetext::problem_details`.
+problem-details = ["json", "whitetext-core/problem-details"]
+# Link sets (RFC 9264): `whitetext::linkset`.
+linkset = ["link", "json", "whitetext-core/linkset"]
+# API catalogs (RFC 9727): `whitetext::api_catalog`.
+api-catalog = ["linkset", "whitetext-core/api-catalog"]
+# Alternative services (RFC 7838): `whitetext::alt_svc`, the `Alt-Svc`
+# field and a cache of advertised alternatives, and with `h2` the `ALTSVC`
+# frame in `whitetext::h2`. With `h1`, the client keeps what servers
+# advertise (`Client::alternatives`) and the server advertises
+# (`server::Builder::alt_svc`); nothing connects to alternatives.
+alt-svc = ["whitetext-core/alt-svc", "whitetext-h2?/alt-svc"]
+
+# Extensions, passed on to `whitetext-core`; see its manifest.
+# WebDAV (RFC 4918) and bindings (RFC 5842): `whitetext::webdav`.
+webdav = ["whitetext-core/webdav", "tokio/fs"]
+# PATCH (RFC 5789): `whitetext::patch`.
+patch = ["whitetext-core/patch"]
+# Early data (RFC 8470): `whitetext::early_data` and, with `h1`,
+# `server::RejectEarlyData`.
+early-data = ["whitetext-core/early-data"]
+# Delta encoding negotiation (RFC 3229): `whitetext::delta`.
+delta = ["whitetext-core/delta"]
+# Transparent content negotiation (RFC 2295): `whitetext::tcn`.
+tcn = ["whitetext-core/tcn"]
+# The QUERY method (RFC 10008): `whitetext::query`; enables `sf`.
+query = ["sf", "whitetext-core/query"]
+# Incremental forwarding (RFC 10036): `whitetext::incremental`; enables `sf`.
+incremental = ["sf", "whitetext-core/incremental"]
+
+# HTTP security mechanisms (authentication schemes, message signatures,
+# digests, encrypted content coding): `whitetext::security`
+# (`whitetext-security`).
+security = ["dep:whitetext-security"]
+# The RustCrypto provider of `whitetext::security`
+# (`whitetext::security::crypto::rustcrypto`); nothing without `security`.
+rustcrypto = ["whitetext-security?/rustcrypto"]
+# The mechanisms of `whitetext::security`, each with its module; see the
+# manifest of `whitetext-security`. With `h1`, `basic`, `bearer`,
+# `digest-auth`, `mutual` and `scram` also add an authenticator to the
+# client (so they turn `auth` on) and a wrapper that requires the scheme
+# to the server; `basic`, `digest-auth`, `mutual` and `scram` take
+# `zeroize` for the passwords and secrets they hold.
+basic = ["security", "auth", "dep:zeroize", "whitetext-security/basic"]
+bearer = ["security", "auth", "whitetext-security/bearer"]
+digest-auth = ["security", "auth", "dep:zeroize", "whitetext-security/digest-auth"]
+digest-fields = ["security", "whitetext-security/digest-fields"]
+ece = ["security", "whitetext-security/ece"]
+hoba = ["security", "whitetext-security/hoba"]
+mutual = ["security", "auth", "dep:zeroize", "whitetext-security/mutual"]
+precis = ["security", "whitetext-security/precis"]
+scram = ["security", "auth", "dep:zeroize", "whitetext-security/scram"]
+signatures = ["security", "whitetext-security/signatures"]
+
+[dependencies]
+whitetext-core = { workspace = true }
+whitetext-h1 = { workspace = true, optional = true }
+whitetext-h2 = { workspace = true, optional = true }
+whitetext-security = { workspace = true, optional = true }
+whitetext-ws = { workspace = true, optional = true }
+# Clears the passwords that the `Basic`, `Digest`, Mutual and SCRAM
+# authenticators of the client, the `Basic` logins of the server and the
+# secret of its SCRAM wrapper hold when they are dropped (`basic`,
+# `digest-auth`, `mutual`, `scram`).
+zeroize = { version = "1.8", default-features = false, features = ["alloc"], optional = true }
+# The asynchronous runtime of the high-level API: TCP sockets, I/O traits,
+# tasks, channels and timers. The application starts the runtime.
+tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time", "macros"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "test-util"] }
+
+[lints]
+workspace = true

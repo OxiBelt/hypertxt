@@ -4,22 +4,22 @@
 //! with the same response fields: `Link` (RFC 8288, with an RFC 8187 `title*`),
 //! `Link-Template` (RFC 9652), `Content-Disposition` (RFC 6266), `Accept-CH`
 //! (RFC 8942), `Deprecation` (RFC 9745) and `Sunset` (RFC 8594). The `fields`
-//! command fetches them and prints what the `hypertxt` parsers read from them,
+//! command fetches them and prints what the `whitetext` parsers read from them,
 //! one line per item, which the harness compares with `FIELDS_SUMMARY` in
 //! `tests/e2e/e2e.py`; the harness compares the values that the `hypertxt-e2e`
 //! server writes with `FIELDS` there.
 
 use std::fmt::Write as _;
 
-use hypertxt::client_hints::AcceptCh;
-use hypertxt::content_disposition::ContentDisposition;
-use hypertxt::date::HttpDate;
-use hypertxt::deprecation::Deprecation;
-use hypertxt::link::{self, Link};
-use hypertxt::link_template::{self, LinkTemplate};
-use hypertxt::sunset::Sunset;
-use hypertxt::uri_template::{UriTemplate, Variables};
-use hypertxt::{HeaderMap, HeaderName};
+use whitetext::client_hints::AcceptCh;
+use whitetext::content_disposition::ContentDisposition;
+use whitetext::date::HttpDate;
+use whitetext::deprecation::Deprecation;
+use whitetext::link::{self, Link};
+use whitetext::link_template::{self, LinkTemplate};
+use whitetext::sunset::Sunset;
+use whitetext::uri_template::{UriTemplate, Variables};
+use whitetext::{HeaderMap, HeaderName};
 
 /// The path of the header-field scenarios.
 pub(crate) const PATH: &str = "/fields";
@@ -30,7 +30,7 @@ const DEPRECATION: i64 = 1_688_169_599;
 /// RFC 8594 §3.
 const SUNSET: i64 = 1_546_300_799;
 
-/// Adds the response fields of [`PATH`], written by the `hypertxt`
+/// Adds the response fields of [`PATH`], written by the `whitetext`
 /// serializers.
 pub(crate) fn add(headers: &mut HeaderMap) -> Result<(), String> {
     let links = [
@@ -81,7 +81,7 @@ pub(crate) fn add(headers: &mut HeaderMap) -> Result<(), String> {
     Ok(())
 }
 
-/// What the `hypertxt` parsers read from the response fields of
+/// What the `whitetext` parsers read from the response fields of
 /// [`PATH`], one line per item.
 pub(crate) fn summary(headers: &HeaderMap) -> Result<String, String> {
     let mut out = String::new();
@@ -152,7 +152,7 @@ pub(crate) fn summary(headers: &HeaderMap) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::{add, summary};
-    use hypertxt::{HeaderMap, HeaderName, HeaderValue};
+    use whitetext::{HeaderMap, HeaderName, HeaderValue};
 
     /// `FIELDS` in `tests/e2e/e2e.py`, which the suites' servers send.
     const FIELDS: [(&str, &str); 6] = [

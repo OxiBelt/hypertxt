@@ -8,8 +8,8 @@ interface they share, the PRECIS username and password profiles
 authentication schemes (`basic`, `bearer`, `digest_auth`, `scram`,
 `hoba`, `mutual`), the `aes128gcm` content coding (`ece`), Digest Fields
 (`digest_fields`) and HTTP Message Signatures (`signatures`).
-Applications normally use it as `hypertxt::security` through the
-[`hypertxt`](https://crates.io/crates/hypertxt) crate.
+Applications normally use it as `whitetext::security` through the
+[`whitetext`](https://crates.io/crates/whitetext) crate.
 
 The crate is sans-I/O: it builds and checks header field values and
 transforms bytes, and the caller moves them between the network and its

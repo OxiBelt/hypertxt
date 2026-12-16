@@ -7,7 +7,7 @@ members = [
   "crates/whitetext-h3",
   "crates/whitetext-security",
   "crates/whitetext-ws",
-  "crates/hypertxt",
+  "crates/whitetext",
   "crates/hypertxt-e2e",
 ]
 # The cargo-fuzz project has its own workspace and lockfile (fuzz/README.md).

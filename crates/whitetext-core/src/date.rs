@@ -9,7 +9,7 @@
 //!
 //! This crate has no clock. The two-digit years of the RFC 850 format are
 //! read relative to a time the caller passes to [`HttpDate::parse_at`],
-//! as §5.6.7 asks; the `hypertxt` crate converts to and from the system
+//! as §5.6.7 asks; the `whitetext` crate converts to and from the system
 //! clock.
 //!
 //! ```

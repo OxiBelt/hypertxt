@@ -7,9 +7,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use hypertxt::client::Client;
-use hypertxt::server::Informational;
-use hypertxt::{
+use whitetext::client::Client;
+use whitetext::server::Informational;
+use whitetext::{
     Body, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
     StatusCode, Uri,
 };

@@ -92,7 +92,7 @@ class PlanTests(unittest.TestCase):
 
     def test_unrelated_change_selects_nothing(self):
         self.assertEqual(PLAN.matrix("target", ["README.md"], None), {"include": []})
-        self.assertEqual(PLAN.matrix("target", ["crates/hypertxt/src/lib.rs"], None), {"include": []})
+        self.assertEqual(PLAN.matrix("target", ["crates/whitetext/src/lib.rs"], None), {"include": []})
         self.assertEqual(json.dumps({"include": []}, separators=(",", ":")), '{"include":[]}')
 
     def test_target_filter(self):

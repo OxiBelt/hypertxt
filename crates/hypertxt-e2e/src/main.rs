@@ -20,7 +20,7 @@
 //!   first, so the exchange fails unless both directions move content
 //!   while the request is open;
 //! - `fields <protocol> <url>`: sends `GET <url>` and prints what the
-//!   `hypertxt` parsers read from the header fields of a 2xx response
+//!   `whitetext` parsers read from the header fields of a 2xx response
 //!   (the header-field scenarios of [`fields`]), followed by what
 //!   `client` prints;
 //! - `server <protocol> <port>`: answers `GET` and `HEAD` for any path on
@@ -56,10 +56,10 @@ mod websocket;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use hypertxt::client::Client;
-use hypertxt::query::AcceptQuery;
-use hypertxt::server::{Server, query};
-use hypertxt::{
+use whitetext::client::Client;
+use whitetext::query::AcceptQuery;
+use whitetext::server::{Server, query};
+use whitetext::{
     Body, HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
     StatusCode, Uri, incremental,
 };
@@ -453,9 +453,9 @@ async fn query_answer(request: Request<Body>, accepted: Option<&AcceptQuery>) ->
 async fn incremental_exchange(
     client: &Client,
     url: &str,
-) -> Result<(StatusCode, hypertxt::Version, Vec<u8>), hypertxt::Error> {
+) -> Result<(StatusCode, whitetext::Version, Vec<u8>), whitetext::Error> {
     let uri = Uri::from_bytes(url.as_bytes())
-        .map_err(|_| hypertxt::Error::from(hypertxt::ErrorKind::InvalidUri))?;
+        .map_err(|_| whitetext::Error::from(whitetext::ErrorKind::InvalidUri))?;
     let mut head = RequestHead::from_uri(Method::POST, uri);
     head.headers
         .insert(HeaderName::INCREMENTAL, incremental::header_value(true));
