@@ -84,6 +84,10 @@ pub enum ErrorKind {
     /// (Switching Protocols), over HTTP/2 a 2xx status.
     #[cfg(feature = "capsule")]
     TunnelRefused(Box<whitetext_core::ResponseHead>),
+    /// A UDP payload is longer than 65,527 bytes (RFC 9298 §5): it was not
+    /// sent, or it arrived and the tunnel must be aborted.
+    #[cfg(feature = "connect-udp")]
+    Datagram(whitetext_core::connect_udp::DatagramError),
 }
 
 impl Error {
@@ -163,6 +167,13 @@ impl From<whitetext_core::capsule::CapsuleError> for Error {
     }
 }
 
+#[cfg(feature = "connect-udp")]
+impl From<whitetext_core::connect_udp::DatagramError> for Error {
+    fn from(error: whitetext_core::connect_udp::DatagramError) -> Self {
+        Self::new(ErrorKind::Datagram(error))
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
@@ -196,6 +207,8 @@ impl fmt::Display for Error {
             ErrorKind::Capsule(error) => write!(f, "Capsule Protocol error: {error}"),
             #[cfg(feature = "capsule")]
             ErrorKind::TunnelRefused(head) => write!(f, "tunnel refused with {}", head.status),
+            #[cfg(feature = "connect-udp")]
+            ErrorKind::Datagram(error) => error.fmt(f),
         }
     }
 }
@@ -220,6 +233,8 @@ impl std::error::Error for Error {
             ErrorKind::WebSocketSend(error) => Some(error),
             #[cfg(feature = "capsule")]
             ErrorKind::Capsule(error) => Some(error),
+            #[cfg(feature = "connect-udp")]
+            ErrorKind::Datagram(error) => Some(error),
             _ => None,
         }
     }

@@ -100,7 +100,8 @@
 //! `capsule` adds `whitetext::capsule`, the Capsule Protocol and HTTP
 //! Datagrams (RFC 9297), and with `h1` tunnels that carry capsules
 //! (`capsule::Accept`, `client::Client::open_tunnel`); `connect-udp` adds
-//! `whitetext::connect_udp`, proxying UDP in HTTP (RFC 9298).
+//! `whitetext::connect_udp`, proxying UDP in HTTP (RFC 9298), and with
+//! `h1` `client::Client::connect_udp` and `server::UdpProxy`.
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
@@ -144,6 +145,8 @@ pub mod capsule;
 #[cfg(feature = "h1")]
 pub mod client;
 pub mod clock;
+#[cfg(feature = "connect-udp")]
+pub mod connect_udp;
 mod error;
 #[cfg(all(feature = "h1", feature = "h2"))]
 mod http2;

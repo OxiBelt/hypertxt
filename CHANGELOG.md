@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with `h1` and the `connect-udp` feature (which now enables
+  `proxy-status`), UDP tunnels (RFC 9298): `Client::connect_udp` opens one
+  through a proxy's URI template, `connect_udp::UdpTunnel` carries UDP
+  payloads in HTTP Datagrams, and `server::UdpProxy` serves `connect-udp`
+  requests as a UDP proxy with destination filtering, an optional idle
+  timeout and `Proxy-Status` on failures; `ErrorKind::Datagram`.
 - `whitetext-core`: proxying UDP in HTTP (RFC 9298) in the `connect_udp`
   module and the `connect-udp` feature (needs `capsule` and
   `uri-template`; passed on by `whitetext`, off by default): UDP proxy

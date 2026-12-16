@@ -88,6 +88,8 @@ mod bearer;
 mod cache;
 #[cfg(feature = "capsule")]
 mod capsule;
+#[cfg(feature = "connect-udp")]
+mod connect_udp;
 #[cfg(feature = "digest-auth")]
 mod digest;
 mod exchange;

@@ -94,6 +94,8 @@ mod cdn_loop;
 #[cfg(feature = "conditional")]
 mod conditional;
 mod conn;
+#[cfg(feature = "connect-udp")]
+mod connect_udp;
 #[cfg(feature = "digest-auth")]
 mod digest;
 #[cfg(feature = "early-data")]
@@ -145,6 +147,8 @@ pub use cdn_loop::DetectCdnLoop;
 #[cfg(feature = "conditional")]
 pub use conditional::check_preconditions;
 pub use conn::serve_connection;
+#[cfg(feature = "connect-udp")]
+pub use connect_udp::UdpProxy;
 #[cfg(feature = "digest-auth")]
 pub use digest::{DEFAULT_MAX_NONCES, NONCE_COUNT_WINDOW, RequireDigest};
 #[cfg(feature = "early-data")]
