@@ -27,8 +27,11 @@ impl BinaryRequest {
     /// fields and those that `Connection` names are left out (§3.6).
     ///
     /// The control data must follow the HTTP/2 rules (§3.4): a `CONNECT`
-    /// request without a protocol has only an authority, others have a
-    /// scheme and a path.
+    /// request without a protocol has only an authority, one with a
+    /// protocol a scheme, an authority and a path, and other methods a
+    /// scheme and a path and no protocol. Field values must not start or
+    /// end with a space or a tab, which would make the message invalid
+    /// (§4, RFC 9113 §8.2.1).
     ///
     /// [`RequestHead::protocol`]: crate::RequestHead::protocol
     pub fn encode(&self, framing: Framing, out: &mut Vec<u8>) -> Result<(), InvalidMessage> {
@@ -66,7 +69,8 @@ impl BinaryResponse {
     /// the interim responses, the final status and header fields, the
     /// content and the trailer fields, without padding or truncation.
     /// Interim responses must have 1xx statuses and the final one a status
-    /// from 200 to 599. Connection-specific fields and those that
+    /// from 200 to 599, and field values must not start or end with a
+    /// space or a tab. Connection-specific fields and those that
     /// `Connection` names are left out (§3.6).
     pub fn encode(&self, framing: Framing, out: &mut Vec<u8>) -> Result<(), InvalidMessage> {
         let known = framing == Framing::KnownLength;
@@ -140,6 +144,9 @@ fn section(
     for (name, value) in fields.iter() {
         if is_connection_specific(fields, name) {
             continue;
+        }
+        if super::decode::has_surrounding_whitespace(value.as_bytes()) {
+            return Err(InvalidMessage("field value with surrounding whitespace"));
         }
         prefixed(name.as_str().as_bytes(), &mut lines)?;
         prefixed(value.as_bytes(), &mut lines)?;

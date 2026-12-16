@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: `bhttp::decode` no longer accepts a truncated header
+  section, only empty content and trailer sections (RFC 9292 §3.8), and
+  refuses `:protocol` outside a `CONNECT` request and an extended
+  `CONNECT` without an authority; `encode` refuses the same, and field
+  values with surrounding whitespace. `prepare_forwarding` leaves
+  `Content-Length` as a single value, refuses several `Host` fields or
+  one that differs from the authority, and refuses a 204 with content or
+  `Content-Length`.
 - `whitetext`: `server::UdpProxy` checks and uses an IPv4-mapped IPv6
   target as IPv4, refuses loopback and link-local destinations unless
   `allow` says otherwise, gives up resolving a name after 10 seconds
