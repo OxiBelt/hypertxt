@@ -526,10 +526,12 @@ or `https` URI of `whitetext-core`. It gives the /host/, the /port/ (80 or
 443 by default), the /resource name/ (`/` for an empty path, `?` only
 before a non-empty query) and the /secure/ flag, and `request_head` makes
 the `GET` head with the `http` or `https` scheme that
-`ClientHandshake::apply` turns into the handshake. `well_known_name` reads
-the registered name of a well-known URI (the first segment after
-`/.well-known/`, RFC 8615 §3) and `WebSocketUri::well_known` builds one
-from a `segment-nz` name.
+`ClientHandshake::apply` turns into the handshake. The path and query are
+checked as request targets are, and nothing is normalized.
+`well_known_name` reads the registered name of a well-known URI (the first
+segment after `/.well-known/`, RFC 8615 §3), none if a segment of the path
+is `.` or `..`, which would resolve elsewhere; `WebSocketUri::well_known`
+builds one from a `segment-nz` name other than `.` and `..`.
 
 The opening handshake (`handshake`, §4):
 

@@ -106,6 +106,13 @@ fn well_known_uris() {
         "ws://a/foo/.well-known/example",
         "ws://a/?/.well-known/example",
         "ws://a/.WELL-KNOWN/example",
+        "ws://a/.well-known/./x",
+        "ws://a/.well-known/..",
+        "ws://a/.well-known/%2e%2E",
+        "ws://a/.well-known/acme/../../admin",
+        "ws://a/x/../.well-known/acme",
+        "ws://a/.well-known/a\"b",
+        "ws://a/.well-known/%zz",
     ] {
         assert_eq!(parse(not).well_known_name(), None, "{not}");
     }
@@ -114,10 +121,15 @@ fn well_known_uris() {
     let uri = WebSocketUri::well_known(false, authority.clone(), "example").unwrap();
     assert_eq!(uri.to_string(), "ws://example.com/.well-known/example");
     assert_eq!(uri.well_known_name(), Some("example"));
+    // Three dots, or a dot with more, are ordinary names.
+    for name in ["...", ".a", "a.", "%2E%2E%2E"] {
+        let uri = WebSocketUri::well_known(false, authority.clone(), name).unwrap();
+        assert_eq!(uri.well_known_name(), Some(name));
+    }
     let uri = WebSocketUri::well_known(true, authority.clone(), "a%2Fb:c@d").unwrap();
     assert_eq!(uri.to_string(), "wss://example.com/.well-known/a%2Fb:c@d");
     for name in [
-        "", "a/b", "a?b", "a#b", "a b", "%2", "%zz", "\u{e9}", "a\"b",
+        "", "a/b", "a?b", "a#b", "a b", "%2", "%zz", "\u{e9}", "a\"b", ".", "..", "%2E", ".%2e",
     ] {
         assert_eq!(
             WebSocketUri::well_known(false, authority.clone(), name),

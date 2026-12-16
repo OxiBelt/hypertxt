@@ -37,8 +37,14 @@ impl WebSocketUri {
     /// with an optional port, then a path and a query. Fails on any other
     /// scheme, on user information, on a missing host and on a fragment,
     /// which WebSocket URIs MUST NOT have (§3); a `#` in the resource
-    /// must be written `%23`. As in `whitetext-core`, percent-encodings
-    /// are kept as they are, neither decoded nor checked.
+    /// must be written `%23`.
+    ///
+    /// The path and query are checked as `whitetext-core` checks request
+    /// targets ([`PathAndQuery`]): any byte from `!` to `~` but `#`, kept
+    /// as given, so percent-encodings are neither decoded nor checked and
+    /// a few characters that RFC 3986 would have percent-encoded (such as
+    /// `"` or `{`) pass. Nothing is normalized: comparisons are of the
+    /// text as written.
     pub fn parse(bytes: &[u8]) -> Result<Self, InvalidWebSocketUri> {
         if bytes.contains(&b'#') {
             return Err(InvalidWebSocketUri(Reason::Fragment));
@@ -49,8 +55,9 @@ impl WebSocketUri {
             Some(scheme) if scheme.eq_ignore_ascii_case(b"wss") => true,
             _ => return Err(InvalidWebSocketUri(Reason::Scheme)),
         };
-        // Parsed as the equivalent `http` or `https` URI (§4.1 maps them
-        // so); the grammars are the same.
+        // Parsed as the equivalent `http` or `https` URI, the one the
+        // handshake requests (RFC 8441 §5, RFC 8307 §3); the grammars are
+        // the same.
         let scheme = if secure { "https" } else { "http" };
         let mut equivalent = String::with_capacity(bytes.len() + 2);
         equivalent.push_str(scheme);
@@ -80,14 +87,16 @@ impl WebSocketUri {
     /// The well-known URI `/.well-known/{name}` on `authority` (RFC 8307,
     /// RFC 8615 §3), `wss` if `secure`. Fails unless `name` is a
     /// non-empty path segment (`segment-nz` of RFC 3986 §3.3): no `/`,
-    /// `?` or `#`, and only characters a path may hold. Whether the name
+    /// `?` or `#`, and only characters a path may hold; `.` and `..`,
+    /// which name no resource below `/.well-known/` (RFC 3986 §5.2.4), are
+    /// refused too, as are their percent-encoded forms. Whether the name
     /// is registered is the caller's concern.
     pub fn well_known(
         secure: bool,
         authority: Authority,
         name: &str,
     ) -> Result<Self, InvalidWebSocketUri> {
-        if !is_segment_nz(name) {
+        if !is_segment_nz(name) || is_dot_segment(name) {
             return Err(InvalidWebSocketUri(Reason::WellKnownName));
         }
         let mut path = String::with_capacity(WELL_KNOWN_PREFIX.len() + name.len());
@@ -147,12 +156,21 @@ impl WebSocketUri {
 
     /// The registered name of a well-known URI (RFC 8615 §3, RFC 8307):
     /// the first path segment after `/.well-known/`, if the path starts
-    /// with that prefix and the segment is not empty. Paths below the
+    /// with that prefix and the segment is a name that
+    /// [`well_known`](Self::well_known) accepts. Paths below the
     /// name (`/.well-known/name/more`) and queries are the application's.
+    ///
+    /// The name is read from the path as written, so a path with a dot
+    /// segment (`.` or `..`, also percent-encoded) anywhere has none: once
+    /// resolved (RFC 3986 §5.2.4), `/.well-known/a/../../admin` is
+    /// `/admin`. Percent-encodings are not decoded, so `%61` and `a` make
+    /// different names.
     pub fn well_known_name(&self) -> Option<&str> {
-        let rest = self.resource.path().strip_prefix(WELL_KNOWN_PREFIX)?;
+        let path = self.resource.path();
+        let rest = path.strip_prefix(WELL_KNOWN_PREFIX)?;
         let name = rest.split('/').next().unwrap_or(rest);
-        (!name.is_empty()).then_some(name)
+        let dots = path.split('/').any(is_dot_segment);
+        (is_segment_nz(name) && !dots).then_some(name)
     }
 
     /// The scheme of the HTTP request that opens the connection: `http`
@@ -239,6 +257,22 @@ impl fmt::Display for InvalidWebSocketUri {
 }
 
 impl core::error::Error for InvalidWebSocketUri {}
+
+/// Whether `segment` is `.` or `..`, with each dot possibly written
+/// `%2E` (RFC 3986 §2.3, §6.2.2.2).
+fn is_dot_segment(segment: &str) -> bool {
+    let mut rest = segment.as_bytes();
+    let mut dots = 0;
+    while !rest.is_empty() {
+        rest = match rest {
+            [b'.', tail @ ..] => tail,
+            [b'%', b'2', b'e' | b'E', tail @ ..] => tail,
+            _ => return false,
+        };
+        dots += 1;
+    }
+    matches!(dots, 1 | 2)
+}
 
 /// `segment-nz` (RFC 3986 §3.3): one or more `pchar`, which are
 /// unreserved characters, percent-encodings, sub-delimiters, `:` and `@`.
