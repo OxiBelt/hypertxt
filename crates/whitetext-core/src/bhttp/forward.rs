@@ -87,11 +87,7 @@ impl BinaryResponse {
 /// Whether `a` and `b` name the same authority of `scheme`: the host
 /// compared without case, and the scheme's default port the same as none.
 fn same_authority(a: &Authority, b: &Authority, scheme: Option<&Scheme>) -> bool {
-    let default = scheme.and_then(|s| match s.as_str() {
-        "http" => Some(80),
-        "https" => Some(443),
-        _ => None,
-    });
+    let default = scheme.and_then(Scheme::default_port);
     let port = |x: &Authority| x.port().filter(|p| Some(*p) != default);
     a.host().eq_ignore_ascii_case(b.host()) && port(a) == port(b)
 }

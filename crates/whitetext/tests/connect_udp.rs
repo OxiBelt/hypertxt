@@ -341,6 +341,15 @@ async fn flood_peer(size: usize) -> SocketAddr {
 
 #[tokio::test]
 async fn finishing_waits_for_a_payload_being_written() {
+    // Only payloads larger than one write to the connection leave a
+    // capsule half written. Some systems (macOS by default) refuse UDP
+    // datagrams that large; the test needs them.
+    let probe = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let to_self = probe.local_addr().unwrap();
+    if let Err(error) = probe.send_to(&[0; 60_000], to_self).await {
+        eprintln!("skipped: 60,000-byte UDP datagrams are refused ({error})");
+        return;
+    }
     let template = start().await;
     let peer = flood_peer(60_000).await;
     let mut tunnel = Client::new()
