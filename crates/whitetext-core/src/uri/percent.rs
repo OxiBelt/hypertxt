@@ -181,7 +181,7 @@ pub(super) fn pct_at(bytes: &[u8], i: usize) -> Option<u8> {
 
 /// Whether `bytes` holds only bytes for which `allowed` holds and valid
 /// percent-encodings.
-pub(super) fn is_valid(bytes: &[u8], allowed: fn(u8) -> bool) -> bool {
+pub(crate) fn is_valid(bytes: &[u8], allowed: fn(u8) -> bool) -> bool {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' {
@@ -230,6 +230,6 @@ pub(super) fn normalize(text: &str, lower: bool) -> String {
 }
 
 /// `pchar` without `pct-encoded` (§3.3).
-pub(super) fn is_pchar(b: u8) -> bool {
+pub(crate) fn is_pchar(b: u8) -> bool {
     is_unreserved(b) || is_sub_delim(b) || b == b':' || b == b'@'
 }

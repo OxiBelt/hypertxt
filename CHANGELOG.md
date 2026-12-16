@@ -6,6 +6,152 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: `bhttp::decode` no longer accepts a truncated header
+  section, only empty content and trailer sections (RFC 9292 §3.8), and
+  refuses `:protocol` outside a `CONNECT` request and an extended
+  `CONNECT` without an authority; `encode` refuses the same, and field
+  values with surrounding whitespace. `prepare_forwarding` leaves
+  `Content-Length` as a single value, refuses several `Host` fields or
+  one that differs from the authority (the scheme's default port aside),
+  and refuses a 204 with content or `Content-Length` and an interim
+  response with `Content-Length`.
+- `whitetext`: `server::UdpProxy` checks and uses an IPv4-mapped IPv6
+  target as IPv4, refuses loopback and link-local destinations unless
+  `allow` says otherwise, gives up resolving a name after 10 seconds
+  (`dns_timeout`), relays each direction on its own so that a client slow
+  to read does not hold up what it sends (a relay that ends lets a
+  payload it is writing complete first), and closes an HTTP/1.1
+  connection after a refusal, as `capsule::Accept::read` now does too.
+  `UdpTunnel` drops a `DATAGRAM` capsule longer than its `max_value_len`
+  that could hold a UDP payload, and still fails on a longer one.
+  `Client::open_tunnel` requires `Connection: upgrade` in a 101 response
+  and replaces a `Connection` field of the request.
+- `whitetext-core`: `connect_udp` templates no longer match an unencoded
+  `*`, which only `connect_ip` takes as its wildcard; `connect_ip`
+  `parse_packet` refuses bytes after the packet, stops at the Fragment
+  header of a later fragment and skips the experimental extension
+  headers 253 and 254, and an `ADDRESS_REQUEST` with a Request ID twice
+  is malformed.
+- `whitetext-core`: `well_known` refuses the names `.` and `..`, and
+  `Proxy-Status` refuses members named by an empty String. `whitetext`:
+  a `WellKnownRoutes` document answers only at its own URI (404 below
+  it); `proxy_status::error_type` maps an unusable local address to
+  `proxy_internal_error` and a name that resolves to no address to
+  `dns_error`.
+- `whitetext-core`: `cdn_loop::count` no longer treats a quote as the
+  start of a quoted string, so an unterminated one on another line cannot
+  hide this CDN's entry; `Forwarded::push` ignores elements without
+  parameters. `whitetext`: with `Incoming::Keep`, the server removes an
+  incoming `Forwarded` field that does not parse before adding its
+  element.
+- `whitetext-core`: `forwarded` drops elements without parameters (`;`
+  alone) when parsing and leaves them out when writing, so that every
+  `Forwarded` value that parses writes back to one that parses equal
+  (found by the new `proxy_fields` fuzz target).
+- `whitetext`: with the `bhttp` feature, `bhttp::read_request` and
+  `read_response` read a request or response with its body and trailers
+  into a binary message (a request without a scheme gets `http`), and
+  `into_request` and `into_response` turn decoded ones into messages to
+  send, with trailers kept; with `h1`, `Client::send_binary` sends a
+  binary request and returns the binary response with its interim
+  responses. `whitetext-core` adds `bhttp::remove_connection_fields` and
+  `prepare_forwarding` on binary requests (authority from `Host`) and
+  responses, which check `Content-Length` against the content (a
+  response to `HEAD` or a 304 keeps it without content). Invalid messages
+  fail with the new `ErrorKind::BinaryMessage`.
+- `whitetext-core`: binary HTTP messages (RFC 9292, `message/bhttp`) in
+  the `bhttp` module and the `bhttp` feature (passed on by `whitetext`,
+  off by default): `BinaryRequest` and `BinaryResponse` (with interim
+  responses, content and trailers) encoded with known or indeterminate
+  lengths, and a strict `decode` that refuses invalid field names and
+  values, pseudo-fields other than a request's `:protocol`, non-zero
+  padding and truncation other than of empty trailing sections.
+  Connection-specific fields are left out when encoding.
+- `whitetext-core`: proxying IP in HTTP (RFC 9484) in the `connect_ip`
+  module and the `connect-ip` feature (needs `capsule` and `uri-template`;
+  passed on by `whitetext`, off by default): IP proxy URI `Template`s and
+  request `Scope`s with `IpPrefix`es, `check_request` and
+  `check_response`, the `ADDRESS_ASSIGN`, `ADDRESS_REQUEST` and
+  `ROUTE_ADVERTISEMENT` capsules (`IpCapsule`), `parse_packet` (with the
+  IPv6 extension header chain) and `decrement_hop_limit`, and IP packets
+  in HTTP Datagrams. The template and request rules it shares with
+  `connect_udp` moved to a crate-private module; `connect_udp` keeps its
+  API. The Tokio client and server wait for TLS, which RFC 9484 requires.
+- `whitetext`: with `h1` and the `connect-udp` feature (which now enables
+  `proxy-status`), UDP tunnels (RFC 9298): `Client::connect_udp` opens one
+  through a proxy's URI template, `connect_udp::UdpTunnel` carries UDP
+  payloads in HTTP Datagrams, and `server::UdpProxy` serves `connect-udp`
+  requests as a UDP proxy with destination filtering, an optional idle
+  timeout and `Proxy-Status` on failures; `ErrorKind::Datagram`.
+- `whitetext-core`: proxying UDP in HTTP (RFC 9298) in the `connect_udp`
+  module and the `connect-udp` feature (needs `capsule` and
+  `uri-template`; passed on by `whitetext`, off by default): UDP proxy
+  URI `Template`s checked against §2, with the default well-known
+  template, expansion for a `Target` and matching of a request that finds
+  it; `check_request` and `check_response` for the HTTP/1.1 and HTTP/2
+  forms; `decode_datagram` and `encode_udp_payload` for HTTP Datagrams.
+  `Protocol::CONNECT_UDP` and `Protocol::CONNECT_IP`.
+- `whitetext`: with `h1` and the `capsule` feature, tunnels that carry
+  capsules (RFC 9297) on Tokio: `capsule::Tunnel` (send, send HTTP
+  Datagrams, receive, finish, split) over an HTTP/1.1 connection after 101
+  or an `h2c` extended `CONNECT` stream; `capsule::Accept` and
+  `capsule::Upgrade` in a server's service; `Client::open_tunnel`, which
+  sends no capsule before the response; `ErrorKind::Capsule` and
+  `ErrorKind::TunnelRefused`. `server::Upgraded::deliver` also hands
+  connections to capsule tunnels.
+- `whitetext-core`: the Capsule Protocol and HTTP Datagrams (RFC 9297) in
+  the `capsule` module and feature (needs `sf`; passed on by `whitetext`,
+  off by default): `capsule::varint` (RFC 9000 §16), `Capsule` and the
+  `DATAGRAM` type, a streaming `Decoder` that skips capsules above a
+  maximum length without buffering them and reports a truncated data
+  stream, `Capsule-Protocol` (`is_signaled`, `header_value`) and the
+  message checks of §3.2; `HeaderName::CAPSULE_PROTOCOL`.
+- `whitetext`: with `h1` and the `well-known` feature,
+  `server::WellKnownRoutes` wraps a service so that well-known URIs (RFC
+  8615) are answered by fixed documents (`GET` and `HEAD`, 405 with
+  `Allow` otherwise) or handlers of their own, routed by the name at the
+  top of the path, and `Client::well_known` fetches a well-known URI of an
+  origin.
+- `whitetext-core`: well-known URIs (RFC 8615) in the `well_known` module
+  and feature (passed on by `whitetext`, off by default): `WellKnown`
+  names (`segment-nz`), their paths and URIs for `http`, `https`, `ws` and
+  `wss` (RFC 8307), `well_known::split` of a path into the name and the
+  rest, and `well_known::PREFIX`.
+- `whitetext`: with `h1` and the `cdn-loop` feature (which now enables
+  `proxy-status`), `server::DetectCdnLoop` wraps a service so that a
+  request whose `CDN-Loop` field already holds the CDN's identifier
+  `max_hops` times (once by default) gets 502 with
+  `Proxy-Status: <id>; error=proxy_loop_detected`, and the others reach
+  the service with the CDN's entry appended (RFC 8586 §2).
+- `whitetext-core`: the `CDN-Loop` field (RFC 8586) in the `cdn_loop`
+  module and feature (passed on by `whitetext`, off by default): `CdnLoop`
+  and `CdnInfo` with host or pseudonym identifiers and parameters,
+  `cdn_loop::count`, which counts an identifier leniently so that a
+  malformed field cannot hide it, and `cdn_loop::append`;
+  `HeaderName::CDN_LOOP`.
+- `whitetext`: with `h1` and the `proxy-status` feature,
+  `proxy_status::error_type` maps a client error to the proxy error type
+  that describes it (RFC 9209 §2.3), and `proxy_status::error_response`
+  builds the answer of a gateway that could not forward a request: the
+  error type's recommended status and a `Proxy-Status` member with
+  `error`, without the error's message.
+- `whitetext-core`: the `Proxy-Status` field (RFC 9209) with the
+  `next-hop-aliases` parameter (RFC 9532), in the `proxy_status` module and
+  feature (needs `sf`; passed on by `whitetext`, off by default):
+  `ProxyStatus` lists of `Member`s, typed `error` (`ErrorType`, every
+  registered proxy error type with its recommended status), `next-hop`,
+  `next-protocol`, `received-status`, `details` and `next-hop-aliases`, raw
+  access to other parameters, `proxy_status::append` and trailer promotion
+  (`proxy_status::promote`).
+- `whitetext`: with `h1` and the `forwarded` feature,
+  `server::Builder::forwarded` adds a `Forwarded` element (RFC 7239) to
+  every request before the service sees it. `server::Forwarding` sets what
+  `for` and `by` disclose of the connection's peer and local addresses
+  (`server::Disclose`: nothing, `unknown`, a new obfuscated identifier per
+  request, the IP address, or the address and port; `for` is obfuscated by
+  default as §5.2 asks), whether `host` and `proto` are added, and whether
+  the incoming field is kept or removed (`server::Incoming`).
+  `Forwarding::apply` does the same for callers of `serve_connection`.
 - `whitetext-core`: the `Cache-Status` field (RFC 9211) in the
   `cache_status` module and feature (which enables `sf`; passed through by
   `whitetext`), and `HeaderName` constants for the fields of RFC 9211, RFC
@@ -69,6 +215,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
   the secure flag and the request head of the handshake; `well_known_name`
   and `WebSocketUri::well_known` read and build their well-known URIs (RFC
   8307, RFC 8615).
+- `whitetext-core`: the `Forwarded` field (RFC 7239) in the `forwarded`
+  module and feature (passed on by `whitetext`, off by default):
+  `Forwarded` lists from one or several field lines, `Element`s with the
+  `for`, `by`, `host` and `proto` parameters and extensions, `Node`
+  identifiers (IP addresses with ports, `unknown`, obfuscated names and
+  ports), serialization and `forwarded::append`; `HeaderName::FORWARDED`.
 - The project is renamed from hypertxt to whitetext, with its repository
   (`OxiBelt/whitetext`). The crates are `whitetext`, `whitetext-core`,
   `whitetext-h1`, `whitetext-h2`, `whitetext-security`, `whitetext-ws` and the

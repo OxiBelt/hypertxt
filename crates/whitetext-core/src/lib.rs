@@ -63,6 +63,14 @@
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
 //! | `tcn` | [`tcn`] | Transparent content negotiation (RFC 2295) |
+//! | `forwarded` | [`forwarded`] | The `Forwarded` field of proxies (RFC 7239) |
+//! | `cdn-loop` | [`cdn_loop`] | The `CDN-Loop` field (RFC 8586) |
+//! | `well-known` | [`well_known`] | Well-known URIs (RFC 8615) |
+//! | `capsule` | [`capsule`] | The Capsule Protocol and HTTP Datagrams (RFC 9297); enables `sf` |
+//! | `bhttp` | [`bhttp`] | Binary Representation of HTTP Messages (RFC 9292) |
+//! | `connect-ip` | [`connect_ip`] | Proxying IP in HTTP (RFC 9484); enables `capsule` and `uri-template` |
+//! | `connect-udp` | [`connect_udp`] | Proxying UDP in HTTP (RFC 9298); enables `capsule` and `uri-template` |
+//! | `proxy-status` | [`proxy_status`] | The `Proxy-Status` field (RFC 9209, RFC 9532); enables `sf` |
 //!
 //! Without a feature, since it needs no more than a status code and a
 //! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers
@@ -116,14 +124,24 @@ pub mod alt_svc;
 pub mod api_catalog;
 #[cfg(feature = "auth")]
 pub mod auth;
+#[cfg(feature = "bhttp")]
+pub mod bhttp;
 #[cfg(feature = "cache")]
 pub mod cache;
 #[cfg(feature = "cache-status")]
 pub mod cache_status;
+#[cfg(feature = "capsule")]
+pub mod capsule;
+#[cfg(feature = "cdn-loop")]
+pub mod cdn_loop;
 #[cfg(feature = "client-hints")]
 pub mod client_hints;
 #[cfg(feature = "conditional")]
 pub mod conditional;
+#[cfg(feature = "connect-ip")]
+pub mod connect_ip;
+#[cfg(feature = "connect-udp")]
+pub mod connect_udp;
 #[cfg(feature = "content-disposition")]
 pub mod content_disposition;
 pub mod date;
@@ -138,6 +156,8 @@ pub mod etag;
 #[cfg(feature = "ext-value")]
 pub mod ext_value;
 pub mod field;
+#[cfg(feature = "forwarded")]
+pub mod forwarded;
 pub mod header;
 #[cfg(feature = "incremental")]
 pub mod incremental;
@@ -152,6 +172,8 @@ pub mod link;
 pub mod link_template;
 #[cfg(feature = "linkset")]
 pub mod linkset;
+#[cfg(any(feature = "connect-udp", feature = "connect-ip"))]
+mod masque;
 pub mod media_type;
 mod message;
 mod method;
@@ -166,6 +188,8 @@ pub mod priority;
 #[cfg(feature = "problem-details")]
 pub mod problem_details;
 mod protocol;
+#[cfg(feature = "proxy-status")]
+pub mod proxy_status;
 #[cfg(feature = "query")]
 pub mod query;
 #[cfg(feature = "range")]
@@ -188,6 +212,8 @@ pub mod uri_template;
 mod version;
 #[cfg(feature = "webdav")]
 pub mod webdav;
+#[cfg(feature = "well-known")]
+pub mod well_known;
 
 #[doc(inline)]
 pub use header::{HeaderMap, HeaderName, HeaderValue};

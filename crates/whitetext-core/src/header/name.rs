@@ -230,6 +230,16 @@ header_names! {
     MEMENTO_DATETIME = "memento-datetime";
 }
 
+// Proxies and tunnels: RFC 7239, RFC 8586 and RFC 9297.
+header_names! {
+    /// `forwarded` (RFC 7239 §4).
+    FORWARDED = "forwarded";
+    /// `cdn-loop` (RFC 8586 §2).
+    CDN_LOOP = "cdn-loop";
+    /// `capsule-protocol` (RFC 9297 §3.4).
+    CAPSULE_PROTOCOL = "capsule-protocol";
+}
+
 impl HeaderName {
     /// A name from a static string, for constants.
     ///

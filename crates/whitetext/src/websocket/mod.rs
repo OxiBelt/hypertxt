@@ -82,8 +82,8 @@ use whitetext_ws::frame::ClosePayload;
 
 use crate::error::Error;
 
+pub(crate) use crate::tunnel::{Io, Transport};
 pub use accept::{Accept, Upgrade};
-pub(crate) use driver::{Io, Transport};
 pub(crate) use random::{client_connection, key_nonce};
 pub use whitetext_ws::conn::{Config, Event, Message};
 pub use whitetext_ws::frame::CloseCode;
@@ -92,10 +92,6 @@ pub use whitetext_ws::frame::CloseCode;
 /// after this end sent one, and, on the client, for the server to close
 /// the transport after the closing handshake.
 pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Takes over a server connection after the 101 response that an
-/// [`Accept`] made: the transport and the bytes read past the request.
-pub(crate) type Claim = oneshot::Sender<(Box<dyn Io>, Vec<u8>)>;
 
 /// Commands waiting for the connection's task.
 const COMMANDS: usize = 8;
