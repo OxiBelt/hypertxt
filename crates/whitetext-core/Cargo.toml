@@ -109,6 +109,9 @@ proxy-status = ["sf"]
 cdn-loop = []
 # Well-known URIs (RFC 8615): `whitetext_core::well_known`.
 well-known = []
+# The Capsule Protocol and HTTP Datagrams (RFC 9297):
+# `whitetext_core::capsule`.
+capsule = ["sf"]
 
 [[test]]
 name = "sf_suite"

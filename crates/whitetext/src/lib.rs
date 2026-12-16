@@ -99,7 +99,9 @@
 //! `whitetext::cdn_loop`, the `CDN-Loop` field (RFC 8586), and with `h1`
 //! `server::DetectCdnLoop`, which refuses looping requests; `well-known`
 //! adds `whitetext::well_known`, well-known URIs (RFC 8615), and with
-//! `h1` `server::WellKnownRoutes` and `client::Client::well_known`.
+//! `h1` `server::WellKnownRoutes` and `client::Client::well_known`;
+//! `capsule` adds `whitetext::capsule`, the Capsule Protocol and HTTP
+//! Datagrams (RFC 9297).
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
