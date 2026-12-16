@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: `connect_udp` templates no longer match an unencoded
+  `*`, which only `connect_ip` takes as its wildcard; `connect_ip`
+  `parse_packet` refuses bytes after the packet, stops at the Fragment
+  header of a later fragment and skips the experimental extension
+  headers 253 and 254, and an `ADDRESS_REQUEST` with a Request ID twice
+  is malformed.
 - `whitetext-core`: `well_known` refuses the names `.` and `..`, and
   `Proxy-Status` refuses members named by an empty String. `whitetext`:
   a `WellKnownRoutes` document answers only at its own URI (404 below

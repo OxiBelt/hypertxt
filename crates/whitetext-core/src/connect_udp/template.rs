@@ -92,13 +92,15 @@ impl Template {
 
     /// The raw (percent-encoded) values of every variable of the template
     /// in a request whose path and query are `path_and_query`; undefined
-    /// variables are missing.
+    /// variables are missing. A value ends where the literal after its
+    /// expression starts, so values that contain that literal do not
+    /// match: separate expressions with `/`, as the default template does.
     pub fn match_variables(
         &self,
         path_and_query: &str,
     ) -> Result<BTreeMap<String, String>, TargetError> {
         self.0
-            .match_variables(path_and_query)
+            .match_variables(path_and_query, false)
             .ok_or(TargetError::NoMatch)
     }
 }

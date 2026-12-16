@@ -100,8 +100,20 @@ impl ProxyTemplate {
 
     /// The raw (percent-encoded) values of the template's variables in a
     /// request whose path and query are `path_and_query`, or `None` when
-    /// it does not match; undefined variables are missing.
-    pub(crate) fn match_variables(&self, path_and_query: &str) -> Option<BTreeMap<String, String>> {
+    /// it does not match; undefined variables are missing. Values may hold
+    /// an unencoded `*` only when `wildcard` (RFC 9484 §4.6).
+    ///
+    /// A value ends at the first character that cannot be in one, or at
+    /// the first occurrence of the literal that follows its expression,
+    /// whichever comes first: a value that contains that literal, such as
+    /// `a-b` before a `-` literal, does not match. Templates that put a
+    /// `/` (which no value holds unencoded) between expressions have no
+    /// such values.
+    pub(crate) fn match_variables(
+        &self,
+        path_and_query: &str,
+        wildcard: bool,
+    ) -> Option<BTreeMap<String, String>> {
         let mut vars = BTreeMap::new();
         let mut rest = path_and_query;
         for (i, part) in self.parts.iter().enumerate() {
@@ -110,7 +122,7 @@ impl ProxyTemplate {
                     rest = rest.strip_prefix(literal.as_str())?;
                 }
                 Part::Simple(names) => {
-                    let mut end = value_len(rest, true);
+                    let mut end = value_len(rest, true, wildcard);
                     // The value stops where the next literal starts.
                     if let Some(Part::Literal(next)) = self.parts.get(i + 1)
                         && let Some(at) = rest[..end].find(next.as_str())
@@ -136,7 +148,7 @@ impl ProxyTemplate {
                         if !names.iter().any(|n| n == name) || vars.contains_key(name) {
                             break;
                         }
-                        let end = value_len(after, false);
+                        let end = value_len(after, false, wildcard);
                         insert(&mut vars, name, &after[..end])?;
                         rest = &after[end..];
                         lead = '&';
@@ -162,12 +174,14 @@ fn insert(vars: &mut BTreeMap<String, String>, name: &str, value: &str) -> Optio
 }
 
 /// The length of the expanded value at the start of `s`: unreserved
-/// characters, percent-encodings and `*` (the wildcard of RFC 9484 §4.6,
-/// which its examples write unencoded), and commas when `commas` (between
-/// the values of a simple expression).
-fn value_len(s: &str, commas: bool) -> usize {
+/// characters, percent-encodings, `*` when `wildcard` (the wildcard of RFC
+/// 9484 §4.6, which its examples write unencoded), and commas when
+/// `commas` (between the values of a simple expression).
+fn value_len(s: &str, commas: bool, wildcard: bool) -> usize {
     s.bytes()
-        .position(|b| !(is_unreserved(b) || matches!(b, b'%' | b'*') || commas && b == b','))
+        .position(|b| {
+            !(is_unreserved(b) || b == b'%' || wildcard && b == b'*' || commas && b == b',')
+        })
         .unwrap_or(s.len())
 }
 
