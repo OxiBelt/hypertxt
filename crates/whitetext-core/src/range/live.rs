@@ -107,8 +107,10 @@ pub enum LiveResolution {
     /// complete length.
     Unsatisfiable,
     /// The `Range` is not served as a range (several ranges, which this
-    /// module does not serve on growing content, or nothing held yet):
-    /// answer as without `Range`.
+    /// module does not serve on growing content, a suffix range while
+    /// nothing is held, or any range of finished empty content): answer
+    /// as without `Range`. A range from a position on growing content
+    /// that holds nothing yet is [`Unsatisfiable`](Self::Unsatisfiable).
     Ignore,
 }
 

@@ -132,3 +132,21 @@ fn a_304_updates_the_groups() {
     };
     assert_eq!(names(updated.groups()), ["new"]);
 }
+
+#[test]
+fn groups_are_capped() {
+    let mut value = String::new();
+    for i in 0..(MAX_GROUPS + 10) {
+        value.push_str(&alloc::format!("\"g{i}\", \"g{i}\", "));
+    }
+    value.push_str("\"last\"");
+    let mut headers = HeaderMap::new();
+    headers.append(
+        HeaderName::CACHE_GROUPS,
+        HeaderValue::from_bytes(value.as_bytes()).unwrap(),
+    );
+    let read = groups(&headers);
+    assert_eq!(read.len(), MAX_GROUPS);
+    assert_eq!(read[0], "g0");
+    assert_eq!(read[MAX_GROUPS - 1], alloc::format!("g{}", MAX_GROUPS - 1));
+}
