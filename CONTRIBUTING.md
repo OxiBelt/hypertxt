@@ -155,7 +155,19 @@ job that installs exactly the `rust-version` of `Cargo.toml`, independently
 of `rust-toolchain.toml`. Its unit test matrix covers the MSRV and stable on
 Linux x86-64, Linux aarch64, macOS 27 arm64, Windows x86-64 and Windows 11
 arm64, and beta and nightly on Linux x86-64 (nightly failures do not fail the
-run). It also stages the released crates as a release would and packages them
+run). The same tests run with the MSRV and stable against musl libc in Alpine
+Linux containers on x86-64, aarch64 and riscv64; riscv64 is cross-built on
+x86-64 and run under QEMU user-mode emulation (`scripts/ci/alpine.sh`). The
+test commands, including the feature sets, are in `scripts/ci/test.sh`, which
+runs them with the selected toolchain:
+
+```sh
+scripts/ci/test.sh
+RUST_TOOLCHAIN=stable scripts/ci/alpine.sh scripts/ci/test.sh
+CROSS_TARGET=riscv64gc-unknown-linux-musl scripts/ci/alpine.sh scripts/ci/test.sh
+```
+
+It also stages the released crates as a release would and packages them
 (`release_contract.py package-check`), and runs `cargo deny` (advisories,
 licences, bans, sources) with a checksum-pinned binary.
 

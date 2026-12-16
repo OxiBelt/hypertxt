@@ -14,9 +14,14 @@
 set -euo pipefail
 
 if ! command -v rustup >/dev/null 2>&1; then
+  # musl hosts (Alpine Linux, scripts/ci/alpine.sh) have its dynamic loader.
+  libc=gnu
+  if compgen -G '/lib/ld-musl-*.so.1' >/dev/null; then
+    libc=musl
+  fi
   case "$(uname -m)" in
-    x86_64) host=x86_64-unknown-linux-gnu ;;
-    aarch64) host=aarch64-unknown-linux-gnu ;;
+    x86_64) host="x86_64-unknown-linux-${libc}" ;;
+    aarch64) host="aarch64-unknown-linux-${libc}" ;;
     *) echo "unsupported host $(uname -m)" >&2; exit 1 ;;
   esac
   tmp="$(mktemp -d)"
