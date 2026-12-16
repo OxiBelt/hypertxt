@@ -22,6 +22,10 @@
 //! for the connection to the `Forwarded` field of every request (RFC
 //! 7239), as a reverse proxy in front of other servers does.
 //!
+//! With the `cdn-loop` feature, [`DetectCdnLoop`] refuses requests that
+//! looped back through a CDN (RFC 8586) and adds the CDN's `CDN-Loop`
+//! entry to the others.
+//!
 //! With the `query` feature, [`query`] checks QUERY requests (RFC 10008)
 //! and builds the responses that refuse them.
 //!
@@ -82,6 +86,8 @@ mod auth;
 mod basic;
 #[cfg(feature = "bearer")]
 mod bearer;
+#[cfg(feature = "cdn-loop")]
+mod cdn_loop;
 #[cfg(feature = "conditional")]
 mod conditional;
 mod conn;
@@ -129,6 +135,8 @@ pub use auth::AuthenticatedService;
 pub use basic::{BasicLogin, RequireBasic};
 #[cfg(feature = "bearer")]
 pub use bearer::RequireBearer;
+#[cfg(feature = "cdn-loop")]
+pub use cdn_loop::DetectCdnLoop;
 #[cfg(feature = "conditional")]
 pub use conditional::check_preconditions;
 pub use conn::serve_connection;
