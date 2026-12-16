@@ -62,7 +62,7 @@
 //! | `linkset` (default) | `whitetext::linkset` | Link sets (RFC 9264) |
 //! | `query` (default) | `whitetext::query` | The QUERY method's fields and checks (RFC 10008) |
 //! | `incremental` (default) | `whitetext::incremental` | Incremental forwarding of messages (RFC 10036) |
-//! | `cache-status` | `whitetext::cache_status` | The `Cache-Status` field (RFC 9211) |
+//! | `cache-status` | `whitetext::cache_status` | The `Cache-Status` field (RFC 9211); with `cache`, `client::MemoryCache::cache_status` |
 //! | `api-catalog` (default) | `whitetext::api_catalog` | API catalogs (RFC 9727) |
 //!
 //! HTTP extensions are features too, off by default; each enables the
