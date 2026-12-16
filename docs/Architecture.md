@@ -659,7 +659,16 @@ pad bits, which §4.2.7 asks parsers not to refuse. The HTTP working
 group's structured-field-tests run in its tests, as the uritemplate-test
 suite does for `uri-template`. It is on by default in
 `whitetext`.
-## WebDAV (`webdav` feature)
+## Proxies and tunnels
+
+What intermediaries disclose and how tunnels are opened through them.
+Each RFC is a cargo feature: a sans-I/O module of `whitetext-core`, which
+the `whitetext` crate passes through and extends with the Tokio side.
+
+| Feature | Module | Contents | Status |
+|---|---|---|---|
+| `forwarded` | `forwarded` | The `Forwarded` field (RFC 7239): elements with `for`, `by`, `host`, `proto` and extension parameters, node identifiers (IPv4, bracketed IPv6, `unknown`, obfuscated names and ports), lists over several field lines, appending an element as a new line; a malformed value or a repeated parameter invalidates the field | Done (sans-I/O) |
+
 
 WebDAV (RFC 4918) and its binding extensions (RFC 5842) follow the same
 split as the protocols: `whitetext-core` holds what a client and a server

@@ -18,7 +18,8 @@ Values (RFC 9651), `ext-value`, extended parameter values (RFC 8187),
 `problem-details` (RFC 9457), `linkset` (RFC 9264), `api-catalog` (RFC
 9727), `query` (RFC 10008), `incremental` (RFC 10036); `priority`, the
 `Priority` field (RFC 9218); and `alt-svc`, the `Alt-Svc` field and a
-cache of alternative services (RFC 7838). The crate is `no_std` (it needs
+cache of alternative services (RFC 7838); `forwarded`, the `Forwarded`
+field of proxies (RFC 7239). The crate is `no_std` (it needs
 `alloc`) and has no dependencies. See the
 [project README](https://github.com/OxiBelt/whitetext#readme).
 

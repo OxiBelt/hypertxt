@@ -213,6 +213,12 @@ header_names! {
     PROXY_STATUS = "proxy-status";
 }
 
+// Proxies and tunnels: RFC 7239, RFC 8586 and RFC 9297.
+header_names! {
+    /// `forwarded` (RFC 7239 §4).
+    FORWARDED = "forwarded";
+}
+
 impl HeaderName {
     /// A name from a static string, for constants.
     ///

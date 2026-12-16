@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the `Forwarded` field (RFC 7239) in the `forwarded`
+  module and feature (passed on by `whitetext`, off by default):
+  `Forwarded` lists from one or several field lines, `Element`s with the
+  `for`, `by`, `host` and `proto` parameters and extensions, `Node`
+  identifiers (IP addresses with ports, `unknown`, obfuscated names and
+  ports), serialization and `forwarded::append`; `HeaderName::FORWARDED`.
 - The project is renamed from hypertxt to whitetext, with its repository
   (`OxiBelt/whitetext`). The crates are `whitetext`, `whitetext-core`,
   `whitetext-h1`, `whitetext-h2`, `whitetext-security`, `whitetext-ws` and the

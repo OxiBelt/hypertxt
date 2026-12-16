@@ -91,6 +91,8 @@ query = ["sf"]
 # Incremental forwarding (RFC 10036): `whitetext_core::incremental`, the
 # `Incremental` Structured Field and the `Proxy-Status` refusals.
 incremental = ["sf"]
+# The `Forwarded` field of proxies (RFC 7239): `whitetext_core::forwarded`.
+forwarded = []
 
 [[test]]
 name = "sf_suite"

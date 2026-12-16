@@ -121,6 +121,8 @@ tcn = ["whitetext-core/tcn"]
 query = ["sf", "whitetext-core/query"]
 # Incremental forwarding (RFC 10036): `whitetext::incremental`; enables `sf`.
 incremental = ["sf", "whitetext-core/incremental"]
+# The `Forwarded` field of proxies (RFC 7239): `whitetext::forwarded`.
+forwarded = ["whitetext-core/forwarded"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `whitetext::security`

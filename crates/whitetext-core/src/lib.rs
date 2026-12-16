@@ -60,6 +60,7 @@
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
 //! | `tcn` | [`tcn`] | Transparent content negotiation (RFC 2295) |
+//! | `forwarded` | [`forwarded`] | The `Forwarded` field of proxies (RFC 7239) |
 //!
 //! Without a feature, since it needs no more than a status code and a
 //! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers
@@ -133,6 +134,8 @@ pub mod etag;
 #[cfg(feature = "ext-value")]
 pub mod ext_value;
 pub mod field;
+#[cfg(feature = "forwarded")]
+pub mod forwarded;
 pub mod header;
 #[cfg(feature = "incremental")]
 pub mod incremental;

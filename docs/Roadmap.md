@@ -130,6 +130,17 @@ the `whitetext` crate adds the Tokio API on top. It lands in this order:
 | Incremental forwarding | RFC 10036: `Incremental` field and refusals, `incremental` module (sans-I/O) | Done |
 | Incremental forwarding in the high-level API | RFC 10036: streaming both ways without buffering, end-to-end scenarios | Done |
 
+## Proxies and tunnels
+
+The RFCs that intermediaries and tunnels use, each a cargo feature with a
+sans-I/O module in `whitetext-core` and the Tokio part in `whitetext`
+([proxies and tunnels](Architecture.md#proxies-and-tunnels)). Parts that
+need TLS wait for browntls.
+
+| Step | Scope | Status |
+|---|---|---|
+| `Forwarded` field | RFC 7239: elements, node identifiers, `forwarded` module (sans-I/O) | Done |
+
 ## HTTP/3
 
 HTTP/3 runs over QUIC. It will be implemented once the project's own QUIC

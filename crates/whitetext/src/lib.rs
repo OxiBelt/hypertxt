@@ -86,7 +86,9 @@
 //! `early-data` adds `whitetext::early_data` (RFC 8470) and a server
 //! wrapper that answers 425 (Too Early); `delta` adds `whitetext::delta`,
 //! the negotiation of delta encoding (RFC 3229); `tcn` adds
-//! `whitetext::tcn`, transparent content negotiation (RFC 2295).
+//! `whitetext::tcn`, transparent content negotiation (RFC 2295);
+//! `forwarded` adds `whitetext::forwarded`, the `Forwarded` field of
+//! proxies (RFC 7239).
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
