@@ -6,6 +6,17 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with the `bhttp` feature, `bhttp::read_request` and
+  `read_response` read a request or response with its body and trailers
+  into a binary message (a request without a scheme gets `http`), and
+  `into_request` and `into_response` turn decoded ones into messages to
+  send, with trailers kept; with `h1`, `Client::send_binary` sends a
+  binary request and returns the binary response with its interim
+  responses. `whitetext-core` adds `bhttp::remove_connection_fields` and
+  `prepare_forwarding` on binary requests (authority from `Host`) and
+  responses, which check `Content-Length` against the content (a
+  response to `HEAD` or a 304 keeps it without content). Invalid messages
+  fail with the new `ErrorKind::BinaryMessage`.
 - `whitetext-core`: binary HTTP messages (RFC 9292, `message/bhttp`) in
   the `bhttp` module and the `bhttp` feature (passed on by `whitetext`,
   off by default): `BinaryRequest` and `BinaryResponse` (with interim

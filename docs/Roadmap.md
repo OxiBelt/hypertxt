@@ -172,6 +172,7 @@ need TLS wait for browntls.
 | IP proxying | RFC 9484: URI templates, scopes, address and route capsules, IP packet checks, `connect_ip` module (sans-I/O) | Done |
 | IP proxying in the client and server | RFC 9484 requires TLS or QUIC (§4), and an IP proxy needs a TUN device or raw sockets | Waits for browntls |
 | Binary HTTP messages | RFC 9292: known- and indeterminate-length encoding, strict decoding, `bhttp` module (sans-I/O) | Done |
+| Binary HTTP messages in the client and server | RFC 9292: conversions from and to requests and responses with trailers and interim responses, `Client::send_binary`; Oblivious HTTP (RFC 9458) needs HPKE and is not planned here | Done |
 
 ## HTTP/3
 

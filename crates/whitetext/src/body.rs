@@ -76,6 +76,23 @@ impl Body {
         }
     }
 
+    /// A body holding `data` and ending with `trailers`, of unknown
+    /// length so that HTTP/1.1 sends it chunked, with the trailers.
+    #[cfg(feature = "bhttp")]
+    pub(crate) fn with_trailers(data: Vec<u8>, trailers: HeaderMap) -> Self {
+        if trailers.is_empty() {
+            return Self::full(data);
+        }
+        let (sender, body) = Self::channel(2);
+        // Room for both frames: neither send can fail.
+        if !data.is_empty() {
+            let _ = sender.tx.try_send(Ok(Frame::Data(data)));
+        }
+        let _ = sender.tx.try_send(Ok(Frame::Trailers(trailers)));
+        sender.finish();
+        body
+    }
+
     /// An empty body whose response hands the connection to `claim` once
     /// it switched protocols.
     #[cfg(all(feature = "h1", any(feature = "ws", feature = "capsule")))]

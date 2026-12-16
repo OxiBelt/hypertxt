@@ -104,6 +104,20 @@ fn prefixed(bytes: &[u8], out: &mut Vec<u8>) -> Result<(), InvalidMessage> {
     Ok(())
 }
 
+/// Removes the fields that relate to the connection (§3.6, RFC 9110
+/// §7.6.1): `Connection`, the fields it names, `Keep-Alive`,
+/// `Proxy-Connection`, `TE`, `Transfer-Encoding` and `Upgrade`. A decoded
+/// message keeps them; a recipient that forwards it removes them.
+pub fn remove_connection_fields(fields: &mut HeaderMap) {
+    let named: Vec<HeaderName> = fields
+        .iter()
+        .map(|(name, _)| name)
+        .filter(|name| is_connection_specific(fields, name))
+        .cloned()
+        .collect();
+    fields.retain(|name, _| !named.contains(name));
+}
+
 /// Whether `name` relates to the connection of `fields`.
 fn is_connection_specific(fields: &HeaderMap, name: &HeaderName) -> bool {
     CONNECTION_SPECIFIC.contains(&name.as_str())
