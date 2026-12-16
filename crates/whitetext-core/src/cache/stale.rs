@@ -12,11 +12,14 @@
 //! Where RFC 9111, the newer RFC, forbids stale responses, it wins: a
 //! response with `must-revalidate` or `no-cache` (and in a shared cache
 //! `proxy-revalidate` or `s-maxage`) is never served stale (RFC 9111
-//! §4.2.4, §5.2.2), and neither is one that a request's `no-cache`,
-//! `max-age` or `min-fresh` excludes. The `Warning` field that RFC 5861
-//! asks stale responses to carry was obsoleted by RFC 9111 and is not
-//! added; stale responses carry their `Age`. Directive arguments that are
-//! not `delta-seconds` are ignored.
+//! §4.2.4, §5.2.2), nor to a request with `no-cache`. A request with
+//! `max-age` or `min-fresh` and without `max-stale` wants no stale
+//! response (§5.2.1.1, §5.2.1.3), so `stale-while-revalidate` does not
+//! serve it; on errors, as for a disconnected cache (§4.2.4), a request
+//! `max-age` bounds the age of what is served instead. The `Warning`
+//! field that RFC 5861 asks stale responses to carry was obsoleted by RFC
+//! 9111 and is not added; stale responses carry their `Age`. Directive
+//! arguments that are not `delta-seconds` are ignored.
 
 use super::CacheControl;
 use super::policy::CachePolicy;

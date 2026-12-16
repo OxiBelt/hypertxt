@@ -136,6 +136,11 @@ fn different_head_makes_the_stored_get_stale() {
         (MODIFIED, "Sun, 09 Sep 2001 01:46:40 GMT"),
         (LENGTH, "five")
     ]));
+    assert!(unmatched(&[
+        (ETAG, "\"v1\""),
+        (MODIFIED, "Sun, 09 Sep 2001 01:46:40 GMT"),
+        (LENGTH, "+5")
+    ]));
     assert!(!unmatched(&[
         (ETAG, "\"v1\""),
         (MODIFIED, "Sun, 09 Sep 2001 01:46:40 GMT"),
