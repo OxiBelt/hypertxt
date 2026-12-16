@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: `client::MemoryCache` freshens a stored `GET` response with a
+  `200` to the `HEAD` request that revalidated it (RFC 9111 §4.3.5): when it
+  describes the same representation, the stored response takes its fields
+  and freshness instead of being replaced by the `HEAD` response; otherwise
+  the stored response is removed and the `HEAD` response is stored, without
+  sending the request again.
 - `whitetext-core`: `cache::CachePolicy::after_head` freshens a stored `GET`
   response with a `200` to `HEAD` (RFC 9111 §4.3.5): when both have the same
   `ETag` and `Last-Modified` (each equal or absent from both) and the `HEAD`
