@@ -21,7 +21,7 @@ const TAG_LEN: usize = 32;
 const NONCE_LEN: usize = TIMESTAMP_LEN + SALT_LEN + TAG_LEN;
 
 /// Separates the MACs of these nonces from any other use of the key.
-const LABEL: &[u8] = b"hypertxt digest nonce v1\0";
+const LABEL: &[u8] = b"whitetext digest nonce v1\0";
 
 /// The shortest key [`NonceKey::new`] takes, in octets.
 const MIN_KEY_LEN: usize = 16;

@@ -16,7 +16,7 @@ use whitetext_core::webdav::SimpleRef;
 
 /// The prefix of the server's temporary files, which requests cannot
 /// name and listings leave out.
-pub(super) const TEMPORARY: &str = ".~hypertxt-";
+pub(super) const TEMPORARY: &str = ".~whitetext-";
 
 /// A resource path: decoded segments.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -280,8 +280,8 @@ mod tests {
             "/a:b",
             "/a.",
             "/a ",
-            "/.~hypertxt-x",
-            "/.~HyperTxt-x",
+            "/.~whitetext-x",
+            "/.~WhiteText-x",
         ] {
             assert_eq!(DavPath::parse(bad), None, "{bad}");
         }

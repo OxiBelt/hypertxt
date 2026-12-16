@@ -232,14 +232,14 @@ fn rsa_pkcs1v15_sha256() {
     );
     // `openssl dgst -sha256 -sign` with `test-key-rsa-pss`.
     let expected = concat!(
-        "adpLPKRxH+AC1bbljyTsgQY+obNzPsQq289uVyJm0osywtEnCAXBuYuBL14IFPErjON5",
-        "ilf6jx3A721H5cQCXRprqfANS/PhtQosSqGXmFHEdH5Pyz/c5ksLYoypWxIEoW8y2H8N",
-        "k4ZlVzAb4qxFvUDnCoCwZlG8/drUlqTqY9u6JBBXZYqcRSiUdePq6+8QU5VoF0XsqB/C",
-        "qUG9BeKunIh0bkMNtrMCfZUYqz3+Qgt1etPr0Uz/2yGvXCZp+BeyOatAL0CPADjLp6Xr",
-        "6vQcUU5nzl2OjOdBhekls9qGzTrEd4Lp/KGgflxAZSwNFOAbHGeL5bKT+kYzNDGseVzM",
-        "ag==",
+        "SngYIexG5nYIFBdc3ZHJoA2w3cNg2twMVjqlsfwOJO/UIuPFLbQnjZkXH8Gx/KJMpeeS",
+        "vELKAlxS6K0++ObGdoiZdSwD257Q4zvWv+ai7ZG/ytCPJPSY6C8x2Ocgey5JmMRpkKlZ",
+        "KUMDAQc4hXU+6BSU6lJ5LVTEne4zYGgEgdzKEgaIiQ56G+B/ioA5iLz85TH6COXEUUCe",
+        "kyWnE3RUCzUdvkNfp6PbOm6KkgSCC2qILtyyipzUNCTZU/LzFrD6JOumNZNeZOzqbjuA",
+        "5a/oCYHec/3BQzVoK5VaGJyFVEuRuuqhiV/AfRKFh4TUJsW0658V2m9m27UpmDALvvty",
+        "dg==",
     );
-    let message = b"hypertxt RSA-SHA256 known answer";
+    let message = b"whitetext RSA-SHA256 known answer";
     let key = signing(alg, PrivateKeyFormat::Pkcs1Der, &rsa_pss_key_pkcs1());
     assert_eq!(key.sign(message).unwrap(), b64(expected));
     key.verifying_key().verify(message, &b64(expected)).unwrap();
@@ -252,14 +252,14 @@ fn rsa_pkcs1v15_sha256() {
 fn rsa_pkcs1v15_sha1() {
     // `openssl dgst -sha1 -sign` with `test-key-rsa-pss`.
     let expected = concat!(
-        "c8feITrs7jQ7QxkL5aUuj4DcuJX+MRufhkJfLUd7gyRI6H5tMhzBPE0PMbqqkTl1k7/n",
-        "TIxvnyBnNKDQkm6B6/FBjNha1bC+/bELo8JIy6hLgteP5kYxomIcxo4awuX2ogXw8BnA",
-        "swFpgB8JAKYsuGSDGKEPSvBpTbyCgdvEU0iMSTdXcbRdbgTDR0Q/jKykU7JR2kJWmKDU",
-        "6WEjvk5ySoNAu8yw/os/y79df5uPPMnq3qRu32IxuayHsM99qLXbXke15mRbVVhq8yIf",
-        "E9KGTdxPpxDYzwJNUn3yqsIWWEweFdVNTE3Sk4vHZTeCJlOErc/bTFBayuHAd40PClXE",
-        "7w==",
+        "bfQ5IUjmcu5nYvZeJ1KlGPg6vbt/dVuQVEWZra0TfVhOSuGX1ycog7K29+AIv97MUb4A",
+        "+2ZV77/E4CswSGD4XFh6bWOSyHlyoVKdzDYSMSQritMWpXi73uvl8HbFPXjR3SueOcKy",
+        "DCt4VZcQuNKFQdoyaJjugZerxhKtaQcSgW5KZrM/wfbeELBBxAAaQc5yC0HZdyHzvwD2",
+        "i1SzMk7G5bzb27O8Dj71/udQXYkuVRRENjY2/+CgfaVMNI2D3tOtoSQAFBPOfKcmbdTv",
+        "jmidwRzzPBvd0cURr0VzyKmPrXA+s/xurg0DqYDAMjGC5Y49KOdzuRrWqfRujA7s01wI",
+        "uw==",
     );
-    let message = b"hypertxt RSA-SHA1 known answer";
+    let message = b"whitetext RSA-SHA1 known answer";
     let alg = SignatureAlgorithm::RsaPkcs1v15Sha1;
     let key = signing(alg, PrivateKeyFormat::Pkcs1Der, &rsa_pss_key_pkcs1());
     assert_eq!(key.sign(message).unwrap(), b64(expected));

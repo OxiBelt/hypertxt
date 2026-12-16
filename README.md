@@ -1,10 +1,10 @@
-# hypertxt
+# whitetext
 
 An HTTP library written in Rust with high-level and low-level APIs for
 HTTP/1.1, HTTP/2 (`h2` over TLS and `h2c` over cleartext TCP) and, later,
 HTTP/3.
 
-hypertxt is in initial development. HTTP/1.1 is implemented, without TLS:
+whitetext is in initial development. HTTP/1.1 is implemented, without TLS:
 the shared types, the low-level layer and the high-level client and server
 on Tokio. HTTP/2 over cleartext (`h2c`) is implemented in the same layers,
 and HTTPS and `h2` wait for the TLS integration.
@@ -36,7 +36,7 @@ See [Architecture](docs/Architecture.md) for the design and
 releases or production-readiness claims.
 
 Rust 1.100.0 is required (the MSRV, pinned in `rust-toolchain.toml`).
-On x86-64, hypertxt requires the x86-64-v3 CPU level (AVX2 and BMI2,
+On x86-64, whitetext requires the x86-64-v3 CPU level (AVX2 and BMI2,
 among others) and does not compile below it: builds pass
 `-C target-cpu=x86-64-v3`, which this repository's `.cargo/config.toml`
 does ([CPU baseline](docs/Maintenance.md#cpu-baseline)).

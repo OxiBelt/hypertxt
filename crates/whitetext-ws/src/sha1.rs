@@ -2,7 +2,7 @@
 //!
 //! SHA-1 is broken for collision resistance, which the opening handshake
 //! does not rely on: the accept value only proves that the server read
-//! the client's key. Nothing else in hypertxt may use this.
+//! the client's key. Nothing else in whitetext may use this.
 
 /// The SHA-1 digest of the concatenation of `parts`.
 pub(crate) fn digest(parts: &[&[u8]]) -> [u8; 20] {

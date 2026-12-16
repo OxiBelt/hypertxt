@@ -9,7 +9,7 @@ use core::num::NonZeroU16;
 /// the classes 1xx to 5xx, and a recipient treats an unknown code as the
 /// `x00` code of its class.
 ///
-/// The codes of RFC 9110 and of the extensions that hypertxt implements
+/// The codes of RFC 9110 and of the extensions that whitetext implements
 /// have constants. 102 (Processing) has none: RFC 2518 defined it and
 /// RFC 4918, which obsoletes RFC 2518, removed it (RFC 4918 §21.4 and
 /// Appendix F.3), so it is handled as any other unknown 1xx code.

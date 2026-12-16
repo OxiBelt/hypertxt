@@ -1,4 +1,4 @@
-//! The HTTP/2 low-level connection layer of hypertxt (RFC 9113).
+//! The HTTP/2 low-level connection layer of whitetext (RFC 9113).
 //!
 //! This crate holds the HTTP/2 protocol without any I/O: the caller moves
 //! bytes between the network and these types, which makes the crate usable

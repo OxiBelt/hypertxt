@@ -18,7 +18,7 @@
 //! server may also disregard it rather than answer `406 Not Acceptable`
 //! (§12.4.1).
 //!
-//! [`choose_media_type`]: https://docs.rs/whitetext/latest/hypertxt/server/fn.choose_media_type.html
+//! [`choose_media_type`]: https://docs.rs/whitetext/latest/whitetext/server/fn.choose_media_type.html
 //!
 //! ```
 //! use whitetext_core::media_type::MediaType;

@@ -949,7 +949,7 @@ def write_oracles(paths, ucd, nfc_tables_, properties, width):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--cache", default="/tmp/hypertxt-ucd")
+    parser.add_argument("--cache", default="/tmp/whitetext-ucd")
     args = parser.parse_args()
     paths = fetch(pathlib.Path(args.cache))
     ucd = Ucd(paths)

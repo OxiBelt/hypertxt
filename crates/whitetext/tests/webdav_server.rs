@@ -25,7 +25,7 @@ impl Scratch {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let name = format!(
-            "hypertxt-webdav-{}-{}",
+            "whitetext-webdav-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
@@ -524,7 +524,7 @@ async fn names_windows_refuses() {
     let put = |path: &str| {
         format!("PUT {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: 1\r\n\r\nx")
     };
-    assert_eq!(fx.raw(&put("/.~HYPERTXT-x")).await, 400);
+    assert_eq!(fx.raw(&put("/.~WHITETEXT-x")).await, 400);
     // Device names on Windows; common file names elsewhere.
     for path in ["/CON", "/nul.txt", "/com1", "/aux.c"] {
         let code = if cfg!(windows) { 400 } else { 201 };

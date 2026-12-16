@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- The project is renamed from hypertxt to whitetext, with its repository
+  (`OxiBelt/whitetext`). The crates are `whitetext`, `whitetext-core`,
+  `whitetext-h1`, `whitetext-h2`, `whitetext-security`, `whitetext-ws` and the
+  unpublished `whitetext-h3`; paths become `whitetext::h1`,
+  `whitetext::security` and so on, with the same modules and features. The
+  client's default `User-Agent` is `whitetext/<version>`, the WebDAV file
+  system's temporary names start with `.~whitetext-`, and Digest nonces
+  carry a new key label, so a nonce from an older build does not verify.
 - `whitetext`: Mutual authentication (RFC 8120, with the KAM3 algorithms of RFC
   8121) in the Tokio client and server, with `h1` and the `mutual` feature
   (which now turns `auth` on, and takes `zeroize` for the password it holds).
@@ -263,10 +271,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   behind the `api-catalog` feature (on by default in `whitetext`): the
   well-known path, profile, catalog documents and `api-catalog` links.
 - Docker end-to-end tests: WebDAV and Early Hints scenarios. curl and the
-  hypertxt WebDAV client run the same requests (collections, files,
+  whitetext WebDAV client run the same requests (collections, files,
   properties, `COPY`, `MOVE` and locks) against nginx's WebDAV module,
-  Apache httpd's mod_dav and the hypertxt file system server; curl and the
-  hypertxt client read 103 (Early Hints) from the hypertxt server and,
+  Apache httpd's mod_dav and the whitetext file system server; curl and the
+  whitetext client read 103 (Early Hints) from the whitetext server and,
   on HTTP/2, from httpd. The
   httpd suite moves to the Debian httpd image, whose APR has the DBM
   driver that mod_dav_fs needs for dead properties.
@@ -354,9 +362,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   - the response to an unparseable request is close-delimited, and
     cannot use `Transfer-Encoding`.
 - Docker E2E: HTTP semantics and caching scenarios (`tests/e2e/semantics.py`)
-  for HTTP/1.1 and h2c: the hypertxt client's conditional requests, ranges,
-  redirects and cache against nginx, httpd and hypertxt, and curl against
-  the hypertxt server for preconditions, ranges, redirects, negotiation and
+  for HTTP/1.1 and h2c: the whitetext client's conditional requests, ranges,
+  redirects and cache against nginx, httpd and whitetext, and curl against
+  the whitetext server for preconditions, ranges, redirects, negotiation and
   HTTP/1.0.
 - `whitetext-h2`: HTTP/2 conformance fixes (RFC 9113):
   - split `cookie` fields are joined into one with `; ` (§8.2.3);
@@ -445,8 +453,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
   request and its response marked `Incremental: ?1` carry content in both
   directions at once; integration tests check it over HTTP/1.1 and h2c,
   and the Docker end-to-end matrix runs an incremental `POST` from curl
-  and from hypertxt to the hypertxt server, whose echo of the first piece
-  the hypertxt client waits for before sending the second.
+  and from whitetext to the whitetext server, whose echo of the first piece
+  the whitetext client waits for before sending the second.
 - `whitetext-core`: incremental forwarding (RFC 10036) in the
   `incremental` module and feature (needs `sf`; on by default in
   `whitetext`, re-exported as `whitetext::incremental`): reading and writing
@@ -460,7 +468,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `query` feature, `server::query::check` and `server::query::refusal`
   answer a QUERY request that fails the checks of RFC 10008 §2.1 with 400
   or 415 and `Accept-Query`. The Docker end-to-end matrix sends QUERY from
-  curl and from hypertxt to the hypertxt server over HTTP/1.1 and h2c.
+  curl and from whitetext to the whitetext server over HTTP/1.1 and h2c.
 - `whitetext-core`: the QUERY method (RFC 10008). `Method::QUERY`, safe
   and idempotent, in every build; the `query` module and feature (needs
   `sf`; on by default in `whitetext`, re-exported as `whitetext::query`)

@@ -1,6 +1,6 @@
 # whitetext-h2
 
-The HTTP/2 low-level connection layer of hypertxt (RFC 9113): framing,
+The HTTP/2 low-level connection layer of whitetext (RFC 9113): framing,
 HPACK (RFC 7541), streams, flow control and settings, for `h2` (over TLS,
 selected with ALPN) and `h2c` (over cleartext TCP with prior knowledge, or
 after an HTTP/1.1 `Upgrade`). Applications normally use it as

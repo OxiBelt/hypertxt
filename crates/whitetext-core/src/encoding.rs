@@ -35,9 +35,9 @@
 //! ```
 //! use whitetext_core::encoding::{BASE64, BASE64URL_NOPAD};
 //!
-//! assert_eq!(BASE64.encode(b"hypertxt"), "aHlwZXJ0eHQ=");
+//! assert_eq!(BASE64.encode(b"whitetext!"), "d2hpdGV0ZXh0IQ==");
 //! assert_eq!(BASE64URL_NOPAD.decode(b"-_8").unwrap(), [0xfb, 0xff]);
-//! assert!(BASE64.decode(b"aHlwZXJ0eHQ").is_err()); // padding missing
+//! assert!(BASE64.decode(b"d2hpdGV0ZXh0IQ").is_err()); // padding missing
 //! ```
 
 use alloc::string::String;

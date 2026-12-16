@@ -123,7 +123,7 @@ fn boundary_for<'a>(parts: impl Iterator<Item = &'a [u8]> + Clone) -> Option<Bou
     let random = RandomState::new();
     (0u64..4).find_map(|attempt| {
         let n = random.hash_one(attempt);
-        let boundary = Boundary::new(&format!("hypertxt-{n:016x}")).ok()?;
+        let boundary = Boundary::new(&format!("whitetext-{n:016x}")).ok()?;
         let text = boundary.as_str().as_bytes();
         let collides = parts
             .clone()

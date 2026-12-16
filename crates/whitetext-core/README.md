@@ -1,6 +1,6 @@
 # whitetext-core
 
-Protocol-independent HTTP types (RFC 9110 semantics) shared by the hypertxt
+Protocol-independent HTTP types (RFC 9110 semantics) shared by the whitetext
 crates. Applications normally use them through the
 [`whitetext`](https://crates.io/crates/whitetext) crate.
 

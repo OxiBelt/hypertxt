@@ -1,4 +1,4 @@
-//! The WebSocket Protocol (RFC 6455) of hypertxt, without I/O.
+//! The WebSocket Protocol (RFC 6455) of whitetext, without I/O.
 //!
 //! The crate turns the opening handshake and the frames of a WebSocket
 //! connection into types and back, for clients and servers; the caller
@@ -14,7 +14,7 @@
 //!   fragments, control frames, UTF-8 checks and the closing handshake,
 //!   for clients and servers.
 //!
-//! The `wss` scheme needs TLS, which hypertxt does not have yet; nothing
+//! The `wss` scheme needs TLS, which whitetext does not have yet; nothing
 //! here depends on the transport. No extension (§9), such as compression,
 //! is negotiated.
 //!

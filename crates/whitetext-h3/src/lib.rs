@@ -1,4 +1,4 @@
-//! Placeholder for the HTTP/3 layer of hypertxt (RFC 9114).
+//! Placeholder for the HTTP/3 layer of whitetext (RFC 9114).
 //!
 //! HTTP/3 runs over QUIC. It will be implemented once the QUIC library it
 //! builds on exists; until then this crate has no items, is not published

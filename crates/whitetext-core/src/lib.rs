@@ -1,4 +1,4 @@
-//! Protocol-independent HTTP types shared by the hypertxt crates.
+//! Protocol-independent HTTP types shared by the whitetext crates.
 //!
 //! This crate holds what every protocol layer and the high-level API have
 //! in common (RFC 9110 semantics): [`Method`], [`StatusCode`], [`Version`],
@@ -71,10 +71,10 @@
 
 extern crate alloc;
 
-// The minimum x86-64 CPU of hypertxt is the x86-64-v3 microarchitecture
-// level (docs/Maintenance.md#cpu-baseline). Every hypertxt crate depends on
+// The minimum x86-64 CPU of whitetext is the x86-64-v3 microarchitecture
+// level (docs/Maintenance.md#cpu-baseline). Every whitetext crate depends on
 // this one, so refusing to compile it below that level holds the baseline
-// for applications that depend on hypertxt too, whose builds do not read
+// for applications that depend on whitetext too, whose builds do not read
 // the repository's `.cargo/config.toml`. Rustdoc does not receive the
 // rustc flags and generates no machine code, so documentation and the
 // collection of doctests are exempt; the doctests link the library that
@@ -101,7 +101,7 @@ extern crate alloc;
     ))
 ))]
 compile_error!(
-    "hypertxt requires the x86-64-v3 CPU level on x86-64: build with \
+    "whitetext requires the x86-64-v3 CPU level on x86-64: build with \
      `-C target-cpu=x86-64-v3` (for example \
      `RUSTFLAGS=\"-C target-cpu=x86-64-v3\"`, or `rustflags` under \
      `[target.'cfg(target_arch = \"x86_64\")']` in `.cargo/config.toml`)"

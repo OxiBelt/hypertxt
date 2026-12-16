@@ -11,7 +11,7 @@
 //! it refuses entirely answers 406 (Not Acceptable).
 //!
 //! The delta codings (`vcdiff`, `diffe`, `gdiff`) and compressions are
-//! formats the application computes and applies; hypertxt implements
+//! formats the application computes and applies; whitetext implements
 //! neither, and does not cache 226 responses (RFC 3229 §10.6).
 //!
 //! ```

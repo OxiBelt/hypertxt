@@ -325,7 +325,7 @@ fn encoder_round_trips_and_reuses_entries() {
             (":scheme", "https"),
             (":path", "/a/very/long/path/that/changes"),
             (":authority", "example.org"),
-            ("user-agent", "hypertxt-test/1.0"),
+            ("user-agent", "whitetext-test/1.0"),
             ("accept", "*/*"),
         ]);
         l.push(HeaderField::new("x-counter", i.to_string()));

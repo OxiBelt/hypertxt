@@ -1,4 +1,4 @@
-//! The sans-I/O HTTP security mechanisms of hypertxt.
+//! The sans-I/O HTTP security mechanisms of whitetext.
 //!
 //! This crate holds HTTP security mechanisms without any I/O: it builds and
 //! checks field values and transforms bytes, and the caller moves them
@@ -48,7 +48,7 @@
 
 extern crate alloc;
 
-// Every hypertxt crate depends on `whitetext-core`, which holds the x86-64
+// Every whitetext crate depends on `whitetext-core`, which holds the x86-64
 // CPU baseline (docs/Maintenance.md#cpu-baseline).
 use whitetext_core as _;
 

@@ -1,6 +1,6 @@
 # whitetext-security
 
-The sans-I/O HTTP security mechanisms of hypertxt, landing one at a time:
+The sans-I/O HTTP security mechanisms of whitetext, landing one at a time:
 HTTP authentication schemes, HTTP Message Signatures, Digest Fields and the
 `aes128gcm` encrypted content coding. In place so far: the cryptography
 interface they share, the PRECIS username and password profiles

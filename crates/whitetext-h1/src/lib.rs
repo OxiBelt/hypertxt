@@ -1,4 +1,4 @@
-//! The HTTP/1.1 low-level layer of hypertxt (RFC 9112).
+//! The HTTP/1.1 low-level layer of whitetext (RFC 9112).
 //!
 //! This crate implements the HTTP/1.1 message syntax without doing any
 //! I/O: it turns bytes into the message types of `whitetext-core` and back.
