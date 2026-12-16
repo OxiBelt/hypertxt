@@ -4,8 +4,8 @@
 # not cover (each crate with no default features and with single features).
 #
 # The toolchain is whatever `cargo` selects (rust-toolchain.toml or
-# RUSTUP_TOOLCHAIN, see scripts/ci/install-rust.sh). Arguments are passed
-# to every `cargo test` before the test binary's own arguments.
+# RUSTUP_TOOLCHAIN, see scripts/ci/install-rust.sh), and the target is the
+# host's unless CARGO_BUILD_TARGET names another.
 set -euo pipefail
 
 run() {

@@ -2,8 +2,8 @@
 # Run a command in an Alpine Linux container, to build and test against musl
 # libc: scripts/ci/alpine.sh COMMAND [ARGUMENT...]
 #
-# On the host (Linux with Docker), start a disposable container of the pinned
-# Alpine image for the host's architecture, with the repository mounted at
+# On the host (Linux with Docker), start a disposable container of the Alpine
+# image pinned in scripts/ci/alpine.Dockerfile for the host's architecture, with the repository mounted at
 # /src, and run this script again inside it. Inside, install the build
 # packages and the Rust toolchain (scripts/ci/install-rust.sh, which reads
 # RUST_TOOLCHAIN), then run the command in /src. When the command ends, the
@@ -18,8 +18,6 @@
 # optimized (debug assertions and overflow checks stay on).
 set -euo pipefail
 
-ALPINE_IMAGE='alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e'
-
 if [[ $# -eq 0 ]]; then
   echo "usage: $0 COMMAND [ARGUMENT...]" >&2
   exit 2
@@ -27,17 +25,20 @@ fi
 
 if [[ "${WHITETEXT_ALPINE_CONTAINER:-}" != 1 ]]; then
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  image="$(sed -n 's/^FROM //p' "${root}/scripts/ci/alpine.Dockerfile")"
   # Alpine has no bash; install it first and run this script with it.
   exec docker run --rm --volume "${root}:/src" --workdir /src \
     --env WHITETEXT_ALPINE_CONTAINER=1 --env HOST_OWNER="$(id -u):$(id -g)" \
-    --env RUST_TOOLCHAIN --env CROSS_TARGET --env CARGO_TERM_COLOR \
-    "${ALPINE_IMAGE}" /bin/sh -euc \
+    --env RUST_TOOLCHAIN --env CROSS_TARGET \
+    --env CARGO_TERM_COLOR --env CARGO_INCREMENTAL --env RUST_BACKTRACE \
+    "${image}" /bin/sh -euc \
     'apk add --no-cache bash; exec bash scripts/ci/alpine.sh "$@"' alpine.sh "$@"
 fi
 
 trap 'chown -R "${HOST_OWNER}" /src' EXIT
 cat /etc/alpine-release
-apk add --no-cache curl gcc git musl-dev python3
+# coreutils: install-rust.sh needs `sha256sum --strict`, which BusyBox lacks.
+apk add --no-cache coreutils curl gcc git musl-dev python3
 # /src belongs to the host user; cargo package and the release scripts use
 # git in it.
 git config --global --add safe.directory /src
