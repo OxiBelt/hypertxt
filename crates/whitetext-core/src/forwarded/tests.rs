@@ -112,8 +112,17 @@ fn parameters() {
     assert_eq!(f.elements()[1].by(), Some(&Node::unknown()));
     // A trailing `;` is an empty parameter, which is allowed.
     assert!(parse("for=unknown;").is_ok());
-    // An element of only `;`.
-    assert!(parse(";").unwrap().elements()[0].is_empty());
+    // Elements of only `;` are dropped, so that what is read writes back.
+    assert!(parse(";").unwrap().is_empty());
+    let f = parse("; , for=unknown, ;;").unwrap();
+    assert_eq!(f.elements().len(), 1);
+    let mut with_empty = Forwarded::new();
+    with_empty.push(Element::new());
+    assert_eq!(with_empty.to_header_value(), None);
+    with_empty.push(Element::new().with_for(Node::unknown()));
+    with_empty.push(Element::new());
+    let value = with_empty.to_header_value().unwrap();
+    assert_eq!(value.as_bytes(), b"for=unknown");
 }
 
 #[test]

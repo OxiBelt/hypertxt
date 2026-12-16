@@ -92,7 +92,12 @@ impl Forwarded {
             cursor.list_separator();
             cursor.skip_ows();
             while !cursor.is_empty() {
-                elements.push(Element::parse(&mut cursor)?);
+                // An element without pairs (`;` alone) says nothing and
+                // could not be written back: it is dropped.
+                let element = Element::parse(&mut cursor)?;
+                if !element.is_empty() {
+                    elements.push(element);
+                }
                 if !cursor.list_separator() {
                     cursor.skip_ows();
                     if !cursor.is_empty() {
@@ -136,12 +141,13 @@ impl Forwarded {
         self.elements.first()?.forwarded_for()
     }
 
-    /// The field value, elements separated by `, `. An empty list has no
-    /// value: send no field instead.
+    /// The field value, elements separated by `, `, leaving out elements
+    /// without parameters. An empty list has no value: send no field
+    /// instead.
     pub fn to_header_value(&self) -> Option<HeaderValue> {
         let mut out = Vec::new();
-        for (i, element) in self.elements.iter().enumerate() {
-            if i > 0 {
+        for element in self.elements.iter().filter(|e| !e.is_empty()) {
+            if !out.is_empty() {
                 out.extend_from_slice(b", ");
             }
             element.write_to(&mut out);

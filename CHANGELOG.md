@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: `forwarded` drops elements without parameters (`;`
+  alone) when parsing and leaves them out when writing, so that every
+  `Forwarded` value that parses writes back to one that parses equal
+  (found by the new `proxy_fields` fuzz target).
 - `whitetext`: with the `bhttp` feature, `bhttp::read_request` and
   `read_response` read a request or response with its body and trailers
   into a binary message (a request without a scheme gets `http`), and
