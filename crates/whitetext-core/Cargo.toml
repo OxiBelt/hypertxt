@@ -31,6 +31,8 @@ immutable = ["cache"]
 # Serving stale responses (RFC 5861): `stale-while-revalidate` and
 # `stale-if-error` in `whitetext_core::cache`.
 stale-content = ["cache"]
+# The `Cache-Status` field (RFC 9211): `whitetext_core::cache_status`.
+cache-status = ["sf"]
 # Conditional requests (RFC 9110 §13): `whitetext_core::conditional`.
 conditional = []
 # Content negotiation (RFC 9110 §12): `whitetext_core::negotiation`.

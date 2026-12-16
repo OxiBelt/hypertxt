@@ -143,6 +143,8 @@ sans-I/O part in `whitetext-core` and the Tokio part in `whitetext`
 | Immutable responses in the client | RFC 8246: `MemoryCache` on reloads | Done |
 | Stale content | RFC 5861: `stale-while-revalidate` and `stale-if-error` in the cache policy | Sans-I/O done |
 | Stale content in the client | RFC 5861: background revalidation and stale answers on errors in `MemoryCache` | Done |
+| Cache status | RFC 9211: the `Cache-Status` field, `cache_status` module | Sans-I/O done |
+| Cache status in the client | RFC 9211: a member for each response of `MemoryCache` | Planned |
 
 ## HTTP/3
 
