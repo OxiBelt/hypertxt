@@ -65,6 +65,9 @@ cache-status = ["sf", "whitetext-core/cache-status"]
 # Targeted cache control (RFC 9213): `whitetext::cache` and
 # `client::MemoryCache` obey the fields of `CacheOptions::targets`.
 targeted-cache-control = ["cache", "sf", "whitetext-core/targeted-cache-control"]
+# Cache groups (RFC 9875): `whitetext::cache` reads `Cache-Groups` and
+# `Cache-Group-Invalidation`, and `client::MemoryCache` invalidates groups.
+cache-groups = ["cache", "sf", "whitetext-core/cache-groups"]
 # Conditional requests (RFC 9110 §13): `whitetext::conditional`, and
 # `server::check_preconditions` (with `h1`).
 conditional = ["whitetext-core/conditional"]

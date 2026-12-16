@@ -6,6 +6,18 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: cache groups (RFC 9875) in the `cache` module, with the
+  `cache-groups` feature (which enables `cache` and `sf`; passed through by
+  `whitetext`). `cache::groups` reads `Cache-Groups` and
+  `CachePolicy::groups` keeps the groups of a stored response (a `304`
+  updates them); `cache::group_invalidations` reads `Cache-Group-Invalidation`
+  from a response to an unsafe method (none for a safe one, including those of
+  `CacheOptions::safe_method`); `CachePolicy::in_groups` tells whether a
+  stored response is in one of the groups of an origin (the same String,
+  compared case-sensitively, and the same origin). Both fields are Lists of
+  Strings: other members are skipped, parameters ignored, and a field that
+  does not parse counts as absent. `CacheOptions::is_safe` tells whether a
+  method is known to be safe.
 - `whitetext`: with the `targeted-cache-control` feature, `client::MemoryCache`
   obeys the targeted fields (RFC 9213) of the target list of its
   `CacheOptions`, such as `CDN-Cache-Control` for a cache that serves as a
