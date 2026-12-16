@@ -64,6 +64,7 @@
 mod control;
 #[cfg(feature = "cache-groups")]
 mod groups;
+mod head;
 #[cfg(feature = "immutable")]
 mod immutable;
 mod policy;
@@ -146,6 +147,10 @@ pub fn age(headers: &HeaderMap) -> Option<u64> {
 #[cfg(test)]
 #[path = "cache_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cache/head_tests.rs"]
+mod head_tests;
 
 #[cfg(test)]
 #[cfg(feature = "immutable")]

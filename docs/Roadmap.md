@@ -147,6 +147,7 @@ sans-I/O part in `whitetext-core` and the Tokio part in `whitetext`
 | Cache status in the client | RFC 9211: a member for each response of `MemoryCache` | Done |
 | Targeted cache control | RFC 9213: `CDN-Cache-Control` and other targeted fields in the cache policy | Sans-I/O done |
 | Targeted cache control in the client | RFC 9213: `MemoryCache` with a target list | Done |
+| Freshening with `HEAD` | RFC 9111 §4.3.5: `CachePolicy::after_head` | Sans-I/O done |
 | Cache groups | RFC 9875: `Cache-Groups` and `Cache-Group-Invalidation` in the cache policy | Sans-I/O done |
 | Cache groups in the client | RFC 9875: group invalidation in `MemoryCache` | Done |
 | Live content | RFC 8673: ranges of growing content, `range::live` | Sans-I/O done |

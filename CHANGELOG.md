@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: `cache::CachePolicy::after_head` freshens a stored `GET`
+  response with a `200` to `HEAD` (RFC 9111 §4.3.5): when both have the same
+  `ETag` and `Last-Modified` (each equal or absent from both) and the `HEAD`
+  response's `Content-Length`, if any, is the stored content's length, it
+  returns the stored response updated with the `HEAD` response's fields
+  (`Revalidation::NotModified`), else `Revalidation::Unmatched`, the stored
+  response being stale. Other answers are new responses, as with
+  `after_revalidation`.
 - `whitetext-core`: the cache policy no longer stores 226 (IM Used)
   responses, which only a cache that knows their instance manipulations may
   use (RFC 3229 §10.6); before, a 226 with explicit freshness was storable and

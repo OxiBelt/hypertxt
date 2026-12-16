@@ -562,7 +562,7 @@ impl CachePolicy {
     /// Whether the response can answer `request` at all (§4): the same
     /// method (or `HEAD` for a stored `GET`) and equal fields where `Vary`
     /// names them (§4.1). The caller has matched the [`CacheKey`].
-    fn can_satisfy(&self, request: &RequestHead) -> bool {
+    pub(super) fn can_satisfy(&self, request: &RequestHead) -> bool {
         let method_ok = request.method == self.method
             || (request.method == Method::HEAD && self.method == Method::GET);
         method_ok
@@ -683,8 +683,25 @@ impl CachePolicy {
         if !self.validators_match(&response.headers) {
             return Revalidation::Unmatched;
         }
+        Revalidation::NotModified(self.updated_by(
+            request,
+            &response.headers,
+            request_time,
+            response_time,
+        ))
+    }
+
+    /// This stored response with the fields of a newer response to
+    /// `request` (§3.2): a `304`, or a `200` to `HEAD` (§4.3.5).
+    pub(super) fn updated_by(
+        &self,
+        request: &RequestHead,
+        fields: &HeaderMap,
+        request_time: HttpDate,
+        response_time: HttpDate,
+    ) -> Self {
         let mut updated = self.clone();
-        update_head(&mut updated.head.headers, &response.headers, response_time);
+        update_head(&mut updated.head.headers, fields, response_time);
         // The `304` may change `Vary`: match later requests against the
         // fields of this one.
         updated.vary = Vary::of(&updated.head.headers, &request.headers);
@@ -701,7 +718,7 @@ impl CachePolicy {
         }
         updated.request_time = request_time;
         updated.response_time = response_time;
-        Revalidation::NotModified(updated)
+        updated
     }
 
     /// Whether a `304` with `fields` is about the stored response
