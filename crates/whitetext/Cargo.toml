@@ -53,6 +53,16 @@ auth = ["whitetext-core/auth"]
 # HTTP caching (RFC 9111): `whitetext::cache`, and `client::MemoryCache`
 # for `client::Builder::cache` (with `h1`).
 cache = ["whitetext-core/cache"]
+# Immutable responses (RFC 8246): `whitetext::cache` honours `immutable`, and
+# so does `client::MemoryCache` on a reload.
+immutable = ["cache", "whitetext-core/immutable"]
+# Serving stale responses (RFC 5861): `whitetext::cache` honours
+# `stale-while-revalidate` and `stale-if-error`, and so does
+# `client::MemoryCache`.
+stale-content = ["cache", "whitetext-core/stale-content"]
+# The `Cache-Status` field (RFC 9211): `whitetext::cache_status`, and with
+# `cache` a member for `client::MemoryCache` (`MemoryCache::cache_status`).
+cache-status = ["sf", "whitetext-core/cache-status"]
 # Conditional requests (RFC 9110 §13): `whitetext::conditional`, and
 # `server::check_preconditions` (with `h1`).
 conditional = ["whitetext-core/conditional"]

@@ -62,6 +62,9 @@ jobs:
           cargo clippy -p whitetext --all-targets --features ws --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,query --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,incremental --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,cache --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,immutable --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,stale-content --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,forwarded --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,proxy-status --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features security --locked -- -D warnings
@@ -193,6 +196,8 @@ jobs:
           cargo test -p whitetext --features ws --locked
           cargo test -p whitetext --no-default-features --features h1,query --locked
           cargo test -p whitetext --no-default-features --features h1,incremental --locked
+          cargo test -p whitetext --no-default-features --features h1,immutable --locked
+          cargo test -p whitetext --no-default-features --features h1,stale-content --locked
           cargo test -p whitetext --no-default-features --features h1,forwarded --locked
           cargo test -p whitetext --no-default-features --features h1,proxy-status --locked
           cargo test -p whitetext --no-default-features --features h1,basic --locked
