@@ -690,7 +690,7 @@ cache acts on its decisions.
 
 | Feature | Specification | Policy (`whitetext-core`) | Client cache (`whitetext`) |
 |---|---|---|---|
-| `immutable` | Immutable responses (RFC 8246) | A fresh response with `immutable` is not revalidated on a reload (request `max-age`), only on a force reload (`no-cache`); honoured for `https` targets and content with a known end (§3), for `http` targets only with `CacheOptions::immutable_over_http` | Planned |
+| `immutable` | Immutable responses (RFC 8246) | A fresh response with `immutable` is not revalidated on a reload (request `max-age`), only on a force reload (`no-cache`); honoured for `https` targets and content with a known end (§3), for `http` targets only with `CacheOptions::immutable_over_http` | Reloads served from the cache, force reloads revalidated |
 
 ## Smaller extensions
 
