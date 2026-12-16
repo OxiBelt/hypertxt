@@ -91,7 +91,8 @@
 //! proxies (RFC 7239), and with `h1` `server::Builder::forwarded`, which
 //! adds an element for each request's connection; `proxy-status` adds
 //! `whitetext::proxy_status`, the `Proxy-Status` field (RFC 9209, RFC
-//! 9532).
+//! 9532), which with `h1` maps client errors to proxy error types for
+//! gateways (`proxy_status::error_response`).
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
@@ -136,6 +137,8 @@ pub mod clock;
 mod error;
 #[cfg(all(feature = "h1", feature = "h2"))]
 mod http2;
+#[cfg(feature = "proxy-status")]
+pub mod proxy_status;
 #[cfg(all(feature = "forwarded", feature = "h1"))]
 mod random;
 #[cfg(feature = "h1")]
