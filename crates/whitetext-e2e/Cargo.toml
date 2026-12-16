@@ -39,6 +39,13 @@ whitetext = { path = "../whitetext", default-features = false, features = [
     "query",
     # The incremental POST scenarios (RFC 10036).
     "incremental",
+    # The proxy and tunnel scenarios (src/proxy.rs).
+    "bhttp",
+    "cdn-loop",
+    "connect-udp",
+    "forwarded",
+    "proxy-status",
+    "well-known",
 ] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 

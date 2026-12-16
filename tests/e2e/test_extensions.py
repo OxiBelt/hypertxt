@@ -226,7 +226,7 @@ class ScenarioTest(unittest.TestCase):
         suite = e2e.SUITES["httpd"]
         servers: dict[str, str | None] = {}
         for scenario in e2e.scenarios("httpd"):
-            if scenario.protocol != "h2c" or scenario.extension is None:
+            if scenario.protocol != "h2c" or scenario.extension not in extensions.EXTENSIONS:
                 continue
             status, output, errors = e2e.run_scenario(
                 fake, suite, scenario, servers  # type: ignore[arg-type]
