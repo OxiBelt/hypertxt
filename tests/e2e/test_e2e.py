@@ -317,6 +317,30 @@ class RunScenarioTest(unittest.TestCase):
         failure = e2e.check_output(scenario, 1, "", "refused\n")
         self.assertEqual(failure, "whitetext exited with 1: refused")
 
+    def test_websocket_extension_offers_are_declined(self) -> None:
+        """curl's WebSocket output starts with the response head, which
+        must name no extension (RFC 7692 §5)."""
+        curl = e2e.Scenario("s", "ws", "curl", "whitetext")
+        head = "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n"
+        self.assertIsNone(
+            e2e.check_output(curl, 0, f"{head}\r\n{e2e.BODY}\n1.1", "")
+        )
+        named = f"{head}Sec-WebSocket-Extensions: permessage-deflate\r\n\r\n"
+        failure = e2e.check_output(curl, 0, f"{named}{e2e.BODY}\n1.1", "")
+        self.assertIn("expected no extension", failure)
+        self.assertIn("HTTP/2", e2e.check_output(curl, 0, f"{head}\r\n{e2e.BODY}\n2", ""))
+        self.assertIn("exited", e2e.check_output(curl, 7, "", "refused"))
+        # The whitetext client prints no head.
+        client = e2e.Scenario("s", "ws", "whitetext", "peer")
+        self.assertIsNone(e2e.check_output(client, 0, f"{e2e.BODY}\n1.1", ""))
+
+    def test_the_websocket_echo_path_is_well_known(self) -> None:
+        """RFC 8307: `/.well-known/` and one name."""
+        prefix = "/.well-known/"
+        self.assertTrue(e2e.WS_ECHO_PATH.startswith(prefix))
+        name = e2e.WS_ECHO_PATH[len(prefix):]
+        self.assertTrue(name and "/" not in name and name not in (".", ".."))
+
 
 class FieldsTest(unittest.TestCase):
     def test_peers_send_the_fields(self) -> None:
