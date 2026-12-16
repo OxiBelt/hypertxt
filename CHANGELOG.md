@@ -89,12 +89,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `whitetext`: with the `stale-content` feature, `client::MemoryCache` serves
   a response within its `stale-while-revalidate` (RFC 5861) at once and
   revalidates it in a background task, one at a time for each stored
-  response: a `304` refreshes it, a new response replaces it, and errors and
-  `5xx` leave it. A `HEAD` served from a stored `GET` revalidates the `GET`.
-  Requests with `Authorization` revalidate in the foreground, where an
-  authentication session checks the answer. Stale answers to failed
-  revalidations stay within the `stale-if-error` of the request, else of the
-  response.
+  response: a `304` refreshes it, a new response replaces it (or removes
+  it when it may not be stored), and errors, `5xx` and revalidations that
+  take over a minute leave it. A `HEAD` served from a stored `GET`
+  revalidates the `GET`. Requests with `Authorization` revalidate in the
+  foreground, where an authentication session checks the answer. Stale
+  answers to failed revalidations stay within the `stale-if-error` of the
+  request, else of the response.
 - `whitetext-core`: serving stale responses (RFC 5861) in the `cache` module,
   with the `stale-content` feature (which enables `cache`; passed through by
   `whitetext`). `CacheControl::stale_while_revalidate` and
