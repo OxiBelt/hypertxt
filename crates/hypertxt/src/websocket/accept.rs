@@ -4,10 +4,10 @@ use std::fmt;
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 
-use hypertxt_ws::conn::Connection;
-use hypertxt_ws::handshake::ServerHandshake;
 use tokio::sync::oneshot;
 use whitetext_core::{Request, RequestHead, Response};
+use whitetext_ws::conn::Connection;
+use whitetext_ws::handshake::ServerHandshake;
 
 use super::{Config, Io, Transport, WebSocket};
 use crate::body::Body;

@@ -38,11 +38,11 @@ priority = ["h2", "whitetext-core/priority", "whitetext-h2/priority"]
 # Origin Set of a connection. They apply to `h2` only, so the `h2c` client
 # and server leave them off until TLS support.
 origin-frame = ["h2", "whitetext-h2/origin-frame"]
-# The WebSocket Protocol (RFC 6455): `hypertxt::ws` (`hypertxt-ws`), and
+# The WebSocket Protocol (RFC 6455): `hypertxt::ws` (`whitetext-ws`), and
 # with `h1` `hypertxt::websocket`, WebSocket connections of the client
 # (`ws://`) and the server over HTTP/1.1 `Upgrade`, and over `h2c` with
 # `extended-connect` (RFC 8441).
-ws = ["dep:hypertxt-ws"]
+ws = ["dep:whitetext-ws"]
 
 # Optional HTTP semantics: the sans-I/O module of `whitetext-core` with the
 # same name, plus what the client and server do with it.
@@ -124,34 +124,34 @@ incremental = ["sf", "whitetext-core/incremental"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `hypertxt::security`
-# (`hypertxt-security`).
-security = ["dep:hypertxt-security"]
+# (`whitetext-security`).
+security = ["dep:whitetext-security"]
 # The RustCrypto provider of `hypertxt::security`
 # (`hypertxt::security::crypto::rustcrypto`); nothing without `security`.
-rustcrypto = ["hypertxt-security?/rustcrypto"]
+rustcrypto = ["whitetext-security?/rustcrypto"]
 # The mechanisms of `hypertxt::security`, each with its module; see the
-# manifest of `hypertxt-security`. With `h1`, `basic`, `bearer`,
+# manifest of `whitetext-security`. With `h1`, `basic`, `bearer`,
 # `digest-auth`, `mutual` and `scram` also add an authenticator to the
 # client (so they turn `auth` on) and a wrapper that requires the scheme
 # to the server; `basic`, `digest-auth`, `mutual` and `scram` take
 # `zeroize` for the passwords and secrets they hold.
-basic = ["security", "auth", "dep:zeroize", "hypertxt-security/basic"]
-bearer = ["security", "auth", "hypertxt-security/bearer"]
-digest-auth = ["security", "auth", "dep:zeroize", "hypertxt-security/digest-auth"]
-digest-fields = ["security", "hypertxt-security/digest-fields"]
-ece = ["security", "hypertxt-security/ece"]
-hoba = ["security", "hypertxt-security/hoba"]
-mutual = ["security", "auth", "dep:zeroize", "hypertxt-security/mutual"]
-precis = ["security", "hypertxt-security/precis"]
-scram = ["security", "auth", "dep:zeroize", "hypertxt-security/scram"]
-signatures = ["security", "hypertxt-security/signatures"]
+basic = ["security", "auth", "dep:zeroize", "whitetext-security/basic"]
+bearer = ["security", "auth", "whitetext-security/bearer"]
+digest-auth = ["security", "auth", "dep:zeroize", "whitetext-security/digest-auth"]
+digest-fields = ["security", "whitetext-security/digest-fields"]
+ece = ["security", "whitetext-security/ece"]
+hoba = ["security", "whitetext-security/hoba"]
+mutual = ["security", "auth", "dep:zeroize", "whitetext-security/mutual"]
+precis = ["security", "whitetext-security/precis"]
+scram = ["security", "auth", "dep:zeroize", "whitetext-security/scram"]
+signatures = ["security", "whitetext-security/signatures"]
 
 [dependencies]
 whitetext-core = { workspace = true }
 whitetext-h1 = { workspace = true, optional = true }
 whitetext-h2 = { workspace = true, optional = true }
-hypertxt-security = { workspace = true, optional = true }
-hypertxt-ws = { workspace = true, optional = true }
+whitetext-security = { workspace = true, optional = true }
+whitetext-ws = { workspace = true, optional = true }
 # Clears the passwords that the `Basic`, `Digest`, Mutual and SCRAM
 # authenticators of the client, the `Basic` logins of the server and the
 # secret of its SCRAM wrapper hold when they are dropped (`basic`,

@@ -5,11 +5,11 @@ use std::fmt;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use hypertxt_security::digest_auth::{
+use whitetext_core::{HeaderName, Request, Response, ResponseHead, StatusCode};
+use whitetext_security::digest_auth::{
     self, Algorithm, DigestCredentials, DigestServer, NonceCheck, NonceKey, NonceUse, Qop,
     RequestInfo, StoredSecret, Username,
 };
-use whitetext_core::{HeaderName, Request, Response, ResponseHead, StatusCode};
 
 use super::Service;
 use super::auth::{self, AuthenticatedService};
@@ -579,7 +579,7 @@ mod tests {
 mod nonce_tests {
     use std::collections::HashSet;
 
-    use hypertxt_security::crypto::rustcrypto::provider;
+    use whitetext_security::crypto::rustcrypto::provider;
 
     use super::*;
 

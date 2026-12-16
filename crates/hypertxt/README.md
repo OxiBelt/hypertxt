@@ -24,14 +24,14 @@ for applications that drive the I/O themselves:
 |---|---|---|---|
 | `h1` (default) | `hypertxt::h1` | `whitetext-h1` | HTTP/1.1 |
 | `h2` (default) | `hypertxt::h2` | `whitetext-h2` | HTTP/2 (`h2`, `h2c`) |
-| `ws` | `hypertxt::ws` | `hypertxt-ws` | WebSocket (RFC 6455) |
+| `ws` | `hypertxt::ws` | `whitetext-ws` | WebSocket (RFC 6455) |
 
 With `ws` and `h1`, `hypertxt::websocket` adds WebSocket connections to the
 client (`ws://`) and the server, over HTTP/1.1 and, with `extended-connect`,
 over `h2c` (RFC 8441).
 
 The `security` feature adds the HTTP security mechanisms of
-`hypertxt-security` as `hypertxt::security`, with the cryptography provider
+`whitetext-security` as `hypertxt::security`, with the cryptography provider
 of the `rustcrypto` feature (on by default). Each mechanism is a feature
 of the same name that turns `security` on: `basic`, `bearer`,
 `digest-auth`, `digest-fields`, `ece`, `hoba`, `mutual`, `precis`, `scram`

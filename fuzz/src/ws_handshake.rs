@@ -1,4 +1,4 @@
-//! `ws_handshake`: the WebSocket opening handshake of `hypertxt-ws`
+//! `ws_handshake`: the WebSocket opening handshake of `whitetext-ws`
 //! (RFC 6455 §4), on heads parsed by `whitetext-h1`.
 //!
 //! Input: a mode byte, then an HTTP/1.1 request (even mode) or response
@@ -12,11 +12,11 @@
 //! only with 101 and the matching accept value, naming a subprotocol
 //! offered.
 
-use hypertxt_ws::handshake::{ClientHandshake, HandshakeError, ServerHandshake, accept_key};
 use whitetext_core::StatusCode;
 use whitetext_core::encoding::BASE64;
 use whitetext_h1::Limits;
 use whitetext_h1::parse::{parse_request, parse_response};
+use whitetext_ws::handshake::{ClientHandshake, HandshakeError, ServerHandshake, accept_key};
 
 /// The `ws_handshake` fuzz target.
 pub fn ws_handshake(data: &[u8]) {

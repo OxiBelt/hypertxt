@@ -1,9 +1,9 @@
 //! Opening WebSocket connections (RFC 6455, RFC 8441).
 
-use hypertxt_ws::handshake::ClientHandshake;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use whitetext_core::{HeaderMap, Method, RequestHead, ResponseHead, Scheme, Uri};
 use whitetext_h1::conn::ClientEvent;
+use whitetext_ws::handshake::ClientHandshake;
 
 use super::Client;
 use crate::body::Body;
@@ -42,7 +42,7 @@ impl Client {
     /// `wss` waits for the TLS integration. Only connecting has a time
     /// limit; wrap the call in `tokio::time::timeout` to bound the rest.
     ///
-    /// [`HandshakeError::Status`]: hypertxt_ws::handshake::HandshakeError::Status
+    /// [`HandshakeError::Status`]: whitetext_ws::handshake::HandshakeError::Status
     pub async fn websocket_with(
         &self,
         mut head: RequestHead,

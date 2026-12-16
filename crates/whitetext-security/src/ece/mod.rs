@@ -30,9 +30,9 @@
 //!
 //! ```
 //! # #[cfg(feature = "rustcrypto")]
-//! # fn main() -> Result<(), hypertxt_security::ece::Error> {
-//! use hypertxt_security::crypto::rustcrypto::provider;
-//! use hypertxt_security::ece;
+//! # fn main() -> Result<(), whitetext_security::ece::Error> {
+//! use whitetext_security::crypto::rustcrypto::provider;
+//! use whitetext_security::ece;
 //!
 //! let ikm = [7u8; 16];
 //! let body = ece::encrypt(provider(), &ikm, 4096, b"key 1", b"secret")?;

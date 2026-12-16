@@ -1,6 +1,6 @@
 //! WebSocket connections (RFC 6455) on Tokio.
 //!
-//! A [`WebSocket`] runs the connection state machine of `hypertxt-ws`
+//! A [`WebSocket`] runs the connection state machine of `whitetext-ws`
 //! ([`crate::ws::conn`]) in a task of its own, over either carrier of the
 //! opening handshake:
 //!
@@ -75,16 +75,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use hypertxt_ws::frame::ClosePayload;
 use std::sync::Mutex;
 use tokio::sync::{Notify, mpsc, oneshot};
+use whitetext_ws::frame::ClosePayload;
 
 use crate::error::Error;
 
 pub use accept::{Accept, Upgrade};
 pub(crate) use driver::{Io, Transport};
-pub use hypertxt_ws::conn::{Config, Event, Message};
-pub use hypertxt_ws::frame::CloseCode;
+pub use whitetext_ws::conn::{Config, Event, Message};
+pub use whitetext_ws::frame::CloseCode;
 
 /// How long a closing connection waits for the peer: for its close frame
 /// after this end sent one, and, on the client, for the server to close
@@ -143,7 +143,7 @@ pub struct WebSocket {
 impl WebSocket {
     /// Starts the task of `conn` over `transport`.
     pub(crate) fn start(
-        conn: hypertxt_ws::conn::Connection,
+        conn: whitetext_ws::conn::Connection,
         transport: Transport,
         protocol: Option<String>,
     ) -> Self {
@@ -252,7 +252,7 @@ impl Sender {
     /// [`SendError::Closed`] once [`close`](Self::close) was called or
     /// the connection is gone, also while it waits.
     ///
-    /// [`SendError::Closed`]: hypertxt_ws::conn::SendError::Closed
+    /// [`SendError::Closed`]: whitetext_ws::conn::SendError::Closed
     pub async fn send(&self, message: Message) -> Result<(), Error> {
         self.command(Command::Message(message)).await
     }
@@ -270,8 +270,8 @@ impl Sender {
     /// Sends a ping, at most 125 octets of application data (§5.5).
     pub async fn ping(&self, data: impl Into<Vec<u8>>) -> Result<(), Error> {
         let data = data.into();
-        if data.len() > hypertxt_ws::frame::MAX_CONTROL_PAYLOAD {
-            return Err(hypertxt_ws::conn::SendError::ControlTooLong.into());
+        if data.len() > whitetext_ws::frame::MAX_CONTROL_PAYLOAD {
+            return Err(whitetext_ws::conn::SendError::ControlTooLong.into());
         }
         self.command(Command::Ping(data)).await
     }
@@ -285,18 +285,18 @@ impl Sender {
     /// does not read. Fails with [`SendError::Closed`] after a first
     /// close or once the connection is gone.
     ///
-    /// [`SendError::Closed`]: hypertxt_ws::conn::SendError::Closed
+    /// [`SendError::Closed`]: whitetext_ws::conn::SendError::Closed
     pub async fn close(&self, status: Option<(CloseCode, &str)>) -> Result<(), Error> {
         if let Some((code, reason)) = status {
             ClosePayload::Status(code, reason)
                 .encode(&mut Vec::new())
-                .map_err(|_| hypertxt_ws::conn::SendError::InvalidClose)?;
+                .map_err(|_| whitetext_ws::conn::SendError::InvalidClose)?;
         }
         let status = status.map(|(code, reason)| (code, reason.to_owned()));
         {
             let mut close = self.shared.close.lock().unwrap_or_else(|e| e.into_inner());
             if self.shared.closing.swap(true, Ordering::AcqRel) {
-                return Err(hypertxt_ws::conn::SendError::Closed.into());
+                return Err(whitetext_ws::conn::SendError::Closed.into());
             }
             *close = Some(status);
         }
@@ -305,7 +305,7 @@ impl Sender {
     }
 
     async fn command(&self, command: Command) -> Result<(), Error> {
-        let closed = || Error::from(hypertxt_ws::conn::SendError::Closed);
+        let closed = || Error::from(whitetext_ws::conn::SendError::Closed);
         if self.shared.closing.load(Ordering::Acquire) {
             return Err(closed());
         }
@@ -365,8 +365,8 @@ pub(crate) fn random_bytes() -> [u8; 16] {
 
 /// A client connection, which masks its frames with keys from
 /// [`random_bytes`].
-pub(crate) fn client_connection(config: Config) -> hypertxt_ws::conn::Connection {
-    hypertxt_ws::conn::Connection::client(config, || {
+pub(crate) fn client_connection(config: Config) -> whitetext_ws::conn::Connection {
+    whitetext_ws::conn::Connection::client(config, || {
         let [a, b, c, d, ..] = random_bytes();
         [a, b, c, d]
     })

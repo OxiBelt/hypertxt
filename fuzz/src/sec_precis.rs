@@ -1,4 +1,4 @@
-//! `sec_precis`: the PRECIS profiles of `hypertxt_security::precis`
+//! `sec_precis`: the PRECIS profiles of `whitetext_security::precis`
 //! (RFC 8265 over RFC 8264).
 //!
 //! The input, read as UTF-8 with invalid sequences replaced, is given to
@@ -11,7 +11,7 @@
 //! `UsernameCasePreserved` (to its lowercase under `UsernameCaseMapped`),
 //! while the username profiles refuse spaces.
 
-use hypertxt_security::precis::{Error, OpaqueString, UsernameCaseMapped, UsernameCasePreserved};
+use whitetext_security::precis::{Error, OpaqueString, UsernameCaseMapped, UsernameCasePreserved};
 
 /// The `sec_precis` fuzz target.
 pub fn sec_precis(data: &[u8]) {

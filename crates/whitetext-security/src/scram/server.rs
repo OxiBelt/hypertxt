@@ -118,8 +118,8 @@ impl StoredCredentials {
     ///
     /// ```
     /// # #[cfg(feature = "rustcrypto")] {
-    /// use hypertxt_security::crypto::rustcrypto::provider;
-    /// use hypertxt_security::scram::{Mechanism, SALT_LEN, StoredCredentials};
+    /// use whitetext_security::crypto::rustcrypto::provider;
+    /// use whitetext_security::scram::{Mechanism, SALT_LEN, StoredCredentials};
     ///
     /// let secret = [0x42; 32];
     /// let mechanism = Mechanism::ScramSha256;
@@ -129,7 +129,7 @@ impl StoredCredentials {
     /// assert_eq!(fake.salt(), again.salt());
     /// assert_ne!(fake.stored_key(), again.stored_key());
     /// # }
-    /// # Ok::<(), hypertxt_security::scram::Error>(())
+    /// # Ok::<(), whitetext_security::scram::Error>(())
     /// ```
     pub fn fake(
         provider: &CryptoProvider,

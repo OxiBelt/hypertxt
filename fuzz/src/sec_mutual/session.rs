@@ -21,7 +21,7 @@ use super::exchange::{VKC, VKS, flip, vfy_c, wide};
 use super::oracle::{self, t1_t2, verifier};
 use super::wire_credentials;
 use crate::input::Input;
-use hypertxt_security::mutual::{
+use whitetext_security::mutual::{
     Algorithm, AuthRealm, Error, MutualCredentials, Server, ServerConfig, ServerSession,
     SessionState, Sid, StoredCredentials, Target, Validation, VfyS,
 };
@@ -79,7 +79,7 @@ pub(super) fn session(input: &mut Input<'_>) {
     let window = u32::from(input.u16() % 4096) + 1;
     let nc_max = *input.pick(&NC_MAX);
     let entry = entry(window, nc_max);
-    let hash = hypertxt_security::crypto::rustcrypto::provider()
+    let hash = whitetext_security::crypto::rustcrypto::provider()
         .hash(Algorithm::IsoKam3EcP256Sha256.hash())
         .unwrap();
     let vk = |tag: u8, nc: u64| verifier(hash, tag, &entry.kc1, &entry.ks1, &entry.z, nc, VH);

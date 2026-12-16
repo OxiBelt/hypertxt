@@ -29,7 +29,7 @@ const ACCESS_TOKEN: &[u8] = b"access_token";
 ///
 /// ```
 /// use whitetext_core::Method;
-/// use hypertxt_security::bearer::{Error, TokenSources};
+/// use whitetext_security::bearer::{Error, TokenSources};
 ///
 /// let body = b"access_token=mF_9.B5f-4.1JqM&p=q";
 /// let content_type = b"application/x-www-form-urlencoded";

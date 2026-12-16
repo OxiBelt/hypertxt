@@ -63,17 +63,17 @@ pub enum ErrorKind {
     /// status is in [`HandshakeError::Status`]) or broke RFC 6455 §4.1,
     /// or the subprotocols to offer are invalid.
     ///
-    /// [`HandshakeError::Status`]: hypertxt_ws::handshake::HandshakeError::Status
+    /// [`HandshakeError::Status`]: whitetext_ws::handshake::HandshakeError::Status
     #[cfg(feature = "ws")]
-    WebSocketHandshake(hypertxt_ws::handshake::HandshakeError),
+    WebSocketHandshake(whitetext_ws::handshake::HandshakeError),
     /// The WebSocket peer broke the protocol, and the connection failed
     /// with this close code (RFC 6455 §7.1.7).
     #[cfg(feature = "ws")]
-    WebSocket(hypertxt_ws::conn::Error),
+    WebSocket(whitetext_ws::conn::Error),
     /// A WebSocket message cannot be sent: the connection is closing or
     /// closed, or a control frame is invalid.
     #[cfg(feature = "ws")]
-    WebSocketSend(hypertxt_ws::conn::SendError),
+    WebSocketSend(whitetext_ws::conn::SendError),
 }
 
 impl Error {
@@ -126,22 +126,22 @@ impl From<whitetext_h2::SendError> for Error {
 }
 
 #[cfg(feature = "ws")]
-impl From<hypertxt_ws::handshake::HandshakeError> for Error {
-    fn from(error: hypertxt_ws::handshake::HandshakeError) -> Self {
+impl From<whitetext_ws::handshake::HandshakeError> for Error {
+    fn from(error: whitetext_ws::handshake::HandshakeError) -> Self {
         Self::new(ErrorKind::WebSocketHandshake(error))
     }
 }
 
 #[cfg(feature = "ws")]
-impl From<hypertxt_ws::conn::Error> for Error {
-    fn from(error: hypertxt_ws::conn::Error) -> Self {
+impl From<whitetext_ws::conn::Error> for Error {
+    fn from(error: whitetext_ws::conn::Error) -> Self {
         Self::new(ErrorKind::WebSocket(error))
     }
 }
 
 #[cfg(feature = "ws")]
-impl From<hypertxt_ws::conn::SendError> for Error {
-    fn from(error: hypertxt_ws::conn::SendError) -> Self {
+impl From<whitetext_ws::conn::SendError> for Error {
+    fn from(error: whitetext_ws::conn::SendError) -> Self {
         Self::new(ErrorKind::WebSocketSend(error))
     }
 }

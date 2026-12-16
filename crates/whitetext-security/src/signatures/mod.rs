@@ -70,9 +70,9 @@
 //! # #[cfg(feature = "rustcrypto")] {
 //! use whitetext_core::{Method, RequestHead, Uri};
 //! use whitetext_core::sf::Key;
-//! use hypertxt_security::crypto::rustcrypto::provider;
-//! use hypertxt_security::crypto::{PrivateKeyFormat, SignatureAlgorithm};
-//! use hypertxt_security::signatures::{
+//! use whitetext_security::crypto::rustcrypto::provider;
+//! use whitetext_security::crypto::{PrivateKeyFormat, SignatureAlgorithm};
+//! use whitetext_security::signatures::{
 //!     self, ComponentId, Config, Derived, KeyLookup, RequestContext, SignKey,
 //!     SignatureParams, VerifyKey, VerifyPolicy,
 //! };
@@ -96,7 +96,7 @@
 //! head.headers.append(signatures::SIGNATURE, signature.signature()?);
 //!
 //! // Verifying: find the key by its `keyid`.
-//! struct Keys(Box<dyn hypertxt_security::crypto::VerifyingKey>);
+//! struct Keys(Box<dyn whitetext_security::crypto::VerifyingKey>);
 //! impl KeyLookup for Keys {
 //!     fn lookup(&self, keyid: Option<&str>, _: Option<signatures::Algorithm>)
 //!         -> Option<VerifyKey<'_>> {

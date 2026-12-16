@@ -1,5 +1,5 @@
 //! `sec_mutual` and `sec_mutual_exchange`: Mutual authentication of
-//! `hypertxt_security::mutual` (RFC 8120) with the KAM3 algorithms of RFC
+//! `whitetext_security::mutual` (RFC 8120) with the KAM3 algorithms of RFC
 //! 8121.
 //!
 //! `sec_mutual` runs the modes that need no group operation in the hot
@@ -42,11 +42,11 @@ mod oracle;
 mod session;
 
 use crate::input::{Input, put_short_field};
-use hypertxt_security::mutual::{
+use whitetext_core::auth::{AuthParam, Challenge, Credentials};
+use whitetext_security::mutual::{
     Algorithm, AuthRealm, AuthScope, Client, Error, Init, Limits, MutualChallenge,
     MutualCredentials, Reason, Server, ServerConfig, StoredCredentials, Target, Validation, VfyS,
 };
-use whitetext_core::auth::{AuthParam, Challenge, Credentials};
 
 /// The `sec_mutual` fuzz target.
 pub fn sec_mutual(data: &[u8]) {
@@ -373,14 +373,14 @@ fn elements(input: &mut Input<'_>) {
     let z = group.client_secret(s_c1, &fixed.pis[0], &t1, &t2, element);
     assert_eq!(
         z.err(),
-        Some(hypertxt_security::crypto::CryptoError::InvalidElement)
+        Some(whitetext_security::crypto::CryptoError::InvalidElement)
     );
 }
 
 /// The bounds of the 2048-bit MODP group (RFC 8121 §3.2): 0, 1, `q - 1`,
 /// `q` and a value one octet short are not elements, the generator 2 is.
-fn dl2048_bounds(group: &dyn hypertxt_security::crypto::pake::KamGroup) {
-    use hypertxt_security::crypto::CryptoError;
+fn dl2048_bounds(group: &dyn whitetext_security::crypto::pake::KamGroup) {
+    use whitetext_security::crypto::CryptoError;
     let q = oracle::dl2048_q().to_vec();
     let mut q_minus_one = q.clone();
     q_minus_one[255] -= 1;

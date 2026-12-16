@@ -1,5 +1,5 @@
 //! `sec_hoba`: HTTP Origin-Bound Authentication of
-//! `hypertxt_security::hoba` (RFC 7486).
+//! `whitetext_security::hoba` (RFC 7486).
 //!
 //! The first byte chooses the mode.
 //!
@@ -32,17 +32,17 @@ use std::net::Ipv6Addr;
 use std::sync::OnceLock;
 
 use crate::input::{Input, put_short_field};
-use hypertxt_security::crypto::rustcrypto::provider;
-use hypertxt_security::crypto::{
+use whitetext_core::auth::{Challenge, Credentials};
+use whitetext_core::encoding::BASE64URL_NOPAD;
+use whitetext_security::crypto::rustcrypto::provider;
+use whitetext_security::crypto::{
     CryptoError, HashAlgorithm, HmacKey, PublicKeyFormat, SignatureAlgorithm, SigningKey,
     VerifyingKey, constant_time_eq,
 };
-use hypertxt_security::hoba::{
+use whitetext_security::hoba::{
     Algorithm, ClientResult, Error, HobaChallenge, Hobareg, IssuedChallenge, MAX_FIELD_LEN,
     MAX_RESULT_LEN, MAX_SIGNATURE_LEN, parse_getchal_body, to_be_signed,
 };
-use whitetext_core::auth::{Challenge, Credentials};
-use whitetext_core::encoding::BASE64URL_NOPAD;
 
 /// The `sec_hoba` fuzz target.
 pub fn sec_hoba(data: &[u8]) {

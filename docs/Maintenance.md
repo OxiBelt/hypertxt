@@ -3,7 +3,7 @@
 ## Current baseline
 
 hypertxt has a Cargo workspace (`whitetext-core`, `whitetext-h1`,
-`whitetext-h2`, `hypertxt-security`, `hypertxt-ws`, the unpublished
+`whitetext-h2`, `whitetext-security`, `whitetext-ws`, the unpublished
 placeholder `whitetext-h3`, the crate
 applications depend on, `hypertxt`, and the unpublished end-to-end peer
 `hypertxt-e2e`) described in
@@ -80,11 +80,11 @@ the runs of an older push to a pull request the same way.
 
 ## Unicode tables
 
-The PRECIS profiles of `hypertxt-security` (feature `precis`) read tables in
-`crates/hypertxt-security/src/precis/unicode/` that
+The PRECIS profiles of `whitetext-security` (feature `precis`) read tables in
+`crates/whitetext-security/src/precis/unicode/` that
 `scripts/unicode/generate_tables.py` generates, with the test oracles beside
 them and the normalisation conformance fixture in
-`crates/hypertxt-security/tests/fixtures/precis/`. The script is ported
+`crates/whitetext-security/tests/fixtures/precis/`. The script is ported
 from the generator of browntls. It reads the Unicode Character Database
 files of a pinned ICU release, fetched from GitHub and checked against
 SHA-256 digests in the script; they are Unicode 18.0 (ICU 79.1), as in
@@ -101,8 +101,8 @@ unassigned (RFC 8264 §13.4).
 dependency for its features, sources, build scripts, licences, maintenance
 and `unsafe` code, and record the reason for it here.
 
-`whitetext-core`, `whitetext-h1`, `whitetext-h2` and `hypertxt-ws` have no
-external dependencies. `hypertxt-security` keeps its cryptography behind a
+`whitetext-core`, `whitetext-h1`, `whitetext-h2` and `whitetext-ws` have no
+external dependencies. `whitetext-security` keeps its cryptography behind a
 provider interface, like browntls; its RustCrypto provider (feature
 `rustcrypto`) holds the cryptographic dependencies until the project's own
 browntls primitives are released and can back a second provider.
@@ -120,16 +120,16 @@ browntls primitives are released and can back a second provider.
 | Dependency | Used by | Why | Review notes |
 |---|---|---|---|
 | `tokio` (`>= 1.53`, the newest LTS line, as in browntls) | `hypertxt` | The runtime of the high-level API: TCP sockets, I/O traits, tasks, channels and timers (features `net`, `io-util`, `rt`, `sync`, `time`, `macros`) | MIT; the de facto Rust async runtime, maintained by the Tokio project. Its transitive dependencies (`mio`, `socket2`, `libc` or `windows-sys`, `bytes`, `pin-project-lite`, and `tokio-macros` with `syn`, `quote`, `proc-macro2`, `unicode-ident` at build time) are MIT or Apache-2.0 (`unicode-ident` also Unicode-3.0) and come from crates.io. They contain `unsafe` code for system calls and buffers; no build scripts run beyond the proc-macro crates. |
-| `zeroize` (`1.8`) | `hypertxt-security`; `hypertxt` (`basic`, `digest-auth`) | Clears key material (the padded HMAC key block, PBKDF2 blocks, hash outputs) when dropped; the RustCrypto hashes use its `zeroize` feature to clear their states, which hold keyed HMAC states. In `hypertxt`, clears the passwords that the `Basic` and `Digest` authenticators of the client and the `Basic` logins of the server hold | Apache-2.0 OR MIT; RustCrypto. No dependencies with the `alloc` feature; `unsafe` volatile writes and a compiler fence, which is its purpose. Already a dependency of `aes-gcm`. |
-| `md-5`, `sha1`, `sha2` (`0.11`, feature `zeroize`; `oid` for `sha1` and `sha2`) | `hypertxt-security` (`rustcrypto`) | Hashes of the RustCrypto provider: MD5 for Digest authentication with older peers (RFC 7616), SHA-1 for SCRAM-SHA-1 and HOBA (RFC 7804, RFC 7486), the SHA-2 family for everything else; `oid` names the hash in the `DigestInfo` of RSASSA-PKCS1-v1_5 | MIT OR Apache-2.0; RustCrypto. `no_std`, default features off. They pull `digest`, `block-buffer`, `crypto-common`, `hybrid-array`, `typenum`, `ctutils`, `cmov`, `cpubits`, `cfg-if` and `cpufeatures` (CPU detection with `unsafe` `cpuid`, a build script that only reads the target), all MIT OR Apache-2.0 from crates.io; `sha2` and `sha1` use `unsafe` SIMD intrinsics behind runtime detection. |
-| `aes-gcm` (`0.11`, features `aes`, `zeroize`) | `hypertxt-security` (`rustcrypto`) | AES-128-GCM of the RustCrypto provider, for the `aes128gcm` content coding (RFC 8188) | Apache-2.0 OR MIT; RustCrypto, constant-time AES and GHASH with hardware backends (AES-NI, PCLMULQDQ, ARMv8) behind runtime detection, which use `unsafe` intrinsics. It pulls `aead`, `aes`, `cipher`, `ctr`, `ghash`, `polyval`, `universal-hash` and `inout`, all MIT OR Apache-2.0 from crates.io. Default features (`alloc`, `getrandom`) are off. |
-| `getrandom` (`0.4`, default features off) | `hypertxt-security` (`rustcrypto`) | Random bytes from the operating system for nonces, salts and keys | MIT OR Apache-2.0; rust-random. System calls through `libc` (or `windows-sys`, `r-efi`, `wasip2` on those targets) in `unsafe` code; its build script and `libc`'s only read the target. |
-| `rsa` (`0.10`, features `encoding`, `pkcs1v15`) | `hypertxt-security` (`rustcrypto`) | RSASSA-PSS with SHA-512 and RSASSA-PKCS1-v1_5 with SHA-256 (RFC 9421 §3.3.1, §3.3.2) and SHA-1 (HOBA, RFC 7486) of the RustCrypto provider, with PKCS #1, PKCS #8 and SPKI keys | MIT OR Apache-2.0; RustCrypto. 0.10 fixes RUSTSEC-2023-0071 (Marvin): private-key operations run on the constant-time `crypto-bigint` and are blinded with the provider's random source. `pkcs1v15` is opt-in because of the padding's history; it is used for signatures only, never decryption. Default features (`std`, `getrandom`) are off. It pulls `crypto-bigint` (with `num-traits`), `crypto-primes`, `pkcs1`, `pkcs8`, `spki`, `der`, `pem-rfc7468`, `base64ct`, `const-oid`, `signature`, `rand_core` and `hmac`, all MIT OR Apache-2.0 from crates.io, and `subtle` (BSD-3-Clause, constant-time selection); `crypto-bigint` and the encoding crates (`der`, `base64ct`, `pem-rfc7468`, `const-oid`) have narrow `unsafe` code (limb arithmetic, unchecked UTF-8 of validated ASCII), `num-traits` a build script that probes the compiler (`autocfg`). |
-| `p256`, `p384` (`0.14`, features `ecdsa`, `pkcs8`) | `hypertxt-security` (`rustcrypto`) | ECDSA over P-256 with SHA-256 and P-384 with SHA-384 (RFC 9421 §3.3.4, §3.3.5) of the RustCrypto provider, with PKCS #8, SEC 1 and SPKI keys | Apache-2.0 OR MIT; RustCrypto. Signing uses the deterministic nonces of RFC 6979, so it needs no random source. Default features (`std`, `getrandom`, `pem`, precomputed tables) are off. They pull `ecdsa`, `elliptic-curve`, `primefield`, `primeorder`, `ff`, `group`, `wnaf`, `rfc6979`, `sec1` and `base16ct`, all Apache-2.0 OR MIT from crates.io, without build scripts; `elliptic-curve` and `base16ct` have narrow `unsafe` code. |
-| `p521` (`0.14`, feature `arithmetic`) | `hypertxt-security` (`rustcrypto`) | The P-521 group of the KAM3 key exchange of Mutual authentication (`iso-kam3-ec-p521-sha512`, RFC 8121 §3.3); P-256 uses the arithmetic of `p256` | Apache-2.0 OR MIT; RustCrypto, same release line as `p256` and `p384`, constant-time field and scalar arithmetic. Default features (`ecdsa`, `pem`, `std`, precomputed tables) are off. Its dependencies (`elliptic-curve`, `primefield`, `primeorder`, `base16ct`) are already those of `p256`, so it adds no other crate. |
-| `crypto-bigint` (`0.7`, feature `zeroize`) | `hypertxt-security` (`rustcrypto`) | Modular arithmetic of the 2048- and 4096-bit MODP groups of the KAM3 key exchange (RFC 8121 §3.2): constant-time exponentiation with secret exponents and inversion modulo the group order, Jacobi symbols for the subgroup check of received elements | Apache-2.0 OR MIT; RustCrypto. Already in the graph through `rsa`, at the same version; a direct dependency now because the MODP arithmetic uses it directly. Default features (`rand_core`) are off; `zeroize` clears the secret exponents. Narrow `unsafe` code for limb arithmetic, as noted for `rsa`. |
-| `ed25519-dalek` (`3`, features `pkcs8`, `zeroize`) | `hypertxt-security` (`rustcrypto`) | Ed25519 (RFC 8032, RFC 9421 §3.3.6) of the RustCrypto provider, with PKCS #8, SPKI and raw keys | BSD-3-Clause; dalek-cryptography. Verification uses `verify_strict`. Default features (precomputed tables) are off; `zeroize` clears private keys when dropped. It pulls `ed25519` (Apache-2.0 OR MIT) and `curve25519-dalek` (BSD-3-Clause), which has `unsafe` SIMD backends behind CPU detection, a build script that reads the compiler version (`rustc_version`, `semver`) and the proc-macro `curve25519-dalek-derive` (with `syn` 2, `quote`, `proc-macro2`; a second major version of `syn` next to the one of `tokio-macros`, which `cargo deny` reports as a duplicate warning). |
-| `hmac` (`0.13`, dev-dependency) | `hypertxt-security` tests | Differential oracle for the provider-generic HMAC with every hash | MIT OR Apache-2.0; RustCrypto. Tests only, never built into the library. |
+| `zeroize` (`1.8`) | `whitetext-security`; `hypertxt` (`basic`, `digest-auth`) | Clears key material (the padded HMAC key block, PBKDF2 blocks, hash outputs) when dropped; the RustCrypto hashes use its `zeroize` feature to clear their states, which hold keyed HMAC states. In `hypertxt`, clears the passwords that the `Basic` and `Digest` authenticators of the client and the `Basic` logins of the server hold | Apache-2.0 OR MIT; RustCrypto. No dependencies with the `alloc` feature; `unsafe` volatile writes and a compiler fence, which is its purpose. Already a dependency of `aes-gcm`. |
+| `md-5`, `sha1`, `sha2` (`0.11`, feature `zeroize`; `oid` for `sha1` and `sha2`) | `whitetext-security` (`rustcrypto`) | Hashes of the RustCrypto provider: MD5 for Digest authentication with older peers (RFC 7616), SHA-1 for SCRAM-SHA-1 and HOBA (RFC 7804, RFC 7486), the SHA-2 family for everything else; `oid` names the hash in the `DigestInfo` of RSASSA-PKCS1-v1_5 | MIT OR Apache-2.0; RustCrypto. `no_std`, default features off. They pull `digest`, `block-buffer`, `crypto-common`, `hybrid-array`, `typenum`, `ctutils`, `cmov`, `cpubits`, `cfg-if` and `cpufeatures` (CPU detection with `unsafe` `cpuid`, a build script that only reads the target), all MIT OR Apache-2.0 from crates.io; `sha2` and `sha1` use `unsafe` SIMD intrinsics behind runtime detection. |
+| `aes-gcm` (`0.11`, features `aes`, `zeroize`) | `whitetext-security` (`rustcrypto`) | AES-128-GCM of the RustCrypto provider, for the `aes128gcm` content coding (RFC 8188) | Apache-2.0 OR MIT; RustCrypto, constant-time AES and GHASH with hardware backends (AES-NI, PCLMULQDQ, ARMv8) behind runtime detection, which use `unsafe` intrinsics. It pulls `aead`, `aes`, `cipher`, `ctr`, `ghash`, `polyval`, `universal-hash` and `inout`, all MIT OR Apache-2.0 from crates.io. Default features (`alloc`, `getrandom`) are off. |
+| `getrandom` (`0.4`, default features off) | `whitetext-security` (`rustcrypto`) | Random bytes from the operating system for nonces, salts and keys | MIT OR Apache-2.0; rust-random. System calls through `libc` (or `windows-sys`, `r-efi`, `wasip2` on those targets) in `unsafe` code; its build script and `libc`'s only read the target. |
+| `rsa` (`0.10`, features `encoding`, `pkcs1v15`) | `whitetext-security` (`rustcrypto`) | RSASSA-PSS with SHA-512 and RSASSA-PKCS1-v1_5 with SHA-256 (RFC 9421 §3.3.1, §3.3.2) and SHA-1 (HOBA, RFC 7486) of the RustCrypto provider, with PKCS #1, PKCS #8 and SPKI keys | MIT OR Apache-2.0; RustCrypto. 0.10 fixes RUSTSEC-2023-0071 (Marvin): private-key operations run on the constant-time `crypto-bigint` and are blinded with the provider's random source. `pkcs1v15` is opt-in because of the padding's history; it is used for signatures only, never decryption. Default features (`std`, `getrandom`) are off. It pulls `crypto-bigint` (with `num-traits`), `crypto-primes`, `pkcs1`, `pkcs8`, `spki`, `der`, `pem-rfc7468`, `base64ct`, `const-oid`, `signature`, `rand_core` and `hmac`, all MIT OR Apache-2.0 from crates.io, and `subtle` (BSD-3-Clause, constant-time selection); `crypto-bigint` and the encoding crates (`der`, `base64ct`, `pem-rfc7468`, `const-oid`) have narrow `unsafe` code (limb arithmetic, unchecked UTF-8 of validated ASCII), `num-traits` a build script that probes the compiler (`autocfg`). |
+| `p256`, `p384` (`0.14`, features `ecdsa`, `pkcs8`) | `whitetext-security` (`rustcrypto`) | ECDSA over P-256 with SHA-256 and P-384 with SHA-384 (RFC 9421 §3.3.4, §3.3.5) of the RustCrypto provider, with PKCS #8, SEC 1 and SPKI keys | Apache-2.0 OR MIT; RustCrypto. Signing uses the deterministic nonces of RFC 6979, so it needs no random source. Default features (`std`, `getrandom`, `pem`, precomputed tables) are off. They pull `ecdsa`, `elliptic-curve`, `primefield`, `primeorder`, `ff`, `group`, `wnaf`, `rfc6979`, `sec1` and `base16ct`, all Apache-2.0 OR MIT from crates.io, without build scripts; `elliptic-curve` and `base16ct` have narrow `unsafe` code. |
+| `p521` (`0.14`, feature `arithmetic`) | `whitetext-security` (`rustcrypto`) | The P-521 group of the KAM3 key exchange of Mutual authentication (`iso-kam3-ec-p521-sha512`, RFC 8121 §3.3); P-256 uses the arithmetic of `p256` | Apache-2.0 OR MIT; RustCrypto, same release line as `p256` and `p384`, constant-time field and scalar arithmetic. Default features (`ecdsa`, `pem`, `std`, precomputed tables) are off. Its dependencies (`elliptic-curve`, `primefield`, `primeorder`, `base16ct`) are already those of `p256`, so it adds no other crate. |
+| `crypto-bigint` (`0.7`, feature `zeroize`) | `whitetext-security` (`rustcrypto`) | Modular arithmetic of the 2048- and 4096-bit MODP groups of the KAM3 key exchange (RFC 8121 §3.2): constant-time exponentiation with secret exponents and inversion modulo the group order, Jacobi symbols for the subgroup check of received elements | Apache-2.0 OR MIT; RustCrypto. Already in the graph through `rsa`, at the same version; a direct dependency now because the MODP arithmetic uses it directly. Default features (`rand_core`) are off; `zeroize` clears the secret exponents. Narrow `unsafe` code for limb arithmetic, as noted for `rsa`. |
+| `ed25519-dalek` (`3`, features `pkcs8`, `zeroize`) | `whitetext-security` (`rustcrypto`) | Ed25519 (RFC 8032, RFC 9421 §3.3.6) of the RustCrypto provider, with PKCS #8, SPKI and raw keys | BSD-3-Clause; dalek-cryptography. Verification uses `verify_strict`. Default features (precomputed tables) are off; `zeroize` clears private keys when dropped. It pulls `ed25519` (Apache-2.0 OR MIT) and `curve25519-dalek` (BSD-3-Clause), which has `unsafe` SIMD backends behind CPU detection, a build script that reads the compiler version (`rustc_version`, `semver`) and the proc-macro `curve25519-dalek-derive` (with `syn` 2, `quote`, `proc-macro2`; a second major version of `syn` next to the one of `tokio-macros`, which `cargo deny` reports as a duplicate warning). |
+| `hmac` (`0.13`, dev-dependency) | `whitetext-security` tests | Differential oracle for the provider-generic HMAC with every hash | MIT OR Apache-2.0; RustCrypto. Tests only, never built into the library. |
 | `libfuzzer-sys` (`0.4`) | `fuzz/` only | The libFuzzer runtime and `fuzz_target!` of the cargo-fuzz targets | Development tooling, never part of a hypertxt build. "(MIT OR Apache-2.0) AND NCSA": it bundles LLVM's libFuzzer (C++, NCSA licence), which `deny.toml` admits for the exact locked version only; the exception is due for review by 2027-06-11 and has to be revisited whenever the version changes. It builds the C++ sources with `cc` (with `jobserver`, `shlex`, `find-msvc-tools`) and depends on `arbitrary`; all MIT or Apache-2.0, from crates.io. |
 
 ### Fuzzing
@@ -137,7 +137,7 @@ browntls primitives are released and can back a second provider.
 [`fuzz/`](../fuzz/README.md) holds cargo-fuzz targets for the parsers of
 `whitetext-core`, the HTTP/1.1 heads, framing, chunked coding and connection
 state machines, the HTTP/2 frames, HPACK and connection state machine,
-the WebSocket protocol and the security mechanisms of `hypertxt-security`.
+the WebSocket protocol and the security mechanisms of `whitetext-security`.
 CI builds the harnesses with the pinned stable toolchain and runs them over
 generated seeds; the [Fuzz workflow](../.github/workflows/fuzz.yml) fuzzes
 the targets as a matrix with a pinned nightly toolchain: for two minutes on
@@ -170,7 +170,7 @@ between the workspace crates are `=0.0.0-dev`, and nothing is published
 (`publish = false` in `[workspace.package]`). The released crates are listed
 in publication order in `RELEASE_CRATES` of
 `scripts/release/release_contract.py`: `whitetext-core`, `whitetext-h1`,
-`whitetext-h2`, `hypertxt-security`, `hypertxt-ws`, then `hypertxt`.
+`whitetext-h2`, `whitetext-security`, `whitetext-ws`, then `hypertxt`.
 `whitetext-h3` and `hypertxt-e2e` are not released. The repository checks
 run `release_contract.py check-dev` on every change, and the Rust
 workflow's package job runs `release_contract.py package-check`, which
@@ -248,7 +248,7 @@ same staged archives:
 
    ```sh
    cd "$release_tmp/stage"
-   for crate in whitetext-core whitetext-h1 whitetext-h2 hypertxt-security hypertxt-ws hypertxt; do
+   for crate in whitetext-core whitetext-h1 whitetext-h2 whitetext-security whitetext-ws hypertxt; do
      cargo publish --package "$crate" --allow-dirty --locked \
        --registry crates-io --no-verify --target-dir "$release_tmp/target"
    done

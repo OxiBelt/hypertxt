@@ -352,12 +352,12 @@ dependencies = [
 name = "hypertxt"
 version = "0.0.0-dev"
 dependencies = [
- "hypertxt-security",
- "hypertxt-ws",
  "tokio",
  "whitetext-core",
  "whitetext-h1",
  "whitetext-h2",
+ "whitetext-security",
+ "whitetext-ws",
  "zeroize",
 ]
 
@@ -367,33 +367,6 @@ version = "0.0.0-dev"
 dependencies = [
  "hypertxt",
  "tokio",
-]
-
-[[package]]
-name = "hypertxt-security"
-version = "0.0.0-dev"
-dependencies = [
- "aes-gcm",
- "crypto-bigint",
- "ed25519-dalek",
- "getrandom",
- "hmac",
- "md-5",
- "p256",
- "p384",
- "p521",
- "rsa",
- "sha1",
- "sha2",
- "whitetext-core",
- "zeroize",
-]
-
-[[package]]
-name = "hypertxt-ws"
-version = "0.0.0-dev"
-dependencies = [
- "whitetext-core",
 ]
 
 [[package]]
@@ -836,6 +809,33 @@ dependencies = [
 [[package]]
 name = "whitetext-h3"
 version = "0.0.0-dev"
+
+[[package]]
+name = "whitetext-security"
+version = "0.0.0-dev"
+dependencies = [
+ "aes-gcm",
+ "crypto-bigint",
+ "ed25519-dalek",
+ "getrandom",
+ "hmac",
+ "md-5",
+ "p256",
+ "p384",
+ "p521",
+ "rsa",
+ "sha1",
+ "sha2",
+ "whitetext-core",
+ "zeroize",
+]
+
+[[package]]
+name = "whitetext-ws"
+version = "0.0.0-dev"
+dependencies = [
+ "whitetext-core",
+]
 
 [[package]]
 name = "windows-link"

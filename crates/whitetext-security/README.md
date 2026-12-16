@@ -1,4 +1,4 @@
-# hypertxt-security
+# whitetext-security
 
 The sans-I/O HTTP security mechanisms of hypertxt, landing one at a time:
 HTTP authentication schemes, HTTP Message Signatures, Digest Fields and the

@@ -231,15 +231,15 @@ sources = [
 
 [targets.ws_frame]
 topic = "ws"
-sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/frame.rs", "crates/hypertxt-ws/src/frame_tests.rs"]
+sources = ["crates/whitetext-ws/src/lib.rs", "crates/whitetext-ws/src/frame.rs", "crates/whitetext-ws/src/frame_tests.rs"]
 
 [targets.ws_handshake]
 topic = "ws"
-sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/handshake.rs", "crates/hypertxt-ws/src/handshake_tests.rs", "crates/hypertxt-ws/src/sha1.rs", "crates/whitetext-core/src/field.rs", "crates/whitetext-core/src/encoding.rs", "crates/whitetext-core/src/token.rs", "crates/whitetext-core/src/header/**", "crates/whitetext-h1/src/parse.rs"]
+sources = ["crates/whitetext-ws/src/lib.rs", "crates/whitetext-ws/src/handshake.rs", "crates/whitetext-ws/src/handshake_tests.rs", "crates/whitetext-ws/src/sha1.rs", "crates/whitetext-core/src/field.rs", "crates/whitetext-core/src/encoding.rs", "crates/whitetext-core/src/token.rs", "crates/whitetext-core/src/header/**", "crates/whitetext-h1/src/parse.rs"]
 
 [targets.ws_conn]
 topic = "ws"
-sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/conn.rs", "crates/hypertxt-ws/src/conn_tests.rs", "crates/hypertxt-ws/src/frame.rs"]
+sources = ["crates/whitetext-ws/src/lib.rs", "crates/whitetext-ws/src/conn.rs", "crates/whitetext-ws/src/conn_tests.rs", "crates/whitetext-ws/src/frame.rs"]
 
 [targets.webdav_xml]
 topic = "extensions"
@@ -255,43 +255,43 @@ sources = ["crates/whitetext-core/src/**"]
 
 [targets.sec_precis]
 topic = "security"
-sources = ["crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/crypto/mod.rs"]
+sources = ["crates/whitetext-security/src/precis/**", "crates/whitetext-security/src/crypto/mod.rs"]
 
 [targets.sec_ece]
 topic = "security"
-sources = ["crates/hypertxt-security/src/ece/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/kdf.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs"]
+sources = ["crates/whitetext-security/src/ece/**", "crates/whitetext-security/src/crypto/mod.rs", "crates/whitetext-security/src/crypto/kdf.rs", "crates/whitetext-security/src/crypto/hmac.rs", "crates/whitetext-security/src/crypto/rustcrypto.rs"]
 
 [targets.sec_digest_fields]
 topic = "security"
-sources = ["crates/hypertxt-security/src/digest_fields/**", "crates/whitetext-core/src/sf/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs"]
+sources = ["crates/whitetext-security/src/digest_fields/**", "crates/whitetext-core/src/sf/**", "crates/whitetext-security/src/crypto/mod.rs", "crates/whitetext-security/src/crypto/rustcrypto.rs"]
 
 [targets.sec_signatures]
 topic = "security"
-sources = ["crates/hypertxt-security/src/signatures/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/signature.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto/signature.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/whitetext-core/src/sf/**"]
+sources = ["crates/whitetext-security/src/signatures/**", "crates/whitetext-security/src/crypto/mod.rs", "crates/whitetext-security/src/crypto/signature.rs", "crates/whitetext-security/src/crypto/hmac.rs", "crates/whitetext-security/src/crypto/rustcrypto/signature.rs", "crates/whitetext-security/src/crypto/rustcrypto.rs", "crates/whitetext-core/src/sf/**"]
 
 [targets.sec_basic_bearer]
 topic = "security"
 harness = ["fuzz/src/sec_auth.rs", "fuzz/src/sec_auth/**"]
-sources = ["crates/hypertxt-security/src/basic/**", "crates/hypertxt-security/src/bearer/**", "crates/hypertxt-security/src/userpass.rs", "crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/encoding.rs", "crates/whitetext-core/src/field.rs", "crates/whitetext-core/src/media_type.rs", "crates/whitetext-core/src/method.rs"]
+sources = ["crates/whitetext-security/src/basic/**", "crates/whitetext-security/src/bearer/**", "crates/whitetext-security/src/userpass.rs", "crates/whitetext-security/src/precis/**", "crates/whitetext-security/src/crypto/mod.rs", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/encoding.rs", "crates/whitetext-core/src/field.rs", "crates/whitetext-core/src/media_type.rs", "crates/whitetext-core/src/method.rs"]
 
 [targets.sec_digest_auth]
 topic = "security"
 harness = ["fuzz/src/sec_auth.rs", "fuzz/src/sec_auth/**"]
-sources = ["crates/hypertxt-security/src/digest_auth/**", "crates/hypertxt-security/src/userpass.rs", "crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/encoding.rs", "crates/whitetext-core/src/ext_value*.rs", "crates/whitetext-core/src/field.rs"]
+sources = ["crates/whitetext-security/src/digest_auth/**", "crates/whitetext-security/src/userpass.rs", "crates/whitetext-security/src/precis/**", "crates/whitetext-security/src/crypto/mod.rs", "crates/whitetext-security/src/crypto/hmac.rs", "crates/whitetext-security/src/crypto/rustcrypto.rs", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/encoding.rs", "crates/whitetext-core/src/ext_value*.rs", "crates/whitetext-core/src/field.rs"]
 
 [targets.sec_scram]
 topic = "security"
-sources = ["crates/hypertxt-security/src/scram/**", "crates/hypertxt-security/src/userpass.rs", "crates/hypertxt-security/src/precis/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/kdf.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/encoding.rs", "crates/whitetext-core/src/field.rs"]
+sources = ["crates/whitetext-security/src/scram/**", "crates/whitetext-security/src/userpass.rs", "crates/whitetext-security/src/precis/**", "crates/whitetext-security/src/crypto/mod.rs", "crates/whitetext-security/src/crypto/hmac.rs", "crates/whitetext-security/src/crypto/kdf.rs", "crates/whitetext-security/src/crypto/rustcrypto.rs", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/encoding.rs", "crates/whitetext-core/src/field.rs"]
 
 [targets.sec_hoba]
 topic = "security"
-sources = ["crates/hypertxt-security/src/hoba/**", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/signature.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/hypertxt-security/src/crypto/rustcrypto/signature.rs", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/encoding.rs"]
+sources = ["crates/whitetext-security/src/hoba/**", "crates/whitetext-security/src/crypto/mod.rs", "crates/whitetext-security/src/crypto/signature.rs", "crates/whitetext-security/src/crypto/hmac.rs", "crates/whitetext-security/src/crypto/rustcrypto.rs", "crates/whitetext-security/src/crypto/rustcrypto/signature.rs", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/encoding.rs"]
 
 [targets.sec_mutual]
 topic = "security"
-sources = ["crates/hypertxt-security/src/mutual/**", "crates/hypertxt-security/src/crypto/pake.rs", "crates/hypertxt-security/src/crypto/rustcrypto/pake*.rs", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/kdf.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/hypertxt-security/src/precis/**", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/ext_value.rs", "crates/hypertxt-security/src/crypto/rustcrypto/signature.rs", "crates/whitetext-core/src/encoding.rs"]
+sources = ["crates/whitetext-security/src/mutual/**", "crates/whitetext-security/src/crypto/pake.rs", "crates/whitetext-security/src/crypto/rustcrypto/pake*.rs", "crates/whitetext-security/src/crypto/mod.rs", "crates/whitetext-security/src/crypto/hmac.rs", "crates/whitetext-security/src/crypto/kdf.rs", "crates/whitetext-security/src/crypto/rustcrypto.rs", "crates/whitetext-security/src/precis/**", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/ext_value.rs", "crates/whitetext-security/src/crypto/rustcrypto/signature.rs", "crates/whitetext-core/src/encoding.rs"]
 
 [targets.sec_mutual_exchange]
 topic = "security"
 harness = ["fuzz/src/sec_mutual.rs", "fuzz/src/sec_mutual/**"]
-sources = ["crates/hypertxt-security/src/mutual/**", "crates/hypertxt-security/src/crypto/pake.rs", "crates/hypertxt-security/src/crypto/rustcrypto/pake*.rs", "crates/hypertxt-security/src/crypto/mod.rs", "crates/hypertxt-security/src/crypto/hmac.rs", "crates/hypertxt-security/src/crypto/kdf.rs", "crates/hypertxt-security/src/crypto/rustcrypto.rs", "crates/hypertxt-security/src/crypto/rustcrypto/signature.rs", "crates/hypertxt-security/src/precis/**", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/ext_value.rs", "crates/whitetext-core/src/encoding.rs"]
+sources = ["crates/whitetext-security/src/mutual/**", "crates/whitetext-security/src/crypto/pake.rs", "crates/whitetext-security/src/crypto/rustcrypto/pake*.rs", "crates/whitetext-security/src/crypto/mod.rs", "crates/whitetext-security/src/crypto/hmac.rs", "crates/whitetext-security/src/crypto/kdf.rs", "crates/whitetext-security/src/crypto/rustcrypto.rs", "crates/whitetext-security/src/crypto/rustcrypto/signature.rs", "crates/whitetext-security/src/precis/**", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/ext_value.rs", "crates/whitetext-core/src/encoding.rs"]

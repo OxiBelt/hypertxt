@@ -114,19 +114,19 @@ cargo clippy -p hypertxt --all-targets --no-default-features --features h1,scram
 cargo clippy -p hypertxt --all-targets --no-default-features --features mutual --locked -- -D warnings
 cargo clippy -p hypertxt --all-targets --no-default-features --features h1,mutual --locked -- -D warnings
 cargo clippy -p hypertxt --all-targets --no-default-features --features h1,mutual,rustcrypto --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features basic --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features bearer --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features basic --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features bearer --locked -- -D warnings
 cargo clippy -p hypertxt --all-targets --no-default-features --features h1,query --locked -- -D warnings
 cargo clippy -p hypertxt --all-targets --no-default-features --features h1,incremental --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features digest-auth --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features digest-fields --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features ece --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features precis --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features signatures --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features scram --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features hoba --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features mutual --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features digest-auth --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features digest-fields --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features ece --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features precis --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features signatures --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features scram --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features hoba --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features mutual --locked -- -D warnings
 cargo test --workspace --all-features --locked
 cargo test -p whitetext-h2 --no-default-features --locked
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --locked

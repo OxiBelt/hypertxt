@@ -24,7 +24,7 @@
 //! |---|---|---|---|
 //! | `h1` (default) | `hypertxt::h1` | `whitetext-h1` | HTTP/1.1 |
 //! | `h2` (default) | `hypertxt::h2` | `whitetext-h2` | HTTP/2 (`h2`, `h2c`) |
-//! | `ws` | `hypertxt::ws` | `hypertxt-ws` | WebSocket (RFC 6455) |
+//! | `ws` | `hypertxt::ws` | `whitetext-ws` | WebSocket (RFC 6455) |
 //!
 //! Optional HTTP semantics are features too, each the sans-I/O module of
 //! `whitetext-core` with the same name plus what the client and server do
@@ -89,7 +89,7 @@
 //! `hypertxt::tcn`, transparent content negotiation (RFC 2295).
 //!
 //! The `security` feature adds the HTTP security mechanisms of
-//! `hypertxt-security` as `hypertxt::security`, with the cryptography
+//! `whitetext-security` as `hypertxt::security`, with the cryptography
 //! provider of the `rustcrypto` feature (on by default). Each mechanism is
 //! a feature of the same name that turns `security` on: `basic`, `bearer`,
 //! `digest-auth`, `digest-fields`, `ece`, `hoba`, `mutual`, `precis`,
@@ -153,7 +153,7 @@ pub use whitetext_h2 as h2;
 
 #[cfg(feature = "security")]
 #[doc(inline)]
-pub use hypertxt_security as security;
+pub use whitetext_security as security;
 #[cfg(feature = "ws")]
 #[doc(inline)]
-pub use hypertxt_ws as ws;
+pub use whitetext_ws as ws;

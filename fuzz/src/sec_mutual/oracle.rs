@@ -9,12 +9,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use hypertxt_security::crypto::pake::KamSecret;
-use hypertxt_security::crypto::rustcrypto;
-use hypertxt_security::crypto::{
+use whitetext_security::crypto::pake::KamSecret;
+use whitetext_security::crypto::rustcrypto;
+use whitetext_security::crypto::{
     CryptoError, CryptoProvider, HashFunction, PublicKeyFormat, SecureRandom, SignatureAlgorithm,
 };
-use hypertxt_security::mutual::Algorithm;
+use whitetext_security::mutual::Algorithm;
 
 thread_local! {
     static STATE: Cell<u64> = const { Cell::new(0) };

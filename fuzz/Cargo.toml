@@ -43,7 +43,7 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
 ] }
 whitetext-h1 = { path = "../crates/whitetext-h1" }
 whitetext-h2 = { path = "../crates/whitetext-h2", features = ["alt-svc", "extended-connect", "origin-frame", "priority"] }
-hypertxt-security = { path = "../crates/hypertxt-security", features = [
+whitetext-security = { path = "../crates/whitetext-security", features = [
   "basic",
   "bearer",
   "digest-auth",
@@ -55,7 +55,7 @@ hypertxt-security = { path = "../crates/hypertxt-security", features = [
   "scram",
   "signatures",
 ] }
-hypertxt-ws = { path = "../crates/hypertxt-ws" }
+whitetext-ws = { path = "../crates/whitetext-ws" }
 libfuzzer-sys = "0.4"
 
 [lints.rust]

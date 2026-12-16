@@ -49,8 +49,8 @@
 //!
 //! ```
 //! # #[cfg(feature = "rustcrypto")] {
-//! use hypertxt_security::crypto::rustcrypto::provider;
-//! use hypertxt_security::mutual::{
+//! use whitetext_security::crypto::rustcrypto::provider;
+//! use whitetext_security::mutual::{
 //!     Algorithm, AuthRealm, Client, MutualChallenge, MutualCredentials, Reason, Server,
 //!     ServerConfig, StoredCredentials, Target, Validation, VfyS, Limits,
 //! };
@@ -83,7 +83,7 @@
 //! let vfy_s = VfyS::parse(vfy_s.to_header_value()?.as_bytes(), &limits)?;
 //! pending.verify(&vfy_s)?;
 //! # }
-//! # Ok::<(), hypertxt_security::mutual::Error>(())
+//! # Ok::<(), whitetext_security::mutual::Error>(())
 //! ```
 //!
 //! # Algorithms

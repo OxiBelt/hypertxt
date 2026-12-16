@@ -1,5 +1,5 @@
 //! `sec_signatures`: HTTP Message Signatures of
-//! `hypertxt_security::signatures` (RFC 9421).
+//! `whitetext_security::signatures` (RFC 9421).
 //!
 //! The input describes a message, then signature fields, a key, the
 //! signature parameters and the verifier's policy:
@@ -29,17 +29,17 @@ mod seeds;
 use std::sync::OnceLock;
 
 use crate::input::Input;
-use hypertxt_security::crypto::rustcrypto;
-use hypertxt_security::crypto::{
-    HashAlgorithm, HmacKey, PrivateKeyFormat, SignatureAlgorithm, SigningKey, VerifyingKey,
-};
-use hypertxt_security::signatures::{
-    Config, KeyLookup, Message, RequestContext, ResponseContext, SIGNATURE, SIGNATURE_INPUT,
-    StructuredType, VerifyKey,
-};
 use whitetext_core::{
     Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead,
     Scheme, StatusCode, Uri,
+};
+use whitetext_security::crypto::rustcrypto;
+use whitetext_security::crypto::{
+    HashAlgorithm, HmacKey, PrivateKeyFormat, SignatureAlgorithm, SigningKey, VerifyingKey,
+};
+use whitetext_security::signatures::{
+    Config, KeyLookup, Message, RequestContext, ResponseContext, SIGNATURE, SIGNATURE_INPUT,
+    StructuredType, VerifyKey,
 };
 
 pub(crate) use seeds::seeds;
@@ -295,7 +295,7 @@ impl KeyLookup for Keys {
     fn lookup(
         &self,
         keyid: Option<&str>,
-        _: Option<hypertxt_security::signatures::Algorithm>,
+        _: Option<whitetext_security::signatures::Algorithm>,
     ) -> Option<VerifyKey<'_>> {
         match &self.keyid {
             Some(expected) if expected.as_deref() != keyid => None,
