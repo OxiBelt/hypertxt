@@ -41,8 +41,9 @@ origin-frame = ["h2", "whitetext-h2/origin-frame"]
 # The WebSocket Protocol (RFC 6455): `whitetext::ws` (`whitetext-ws`), and
 # with `h1` `whitetext::websocket`, WebSocket connections of the client
 # (`ws://`) and the server over HTTP/1.1 `Upgrade`, and over `h2c` with
-# `extended-connect` (RFC 8441).
-ws = ["dep:whitetext-ws"]
+# `extended-connect` (RFC 8441). Clients draw keys and masks from
+# `getrandom`.
+ws = ["dep:whitetext-ws", "dep:getrandom"]
 
 # Optional HTTP semantics: the sans-I/O module of `whitetext-core` with the
 # same name, plus what the client and server do with it.
@@ -166,6 +167,9 @@ whitetext-ws = { workspace = true, optional = true }
 # secret of its SCRAM wrapper hold when they are dropped (`basic`,
 # `digest-auth`, `mutual`, `scram`).
 zeroize = { version = "1.8", default-features = false, features = ["alloc"], optional = true }
+# Operating-system randomness for the `Sec-WebSocket-Key` nonces and the
+# masking keys of WebSocket clients (RFC 6455 §10.3; `ws`).
+getrandom = { version = "0.4", default-features = false, optional = true }
 # The asynchronous runtime of the high-level API: TCP sockets, I/O traits,
 # tasks, channels and timers. The application starts the runtime.
 tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time", "macros"] }
