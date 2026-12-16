@@ -19,12 +19,12 @@
 //! ```
 //!
 //! Registered names are `segment-nz` (RFC 3986 §3.3): one path segment,
-//! with no `/` (§3), and not the dot-segment `.` or `..`. A registration may define more path, a query or a
-//! fragment after the name. The prefix is well-known only at the top of
-//! the path: `/foo/.well-known/example` is not a well-known URI (§3).
-//! Well-known URIs are defined for `http` and `https` (§3) and for `ws`
-//! and `wss` (RFC 8307); [`supports_scheme`] says which schemes this
-//! module builds URIs for.
+//! with no `/` (§3), and not the dot-segment `.` or `..`. A registration
+//! may define more path, a query or a fragment after the name. The prefix
+//! is well-known only at the top of the path: `/foo/.well-known/example`
+//! is not a well-known URI (§3). Well-known URIs are defined for `http`
+//! and `https` (§3) and for `ws` and `wss` (RFC 8307); [`supports_scheme`]
+//! says which schemes this module builds URIs for.
 //!
 //! Paths are compared as they are written: the prefix must appear
 //! literally, not percent-encoded, as clients send it.
