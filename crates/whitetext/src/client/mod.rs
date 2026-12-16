@@ -91,6 +91,8 @@ mod digest;
 mod exchange;
 #[cfg(feature = "h2")]
 mod h2;
+#[cfg(feature = "live-ranges")]
+mod live;
 #[cfg(feature = "mutual")]
 mod mutual;
 mod pool;
@@ -134,6 +136,8 @@ pub use bearer::BearerAuthenticator;
 pub use cache::MemoryCache;
 #[cfg(feature = "digest-auth")]
 pub use digest::DigestAuthenticator;
+#[cfg(feature = "live-ranges")]
+pub use live::LiveResponse;
 #[cfg(feature = "mutual")]
 pub use mutual::MutualAuthenticator;
 #[cfg(feature = "redirect")]

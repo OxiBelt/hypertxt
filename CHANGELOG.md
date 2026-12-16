@@ -6,6 +6,18 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: live content (RFC 8673) with `h1` and the `live-ranges`
+  feature. `server::LiveContent` holds content that grows while it is served,
+  as a shift buffer of the last `max_held` bytes (`append`, `finish`, `held`),
+  and `respond` answers a `GET` or `HEAD`: a range that ends beyond what is
+  held gets a `206` with `Content-Range: bytes first-last/*` and the content as
+  it is appended, until that position or `finish`; another range what is held
+  now with an unknown length (`416` when nothing of it is held); no range, or
+  several, a `200` with what is held, `no-store` once the buffer dropped bytes.
+  A live response whose reader falls behind what the buffer still holds ends
+  incomplete. `client::Client::get_live` asks for content from a position with
+  `bytes=first-9007199254740991` and tells in `client::LiveResponse` whether
+  the server sends it live.
 - `whitetext-core`: random access to live content (RFC 8673) in
   `range::live`, with the `live-ranges` feature (which enables `range`;
   passed through by `whitetext`). `LIVE_LAST_BYTE_POS` is 2^53 - 1, the last

@@ -88,6 +88,8 @@ mod early_data;
 #[cfg(feature = "h2")]
 mod h2;
 mod informational;
+#[cfg(feature = "live-ranges")]
+mod live;
 #[cfg(feature = "mutual")]
 mod mutual;
 #[cfg(feature = "negotiation")]
@@ -131,6 +133,8 @@ pub use digest::{DEFAULT_MAX_NONCES, NONCE_COUNT_WINDOW, RequireDigest};
 #[cfg(feature = "early-data")]
 pub use early_data::RejectEarlyData;
 pub use informational::Informational;
+#[cfg(feature = "live-ranges")]
+pub use live::LiveContent;
 #[cfg(feature = "mutual")]
 pub use mutual::{DEFAULT_MAX_MUTUAL_SESSIONS, RequireMutual};
 #[cfg(feature = "negotiation")]
