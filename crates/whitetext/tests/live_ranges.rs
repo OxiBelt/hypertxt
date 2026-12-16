@@ -157,3 +157,24 @@ async fn a_server_without_live_content_answers_with_what_it_has() {
     assert_eq!(live.content_range.unwrap().to_string(), "bytes 4-9/10");
     assert_eq!(live.response.body.collect().await.unwrap(), b"456789");
 }
+
+#[tokio::test]
+async fn dropped_content_ends_live_responses_incomplete() {
+    let content = LiveContent::new(1 << 20);
+    content.append(b"0123456789");
+    let mut request = RequestHead::from_uri(
+        Method::GET,
+        Uri::from_bytes(b"http://example.com/log").unwrap(),
+    );
+    request.headers.append(
+        HeaderName::RANGE,
+        HeaderValue::from_static("bytes=0-9007199254740991"),
+    );
+    let response = content.respond(&request, ResponseHead::new(StatusCode::OK));
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    drop(content);
+    let collected = tokio::time::timeout(Duration::from_secs(5), response.body.collect())
+        .await
+        .expect("the body must end once the content is dropped");
+    assert!(collected.is_err());
+}
