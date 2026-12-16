@@ -621,16 +621,23 @@ that body in pieces of at most 16 KiB, copied only once the body has
 room.
 
 - The client (`Client::websocket`, `Client::websocket_with`) maps `ws` to
-  `http` and refuses `wss` until TLS. Over HTTP/1.1 the handshake opens a
+  `http` and refuses `wss` until TLS. `Client::websocket` parses `ws` and
+  `wss` URIs with `whitetext_ws::uri` and fails on an invalid one, such as
+  one with a fragment (§4.1 step 1). Over HTTP/1.1 the handshake opens a
   connection of its own, never pooled, and checks the 101 response
   before the frames flow; with HTTP/2 prior knowledge it sends the
-  extended `CONNECT` on the host's shared connection. Keys and masks come
-  from SipHash, keyed with the operating-system randomness of the
-  standard library's `RandomState`, over a counter. RFC 6455 asks for a
-  strong source of entropy (§10.3); the standard library promises
-  neither the algorithm nor keys of cryptographic quality, so a
-  dedicated source (such as the `getrandom` crate) is an open question
-  for the dependency policy.
+  extended `CONNECT` on the host's shared connection. Over HTTP/1.1 the
+  client resolves the host itself and holds a lock per IP address and
+  port from before the TCP connection until the handshake succeeded or
+  failed, so at most one of its WebSocket connections to an address is
+  CONNECTING at a time, whatever host name each used (§4.1 step 2); the
+  lock is forgotten once nobody holds or waits for it. Keys and masks
+  come from the operating system through `getrandom`, as RFC 6455 asks
+  for a strong source of entropy (§10.3): masks are drawn 64 at a time,
+  and a key or first batch of masks that cannot be drawn fails the
+  handshake before the request is sent. Should a later batch fail, the
+  connection goes on with masks from SipHash keyed with the standard
+  library's `RandomState` rather than stop mid-connection.
 - The server's service reads the handshake with `Accept::read`, which
   answers an invalid one with 400 or 426, and answers with the response of
   `Accept::accept`. Over HTTP/1.1 that response's body carries a one-shot
