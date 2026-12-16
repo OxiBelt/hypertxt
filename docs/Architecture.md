@@ -633,11 +633,11 @@ room.
   CONNECTING at a time, whatever host name each used (§4.1 step 2); the
   lock is forgotten once nobody holds or waits for it. Keys and masks
   come from the operating system through `getrandom`, as RFC 6455 asks
-  for a strong source of entropy (§10.3): a key that cannot be drawn
-  fails the handshake, and masks are drawn 64 at a time. Should a batch
-  of masks fail after the connection's key was drawn from the same
-  source, the connection goes on with masks from SipHash keyed with the
-  standard library's `RandomState` rather than stop mid-connection.
+  for a strong source of entropy (§10.3): masks are drawn 64 at a time,
+  and a key or first batch of masks that cannot be drawn fails the
+  handshake before the request is sent. Should a later batch fail, the
+  connection goes on with masks from SipHash keyed with the standard
+  library's `RandomState` rather than stop mid-connection.
 - The server's service reads the handshake with `Accept::read`, which
   answers an invalid one with 400 or 426, and answers with the response of
   `Accept::accept`. Over HTTP/1.1 that response's body carries a one-shot

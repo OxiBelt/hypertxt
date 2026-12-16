@@ -266,6 +266,9 @@ impl Builder {
     }
 
     /// How long connecting may take (default 10 s; `None` for no limit).
+    /// For a WebSocket over HTTP/1.1, which resolves the host itself to
+    /// open one connection at a time to each address (RFC 6455 §4.1), it
+    /// bounds resolving and each address's attempt separately.
     pub fn connect_timeout(mut self, timeout: Option<Duration>) -> Self {
         self.config.connect_timeout = timeout;
         self

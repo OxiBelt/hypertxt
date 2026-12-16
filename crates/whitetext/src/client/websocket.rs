@@ -69,7 +69,11 @@ impl Client {
     /// whatever host names they used. Only resolving the host and each TCP
     /// connection attempt have a time limit, the
     /// [`connect_timeout`](super::Builder::connect_timeout); wrap the call
-    /// in `tokio::time::timeout` to bound the rest, waiting included.
+    /// in `tokio::time::timeout` to bound the rest, waiting included. A
+    /// handshake that waits for one of the same client to the same address
+    /// can wait forever if that one cannot finish before it, for example a
+    /// server that opens a WebSocket to itself before answering the
+    /// handshake it is serving.
     ///
     /// [`HandshakeError::Status`]: whitetext_ws::handshake::HandshakeError::Status
     pub async fn websocket_with(
@@ -91,6 +95,9 @@ impl Client {
         if self.inner.config.http2.is_some() {
             let handshake = ClientHandshake::http2().with_protocols(protocols)?;
             handshake.apply(&mut head);
+            // No key to draw over HTTP/2: the first masks show that the
+            // source works before the request goes out.
+            let conn = client_connection(options.config)?;
             let (sender, body) = Body::channel(TUNNEL_CHANNEL);
             let response = self
                 .request(whitetext_core::Request::new(head, body))
@@ -98,10 +105,10 @@ impl Client {
             let (head, incoming) = response.into_parts();
             let protocol = handshake.check(&head)?;
             let transport = Transport::Tunnel(incoming, sender);
-            let conn = client_connection(options.config);
             return Ok((WebSocket::start(conn, transport, protocol), head));
         }
         let handshake = ClientHandshake::http1(key_nonce()?).with_protocols(protocols)?;
+        let conn = client_connection(options.config)?;
         handshake.apply(&mut head);
         let key = self.prepare(&mut head, &Body::empty())?;
         // Held until the handshake succeeded or failed.
@@ -135,7 +142,6 @@ impl Client {
             .ok_or(ErrorKind::ConnectionClosed)?;
         pooled.io.write_all(&upgraded.output).await?;
         let transport = Transport::Io(Box::new(pooled.io), upgraded.input);
-        let conn = client_connection(options.config);
         Ok((WebSocket::start(conn, transport, protocol), response))
     }
 }
@@ -236,8 +242,9 @@ impl Drop for Entry {
     fn drop(&mut self) {
         drop(self.lock.take());
         let mut map = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
-        // Clones are only made under the map's lock, so a count of one,
-        // the map's own, means nobody holds or waits for the address.
+        // A count can only rise from one, the map's own, through the map,
+        // under its lock; so one means nobody holds or waits for the
+        // address, and nobody can start to before it is removed.
         if map
             .get(&self.addr)
             .is_some_and(|lock| Arc::strong_count(lock) == 1)
