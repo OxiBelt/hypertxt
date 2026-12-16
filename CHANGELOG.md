@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: well-known URIs (RFC 8615) in the `well_known` module
+  and feature (passed on by `whitetext`, off by default): `WellKnown`
+  names (`segment-nz`), their paths and URIs for `http`, `https`, `ws` and
+  `wss` (RFC 8307), `well_known::split` of a path into the name and the
+  rest, and `well_known::PREFIX`.
 - `whitetext`: with `h1` and the `cdn-loop` feature (which now enables
   `proxy-status`), `server::DetectCdnLoop` wraps a service so that a
   request whose `CDN-Loop` field already holds the CDN's identifier

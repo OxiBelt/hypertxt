@@ -163,6 +163,7 @@ need TLS wait for browntls.
 | `Proxy-Status` for gateways | RFC 9209: client errors mapped to proxy error types, error responses | Done |
 | `CDN-Loop` field | RFC 8586: entries, identifiers, counting, `cdn_loop` module (sans-I/O) | Done |
 | `CDN-Loop` in the server | RFC 8586: `server::DetectCdnLoop` refuses loops and adds the entry | Done |
+| Well-known URIs | RFC 8615: names, paths, URIs, `well_known` module (sans-I/O) | Done |
 
 ## HTTP/3
 

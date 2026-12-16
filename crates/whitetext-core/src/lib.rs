@@ -65,6 +65,7 @@
 //! | `tcn` | [`tcn`] | Transparent content negotiation (RFC 2295) |
 //! | `forwarded` | [`forwarded`] | The `Forwarded` field of proxies (RFC 7239) |
 //! | `cdn-loop` | [`cdn_loop`] | The `CDN-Loop` field (RFC 8586) |
+//! | `well-known` | [`well_known`] | Well-known URIs (RFC 8615) |
 //! | `proxy-status` | [`proxy_status`] | The `Proxy-Status` field (RFC 9209, RFC 9532); enables `sf` |
 //!
 //! Without a feature, since it needs no more than a status code and a
@@ -197,6 +198,8 @@ pub mod uri_template;
 mod version;
 #[cfg(feature = "webdav")]
 pub mod webdav;
+#[cfg(feature = "well-known")]
+pub mod well_known;
 
 #[doc(inline)]
 pub use header::{HeaderMap, HeaderName, HeaderValue};

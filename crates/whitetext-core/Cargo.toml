@@ -107,6 +107,8 @@ proxy-status = ["sf"]
 # Loop detection in CDNs, the `CDN-Loop` field (RFC 8586):
 # `whitetext_core::cdn_loop`.
 cdn-loop = []
+# Well-known URIs (RFC 8615): `whitetext_core::well_known`.
+well-known = []
 
 [[test]]
 name = "sf_suite"
