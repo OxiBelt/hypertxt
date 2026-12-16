@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: proxying UDP in HTTP (RFC 9298) in the `connect_udp`
+  module and the `connect-udp` feature (needs `capsule` and
+  `uri-template`; passed on by `whitetext`, off by default): UDP proxy
+  URI `Template`s checked against §2, with the default well-known
+  template, expansion for a `Target` and matching of a request that finds
+  it; `check_request` and `check_response` for the HTTP/1.1 and HTTP/2
+  forms; `decode_datagram` and `encode_udp_payload` for HTTP Datagrams.
+  `Protocol::CONNECT_UDP` and `Protocol::CONNECT_IP`.
 - `whitetext`: with `h1` and the `capsule` feature, tunnels that carry
   capsules (RFC 9297) on Tokio: `capsule::Tunnel` (send, send HTTP
   Datagrams, receive, finish, split) over an HTTP/1.1 connection after 101

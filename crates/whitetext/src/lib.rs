@@ -99,7 +99,8 @@
 //! `h1` `server::WellKnownRoutes` and `client::Client::well_known`;
 //! `capsule` adds `whitetext::capsule`, the Capsule Protocol and HTTP
 //! Datagrams (RFC 9297), and with `h1` tunnels that carry capsules
-//! (`capsule::Accept`, `client::Client::open_tunnel`).
+//! (`capsule::Accept`, `client::Client::open_tunnel`); `connect-udp` adds
+//! `whitetext::connect_udp`, proxying UDP in HTTP (RFC 9298).
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
