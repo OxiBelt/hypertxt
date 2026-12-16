@@ -6,6 +6,19 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: serving stale responses (RFC 5861) in the `cache` module,
+  with the `stale-content` feature (which enables `cache`; passed through by
+  `whitetext`). `CacheControl::stale_while_revalidate` and
+  `CacheControl::stale_if_error` read the directives.
+  `CachePolicy::before_request` answers the new
+  `BeforeRequest::StaleWhileRevalidate` for a response that is stale by no
+  more than its `stale-while-revalidate`: serve it and revalidate it in the
+  background. `CachePolicy::serves_stale_on_error` serves a response only as
+  far as the request's `stale-if-error` allows, else the response's (without
+  either, as before). RFC 9111 wins where it forbids stale responses
+  (`must-revalidate`, `no-cache`, and in a shared cache `proxy-revalidate` and
+  `s-maxage`, and the request's `no-cache`, `max-age` and `min-fresh`), and no
+  `Warning` field is added, since RFC 9111 obsoleted it.
 - `whitetext`: with the `immutable` feature, `client::MemoryCache` answers a
   reload (a request `max-age`) of a fresh `immutable` response (RFC 8246)
   from the cache, and revalidates it on a force reload (request `no-cache`)
