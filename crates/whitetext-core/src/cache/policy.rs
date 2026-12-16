@@ -48,6 +48,8 @@ pub struct CacheOptions {
     safe_methods: Vec<Method>,
     heuristic_percent: u8,
     max_heuristic: u64,
+    #[cfg(feature = "immutable")]
+    pub(super) immutable_over_http: bool,
 }
 
 impl CacheOptions {
@@ -61,6 +63,8 @@ impl CacheOptions {
             safe_methods: Vec::new(),
             heuristic_percent: 10,
             max_heuristic: 86_400,
+            #[cfg(feature = "immutable")]
+            immutable_over_http: false,
         }
     }
 
@@ -191,6 +195,12 @@ pub enum BeforeRequest {
     /// Not for this request (another method, or fields that `Vary`
     /// names differ): forward the request.
     Mismatch,
+    /// Stale, but within the response's `stale-while-revalidate` (RFC
+    /// 5861 §3): serve it as `Fresh`, and send
+    /// [`CachePolicy::revalidation_request`] without waiting for its
+    /// answer.
+    #[cfg(feature = "stale-content")]
+    StaleWhileRevalidate,
 }
 
 /// What to keep after the response to a forwarded request.
@@ -292,15 +302,19 @@ fn understood(status: StatusCode) -> bool {
 /// unqualified directive, as §5.2.2.4 and §5.2.2.7 allow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CachePolicy {
-    options: CacheOptions,
+    pub(super) options: CacheOptions,
     method: Method,
     authorized: bool,
     request_no_store: bool,
     vary: Vary,
-    head: ResponseHead,
-    control: Option<CacheControl>,
+    pub(super) head: ResponseHead,
+    pub(super) control: Option<CacheControl>,
     request_time: HttpDate,
     response_time: HttpDate,
+    /// Whether the target was `https`, and the content's end was known
+    /// (RFC 8246 §3).
+    #[cfg(feature = "immutable")]
+    pub(super) immutable_context: super::immutable::Context,
 }
 
 impl CachePolicy {
@@ -313,6 +327,8 @@ impl CachePolicy {
         request_time: HttpDate,
         response_time: HttpDate,
     ) -> Self {
+        #[cfg(feature = "immutable")]
+        let immutable_context = super::immutable::Context::new(request, response);
         let mut head = response.clone();
         remove_not_stored(&mut head.headers);
         add_date(&mut head.headers, response_time);
@@ -328,6 +344,8 @@ impl CachePolicy {
             head,
             request_time,
             response_time,
+            #[cfg(feature = "immutable")]
+            immutable_context,
         }
     }
 
@@ -456,7 +474,8 @@ impl CachePolicy {
         self.freshness_lifetime() > self.age(now)
     }
 
-    /// Whether the response must not be served stale (§4.2.4):
+    /// Whether the response must not be served stale (§4.2.4), whatever
+    /// the extensions that allow stale responses say:
     /// `must-revalidate`, and in a shared cache `proxy-revalidate` or
     /// `s-maxage`; and `no-cache`, or a `Cache-Control` that does not
     /// parse.
@@ -477,11 +496,20 @@ impl CachePolicy {
     /// a `Cache-Control` that does not parse) or for a younger response
     /// (`max-age`). A cache that may not answers `504 Gateway Timeout`
     /// (§5.2.2.2).
+    ///
+    /// With the `stale-content` feature, a `stale-if-error` (RFC 5861 §4)
+    /// bounds how stale the response may be: the request's if it has a
+    /// valid one, else the response's. Without either, the response may
+    /// be served however stale, as a disconnected cache may.
     pub fn serves_stale_on_error(&self, request: &RequestHead, now: HttpDate) -> bool {
         let Ok(asked) = CacheControl::from_headers(&request.headers) else {
             return false;
         };
         let age = self.age(now);
+        #[cfg(feature = "stale-content")]
+        if !self.within_stale_if_error(&asked, age) {
+            return false;
+        }
         self.can_satisfy(request)
             && self.is_storable()
             && !self.must_revalidate()
@@ -532,6 +560,10 @@ impl CachePolicy {
             .min_fresh()
             .and_then(Result::ok)
             .is_some_and(|min| lifetime < age.saturating_add(min));
+        // A reload (`max-age`) does not revalidate a fresh immutable
+        // response (RFC 8246 §2); a force reload (`no-cache`) did above.
+        #[cfg(feature = "immutable")]
+        let too_old = too_old && !(self.is_immutable(now) && !too_short);
         if too_old || too_short {
             return BeforeRequest::Revalidate;
         }
@@ -544,6 +576,17 @@ impl CachePolicy {
         match asked.max_stale() {
             Some(Ok(None)) => BeforeRequest::Stale,
             Some(Ok(Some(max))) if age - lifetime <= max => BeforeRequest::Stale,
+            // Without `max-stale`, a request with `max-age` or
+            // `min-fresh` wants no stale response (§5.2.1.1, §5.2.1.3).
+            #[cfg(feature = "stale-content")]
+            _ if !wants_fresh(&asked)
+                && control
+                    .stale_while_revalidate()
+                    .and_then(Result::ok)
+                    .is_some_and(|window| age - lifetime <= window) =>
+            {
+                BeforeRequest::StaleWhileRevalidate
+            }
             _ => BeforeRequest::Revalidate,
         }
     }
@@ -640,6 +683,14 @@ impl CachePolicy {
         }
         !stored.contains(HeaderName::ETAG) && !stored.contains(HeaderName::LAST_MODIFIED)
     }
+}
+
+/// Whether request directives `asked` refuse stale responses: `max-age`
+/// or `min-fresh` without `max-stale` (RFC 9111 §5.2.1.1, §5.2.1.3).
+#[cfg(feature = "stale-content")]
+fn wants_fresh(asked: &CacheControl) -> bool {
+    (asked.max_age().is_some() || asked.min_fresh().is_some())
+        && !asked.max_stale().is_some_and(|max| max.is_ok())
 }
 
 /// Adds a `Date` of when the response was received to a response

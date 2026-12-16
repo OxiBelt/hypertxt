@@ -41,6 +41,55 @@ published crate of the workspace (docs/Maintenance.md#releases).
   default as §5.2 asks), whether `host` and `proto` are added, and whether
   the incoming field is kept or removed (`server::Incoming`).
   `Forwarding::apply` does the same for callers of `serve_connection`.
+- `whitetext-core`: the `Cache-Status` field (RFC 9211) in the
+  `cache_status` module and feature (which enables `sf`; passed through by
+  `whitetext`), and `HeaderName` constants for the fields of RFC 9211, RFC
+  9213, RFC 9875 and RFC 7089. `CacheStatus` reads the members, the cache
+  closest to the origin first: an `Entry` has its cache's name (a String or a
+  Token), `hit`, `fwd` (`Forward`), `fwd-status`, `ttl`, `stored`,
+  `collapsed`, `key` and `detail`; members that do not name a cache are
+  skipped, parameters of the wrong type ignored and unknown ones kept.
+  `Entry::append_to` adds a cache's member as a new field line, after those of
+  the caches before it.
+- `whitetext`: with the `stale-content` feature, `client::MemoryCache` serves
+  a response within its `stale-while-revalidate` (RFC 5861) at once and
+  revalidates it in a background task, one at a time for each stored
+  response: a `304` refreshes it, a new response replaces it (or removes
+  it when it may not be stored), and errors, `5xx` and revalidations that
+  take over a minute leave it. A `HEAD` served from a stored `GET`
+  revalidates the `GET`. Requests with `Authorization` revalidate in the
+  foreground, where an authentication session checks the answer. Stale
+  answers to failed revalidations stay within the `stale-if-error` of the
+  request, else of the response.
+- `whitetext-core`: serving stale responses (RFC 5861) in the `cache` module,
+  with the `stale-content` feature (which enables `cache`; passed through by
+  `whitetext`). `CacheControl::stale_while_revalidate` and
+  `CacheControl::stale_if_error` read the directives.
+  `CachePolicy::before_request` answers the new
+  `BeforeRequest::StaleWhileRevalidate` for a response that is stale by no
+  more than its `stale-while-revalidate`: serve it and revalidate it in the
+  background. `CachePolicy::serves_stale_on_error` serves a response only as
+  far as the request's `stale-if-error` allows, else the response's (without
+  either, as before). RFC 9111 wins where it forbids stale responses
+  (`must-revalidate`, `no-cache`, and in a shared cache `proxy-revalidate` and
+  `s-maxage`, and the request's `no-cache`, `max-age` and `min-fresh`), and no
+  `Warning` field is added, since RFC 9111 obsoleted it.
+- `whitetext`: with the `immutable` feature, `client::MemoryCache` answers a
+  reload (a request `max-age`) of a fresh `immutable` response (RFC 8246)
+  from the cache, and revalidates it on a force reload (request `no-cache`)
+  or once it is stale. `http` targets need
+  `CacheOptions::immutable_over_http`, as RFC 8246 §3 asks.
+- `whitetext-core`: immutable responses (RFC 8246) in the `cache` module,
+  with the `immutable` feature (which enables `cache`; passed through by
+  `whitetext`). `CachePolicy::before_request` serves a fresh response with
+  `Cache-Control: immutable` to a reload (a request `max-age`, such as
+  `max-age=0`) instead of revalidating it, while a force reload (request
+  `no-cache`) and a `min-fresh` beyond the lifetime still revalidate, and a
+  stale response is revalidated as before. `CachePolicy::is_immutable` tells
+  whether the directive applies: as RFC 8246 §3 asks, only for `https`
+  targets, unless `CacheOptions::immutable_over_http` allows `http` ones, and
+  only for content with a known end (a `Content-Length`, a final `chunked`
+  coding, or HTTP/2 and HTTP/3 framing).
 - The WebSocket client of `whitetext` (feature `ws`) draws its
   `Sec-WebSocket-Key` nonces and masking keys from the operating system
   through `getrandom` (RFC 6455 §10.3), instead of SipHash over a counter;
