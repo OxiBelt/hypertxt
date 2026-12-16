@@ -13,12 +13,21 @@ use whitetext_core::{
 };
 
 use super::{Client, Commit, Confirmation, OnInformational, Source};
+#[cfg(feature = "stale-content")]
+#[path = "cache_background.rs"]
+mod background;
+#[path = "cache_handling.rs"]
+mod handling;
 #[cfg(feature = "cache-status")]
 #[path = "cache_status.rs"]
 mod status;
+
 use crate::body::{Body, Frame};
 use crate::clock;
 use crate::error::Error;
+#[cfg(feature = "stale-content")]
+use background::revalidate_in_background;
+use handling::{Handling, Miss, Reason, ttl};
 use tokio::sync::oneshot;
 
 /// Request fields with which the caller validates or selects on its own:
@@ -517,151 +526,6 @@ async fn handle(
             fetch(client, cache, key, head, replay, on_informational, reason).await
         }
     }
-}
-
-/// Why a stored response could not be found for a request.
-#[derive(Clone, Copy, Debug)]
-enum Miss {
-    /// Nothing is stored for its key.
-    Uri,
-    /// Responses are stored for its key, but `Vary` (or the method)
-    /// selected none.
-    Vary,
-}
-
-/// How the cache handled a request, for `Cache-Status` (RFC 9211 §2).
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-    not(feature = "cache-status"),
-    allow(dead_code, reason = "read only to write `Cache-Status`")
-)]
-enum Handling {
-    /// A stored response answered, fresh or stale (`ttl` seconds of
-    /// freshness left, negative when stale).
-    Hit { ttl: i64 },
-    /// The request went forward.
-    Forwarded {
-        reason: Reason,
-        /// The status of the next hop, when it is not the response's.
-        status: Option<u16>,
-        ttl: Option<i64>,
-        /// Whether the cache keeps a copy of the response to store.
-        stored: Option<bool>,
-    },
-    /// The cache made the response itself (`504` for `only-if-cached`).
-    Local,
-}
-
-impl Handling {
-    fn forwarded(reason: Reason) -> Self {
-        Self::Forwarded {
-            reason,
-            status: None,
-            ttl: None,
-            stored: None,
-        }
-    }
-
-    /// A response received at `received` for a forwarded request, with
-    /// its freshness if it may be stored.
-    fn received(reason: Reason, policy: &CachePolicy, received: HttpDate) -> Self {
-        Self::Forwarded {
-            reason,
-            status: None,
-            ttl: policy.is_storable().then(|| ttl(policy, received)),
-            stored: None,
-        }
-    }
-
-    fn with_stored(mut self, kept: bool) -> Self {
-        if let Self::Forwarded { stored, .. } = &mut self {
-            *stored = Some(kept);
-        }
-        self
-    }
-}
-
-/// Why a request went forward (RFC 9211 §2.2).
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-    not(feature = "cache-status"),
-    allow(dead_code, reason = "read only to write `Cache-Status`")
-)]
-enum Reason {
-    /// The request is one the cache does not handle: its own
-    /// preconditions or `Range`, or a target it does not store.
-    Bypass,
-    /// A method the cache does not store responses to.
-    Method,
-    UriMiss,
-    VaryMiss,
-    /// A fresh response was stored, but the request asked for more.
-    Request,
-    Stale,
-}
-
-/// The freshness left at `now`, negative when stale.
-fn ttl(policy: &CachePolicy, now: HttpDate) -> i64 {
-    // Both are at most 2^31.
-    policy.freshness_lifetime() as i64 - policy.age(now) as i64
-}
-
-/// Revalidates the stored response of `hit` for `request` without
-/// making the caller wait (RFC 5861 §3), unless it is being revalidated
-/// already: a `304` updates it (unless `no_store`), a new response
-/// replaces it if it may be stored, a `304` for another response removes
-/// it, and errors (including `5xx`) leave it as it is.
-#[cfg(feature = "stale-content")]
-fn revalidate_in_background(
-    client: &Client,
-    cache: &MemoryCache,
-    key: CacheKey,
-    mut request: RequestHead,
-    body: Body,
-    hit: &Hit,
-    no_store: bool,
-) {
-    if !cache.lock().revalidating.insert(hit.id) {
-        return;
-    }
-    // A `HEAD` served from a stored `GET` revalidates the `GET`.
-    let body = if request.method == Method::HEAD {
-        request.method = hit.policy.method().clone();
-        Body::empty()
-    } else {
-        body
-    };
-    let (client, cache, policy, id) = (client.clone(), cache.clone(), hit.policy.clone(), hit.id);
-    tokio::spawn(async move {
-        let conditional = policy.revalidation_request(&request);
-        let sent = clock::now();
-        let result = client
-            .transmit(Request::new(conditional.clone(), body), None)
-            .await;
-        let received = clock::now();
-        if let Ok(response) = result
-            && !response.status().is_server_error()
-        {
-            match policy.after_revalidation(&conditional, &response.head, sent, received) {
-                Revalidation::NotModified(_) if no_store => {}
-                Revalidation::NotModified(updated) if updated.is_storable() => {
-                    cache.update(id, updated);
-                }
-                Revalidation::Modified(policy) => {
-                    let (response, commit) = store(&cache, key, &request, policy, response);
-                    if let Some(commit) = commit {
-                        commit();
-                    }
-                    // Read the body to its end, without keeping it, so
-                    // that the copy is stored.
-                    let mut body = response.body;
-                    while let Some(Ok(_)) = body.frame().await {}
-                }
-                _ => cache.remove(id),
-            }
-        }
-        cache.lock().revalidating.remove(&id);
-    });
 }
 
 /// The fields that describe request content (RFC 9110 §8), which the key
