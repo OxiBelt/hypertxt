@@ -76,7 +76,7 @@ use alloc::vec::Vec;
 
 pub use control::{CacheControl, Directive, FieldNames};
 #[cfg(feature = "cache-groups")]
-pub use groups::{group_invalidations, groups};
+pub use groups::{MAX_GROUPS, group_invalidations, groups};
 pub use policy::{BeforeRequest, CacheKey, CacheOptions, CachePolicy, Revalidation, invalidated};
 #[cfg(feature = "targeted-cache-control")]
 pub use targeted::targeted_control;
