@@ -166,8 +166,8 @@ impl Server {
     /// [`Error::ScopeMismatch`] for a scope that does not cover `target`,
     /// with [`Error::Malformed`] for an `nc-window` of 0 or above
     /// [`MAX_NC_WINDOW`], an `nc-max` of 0, a `sid_len` of 0 or a `path`
-    /// that is no list of URIs or that clients refuse (a control character,
-    /// a leading byte order mark), and with
+    /// with a control character (which no URI holds) or a leading byte
+    /// order mark (which clients refuse), and with
     /// [`Error::TooLong`] for a `path` longer, as sent, than the default
     /// [`Limits`] let clients accept (2048 octets).
     pub fn new(
