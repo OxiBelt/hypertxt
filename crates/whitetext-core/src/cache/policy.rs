@@ -770,7 +770,8 @@ fn response_control(options: &CacheOptions, headers: &HeaderMap) -> (Option<Cach
 /// or `min-fresh` without `max-stale` (RFC 9111 §5.2.1.1, §5.2.1.3).
 #[cfg(feature = "stale-content")]
 fn wants_fresh(asked: &CacheControl) -> bool {
-    (asked.max_age().is_some() || asked.min_fresh().is_some()) && asked.max_stale().is_none()
+    (asked.max_age().is_some() || asked.min_fresh().is_some())
+        && !asked.max_stale().is_some_and(|max| max.is_ok())
 }
 
 /// Adds a `Date` of when the response was received to a response
