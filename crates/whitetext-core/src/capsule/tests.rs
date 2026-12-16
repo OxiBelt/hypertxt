@@ -14,7 +14,10 @@ fn encode_all(capsules: &[Capsule]) -> Vec<u8> {
 #[test]
 fn encoding() {
     let c = Capsule::datagram(b"abc".to_vec());
-    assert_eq!(encode_all(core::slice::from_ref(&c)), [0x00, 0x03, b'a', b'b', b'c']);
+    assert_eq!(
+        encode_all(core::slice::from_ref(&c)),
+        [0x00, 0x03, b'a', b'b', b'c']
+    );
     assert_eq!(c.encoded_len(), Some(5));
     let big = Capsule::new(0x4000, vec![0; 64]);
     assert_eq!(&encode_all(&[big])[..3], [0x80, 0x00, 0x40]);
