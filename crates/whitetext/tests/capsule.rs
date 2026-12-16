@@ -165,6 +165,11 @@ async fn refusals_carry_the_response() {
         panic!("{error:?}");
     };
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    // The refusal closes the connection.
+    assert_eq!(
+        response.headers.get(HeaderName::CONNECTION).unwrap(),
+        "close"
+    );
 }
 
 #[tokio::test]
@@ -269,6 +274,8 @@ async fn a_101_for_another_protocol_fails() {
           Upgrade: example-echo, other\r\n\r\n",
         b"HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\n\
           Upgrade: example-echo\r\nContent-Type: text/plain\r\n\r\n",
+        // `Upgrade` without the `upgrade` connection option.
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: example-echo\r\n\r\n",
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();

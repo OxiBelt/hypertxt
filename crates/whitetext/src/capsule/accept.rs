@@ -70,7 +70,7 @@ impl Accept {
     /// `Connection: upgrade` and `protocol` in `Upgrade`, without content
     /// fields (RFC 9297 §3.2). Any other request, or a `protocol` that is
     /// not a token, gets the response that refuses it, 400 (Bad Request)
-    /// with no content.
+    /// with no content, which closes an HTTP/1.x connection.
     pub fn read(request: Request<Body>, protocol: &str) -> Result<Self, Response<Body>> {
         let (head, body) = request.into_parts();
         let extended = head.method == Method::CONNECT
@@ -90,6 +90,13 @@ impl Accept {
             refusal
                 .headers
                 .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(0));
+            // Bytes the client sent after an HTTP/1.x request must not be
+            // read as the next request.
+            if matches!(head.version, Version::Http10 | Version::Http11) {
+                refusal
+                    .headers
+                    .append(HeaderName::CONNECTION, HeaderValue::from_static("close"));
+            }
             return Err(Response::new(refusal, Body::empty()));
         }
         Ok(Self {

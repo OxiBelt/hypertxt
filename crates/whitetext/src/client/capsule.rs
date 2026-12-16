@@ -38,8 +38,9 @@ impl Client {
     /// A final response other than 101 (Switching Protocols) over
     /// HTTP/1.1, or 2xx over HTTP/2, fails with
     /// [`ErrorKind::TunnelRefused`]; a successful response with content
-    /// fields, or a 101 that names another protocol, with
-    /// [`ErrorKind::Capsule`]. An invalid `protocol` fails with
+    /// fields, or a 101 that names another protocol or lacks
+    /// `Connection: upgrade`, with [`ErrorKind::Capsule`]. A `Connection`
+    /// field of `head` is replaced. An invalid `protocol` fails with
     /// [`ErrorKind::InvalidUri`]. Only connecting has a time limit; wrap
     /// the call in `tokio::time::timeout` to bound the rest.
     pub async fn open_tunnel(
@@ -76,6 +77,7 @@ impl Client {
             HeaderValue::from_bytes(token.as_str().as_bytes())
                 .map_err(|_| ErrorKind::InvalidUri)?,
         );
+        head.headers.remove(HeaderName::CONNECTION);
         head.headers
             .append(HeaderName::CONNECTION, HeaderValue::from_static("upgrade"));
         let key = self.prepare(&mut head, &Body::empty())?;
@@ -105,8 +107,9 @@ impl Client {
         if response.status != StatusCode::SWITCHING_PROTOCOLS {
             return Err(ErrorKind::TunnelRefused(Box::new(response)).into());
         }
-        // RFC 9298 §3.3: a single `Upgrade` field with the token.
-        if !names_only(&response, protocol) {
+        // RFC 9298 §3.3: a single `Upgrade` field with the token, which
+        // `Connection` lists as an option (RFC 9110 §7.8).
+        if !names_only(&response, protocol) || !lists_upgrade(&response) {
             return Err(whitetext_core::capsule::CapsuleError::Malformed.into());
         }
         check_response(&response)?;
@@ -118,6 +121,14 @@ impl Client {
         let transport = Transport::Io(Box::new(pooled.io), upgraded.input);
         Ok((Tunnel::new(transport, config), response))
     }
+}
+
+/// Whether the `Connection` field of `response` lists `upgrade`.
+fn lists_upgrade(response: &ResponseHead) -> bool {
+    response
+        .headers
+        .get_all(HeaderName::CONNECTION)
+        .any(|value| field::list(value.as_bytes()).any(|o| o.eq_ignore_ascii_case(b"upgrade")))
 }
 
 /// Whether `response` has a single `Upgrade` field that holds only

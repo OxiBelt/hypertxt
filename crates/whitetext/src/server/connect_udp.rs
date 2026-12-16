@@ -3,15 +3,18 @@
 use std::fmt;
 use std::future::Future;
 use std::io;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tokio::net::UdpSocket;
 use tokio::time::{Instant, sleep_until};
 use whitetext_core::connect_udp::{self, Target, TargetHost, Template, UPGRADE_TOKEN};
 use whitetext_core::proxy_status::{self, ErrorType, Member};
-use whitetext_core::{HeaderName, HeaderValue, Request, Response, ResponseHead, StatusCode};
+use whitetext_core::{
+    HeaderName, HeaderValue, Request, Response, ResponseHead, StatusCode, Version,
+};
 
 use super::Service;
 use crate::body::Body;
@@ -20,6 +23,8 @@ use crate::connect_udp::UdpTunnel;
 
 /// The largest UDP payload a proxy reads from its target.
 const MAX_PAYLOAD: usize = connect_udp::MAX_UDP_PAYLOAD;
+/// How long resolving a target's name may take.
+const DNS_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Which destination addresses a [`UdpProxy`] may send to.
 type Allow = Arc<dyn Fn(SocketAddr) -> bool + Send + Sync>;
@@ -31,26 +36,33 @@ type Allow = Arc<dyn Fn(SocketAddr) -> bool + Send + Sync>;
 /// [`Builder::extended_connect`](super::Builder::extended_connect), an
 /// `h2c` extended `CONNECT`) must match the proxy's [`Template`]: one
 /// that breaks §3.2 or §3.4 gets 400, one outside the template 404. The
-/// proxy resolves a DNS name before it answers (§3.1), takes the first
-/// address that [`allow`](Self::allow) accepts, and opens a connected UDP
-/// socket to it, so that the kernel passes on only packets from the
-/// target. Failures get the recommended status with a `Proxy-Status`
-/// member (`dns_error`, `destination_ip_prohibited`,
-/// `destination_ip_unroutable`), named after the template's host unless
-/// [`name`](Self::name) says otherwise.
+/// proxy resolves a DNS name before it answers (§3.1), within 10 seconds,
+/// takes the first address that [`allow`](Self::allow) accepts (an
+/// IPv4-mapped IPv6 address is checked and used as the IPv4 address it
+/// maps), and opens a connected UDP socket to it, so that the kernel
+/// passes on only packets from the target. Failures get the recommended
+/// status with a `Proxy-Status` member (`dns_error`, `dns_timeout`,
+/// `destination_ip_prohibited`, `destination_ip_unroutable`), named after
+/// the template's host unless [`name`](Self::name) says otherwise. Over
+/// HTTP/1.1, every refusal closes the connection, so that bytes a client
+/// sent after its request are never read as a request.
 ///
-/// Once the response is sent, a task relays UDP payloads both ways until
-/// the client ends its stream, the socket fails (an ICMP error, say,
-/// §3.1), or the tunnel is idle for [`idle_timeout`](Self::idle_timeout)
-/// if one is set; then it ends the response stream. Payloads too large
-/// for the socket are dropped (§3.1). The socket's don't-fragment bit is
-/// the operating system's default, which on Linux is set for UDP when
-/// path MTU discovery is on.
+/// Once the response is sent, the proxy relays UDP payloads both ways,
+/// each direction on its own so that a client slow to read does not hold
+/// up what it sends, until the client ends its stream, the socket fails
+/// (an ICMP error, say, §3.1), or the tunnel is idle for
+/// [`idle_timeout`](Self::idle_timeout) if one is set; then it ends the
+/// response stream. Payloads too large for the socket are dropped (§3.1),
+/// and so are those that arrive from the target while the client has not
+/// read the earlier ones and the socket's buffer is full. The socket's
+/// don't-fragment bit is the operating system's default, which on Linux is
+/// set for UDP when path MTU discovery is on.
 ///
-/// An open UDP proxy lets anyone reach whatever the server reaches,
-/// including its own loopback and private networks: restrict the
-/// destinations with [`allow`](Self::allow) and the clients with
-/// authentication in front of it.
+/// An open UDP proxy lets anyone reach whatever the server reaches. By
+/// default it refuses the server's own loopback and link-local addresses
+/// (which include cloud metadata services), but not private networks:
+/// restrict the destinations with [`allow`](Self::allow) and the clients
+/// with authentication in front of it.
 ///
 /// ```no_run
 /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -94,8 +106,8 @@ impl<S: fmt::Debug> fmt::Debug for UdpProxy<S> {
 impl<S> UdpProxy<S> {
     /// Serves `connect-udp` requests that match `template`, and passes
     /// every other request to `inner`. By default every destination but
-    /// unspecified, broadcast and multicast addresses is allowed, and
-    /// tunnels have no idle timeout.
+    /// unspecified, broadcast, multicast, loopback and link-local
+    /// addresses is allowed, and tunnels have no idle timeout.
     pub fn new(template: Template, inner: S) -> Self {
         let name = template
             .authority()
@@ -106,7 +118,7 @@ impl<S> UdpProxy<S> {
         Self {
             template: Arc::new(template),
             name,
-            allow: Arc::new(|_| true),
+            allow: Arc::new(|address: SocketAddr| !is_local(address.ip())),
             idle_timeout: None,
             config: Config::default(),
             inner,
@@ -119,8 +131,10 @@ impl<S> UdpProxy<S> {
         self
     }
 
-    /// Which destinations tunnels may go to, on top of the unspecified,
-    /// broadcast and multicast addresses, which are always refused.
+    /// Which destinations tunnels may go to, replacing the default, which
+    /// refuses loopback and link-local addresses. The unspecified,
+    /// broadcast and multicast addresses are always refused. `allow` gets
+    /// IPv4 addresses as such, never mapped into IPv6.
     pub fn allow(mut self, allow: impl Fn(SocketAddr) -> bool + Send + Sync + 'static) -> Self {
         self.allow = Arc::new(allow);
         self
@@ -176,20 +190,26 @@ async fn proxy(
     idle: Option<Duration>,
     config: Config,
 ) -> Response<Body> {
+    let version = request.head.version;
     let target = match connect_udp::check_request(&request.head, template) {
         Ok(target) => target,
-        Err(error) => return refuse(error.status()),
+        Err(error) => return refuse(error.status(), version),
     };
-    let addresses = match resolve(&target).await {
-        Ok(addresses) if !addresses.is_empty() => addresses,
-        _ => return failure(name, ErrorType::DnsError),
+    let addresses = match tokio::time::timeout(DNS_TIMEOUT, resolve(&target)).await {
+        Ok(Ok(addresses)) if !addresses.is_empty() => addresses,
+        Ok(_) => return failure(name, ErrorType::DnsError, version),
+        Err(_) => return failure(name, ErrorType::DnsTimeout, version),
     };
-    let Some(address) = addresses.into_iter().find(|a| is_unicast(a) && allow(*a)) else {
-        return failure(name, ErrorType::DestinationIpProhibited);
+    let Some(address) = addresses
+        .into_iter()
+        .map(|a| SocketAddr::new(a.ip().to_canonical(), a.port()))
+        .find(|a| is_unicast(a) && allow(*a))
+    else {
+        return failure(name, ErrorType::DestinationIpProhibited, version);
     };
     let socket = match open(address).await {
         Ok(socket) => socket,
-        Err(_) => return failure(name, ErrorType::DestinationIpUnroutable),
+        Err(_) => return failure(name, ErrorType::DestinationIpUnroutable, version),
     };
     let accept = match Accept::read(request, UPGRADE_TOKEN) {
         Ok(accept) => accept.config(config),
@@ -210,6 +230,14 @@ async fn resolve(target: &Target) -> io::Result<Vec<SocketAddr>> {
     Ok(tokio::net::lookup_host((host.as_str(), target.port))
         .await?
         .collect())
+}
+
+/// Whether `ip` is a loopback or link-local address of the server's own.
+fn is_local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unicast_link_local(),
+    }
 }
 
 /// Whether `address` can be a UDP tunnel's single peer.
@@ -234,51 +262,85 @@ async fn open(address: SocketAddr) -> io::Result<UdpSocket> {
     Ok(socket)
 }
 
-/// Relays UDP payloads between the tunnel and the socket.
+/// Relays UDP payloads between the tunnel and the socket, each direction
+/// on its own, until either ends or the tunnel is idle for `idle`.
 async fn relay(upgrade: Upgrade, socket: UdpSocket, idle: Option<Duration>) {
     let Ok(tunnel) = upgrade.await else {
         return;
     };
     let (mut sender, mut receiver) = UdpTunnel::new(tunnel).split();
-    let mut buf = vec![0; MAX_PAYLOAD];
-    let mut deadline = idle.map(|idle| Instant::now() + idle);
-    loop {
-        let expiry = async {
-            match deadline {
-                Some(deadline) => sleep_until(deadline).await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::select! {
-            payload = receiver.recv() => match payload {
+    let start = Instant::now();
+    // The time of the last payload either way, in milliseconds from
+    // `start`.
+    let last = AtomicU64::new(0);
+    let touch = || {
+        let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        last.store(elapsed, Ordering::Relaxed);
+    };
+    let outgoing = async {
+        loop {
+            match receiver.recv().await {
                 Some(Ok(payload)) => {
+                    touch();
                     if let Err(error) = socket.send(&payload).await
                         && is_fatal(&error)
                     {
-                        break;
+                        return End::Finish;
                     }
                 }
                 // The client ended its stream.
-                None => break,
+                None => return End::Finish,
                 // A malformed stream: abort it (RFC 9298 §5).
-                Some(Err(_)) => return,
-            },
-            received = socket.recv(&mut buf) => match received {
+                Some(Err(_)) => return End::Abort,
+            }
+        }
+    };
+    let incoming = async {
+        let mut buf = vec![0; MAX_PAYLOAD];
+        loop {
+            match socket.recv(&mut buf).await {
                 Ok(n) => {
+                    touch();
                     if sender.send(&buf[..n]).await.is_err() {
-                        return;
+                        return End::Abort;
                     }
                 }
-                Err(error) if is_fatal(&error) => break,
-                Err(_) => continue,
-            },
-            () = expiry => break,
+                Err(error) if is_fatal(&error) => return End::Finish,
+                Err(_) => {}
+            }
         }
-        deadline = idle.map(|idle| Instant::now() + idle);
-    }
+    };
+    let expiry = async {
+        let Some(idle) = idle else {
+            return std::future::pending().await;
+        };
+        loop {
+            let at = start + Duration::from_millis(last.load(Ordering::Relaxed)) + idle;
+            if Instant::now() >= at {
+                return End::Finish;
+            }
+            sleep_until(at).await;
+        }
+    };
+    let end = tokio::select! {
+        end = outgoing => end,
+        end = incoming => end,
+        end = expiry => end,
+    };
     // The socket is no longer usable, or the tunnel is done: close the
     // request stream (§3.1).
-    let _ = sender.finish().await;
+    if end == End::Finish {
+        let _ = sender.finish().await;
+    }
+}
+
+/// How a relay ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// Close the response stream.
+    Finish,
+    /// Drop it without closing, which aborts it.
+    Abort,
 }
 
 /// Whether a socket error means the socket is no longer usable (§3.1),
@@ -294,20 +356,25 @@ fn is_fatal(error: &io::Error) -> bool {
     )
 }
 
-/// `status` with no content.
-fn refuse(status: StatusCode) -> Response<Body> {
+/// `status` with no content, closing an HTTP/1.x connection.
+fn refuse(status: StatusCode, version: Version) -> Response<Body> {
     let mut head = ResponseHead::new(status);
     head.headers
         .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(0));
+    if matches!(version, Version::Http10 | Version::Http11) {
+        head.headers
+            .append(HeaderName::CONNECTION, HeaderValue::from_static("close"));
+    }
     Response::new(head, Body::empty())
 }
 
 /// The recommended status of `error`, with its `Proxy-Status` member.
-fn failure(name: &str, error: ErrorType) -> Response<Body> {
+fn failure(name: &str, error: ErrorType, version: Version) -> Response<Body> {
     let mut response = refuse(
         error
             .recommended_status()
             .unwrap_or(StatusCode::BAD_GATEWAY),
+        version,
     );
     if let Ok(member) = Member::new(name) {
         let _ = proxy_status::append(response.headers_mut(), &member.with_error(error));

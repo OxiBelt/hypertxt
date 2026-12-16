@@ -106,11 +106,13 @@ pub struct UdpReceiver {
 impl UdpReceiver {
     /// The next UDP payload, or `None` once the peer ended the tunnel.
     ///
-    /// A UDP payload longer than 65,527 bytes, or a `DATAGRAM` capsule
-    /// too long to hold one, fails with
+    /// A UDP payload longer than 65,527 bytes fails with
     /// [`ErrorKind::Datagram`](crate::ErrorKind::Datagram): the stream
     /// must then be aborted (RFC 9298 §5), so drop the tunnel without
-    /// finishing it. Otherwise it fails as [`Receiver::recv`] does. After
+    /// finishing it. A `DATAGRAM` capsule longer than the tunnel's
+    /// [`max_value_len`](crate::capsule::Config::max_value_len) is
+    /// skipped without being read, so its context is unknown; it is
+    /// dropped. Otherwise it fails as [`Receiver::recv`] does. After
     /// an error it returns `None`. It is cancel safe.
     pub async fn recv(&mut self) -> Option<Result<Vec<u8>, Error>> {
         if self.failed {
@@ -130,11 +132,11 @@ impl UdpReceiver {
                         Err(error) => return Some(Err(self.fail(error.into()))),
                     }
                 }
-                Event::Skipped {
-                    capsule_type: DATAGRAM,
-                    ..
-                } => return Some(Err(self.fail(DatagramError::TooLong.into()))),
-                // Capsules of other types (§3.2 of RFC 9297).
+                // Capsules of other types (§3.2 of RFC 9297), and
+                // `DATAGRAM` capsules longer than the tunnel's
+                // `max_value_len`, whose context is unknown since they
+                // are not buffered: dropped, as a datagram may be on the
+                // way (RFC 9297 §5).
                 _ => {}
             }
         }

@@ -6,6 +6,16 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: `server::UdpProxy` checks and uses an IPv4-mapped IPv6
+  target as IPv4, refuses loopback and link-local destinations unless
+  `allow` says otherwise, gives up resolving a name after 10 seconds
+  (`dns_timeout`), relays each direction on its own so that a client slow
+  to read does not hold up what it sends, and closes an HTTP/1.1
+  connection after a refusal, as `capsule::Accept::read` now does too.
+  `UdpTunnel` drops a `DATAGRAM` capsule longer than its `max_value_len`
+  instead of failing. `Client::open_tunnel` requires `Connection:
+  upgrade` in a 101 response and replaces a `Connection` field of the
+  request.
 - `whitetext-core`: `connect_udp` templates no longer match an unencoded
   `*`, which only `connect_ip` takes as its wildcard; `connect_ip`
   `parse_packet` refuses bytes after the packet, stops at the Fragment
