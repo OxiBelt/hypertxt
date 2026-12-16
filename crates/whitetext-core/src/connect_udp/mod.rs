@@ -47,11 +47,9 @@ use core::fmt;
 use core::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use core::str::FromStr;
 
-use crate::capsule::{self, varint};
-use crate::field;
-use crate::header::{HeaderMap, HeaderName};
+use crate::capsule::varint;
+use crate::masque;
 use crate::message::{RequestHead, ResponseHead};
-use crate::method::Method;
 use crate::status::StatusCode;
 use crate::uri::percent;
 use crate::version::Version;
@@ -101,7 +99,7 @@ impl TargetHost {
         if let Ok(addr) = host.parse() {
             return Ok(Self::Ipv4(addr));
         }
-        if host.is_empty() || !host.bytes().all(is_reg_name) {
+        if host.is_empty() || !host.bytes().all(masque::is_reg_name) {
             return Err(TargetError::InvalidHost);
         }
         Ok(Self::Name(String::from(host)))
@@ -263,10 +261,7 @@ impl From<TargetError> for RequestError {
 /// `CONNECT` with `connect-udp` as `:protocol`, or an HTTP/1.1 request
 /// with `connect-udp` in `Upgrade`.
 pub fn is_connect_udp(head: &RequestHead) -> bool {
-    head.protocol
-        .as_ref()
-        .is_some_and(|p| p.as_str().eq_ignore_ascii_case(UPGRADE_TOKEN))
-        || head.version == Version::Http11 && lists(&head.headers, &HeaderName::UPGRADE)
+    masque::is_upgrade(head, UPGRADE_TOKEN)
 }
 
 /// Checks a UDP proxying request (§3.2, §3.4) and finds its target in its
@@ -281,25 +276,7 @@ pub fn check_request(head: &RequestHead, template: &Template) -> Result<Target, 
     if !is_connect_udp(head) {
         return Err(RequestError::NotConnectUdp);
     }
-    let valid = match head.version {
-        Version::Http11 => {
-            head.method == Method::GET
-                && head.protocol.is_none()
-                && head.headers.get_all(HeaderName::HOST).count() == 1
-                && only_token(&head.headers)
-                && head.headers.get_all(HeaderName::CONNECTION).any(|value| {
-                    field::list(value.as_bytes()).any(|o| o.eq_ignore_ascii_case(b"upgrade"))
-                })
-        }
-        Version::Http2 => {
-            head.method == Method::CONNECT
-                && head.authority.is_some()
-                && head.scheme.is_some()
-                && head.path.as_ref().is_some_and(|p| !p.as_str().is_empty())
-        }
-        _ => false,
-    };
-    if !valid || capsule::check_request(head).is_err() {
+    if !masque::is_valid_request(head, UPGRADE_TOKEN) {
         return Err(RequestError::Malformed);
     }
     let path = head.path.as_ref().ok_or(RequestError::Malformed)?;
@@ -312,37 +289,7 @@ pub fn check_request(head: &RequestHead, template: &Template) -> Result<Target, 
 /// fields (RFC 9297 §3.2). Any other response means the request failed,
 /// and the client must abort it.
 pub fn check_response(head: &ResponseHead, version: Version) -> bool {
-    let status = match version {
-        Version::Http11 => {
-            head.status == StatusCode::SWITCHING_PROTOCOLS
-                && only_token(&head.headers)
-                && head.headers.get_all(HeaderName::CONNECTION).any(|value| {
-                    field::list(value.as_bytes()).any(|o| o.eq_ignore_ascii_case(b"upgrade"))
-                })
-        }
-        _ => head.status.is_success(),
-    };
-    status && capsule::check_response(head).is_ok()
-}
-
-/// Whether some `Upgrade` field lists `connect-udp`.
-fn lists(headers: &HeaderMap, name: &HeaderName) -> bool {
-    headers.get_all(name).any(|value| {
-        field::list(value.as_bytes()).any(|t| t.eq_ignore_ascii_case(UPGRADE_TOKEN.as_bytes()))
-    })
-}
-
-/// Whether there is a single `Upgrade` field holding only `connect-udp`.
-fn only_token(headers: &HeaderMap) -> bool {
-    let mut fields = headers.get_all(HeaderName::UPGRADE);
-    let (Some(value), None) = (fields.next(), fields.next()) else {
-        return false;
-    };
-    let mut tokens = field::list(value.as_bytes());
-    tokens
-        .next()
-        .is_some_and(|t| t.eq_ignore_ascii_case(UPGRADE_TOKEN.as_bytes()))
-        && tokens.next().is_none()
+    masque::is_success(head, version, UPGRADE_TOKEN)
 }
 
 /// The payload of an HTTP Datagram of a UDP tunnel (§5).
@@ -411,28 +358,4 @@ pub fn encode_udp_payload(payload: &[u8], out: &mut Vec<u8>) -> Result<(), Datag
     out.push(0);
     out.extend_from_slice(payload);
     Ok(())
-}
-
-/// A byte of a registered name: unreserved characters and
-/// sub-delimiters (RFC 3986 §3.2.2), without percent-encodings since the
-/// value is decoded.
-fn is_reg_name(b: u8) -> bool {
-    b.is_ascii_alphanumeric()
-        || matches!(
-            b,
-            b'-' | b'.'
-                | b'_'
-                | b'~'
-                | b'!'
-                | b'$'
-                | b'&'
-                | b'\''
-                | b'('
-                | b')'
-                | b'*'
-                | b'+'
-                | b','
-                | b';'
-                | b'='
-        )
 }

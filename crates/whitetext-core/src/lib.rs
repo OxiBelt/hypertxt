@@ -64,6 +64,7 @@
 //! | `cdn-loop` | [`cdn_loop`] | The `CDN-Loop` field (RFC 8586) |
 //! | `well-known` | [`well_known`] | Well-known URIs (RFC 8615) |
 //! | `capsule` | [`capsule`] | The Capsule Protocol and HTTP Datagrams (RFC 9297); enables `sf` |
+//! | `connect-ip` | [`connect_ip`] | Proxying IP in HTTP (RFC 9484); enables `capsule` and `uri-template` |
 //! | `connect-udp` | [`connect_udp`] | Proxying UDP in HTTP (RFC 9298); enables `capsule` and `uri-template` |
 //! | `proxy-status` | [`proxy_status`] | The `Proxy-Status` field (RFC 9209, RFC 9532); enables `sf` |
 //!
@@ -129,6 +130,8 @@ pub mod cdn_loop;
 pub mod client_hints;
 #[cfg(feature = "conditional")]
 pub mod conditional;
+#[cfg(feature = "connect-ip")]
+pub mod connect_ip;
 #[cfg(feature = "connect-udp")]
 pub mod connect_udp;
 #[cfg(feature = "content-disposition")]
@@ -161,6 +164,8 @@ pub mod link;
 pub mod link_template;
 #[cfg(feature = "linkset")]
 pub mod linkset;
+#[cfg(any(feature = "connect-udp", feature = "connect-ip"))]
+mod masque;
 pub mod media_type;
 mod message;
 mod method;

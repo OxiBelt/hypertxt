@@ -6,6 +6,16 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: proxying IP in HTTP (RFC 9484) in the `connect_ip`
+  module and the `connect-ip` feature (needs `capsule` and `uri-template`;
+  passed on by `whitetext`, off by default): IP proxy URI `Template`s and
+  request `Scope`s with `IpPrefix`es, `check_request` and
+  `check_response`, the `ADDRESS_ASSIGN`, `ADDRESS_REQUEST` and
+  `ROUTE_ADVERTISEMENT` capsules (`IpCapsule`), `parse_packet` (with the
+  IPv6 extension header chain) and `decrement_hop_limit`, and IP packets
+  in HTTP Datagrams. The template and request rules it shares with
+  `connect_udp` moved to a crate-private module; `connect_udp` keeps its
+  API. The Tokio client and server wait for TLS, which RFC 9484 requires.
 - `whitetext`: with `h1` and the `connect-udp` feature (which now enables
   `proxy-status`), UDP tunnels (RFC 9298): `Client::connect_udp` opens one
   through a proxy's URI template, `connect_udp::UdpTunnel` carries UDP

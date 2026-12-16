@@ -142,6 +142,10 @@ capsule = ["sf", "whitetext-core/capsule"]
 # which reports failures in `Proxy-Status`; enables `capsule` and
 # `proxy-status`.
 connect-udp = ["capsule", "proxy-status", "whitetext-core/connect-udp"]
+# Proxying IP in HTTP (RFC 9484): `whitetext::connect_ip`, without I/O. The
+# client and server wait for TLS, which IP proxying requires (§4); enables
+# `capsule`.
+connect-ip = ["capsule", "whitetext-core/connect-ip"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `whitetext::security`
