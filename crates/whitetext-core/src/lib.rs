@@ -67,6 +67,7 @@
 //! | `cdn-loop` | [`cdn_loop`] | The `CDN-Loop` field (RFC 8586) |
 //! | `well-known` | [`well_known`] | Well-known URIs (RFC 8615) |
 //! | `capsule` | [`capsule`] | The Capsule Protocol and HTTP Datagrams (RFC 9297); enables `sf` |
+//! | `connect-udp` | [`connect_udp`] | Proxying UDP in HTTP (RFC 9298); enables `capsule` and `uri-template` |
 //! | `proxy-status` | [`proxy_status`] | The `Proxy-Status` field (RFC 9209, RFC 9532); enables `sf` |
 //!
 //! Without a feature, since it needs no more than a status code and a
@@ -133,6 +134,8 @@ pub mod cdn_loop;
 pub mod client_hints;
 #[cfg(feature = "conditional")]
 pub mod conditional;
+#[cfg(feature = "connect-udp")]
+pub mod connect_udp;
 #[cfg(feature = "content-disposition")]
 pub mod content_disposition;
 pub mod date;

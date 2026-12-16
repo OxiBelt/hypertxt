@@ -20,13 +20,12 @@ Structured Field Values (RFC 9651), `ext-value`, extended parameter values (RFC
 `forwarded`, the `Forwarded` field of proxies (RFC 7239); `proxy-status`, the
 `Proxy-Status` field (RFC 9209, RFC 9532); `cdn-loop`, the `CDN-Loop` field (RFC
 8586); `well-known`, well-known URIs (RFC 8615); `capsule`, the Capsule Protocol
-and HTTP Datagrams (RFC 9297).
+and HTTP Datagrams (RFC 9297); `connect-udp`, proxying UDP in HTTP (RFC 9298).
 Extensions of the `cache` module (RFC 9111) come by feature as well:
 `immutable` (RFC 8246), `stale-content` (RFC 5861), and so does the
 `Cache-Status` field, `cache-status` (RFC 9211).
 The crate is `no_std` (it needs `alloc`) and has no dependencies. See the
-[project
-README](https://github.com/OxiBelt/whitetext#readme).
+[project README](https://github.com/OxiBelt/whitetext#readme).
 
 On x86-64, the x86-64-v3 CPU level is required (AVX2, BMI2 and FMA, among
 others; Intel Haswell, AMD Excavator and later): the crates do not compile

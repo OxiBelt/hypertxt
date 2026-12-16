@@ -112,6 +112,9 @@ well-known = []
 # The Capsule Protocol and HTTP Datagrams (RFC 9297):
 # `whitetext_core::capsule`.
 capsule = ["sf"]
+# Proxying UDP in HTTP (RFC 9298): `whitetext_core::connect_udp`, URI
+# templates of UDP proxies, targets and UDP payloads in HTTP Datagrams.
+connect-udp = ["capsule", "uri-template"]
 
 [[test]]
 name = "sf_suite"

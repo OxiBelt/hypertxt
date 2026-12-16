@@ -148,6 +148,9 @@ well-known = ["whitetext-core/well-known"]
 # `extended-connect`, `h2c`: `capsule::Accept` and `Client::open_tunnel`;
 # enables `sf`.
 capsule = ["sf", "whitetext-core/capsule"]
+# Proxying UDP in HTTP (RFC 9298): `whitetext::connect_udp`; enables
+# `capsule`.
+connect-udp = ["capsule", "whitetext-core/connect-udp"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `whitetext::security`
