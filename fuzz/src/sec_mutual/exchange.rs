@@ -199,8 +199,14 @@ pub(super) fn exchange(input: &mut Input<'_>) {
         Ok(server) => server,
         Err(e) => {
             let c = &s.config;
-            let malformed =
-                c.nc_window == 0 || c.nc_window > MAX_NC_WINDOW || c.nc_max == 0 || c.sid_len == 0;
+            // `printable` keeps C1 controls, which a `path` may not hold.
+            let malformed = c.nc_window == 0
+                || c.nc_window > MAX_NC_WINDOW
+                || c.nc_max == 0
+                || c.sid_len == 0
+                || c.path
+                    .as_ref()
+                    .is_some_and(|path| path.chars().any(char::is_control));
             if s.vh.is_none() {
                 assert_eq!(*e, Error::ValidationUnavailable);
             } else {
