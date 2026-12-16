@@ -64,10 +64,11 @@ impl Client {
     /// reached a Memento. With
     /// [`Builder::follow_redirects`](super::Builder::follow_redirects),
     /// each of these requests may also follow redirects on its own, so
-    /// the bound counts the requests made here, not those redirects. Every request has an empty body and
-    /// is a `GET`, also after a `301` or `302`. The way can lead to other
-    /// origins (archives usually are); the client sends them only
-    /// `Accept-Datetime` and what it adds to every request.
+    /// the bound counts the requests made here, not those redirects.
+    /// Every request has an empty body and is a `GET`, also after a `301`
+    /// or `302`. The way can lead to other origins (archives usually
+    /// are); the client sends them only `Accept-Datetime` and what it adds
+    /// to every request.
     pub async fn get_memento(
         &self,
         uri: &str,
