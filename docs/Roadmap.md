@@ -153,6 +153,7 @@ sans-I/O part in `whitetext-core` and the Tokio part in `whitetext`
 | Cache groups in the client | RFC 9875: group invalidation in `MemoryCache` | Done |
 | Live content | RFC 8673: ranges of growing content, `range::live` | Sans-I/O done |
 | Live content in the server and client | RFC 8673: serving growing content (`server::LiveContent`), asking for it (`Client::get_live`) | Done |
+| Memento | RFC 7089: datetimes, TimeMaps, TimeGate answers, `memento` | Sans-I/O done |
 
 ## HTTP/3
 
