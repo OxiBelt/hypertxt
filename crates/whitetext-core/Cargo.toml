@@ -104,6 +104,9 @@ forwarded = []
 # The `Proxy-Status` field (RFC 9209) with `next-hop-aliases` (RFC 9532):
 # `whitetext_core::proxy_status`.
 proxy-status = ["sf"]
+# Loop detection in CDNs, the `CDN-Loop` field (RFC 8586):
+# `whitetext_core::cdn_loop`.
+cdn-loop = []
 
 [[test]]
 name = "sf_suite"

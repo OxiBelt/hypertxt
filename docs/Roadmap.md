@@ -161,6 +161,7 @@ need TLS wait for browntls.
 | `Forwarded` in the server | RFC 7239: `server::Builder::forwarded` adds an element for each connection, parameters configured one by one | Done |
 | `Proxy-Status` field | RFC 9209 and RFC 9532: members, parameters, error types, `next-hop-aliases`, `proxy_status` module (sans-I/O) | Done |
 | `Proxy-Status` for gateways | RFC 9209: client errors mapped to proxy error types, error responses | Done |
+| `CDN-Loop` field | RFC 8586: entries, identifiers, counting, `cdn_loop` module (sans-I/O) | Done |
 
 ## HTTP/3
 

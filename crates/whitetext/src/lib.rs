@@ -95,7 +95,8 @@
 //! adds an element for each request's connection; `proxy-status` adds
 //! `whitetext::proxy_status`, the `Proxy-Status` field (RFC 9209, RFC
 //! 9532), which with `h1` maps client errors to proxy error types for
-//! gateways (`proxy_status::error_response`).
+//! gateways (`proxy_status::error_response`); `cdn-loop` adds
+//! `whitetext::cdn_loop`, the `CDN-Loop` field (RFC 8586).
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography

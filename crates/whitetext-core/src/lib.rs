@@ -64,6 +64,7 @@
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
 //! | `tcn` | [`tcn`] | Transparent content negotiation (RFC 2295) |
 //! | `forwarded` | [`forwarded`] | The `Forwarded` field of proxies (RFC 7239) |
+//! | `cdn-loop` | [`cdn_loop`] | The `CDN-Loop` field (RFC 8586) |
 //! | `proxy-status` | [`proxy_status`] | The `Proxy-Status` field (RFC 9209, RFC 9532); enables `sf` |
 //!
 //! Without a feature, since it needs no more than a status code and a
@@ -122,6 +123,8 @@ pub mod auth;
 pub mod cache;
 #[cfg(feature = "cache-status")]
 pub mod cache_status;
+#[cfg(feature = "cdn-loop")]
+pub mod cdn_loop;
 #[cfg(feature = "client-hints")]
 pub mod client_hints;
 #[cfg(feature = "conditional")]
