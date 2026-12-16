@@ -8,7 +8,7 @@ assignees: ''
 
 Do not post undisclosed vulnerabilities here. Use
 [private vulnerability
-reporting](https://github.com/OxiBelt/hypertxt/security/advisories/new).
+reporting](https://github.com/OxiBelt/whitetext/security/advisories/new).
 
 ## Problem
 

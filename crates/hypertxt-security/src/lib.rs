@@ -4,7 +4,7 @@
 //! checks field values and transforms bytes, and the caller moves them
 //! between the network and its types. The mechanisms land one at a time
 //! (see the
-//! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md)).
+//! [roadmap](https://github.com/OxiBelt/whitetext/blob/main/docs/Roadmap.md)).
 //!
 //! The cryptography sits behind a provider interface, as in browntls:
 //!
@@ -16,7 +16,7 @@
 //!   provider built on the RustCrypto crates.
 //!
 //! Each mechanism is a feature that adds its module, as the
-//! [architecture](https://github.com/OxiBelt/hypertxt/blob/main/docs/Architecture.md)
+//! [architecture](https://github.com/OxiBelt/whitetext/blob/main/docs/Architecture.md)
 //! records:
 //!
 //! - `basic` (feature `basic`): the `Basic` authentication scheme (RFC

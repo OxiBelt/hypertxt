@@ -28,7 +28,7 @@
 //! | `origin-frame` | RFC 8336 | The `ORIGIN` frame and `origin::OriginSet`, for `h2` connections only |
 //!
 //! See the
-//! [roadmap](https://github.com/OxiBelt/hypertxt/blob/main/docs/Roadmap.md).
+//! [roadmap](https://github.com/OxiBelt/whitetext/blob/main/docs/Roadmap.md).
 //! The high-level API of the `hypertxt` crate builds on this crate.
 
 pub mod conn;
