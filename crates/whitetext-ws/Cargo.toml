@@ -1,0 +1,21 @@
+[package]
+name = "whitetext-ws"
+description = "The WebSocket Protocol (RFC 6455) of whitetext, without I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Released by scripts/release/release_contract.py (RELEASE_CRATES).
+publish.workspace = true
+documentation = "https://docs.rs/whitetext-ws"
+readme = "README.md"
+keywords = ["websocket", "http"]
+categories = ["network-programming", "web-programming::websocket"]
+include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
+
+[dependencies]
+whitetext-core = { workspace = true }
+
+[lints]
+workspace = true

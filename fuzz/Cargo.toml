@@ -1,10 +1,10 @@
-# cargo-fuzz project for hypertxt. It is not a member of the workspace
+# cargo-fuzz project for whitetext. It is not a member of the workspace
 # (the root Cargo.toml excludes it): it has its own lockfile and is built
 # with `cargo fuzz` (nightly) or checked with the pinned stable toolchain.
 # See README.md.
 [package]
-name = "hypertxt-fuzz"
-description = "Fuzz targets for the hypertxt parsers, codecs and connection state machines"
+name = "whitetext-fuzz"
+description = "Fuzz targets for the whitetext parsers, codecs and connection state machines"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.100.0"
@@ -17,7 +17,7 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-hypertxt-core = { path = "../crates/hypertxt-core", features = [
+whitetext-core = { path = "../crates/whitetext-core", features = [
   "alt-svc",
   "api-catalog",
   "auth",
@@ -41,9 +41,9 @@ hypertxt-core = { path = "../crates/hypertxt-core", features = [
   "tcn",
   "webdav",
 ] }
-hypertxt-h1 = { path = "../crates/hypertxt-h1" }
-hypertxt-h2 = { path = "../crates/hypertxt-h2", features = ["alt-svc", "extended-connect", "origin-frame", "priority"] }
-hypertxt-security = { path = "../crates/hypertxt-security", features = [
+whitetext-h1 = { path = "../crates/whitetext-h1" }
+whitetext-h2 = { path = "../crates/whitetext-h2", features = ["alt-svc", "extended-connect", "origin-frame", "priority"] }
+whitetext-security = { path = "../crates/whitetext-security", features = [
   "basic",
   "bearer",
   "digest-auth",
@@ -55,7 +55,7 @@ hypertxt-security = { path = "../crates/hypertxt-security", features = [
   "scram",
   "signatures",
 ] }
-hypertxt-ws = { path = "../crates/hypertxt-ws" }
+whitetext-ws = { path = "../crates/whitetext-ws" }
 libfuzzer-sys = "0.4"
 
 [lints.rust]
@@ -265,6 +265,13 @@ bench = false
 [[bin]]
 name = "ws_conn"
 path = "fuzz_targets/ws_conn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_uri"
+path = "fuzz_targets/ws_uri.rs"
 test = false
 doc = false
 bench = false

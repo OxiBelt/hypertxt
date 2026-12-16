@@ -6,7 +6,7 @@
 set -eu
 cd "$1"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-  -keyout ca.key -out ca.crt -days 2 -subj '/CN=hypertxt-e2e CA' \
+  -keyout ca.key -out ca.crt -days 2 -subj '/CN=whitetext-e2e CA' \
   -addext basicConstraints=critical,CA:TRUE \
   -addext keyUsage=critical,keyCertSign 2>/dev/null
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \

@@ -1,5 +1,5 @@
 //! `core_incremental`: the `Incremental` field and the refusals of
-//! `hypertxt_core::incremental` (RFC 10036).
+//! `whitetext_core::incremental` (RFC 10036).
 //!
 //! The input is a program: up to three `Incremental` field lines, then an
 //! intermediary name. The field is read as `Some` exactly when its lines
@@ -9,12 +9,12 @@
 //! with status 501 or 429 and a `Proxy-Status` field that names the
 //! intermediary with the matching error type.
 
-use hypertxt_core::incremental::{
+use whitetext_core::incremental::{
     CONNECTION_LIMIT_REACHED, INCREMENTAL_REFUSED, Refusal, from_headers, header_value, refusal,
     wants_incremental,
 };
-use hypertxt_core::sf::{BareItem, Item, List, ListEntry};
-use hypertxt_core::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use whitetext_core::sf::{BareItem, Item, List, ListEntry};
+use whitetext_core::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 
 use crate::input::Input;
 

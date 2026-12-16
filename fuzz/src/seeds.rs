@@ -71,6 +71,7 @@ pub const TARGETS: &[Target] = &[
     ("ws_frame", crate::ws_frame, ws_frame),
     ("ws_handshake", crate::ws_handshake, ws_handshake),
     ("ws_conn", crate::ws_conn, ws_conn),
+    ("ws_uri", crate::ws_uri, ws_uri),
     ("webdav_xml", crate::webdav_xml, webdav_xml),
     ("webdav_fields", crate::webdav_fields, webdav_fields),
     (
@@ -121,7 +122,7 @@ pub const TARGETS: &[Target] = &[
 /// control frames and a close frame, and sending.
 fn ws_conn() -> Vec<Vec<u8>> {
     use crate::input::put_field;
-    use hypertxt_ws::frame::{FrameHeader, OpCode, apply_mask};
+    use whitetext_ws::frame::{FrameHeader, OpCode, apply_mask};
 
     let frame = |masked: bool, fin: bool, opcode: u8, payload: &[u8]| {
         let mask = masked.then_some([1, 2, 3, 4]);
@@ -200,6 +201,24 @@ fn ws_handshake() -> Vec<Vec<u8>> {
           Sec-WebSocket-Protocol: chat\r\n\r\n",
         b"\x01HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
           Connection: Upgrade\r\nSec-WebSocket-Accept: x\r\n\r\n",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn ws_uri() -> Vec<Vec<u8>> {
+    [
+        // RFC 6455 §1.3 and §3; RFC 8307 well-known URIs.
+        &b"\x00ws://server.example.com/chat"[..],
+        b"\x00WSS://[2001:db8::1]:8443?x=1",
+        b"\x00ws://a/p?",
+        b"\x00ws://a/.well-known/example/more?q",
+        b"\x00ws://a/chat#top",
+        b"\x00http://a/",
+        b"\x01example",
+        b"\x03a%2Fb:c@d",
+        b"\x01a/b",
     ]
     .iter()
     .map(|s| s.to_vec())
@@ -579,7 +598,7 @@ fn h1_chunked() -> Vec<Vec<u8>> {
 }
 
 fn h2_frame() -> Vec<Vec<u8>> {
-    use hypertxt_h2::frame::{self, ErrorCode, Setting, SettingId, StreamId};
+    use whitetext_h2::frame::{self, ErrorCode, Setting, SettingId, StreamId};
     let one = StreamId::new(1).unwrap();
     let mut out = vec![0];
     frame::encode_settings(

@@ -1,4 +1,4 @@
-//! `ws_frame`: the WebSocket framing of `hypertxt-ws` (RFC 6455 §5.2).
+//! `ws_frame`: the WebSocket framing of `whitetext-ws` (RFC 6455 §5.2).
 //!
 //! Input: frames, back to back, each a header and as much payload as the
 //! input holds.
@@ -9,7 +9,7 @@
 //! octets, and masking twice restores them. A close payload that reads
 //! writes back to the same octets.
 
-use hypertxt_ws::frame::{ClosePayload, FrameHeader, MAX_CONTROL_PAYLOAD, OpCode, apply_mask};
+use whitetext_ws::frame::{ClosePayload, FrameHeader, MAX_CONTROL_PAYLOAD, OpCode, apply_mask};
 
 /// The `ws_frame` fuzz target.
 pub fn ws_frame(data: &[u8]) {

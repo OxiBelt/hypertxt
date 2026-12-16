@@ -1,5 +1,5 @@
 //! `core_alt_svc`: the `Alt-Svc` field and the alternative service cache
-//! of `hypertxt_core::alt_svc` (RFC 7838).
+//! of `whitetext_core::alt_svc` (RFC 7838).
 //!
 //! The first byte selects a clock and an age, the rest is a field value
 //! whose lines are split at line feeds. A value that parses holds
@@ -8,7 +8,7 @@
 //! Feeding it to a small cache keeps the cache within its bounds, with
 //! distinct alternatives, and only fresh alternatives are returned.
 
-use hypertxt_core::alt_svc::{AltSvc, Alternative, Cache};
+use whitetext_core::alt_svc::{AltSvc, Alternative, Cache};
 
 /// The `core_alt_svc` fuzz target.
 pub fn core_alt_svc(data: &[u8]) {

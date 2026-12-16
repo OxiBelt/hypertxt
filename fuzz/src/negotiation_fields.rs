@@ -10,14 +10,14 @@
 //! `Vary`, `ETag`, list flag and override) follow RFC 2295 §10.1 and
 //! §10.2.
 
-use hypertxt_core::delta::{AcceptIm, Im};
-use hypertxt_core::patch::AcceptPatch;
-use hypertxt_core::tcn::{
+use whitetext_core::delta::{AcceptIm, Im};
+use whitetext_core::patch::AcceptPatch;
+use whitetext_core::tcn::{
     AcceptFeatures, Alternates, FeatureList, FeatureSet, FeatureTag, Negotiate, Predicate,
     ResponseType, ServerOverride, TagValue, Tcn, VariantList, VariantVary, split_structured,
     structured_etag,
 };
-use hypertxt_core::{HeaderName, HeaderValue, ResponseHead, StatusCode};
+use whitetext_core::{HeaderName, HeaderValue, ResponseHead, StatusCode};
 
 use crate::input::Input;
 

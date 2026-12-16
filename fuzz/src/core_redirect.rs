@@ -1,4 +1,4 @@
-//! `core_redirect`: following redirects with `hypertxt_core::redirect`
+//! `core_redirect`: following redirects with `whitetext_core::redirect`
 //! (RFC 9110 §15.4).
 //!
 //! The first byte picks the status, the second the method; the rest is a
@@ -10,9 +10,9 @@
 //! succeeds exactly when the target can be a request target, and removes
 //! the credentials when the origin changes.
 
-use hypertxt_core::redirect::{Redirect, same_origin};
-use hypertxt_core::uri::Reference;
-use hypertxt_core::{HeaderName, HeaderValue, Method, RequestHead, ResponseHead, StatusCode};
+use whitetext_core::redirect::{Redirect, same_origin};
+use whitetext_core::uri::Reference;
+use whitetext_core::{HeaderName, HeaderValue, Method, RequestHead, ResponseHead, StatusCode};
 
 const STATUSES: [u16; 8] = [300, 301, 302, 303, 304, 307, 308, 200];
 const METHODS: [Method; 6] = [

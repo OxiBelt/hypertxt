@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 fn main() -> std::io::Result<()> {
-    for (name, _harness, seeds) in hypertxt_fuzz::seeds::TARGETS {
+    for (name, _harness, seeds) in whitetext_fuzz::seeds::TARGETS {
         let dir = Path::new("corpus").join(name);
         fs::create_dir_all(&dir)?;
         let seeds = seeds();

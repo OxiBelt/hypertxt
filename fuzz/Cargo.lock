@@ -367,62 +367,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hypertxt-core"
-version = "0.0.0-dev"
-
-[[package]]
-name = "hypertxt-fuzz"
-version = "0.0.0"
-dependencies = [
- "hypertxt-core",
- "hypertxt-h1",
- "hypertxt-h2",
- "hypertxt-security",
- "hypertxt-ws",
- "libfuzzer-sys",
-]
-
-[[package]]
-name = "hypertxt-h1"
-version = "0.0.0-dev"
-dependencies = [
- "hypertxt-core",
-]
-
-[[package]]
-name = "hypertxt-h2"
-version = "0.0.0-dev"
-dependencies = [
- "hypertxt-core",
-]
-
-[[package]]
-name = "hypertxt-security"
-version = "0.0.0-dev"
-dependencies = [
- "aes-gcm",
- "crypto-bigint",
- "ed25519-dalek",
- "getrandom",
- "hypertxt-core",
- "md-5",
- "p256",
- "p384",
- "p521",
- "rsa",
- "sha1",
- "sha2",
- "zeroize",
-]
-
-[[package]]
-name = "hypertxt-ws"
-version = "0.0.0-dev"
-dependencies = [
- "hypertxt-core",
-]
-
-[[package]]
 name = "inout"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -806,6 +750,62 @@ checksum = "f4987bdc12753382e0bec4a65c50738ffaabc998b9cdd1f952fb5f39b0048a96"
 dependencies = [
  "crypto-common",
  "ctutils",
+]
+
+[[package]]
+name = "whitetext-core"
+version = "0.0.0-dev"
+
+[[package]]
+name = "whitetext-fuzz"
+version = "0.0.0"
+dependencies = [
+ "libfuzzer-sys",
+ "whitetext-core",
+ "whitetext-h1",
+ "whitetext-h2",
+ "whitetext-security",
+ "whitetext-ws",
+]
+
+[[package]]
+name = "whitetext-h1"
+version = "0.0.0-dev"
+dependencies = [
+ "whitetext-core",
+]
+
+[[package]]
+name = "whitetext-h2"
+version = "0.0.0-dev"
+dependencies = [
+ "whitetext-core",
+]
+
+[[package]]
+name = "whitetext-security"
+version = "0.0.0-dev"
+dependencies = [
+ "aes-gcm",
+ "crypto-bigint",
+ "ed25519-dalek",
+ "getrandom",
+ "md-5",
+ "p256",
+ "p384",
+ "p521",
+ "rsa",
+ "sha1",
+ "sha2",
+ "whitetext-core",
+ "zeroize",
+]
+
+[[package]]
+name = "whitetext-ws"
+version = "0.0.0-dev"
+dependencies = [
+ "whitetext-core",
 ]
 
 [[package]]

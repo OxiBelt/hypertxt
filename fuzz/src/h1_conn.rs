@@ -1,5 +1,5 @@
 //! `h1_server_conn` and `h1_client_conn`: the HTTP/1.1 connection state
-//! machines of `hypertxt-h1`, driven by a program of operations.
+//! machines of `whitetext-h1`, driven by a program of operations.
 //!
 //! Input: a limits selector byte, then operations, each an operation byte
 //! and its arguments: peer bytes given in fuzzed pieces (only while the
@@ -12,14 +12,14 @@
 //! make progress on every event, write heads that parse back, and report
 //! responses only for requests that were sent.
 
-use hypertxt_core::{
+use whitetext_core::{
     Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead,
     Scheme, StatusCode, Version,
 };
-use hypertxt_h1::Limits;
-use hypertxt_h1::conn::{ClientConnection, ClientEvent, ServerConnection, ServerEvent};
-use hypertxt_h1::parse::{parse_request, parse_response};
-use hypertxt_h1::write::TargetForm;
+use whitetext_h1::Limits;
+use whitetext_h1::conn::{ClientConnection, ClientEvent, ServerConnection, ServerEvent};
+use whitetext_h1::parse::{parse_request, parse_response};
+use whitetext_h1::write::TargetForm;
 
 use crate::h1_limits;
 use crate::input::{Input, put_field, put_short_field};

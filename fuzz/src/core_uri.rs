@@ -1,5 +1,5 @@
 //! `core_uri`: URI references, hosts and percent-encoding of
-//! `hypertxt_core::uri` (RFC 3986).
+//! `whitetext_core::uri` (RFC 3986).
 //!
 //! The input is parsed whole as a reference, a host, a request target and
 //! percent-encoded text; split at the first line feed (which no URI
@@ -10,7 +10,7 @@
 //! equal; percent-encoding round-trips through decoding for every set. Lenient
 //! parsing accepts whatever strict parsing does, with the same result.
 
-use hypertxt_core::uri::{Host, Reference, Uri, percent, remove_dot_segments};
+use whitetext_core::uri::{Host, Reference, Uri, percent, remove_dot_segments};
 
 const SETS: [percent::AsciiSet; 7] = [
     percent::NON_UNRESERVED,

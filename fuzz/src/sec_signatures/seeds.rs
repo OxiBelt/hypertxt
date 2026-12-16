@@ -3,7 +3,7 @@
 //! component.
 
 use crate::input::{put_field, put_short_field};
-use hypertxt_core::encoding::BASE64;
+use whitetext_core::encoding::BASE64;
 
 /// The shared secret of the RFC 9421 examples (`test-shared-secret`,
 /// Appendix B.1.5), a published test key.

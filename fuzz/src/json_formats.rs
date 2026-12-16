@@ -7,10 +7,10 @@
 //! a link set written as JSON reads back and writes the same text again;
 //! a link set in the `Link` syntax reads back from its own text.
 
-use hypertxt_core::api_catalog::ApiCatalog;
-use hypertxt_core::json::Value;
-use hypertxt_core::linkset::{self, ParseError};
-use hypertxt_core::problem_details::ProblemDetails;
+use whitetext_core::api_catalog::ApiCatalog;
+use whitetext_core::json::Value;
+use whitetext_core::linkset::{self, ParseError};
+use whitetext_core::problem_details::ProblemDetails;
 
 /// The `json_formats` fuzz target.
 pub fn json_formats(data: &[u8]) {

@@ -3,7 +3,7 @@
 //! The whole input is given to every parser. What a parser accepts,
 //! written back, parses again to an equal value.
 
-use hypertxt_core::webdav::{
+use whitetext_core::webdav::{
     Depth, IfHeader, SimpleRef, Timeout, dav_value, lock_token_value, overwrite_value, parse_dav,
     parse_destination, parse_lock_token, parse_overwrite,
 };

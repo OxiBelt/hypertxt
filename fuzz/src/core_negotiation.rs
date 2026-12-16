@@ -1,5 +1,5 @@
 //! `core_negotiation`: content negotiation with
-//! `hypertxt_core::negotiation` (RFC 9110 §12).
+//! `whitetext_core::negotiation` (RFC 9110 §12).
 //!
 //! The input is parsed as `Accept`, `Accept-Charset`, `Accept-Encoding`
 //! and `Accept-Language`, whole and split at the first line feed into two
@@ -17,12 +17,12 @@
 //! keeps the existing lines, ends with the name (or `*`) listed, and is
 //! idempotent.
 
-use hypertxt_core::field::{self, InvalidField, Weight};
-use hypertxt_core::media_type::MediaType;
-use hypertxt_core::negotiation::{
+use whitetext_core::field::{self, InvalidField, Weight};
+use whitetext_core::media_type::MediaType;
+use whitetext_core::negotiation::{
     Accept, AcceptCharset, AcceptEncoding, AcceptLanguage, Preference, add_vary, same_coding,
 };
-use hypertxt_core::{HeaderMap, HeaderName, HeaderValue};
+use whitetext_core::{HeaderMap, HeaderName, HeaderValue};
 
 /// The `core_negotiation` fuzz target.
 pub fn core_negotiation(data: &[u8]) {
