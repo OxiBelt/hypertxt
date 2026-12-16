@@ -24,7 +24,7 @@ which layers are implemented.
 | `whitetext-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
 | `whitetext-security` | low | HTTP authentication schemes, message signatures, digests and encrypted content coding, behind a cryptography provider interface | yes |
 | `whitetext` | high | Client and server API; re-exports the low-level crates by feature | yes |
-| `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
+| `whitetext-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
 The cargo-fuzz project in `fuzz/` is not a workspace member: it depends on
 `whitetext-core`, `whitetext-h1`, `whitetext-h2`, `whitetext-ws` and

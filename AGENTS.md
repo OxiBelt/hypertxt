@@ -31,7 +31,7 @@ Current layout:
   coding) behind a cryptography provider interface.
 - `crates/whitetext-ws/`: WebSocket Protocol (RFC 6455) without I/O.
 - `crates/whitetext-h3/`: HTTP/3 placeholder (unpublished, no items).
-- `crates/hypertxt-e2e/`: HTTP peer of the Docker end-to-end tests (test
+- `crates/whitetext-e2e/`: HTTP peer of the Docker end-to-end tests (test
   tooling, not published).
 - `docs/`: technical and maintenance documentation.
 - `scripts/ci/`: CI helpers (toolchain installation, MSRV check).

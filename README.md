@@ -25,7 +25,7 @@ and HTTPS and `h2` wait for the TLS integration.
   ([README](crates/whitetext-security/README.md)).
 - `crates/whitetext-ws`: the WebSocket Protocol (RFC 6455) without I/O
   ([README](crates/whitetext-ws/README.md)).
-- `crates/hypertxt-e2e`: the unpublished HTTP peer of the
+- `crates/whitetext-e2e`: the unpublished HTTP peer of the
   [Docker end-to-end tests](tests/e2e/README.md).
 - `crates/whitetext-h3`: a placeholder for HTTP/3, unpublished. HTTP/3 runs
   over QUIC and will be implemented once the QUIC library it builds on exists

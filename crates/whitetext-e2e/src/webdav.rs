@@ -28,10 +28,10 @@ use whitetext::webdav::{
 use whitetext::{Body, HeaderName, HeaderValue, Method, Request, RequestHead, StatusCode, Uri};
 
 /// The namespace of the dead property the steps set.
-const NAMESPACE: &str = "urn:hypertxt-e2e";
+const NAMESPACE: &str = "urn:whitetext-e2e";
 
 /// The body of the file the steps write, the same as the plain scenarios'.
-const CONTENT: &str = "hypertxt-e2e\n";
+const CONTENT: &str = "whitetext-e2e\n";
 
 /// The longest response body the client reads.
 const MAX_BODY: usize = 1 << 20;

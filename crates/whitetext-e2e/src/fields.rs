@@ -1,12 +1,12 @@
 //! The header-field scenarios of the Docker end-to-end tests.
 //!
-//! The peers' servers and the `hypertxt-e2e` server answer `GET` of [`PATH`]
+//! The peers' servers and the `whitetext-e2e` server answer `GET` of [`PATH`]
 //! with the same response fields: `Link` (RFC 8288, with an RFC 8187 `title*`),
 //! `Link-Template` (RFC 9652), `Content-Disposition` (RFC 6266), `Accept-CH`
 //! (RFC 8942), `Deprecation` (RFC 9745) and `Sunset` (RFC 8594). The `fields`
 //! command fetches them and prints what the `whitetext` parsers read from them,
 //! one line per item, which the harness compares with `FIELDS_SUMMARY` in
-//! `tests/e2e/e2e.py`; the harness compares the values that the `hypertxt-e2e`
+//! `tests/e2e/e2e.py`; the harness compares the values that the `whitetext-e2e`
 //! server writes with `FIELDS` there.
 
 use std::fmt::Write as _;

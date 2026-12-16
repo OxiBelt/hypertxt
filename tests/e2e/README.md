@@ -37,27 +37,27 @@ by digest in `tests/e2e/peer/` and updated by Dependabot.
   the server answers itself (not the WebSocket ones below). These check
   the matrix itself (images, network, test PKI, ports) and that the
   expected protocol version was negotiated.
-- **hypertxt**: the `hypertxt-e2e` peer (`crates/hypertxt-e2e`) as the client
-  against the suite's server (`hypertxt -> nginx`), and as the server for
-  curl (`curl -> hypertxt`). Both check the body and the HTTP version, as
+- **whitetext**: the `whitetext-e2e` peer (`crates/whitetext-e2e`) as the client
+  against the suite's server (`whitetext -> nginx`), and as the server for
+  curl (`curl -> whitetext`). Both check the body and the HTTP version, as
   the baseline does. They run for the protocols that
-  `hypertxt-e2e capabilities` reports and are pending for the others; the
+  `whitetext-e2e capabilities` reports and are pending for the others; the
   run fails if the binary reports a name no protocol of the harness has.
 - **Header fields**: `GET /fields` from curl against the suite's server for
   every protocol but `ws` and `ws-h2c` (`curl -> nginx (h2, fields)`), and
-  the two hypertxt directions for the protocols hypertxt reports
-  (`hypertxt -> nginx (http1, fields)`). The suites' servers and the
-  `hypertxt-e2e` server answer it with fixed `Link`, `Link-Template`,
+  the two whitetext directions for the protocols whitetext reports
+  (`whitetext -> nginx (http1, fields)`). The suites' servers and the
+  `whitetext-e2e` server answer it with fixed `Link`, `Link-Template`,
   `Content-Disposition`, `Accept-CH`, `Deprecation` and `Sunset` fields
-  (`FIELDS` in `e2e.py`). The hypertxt client parses them and prints one line
+  (`FIELDS` in `e2e.py`). The whitetext client parses them and prints one line
   per field, which the harness compares with `FIELDS_SUMMARY` before it checks
   the body and the version; curl reports what it received with
   `%{header_json}`, which must match `FIELDS`.
 - **Semantics** (`semantics.py`): HTTP semantics and caching for the
-  cleartext protocols hypertxt has. `hypertxt-e2e semantics-client` checks
+  cleartext protocols whitetext has. `whitetext-e2e semantics-client` checks
   conditional requests (`If-None-Match` and `If-Modified-Since`, matching
   and not), a range, a redirect (unfollowed, then followed) and a hit of
-  the client cache against the suite's server and against the hypertxt
+  the client cache against the suite's server and against the whitetext
   semantics server (`semantics-server`, reachable as
   `semantics-<protocol>` on port 8090), with a line per check. curl then
   checks the semantics server: 304, 412, 206 with one or more ranges,
@@ -65,19 +65,19 @@ by digest in `tests/e2e/peer/` and updated by Dependabot.
   with 406, and an HTTP/1.0 request. The suites' servers serve `/e2e.txt`
   as a static file and redirect `/redirect` to it.
 - **WebSocket**: neither nginx nor httpd is a WebSocket server, so the
-  suite's server is a proxy on port 8082 to the `hypertxt-e2e` server of
-  `ws`, reachable as `hypertxt-ws`: nginx and httpd over HTTP/1.1, and
+  suite's server is a proxy on port 8082 to the `whitetext-e2e` server of
+  `ws`, reachable as `whitetext-ws`: nginx and httpd over HTTP/1.1, and
   httpd also takes RFC 8441 from the client (`H2WebSockets`) and turns it
   into an HTTP/1.1 `Upgrade`. The scenarios of `ws` are curl and the
-  `hypertxt-e2e` client through the proxy (`hypertxt -> httpd ->
-  hypertxt`), and curl against the `hypertxt-e2e` server. curl cannot
-  speak `ws-h2c`, so its scenarios are the `hypertxt-e2e` client through
-  httpd, and that client against a `hypertxt-e2e` server of `ws-h2c`
-  (`hypertxt-ws-h2c`). The
-  hypertxt server sends the body as a text message first. On `/greeting`
+  `whitetext-e2e` client through the proxy (`whitetext -> httpd ->
+  whitetext`), and curl against the `whitetext-e2e` server. curl cannot
+  speak `ws-h2c`, so its scenarios are the `whitetext-e2e` client through
+  httpd, and that client against a `whitetext-e2e` server of `ws-h2c`
+  (`whitetext-ws-h2c`). The
+  whitetext server sends the body as a text message first. On `/greeting`
   it then closes with no status code, for curl, which cannot send and
   writes the payload of every frame it receives, close frames included,
-  to its output. On `/` it echoes messages: the hypertxt client sends a
+  to its output. On `/` it echoes messages: the whitetext client sends a
   message of its own, expects the greeting and the echo, closes normally
   and prints the greeting. The client
   sends first because httpd 2.4.72 may hold the server's first message of
@@ -85,22 +85,22 @@ by digest in `tests/e2e/peer/` and updated by Dependabot.
   backend too). The version checked is the one of the handshake's
   response: `1.1` for the 101 of `ws`, `2` for the 200 of `ws-h2c`.
 
-- **QUERY** (RFC 10008): for each protocol hypertxt runs, curl and the
-  `hypertxt-e2e` client send `QUERY` with `BODY` as `text/plain` content
-  to the `hypertxt-e2e` server, which answers with that content
-  (`curl -> hypertxt (http1, QUERY)`, `hypertxt -> hypertxt (http1,
+- **QUERY** (RFC 10008): for each protocol whitetext runs, curl and the
+  `whitetext-e2e` client send `QUERY` with `BODY` as `text/plain` content
+  to the `whitetext-e2e` server, which answers with that content
+  (`curl -> whitetext (http1, QUERY)`, `whitetext -> whitetext (http1,
   QUERY)`). The check is the same as for `GET`. The suites' servers serve
   static files and are not sent `QUERY`.
-- **Incremental POST** (RFC 10036): curl and the `hypertxt-e2e` client
+- **Incremental POST** (RFC 10036): curl and the `whitetext-e2e` client
   send a `POST` marked `Incremental: ?1` with `BODY` as content to the
-  `hypertxt-e2e` server, which echoes each piece as it arrives. The
-  hypertxt client sends `BODY` in two pieces and the second only after the
+  `whitetext-e2e` server, which echoes each piece as it arrives. The
+  whitetext client sends `BODY` in two pieces and the second only after the
   first came back, so it fails unless both directions move content while
-  the request is open (`hypertxt -> hypertxt (http1, incremental POST)`).
+  the request is open (`whitetext -> whitetext (http1, incremental POST)`).
 
 The capability names are `http/1.1` (`http1`), `h2c` (`h2c`),
 `http/1.1-tls` (`http1-tls`), `h2` (`h2`), `ws` (`ws`) and `ws-h2c`
-(`ws-h2c`); `h2c-upgrade` is a peer baseline only. hypertxt reports
+(`ws-h2c`); `h2c-upgrade` is a peer baseline only. whitetext reports
 `http/1.1`, `h2c`, `ws` and `ws-h2c`, both ways: the `h2c` client uses
 prior knowledge, and the `h2c` server also accepts `Upgrade: h2c`, which
 the harness does not run against it. TLS, and with it `wss://`, waits for
@@ -116,20 +116,20 @@ WebSocket handshakes as above), `QUERY` with its content, an incremental
 `POST` with an echo, and adds the
 header fields for `/fields`. `fields <capability> <url>` fetches like
 `client` and prints the parsed fields before what `client` prints. The
-harness starts one `hypertxt-e2e` server per protocol, reachable as
-`hypertxt-<protocol>` on port 8080, when the first scenario needs it.
+harness starts one `whitetext-e2e` server per protocol, reachable as
+`whitetext-<protocol>` on port 8080, when the first scenario needs it.
 `semantics-client <capability> <base>` and `semantics-server <capability>
 <port>` run the semantics scenarios. When a protocol lands, add it to
 `CAPABILITIES` and to these commands in the same change, and to
 `semantics.CLEARTEXT` if it should run the semantics scenarios; the
 harness unit tests check that every capability runs both ways in some
-suite, and QUERY and the incremental POST from curl and from hypertxt.
+suite, and QUERY and the incremental POST from curl and from whitetext.
 
 ## Extension scenarios
 
 [`extensions.py`](extensions.py) defines scenarios of HTTP extensions. As
-with the plain ones, those with hypertxt on a side run for the protocols
-hypertxt reports and stay pending for the others, and curl runs them
+with the plain ones, those with whitetext on a side run for the protocols
+whitetext reports and stay pending for the others, and curl runs them
 against the suite's server for every protocol, which checks the peer's
 configuration:
 
@@ -137,20 +137,20 @@ configuration:
   collection and checks each answer: `MKCOL`, `PUT`, `GET`, `PROPFIND`,
   `PROPPATCH` of a dead property, `COPY`, `MOVE`, `LOCK`, a `PUT` without
   the lock token (423) and with it, `UNLOCK` and `DELETE`. curl sends them
-  one at a time and checks exact statuses; `hypertxt-e2e dav-client` sends
-  them with the hypertxt WebDAV client, which accepts every success status
+  one at a time and checks exact statuses; `whitetext-e2e dav-client` sends
+  them with the whitetext WebDAV client, which accepts every success status
   RFC 4918 allows for a method (200 or 204 for `UNLOCK`, for example).
-  The servers are the suite's (`curl -> nginx`, `hypertxt -> nginx`)
-  and `hypertxt-e2e dav-server`, the hypertxt file system server
-  (`curl -> hypertxt`, `hypertxt -> hypertxt`). nginx's
+  The servers are the suite's (`curl -> nginx`, `whitetext -> nginx`)
+  and `whitetext-e2e dav-server`, the whitetext file system server
+  (`curl -> whitetext`, `whitetext -> whitetext`). nginx's
   WebDAV module has no properties or locks, so the nginx suite runs the
   `basic` profile without them, and accepts its 204 (No Content) for a new
   `COPY` or `MOVE` destination where RFC 4918 asks for 201 (Created). The
   peers serve WebDAV under `/dav/` ([nginx](peer/nginx-dav.conf),
   [httpd](peer/httpd.conf)).
 - **Early Hints** (RFC 8297): `GET /hints` from a server that sends 103
-  (Early Hints) with a `Link` field first: the `hypertxt-e2e` server, and
-  httpd on HTTP/2 (`H2EarlyHint`). curl and `hypertxt-e2e hints` both
+  (Early Hints) with a `Link` field first: the `whitetext-e2e` server, and
+  httpd on HTTP/2 (`H2EarlyHint`). curl and `whitetext-e2e hints` both
   check the interim and the final response. nginx sends Early Hints only
   from a proxied backend and httpd none on HTTP/1.1, so those have no
   hints scenarios.
@@ -160,13 +160,13 @@ properties in a database of APR's default DBM driver, which the Alpine
 image lacks.
 
 The peer's extension commands are `dav-server <capability> <port> <root>`
-(the harness starts one per protocol, as `hypertxt-dav-<protocol>`, on an
+(the harness starts one per protocol, as `whitetext-dav-<protocol>`, on an
 empty tmpfs), `dav-client <capability> <url> <basic | class2>`, which
 prints the name of each step that passed, and `hints <capability> <url>`,
 which prints each interim response as `<status> <Link fields>` before the
 output of `client`.
 
-Every run builds and starts the `hypertxt-e2e` image (a static musl binary in
+Every run builds and starts the `whitetext-e2e` image (a static musl binary in
 a `scratch` image) and checks its version, so the image pipeline is tested on
 each architecture even for protocols whose scenarios are pending.
 
@@ -191,6 +191,6 @@ python3 -B tests/e2e/e2e.py run --arch amd64 --suite nginx
 `run` builds the images first unless `--skip-build` is given (then build them
 with `build --arch` and `build-peer --suite`). `--arch` must match the host;
 cross-architecture runs are not supported yet. Every network, volume and
-container of a run carries the label `hypertxt-e2e.run` with the run's name
+container of a run carries the label `whitetext-e2e.run` with the run's name
 and is removed at the end of the run, also when it fails; `--artifact-dir`
 keeps the container logs of a failed run.
