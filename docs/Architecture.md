@@ -20,7 +20,7 @@ which layers are implemented.
 | `whitetext-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads, field value syntax, dates, media types, entity tags (RFC 9110), URI references, resolution, normalization and percent-encoding (RFC 3986), data encodings (RFC 4648), and by feature authentication (`auth`), HTTP caching (`cache`), conditional requests (`conditional`), content negotiation (`negotiation`), range requests (`range`) and redirects (`redirect`); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
 | `whitetext-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
 | `whitetext-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
-| `whitetext-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing, the connection state machine; `no_std` with `alloc` | yes |
+| `whitetext-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing, the connection state machine, `ws` and `wss` URIs with their well-known URIs (RFC 8307); `no_std` with `alloc` | yes |
 | `whitetext-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
 | `whitetext-security` | low | HTTP authentication schemes, message signatures, digests and encrypted content coding, behind a cryptography provider interface | yes |
 | `whitetext` | high | Client and server API; re-exports the low-level crates by feature | yes |
@@ -511,8 +511,27 @@ Its updates are followed: RFC 8441 carries the opening handshake in an
 HTTP/2 extended `CONNECT`, the close codes 1012 to 1014 registered with
 IANA after RFC 6455 are accepted, and RFC 9110 replaces RFC 2616 for the
 HTTP semantics (a 426 response carries `Upgrade`, and `Upgrade` in an
-HTTP/1.0 request is ignored). `wss` needs TLS and waits for browntls; no
-extension (§9) is negotiated.
+HTTP/1.0 request is ignored), RFC 8307 allows well-known URIs (RFC 8615)
+in `ws` and `wss`, and RFC 7936 only changes the IANA procedure of the
+subprotocol registry. `wss` needs TLS and waits for browntls. No extension
+(§9) is negotiated: `permessage-deflate` (RFC 7692) is compression, which
+whitetext leaves out for now, and a server declines an offer of it by
+answering without `Sec-WebSocket-Extensions` (RFC 7692 §5).
+
+WebSocket URIs (`uri`, §3): `WebSocketUri::parse` takes `ws` and `wss` (in
+any case) with a host, an optional port, a path and a query, and refuses
+other schemes, user information and fragments, which §3 forbids (a `#` in
+the resource is written `%23`); it parses the rest as the equivalent `http`
+or `https` URI of `whitetext-core`. It gives the /host/, the /port/ (80 or
+443 by default), the /resource name/ (`/` for an empty path, `?` only
+before a non-empty query) and the /secure/ flag, and `request_head` makes
+the `GET` head with the `http` or `https` scheme that
+`ClientHandshake::apply` turns into the handshake. The path and query are
+checked as request targets are, and nothing is normalized.
+`well_known_name` reads the registered name of a well-known URI (the first
+segment after `/.well-known/`, RFC 8615 §3), none if a segment of the path
+is `.` or `..`, which would resolve elsewhere; `WebSocketUri::well_known`
+builds one from a `segment-nz` name other than `.` and `..`.
 
 The opening handshake (`handshake`, §4):
 
@@ -602,16 +621,23 @@ that body in pieces of at most 16 KiB, copied only once the body has
 room.
 
 - The client (`Client::websocket`, `Client::websocket_with`) maps `ws` to
-  `http` and refuses `wss` until TLS. Over HTTP/1.1 the handshake opens a
+  `http` and refuses `wss` until TLS. `Client::websocket` parses `ws` and
+  `wss` URIs with `whitetext_ws::uri` and fails on an invalid one, such as
+  one with a fragment (§4.1 step 1). Over HTTP/1.1 the handshake opens a
   connection of its own, never pooled, and checks the 101 response
   before the frames flow; with HTTP/2 prior knowledge it sends the
-  extended `CONNECT` on the host's shared connection. Keys and masks come
-  from SipHash, keyed with the operating-system randomness of the
-  standard library's `RandomState`, over a counter. RFC 6455 asks for a
-  strong source of entropy (§10.3); the standard library promises
-  neither the algorithm nor keys of cryptographic quality, so a
-  dedicated source (such as the `getrandom` crate) is an open question
-  for the dependency policy.
+  extended `CONNECT` on the host's shared connection. Over HTTP/1.1 the
+  client resolves the host itself and holds a lock per IP address and
+  port from before the TCP connection until the handshake succeeded or
+  failed, so at most one of its WebSocket connections to an address is
+  CONNECTING at a time, whatever host name each used (§4.1 step 2); the
+  lock is forgotten once nobody holds or waits for it. Keys and masks
+  come from the operating system through `getrandom`, as RFC 6455 asks
+  for a strong source of entropy (§10.3): masks are drawn 64 at a time,
+  and a key or first batch of masks that cannot be drawn fails the
+  handshake before the request is sent. Should a later batch fail, the
+  connection goes on with masks from SipHash keyed with the standard
+  library's `RandomState` rather than stop mid-connection.
 - The server's service reads the handshake with `Accept::read`, which
   answers an invalid one with 400 or 426, and answers with the response of
   `Accept::accept`. Over HTTP/1.1 that response's body carries a one-shot
