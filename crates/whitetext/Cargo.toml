@@ -146,6 +146,8 @@ connect-udp = ["capsule", "proxy-status", "whitetext-core/connect-udp"]
 # client and server wait for TLS, which IP proxying requires (§4); enables
 # `capsule`.
 connect-ip = ["capsule", "whitetext-core/connect-ip"]
+# Binary Representation of HTTP Messages (RFC 9292): `whitetext::bhttp`.
+bhttp = ["whitetext-core/bhttp"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `whitetext::security`

@@ -153,6 +153,7 @@ need TLS wait for browntls.
 | UDP proxying in the client and server | RFC 9298: `Client::connect_udp`, `connect_udp::UdpTunnel`, `server::UdpProxy`; setting the IPv4 don't-fragment bit explicitly needs a socket option outside Tokio | Done |
 | IP proxying | RFC 9484: URI templates, scopes, address and route capsules, IP packet checks, `connect_ip` module (sans-I/O) | Done |
 | IP proxying in the client and server | RFC 9484 requires TLS or QUIC (§4), and an IP proxy needs a TUN device or raw sockets | Waits for browntls |
+| Binary HTTP messages | RFC 9292: known- and indeterminate-length encoding, strict decoding, `bhttp` module (sans-I/O) | Done |
 
 ## HTTP/3
 

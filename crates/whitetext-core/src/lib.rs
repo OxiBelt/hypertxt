@@ -64,6 +64,7 @@
 //! | `cdn-loop` | [`cdn_loop`] | The `CDN-Loop` field (RFC 8586) |
 //! | `well-known` | [`well_known`] | Well-known URIs (RFC 8615) |
 //! | `capsule` | [`capsule`] | The Capsule Protocol and HTTP Datagrams (RFC 9297); enables `sf` |
+//! | `bhttp` | [`bhttp`] | Binary Representation of HTTP Messages (RFC 9292) |
 //! | `connect-ip` | [`connect_ip`] | Proxying IP in HTTP (RFC 9484); enables `capsule` and `uri-template` |
 //! | `connect-udp` | [`connect_udp`] | Proxying UDP in HTTP (RFC 9298); enables `capsule` and `uri-template` |
 //! | `proxy-status` | [`proxy_status`] | The `Proxy-Status` field (RFC 9209, RFC 9532); enables `sf` |
@@ -120,6 +121,8 @@ pub mod alt_svc;
 pub mod api_catalog;
 #[cfg(feature = "auth")]
 pub mod auth;
+#[cfg(feature = "bhttp")]
+pub mod bhttp;
 #[cfg(feature = "cache")]
 pub mod cache;
 #[cfg(feature = "capsule")]

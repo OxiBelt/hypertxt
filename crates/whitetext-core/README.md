@@ -21,7 +21,8 @@ Structured Field Values (RFC 9651), `ext-value`, extended parameter values (RFC
 `Proxy-Status` field (RFC 9209, RFC 9532); `cdn-loop`, the `CDN-Loop` field (RFC
 8586); `well-known`, well-known URIs (RFC 8615); `capsule`, the Capsule Protocol
 and HTTP Datagrams (RFC 9297); `connect-udp`, proxying UDP in HTTP (RFC 9298);
-`connect-ip`, proxying IP in HTTP (RFC 9484). The crate is `no_std` (it needs
+`connect-ip`, proxying IP in HTTP (RFC 9484); `bhttp`, binary HTTP messages (RFC
+9292). The crate is `no_std` (it needs
 `alloc`) and has no dependencies. See the [project
 README](https://github.com/OxiBelt/whitetext#readme).
 
