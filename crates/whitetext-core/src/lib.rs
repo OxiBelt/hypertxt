@@ -18,6 +18,8 @@
 //! |---|---|---|
 //! | `auth` | `auth` | The authentication framework (RFC 9110 §11) |
 //! | `cache` | `cache` | HTTP caching (RFC 9111) |
+//! | `immutable` | `cache` | Immutable responses (RFC 8246); enables `cache` |
+//! | `stale-content` | `cache` | `stale-while-revalidate` and `stale-if-error` (RFC 5861); enables `cache` |
 //! | `conditional` | `conditional` | Conditional requests (RFC 9110 §13) |
 //! | `negotiation` | `negotiation` | Content negotiation (RFC 9110 §12) |
 //! | `range` | `range` | Range requests (RFC 9110 §14) |
@@ -52,6 +54,7 @@
 //! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
 //! | `query` | [`query`] | The QUERY method's fields and checks (RFC 10008) |
 //! | `incremental` | [`incremental`] | Incremental forwarding of messages (RFC 10036) |
+//! | `cache-status` | [`cache_status`] | The `Cache-Status` field (RFC 9211); enables `sf` |
 //! | `api-catalog` | [`api_catalog`] | API catalogs (RFC 9727); enables `linkset` |
 //! | `priority` | [`priority`] | The `Priority` field (RFC 9218); enables `sf` |
 //! | `alt-svc` | [`alt_svc`] | The `Alt-Svc` field and a cache of alternative services (RFC 7838) |
@@ -122,6 +125,8 @@ pub mod api_catalog;
 pub mod auth;
 #[cfg(feature = "cache")]
 pub mod cache;
+#[cfg(feature = "cache-status")]
+pub mod cache_status;
 #[cfg(feature = "capsule")]
 pub mod capsule;
 #[cfg(feature = "cdn-loop")]
