@@ -146,7 +146,7 @@ sans-I/O part in `whitetext-core` and the Tokio part in `whitetext`
 | Cache status | RFC 9211: the `Cache-Status` field, `cache_status` module | Sans-I/O done |
 | Cache status in the client | RFC 9211: a member for each response of `MemoryCache` | Done |
 | Targeted cache control | RFC 9213: `CDN-Cache-Control` and other targeted fields in the cache policy | Sans-I/O done |
-| Targeted cache control in the client | RFC 9213: `MemoryCache` with a target list | Planned |
+| Targeted cache control in the client | RFC 9213: `MemoryCache` with a target list | Done |
 
 ## HTTP/3
 
