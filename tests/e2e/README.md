@@ -77,13 +77,22 @@ by digest in `tests/e2e/peer/` and updated by Dependabot.
   whitetext server sends the body as a text message first. On `/greeting`
   it then closes with no status code, for curl, which cannot send and
   writes the payload of every frame it receives, close frames included,
-  to its output. On `/` it echoes messages: the whitetext client sends a
-  message of its own, expects the greeting and the echo, closes normally
-  and prints the greeting. The client
+  to its output. On any other path it echoes messages; the whitetext
+  client uses the well-known URI `/.well-known/whitetext-e2e` (RFC 8307),
+  which it parses as a WebSocket URI (RFC 6455 §3), sends a message of
+  its own, expects the greeting and the echo, closes normally and prints
+  the greeting. The client
   sends first because httpd 2.4.72 may hold the server's first message of
   an RFC 8441 tunnel until the client sends (seen with a plain Python
   backend too). The version checked is the one of the handshake's
   response: `1.1` for the 101 of `ws`, `2` for the 200 of `ws-h2c`.
+  Subprotocols: the whitetext client offers `whitetext-e2e-unknown`, then
+  `whitetext-e2e`, and fails unless the server, through the proxies too,
+  chose `whitetext-e2e`. Extensions: curl offers `permessage-deflate`
+  (RFC 7692), which whitetext leaves out with all compression for now;
+  curl writes the response head (`--dump-header -`), and the scenario
+  fails if it names any extension (RFC 7692 §5: a server declines by
+  naming none).
 
 - **QUERY** (RFC 10008): for each protocol whitetext runs, curl and the
   `whitetext-e2e` client send `QUERY` with `BODY` as `text/plain` content
