@@ -158,3 +158,26 @@ fn stale_if_error_yields_to_must_revalidate() {
     let request = get(Some("stale-if-error=600"));
     assert!(!policy.serves_stale_on_error(&request, at(70)));
 }
+
+#[test]
+fn requests_that_want_fresh_responses_are_not_served_stale() {
+    let options = CacheOptions::private();
+    let policy = stored(&options, "max-age=60, stale-while-revalidate=30");
+    // Age 70 is within both the request's `max-age` and the window.
+    for control in ["max-age=100", "min-fresh=0", "max-age=100, min-fresh=0"] {
+        assert_eq!(
+            policy.before_request(&get(Some(control)), at(70)),
+            BeforeRequest::Revalidate,
+            "{control}"
+        );
+    }
+    // `max-stale` allows stale responses again.
+    assert_eq!(
+        policy.before_request(&get(Some("max-age=100, max-stale=5")), at(70)),
+        BeforeRequest::StaleWhileRevalidate
+    );
+    assert_eq!(
+        policy.before_request(&get(None), at(70)),
+        BeforeRequest::StaleWhileRevalidate
+    );
+}

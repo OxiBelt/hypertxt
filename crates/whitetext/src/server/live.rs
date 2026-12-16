@@ -40,7 +40,11 @@ const MAX_FRAME: usize = 16 * 1024;
 ///
 /// A live response whose reader falls so far behind that the buffer
 /// dropped the bytes it was to send next ends with an error, as an
-/// incomplete body. Cloning shares the content.
+/// incomplete body, and so does one whose content is dropped (every
+/// handle) before [`finish`](Self::finish). Cloning shares the content.
+/// [`respond`](Self::respond) spawns a task for a live response, so it
+/// must run within a Tokio runtime, as server handlers do; `If-Range` is
+/// not evaluated (check preconditions first when `ok` has validators).
 #[derive(Clone, Debug)]
 pub struct LiveContent {
     state: Arc<Mutex<State>>,
@@ -205,10 +209,13 @@ impl LiveContent {
     }
 
     /// A body with the content from `start` to `last` included, sent as it
-    /// is appended.
+    /// is appended. It ends incomplete if every handle of the content is
+    /// dropped before it is finished, since nothing can append more.
     fn stream(&self, start: u64, last: u64) -> Body {
         let (mut tx, body) = Body::channel(4);
-        let content = self.clone();
+        // Only the state and a receiver: the task must not keep the
+        // sender alive, or it would wait for content nobody appends.
+        let state = Arc::clone(&self.state);
         let mut changed = self.changed.subscribe();
         tokio::spawn(async move {
             let mut next = start;
@@ -216,7 +223,7 @@ impl LiveContent {
             let end = last.saturating_add(1);
             while next < end {
                 let (data, finished) = {
-                    let state = content.lock();
+                    let state = state.lock().unwrap_or_else(PoisonError::into_inner);
                     if next < state.start {
                         // The buffer dropped what was to be sent next: the
                         // body ends incomplete.
@@ -233,7 +240,8 @@ impl LiveContent {
                     }
                     // Wait for more, or for the reader to go.
                     tokio::select! {
-                        result = changed.changed() => if result.is_err() { break },
+                        // Every handle is gone without `finish`.
+                        result = changed.changed() => if result.is_err() { return },
                         () = closed(&tx) => return,
                     }
                     continue;
