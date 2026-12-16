@@ -123,11 +123,11 @@ sources = [
 harness = ["fuzz/src/h1_head.rs"]
 topic = "h1"
 sources = [
-  "crates/hypertxt-h1/src/parse.rs",
-  "crates/hypertxt-h1/src/write.rs",
-  "crates/hypertxt-h1/src/framing.rs",
-  "crates/hypertxt-h1/src/limits.rs",
-  "crates/hypertxt-h1/src/error.rs",
+  "crates/whitetext-h1/src/parse.rs",
+  "crates/whitetext-h1/src/write.rs",
+  "crates/whitetext-h1/src/framing.rs",
+  "crates/whitetext-h1/src/limits.rs",
+  "crates/whitetext-h1/src/error.rs",
   "crates/whitetext-core/src/**",
 ]
 
@@ -135,52 +135,52 @@ sources = [
 harness = ["fuzz/src/h1_head.rs"]
 topic = "h1"
 sources = [
-  "crates/hypertxt-h1/src/parse.rs",
-  "crates/hypertxt-h1/src/write.rs",
-  "crates/hypertxt-h1/src/framing.rs",
-  "crates/hypertxt-h1/src/limits.rs",
-  "crates/hypertxt-h1/src/error.rs",
+  "crates/whitetext-h1/src/parse.rs",
+  "crates/whitetext-h1/src/write.rs",
+  "crates/whitetext-h1/src/framing.rs",
+  "crates/whitetext-h1/src/limits.rs",
+  "crates/whitetext-h1/src/error.rs",
   "crates/whitetext-core/src/**",
 ]
 
 [targets.h1_chunked]
 topic = "h1"
 sources = [
-  "crates/hypertxt-h1/src/chunked.rs",
-  "crates/hypertxt-h1/src/parse.rs",
-  "crates/hypertxt-h1/src/write.rs",
-  "crates/hypertxt-h1/src/limits.rs",
-  "crates/hypertxt-h1/src/error.rs",
+  "crates/whitetext-h1/src/chunked.rs",
+  "crates/whitetext-h1/src/parse.rs",
+  "crates/whitetext-h1/src/write.rs",
+  "crates/whitetext-h1/src/limits.rs",
+  "crates/whitetext-h1/src/error.rs",
   "crates/whitetext-core/src/header/**",
 ]
 
 [targets.h1_server_conn]
 harness = ["fuzz/src/h1_conn.rs"]
 topic = "h1"
-sources = ["crates/hypertxt-h1/src/**", "crates/whitetext-core/src/**"]
+sources = ["crates/whitetext-h1/src/**", "crates/whitetext-core/src/**"]
 
 [targets.h1_client_conn]
 harness = ["fuzz/src/h1_conn.rs"]
 topic = "h1"
-sources = ["crates/hypertxt-h1/src/**", "crates/whitetext-core/src/**"]
+sources = ["crates/whitetext-h1/src/**", "crates/whitetext-core/src/**"]
 
 [targets.h2_frame]
 topic = "h2"
-sources = ["crates/hypertxt-h2/src/frame/**"]
+sources = ["crates/whitetext-h2/src/frame/**"]
 
 [targets.hpack]
 topic = "h2"
-sources = ["crates/hypertxt-h2/src/hpack/**"]
+sources = ["crates/whitetext-h2/src/hpack/**"]
 
 [targets.h2_server_conn]
 harness = ["fuzz/src/h2_conn.rs", "fuzz/src/h2_conn/**"]
 topic = "h2"
-sources = ["crates/hypertxt-h2/src/**", "crates/whitetext-core/src/**"]
+sources = ["crates/whitetext-h2/src/**", "crates/whitetext-core/src/**"]
 
 [targets.h2_client_conn]
 harness = ["fuzz/src/h2_conn.rs", "fuzz/src/h2_conn/**"]
 topic = "h2"
-sources = ["crates/hypertxt-h2/src/**", "crates/whitetext-core/src/**"]
+sources = ["crates/whitetext-h2/src/**", "crates/whitetext-core/src/**"]
 
 [targets.header_fields]
 topic = "fields"
@@ -235,7 +235,7 @@ sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/frame.rs", "
 
 [targets.ws_handshake]
 topic = "ws"
-sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/handshake.rs", "crates/hypertxt-ws/src/handshake_tests.rs", "crates/hypertxt-ws/src/sha1.rs", "crates/whitetext-core/src/field.rs", "crates/whitetext-core/src/encoding.rs", "crates/whitetext-core/src/token.rs", "crates/whitetext-core/src/header/**", "crates/hypertxt-h1/src/parse.rs"]
+sources = ["crates/hypertxt-ws/src/lib.rs", "crates/hypertxt-ws/src/handshake.rs", "crates/hypertxt-ws/src/handshake_tests.rs", "crates/hypertxt-ws/src/sha1.rs", "crates/whitetext-core/src/field.rs", "crates/whitetext-core/src/encoding.rs", "crates/whitetext-core/src/token.rs", "crates/whitetext-core/src/header/**", "crates/whitetext-h1/src/parse.rs"]
 
 [targets.ws_conn]
 topic = "ws"

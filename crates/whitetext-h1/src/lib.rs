@@ -16,8 +16,8 @@
 //!   the above, which the caller drives with the bytes of any transport.
 //!
 //! ```
-//! use hypertxt_h1::conn::{ServerConnection, ServerEvent};
-//! use hypertxt_h1::{HeaderMap, ResponseHead, StatusCode};
+//! use whitetext_h1::conn::{ServerConnection, ServerEvent};
+//! use whitetext_h1::{HeaderMap, ResponseHead, StatusCode};
 //!
 //! let mut conn = ServerConnection::new();
 //! // Bytes read from the transport.
@@ -35,7 +35,7 @@
 //!     b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n\
 //!       2\r\nhi\r\n0\r\n\r\n"
 //! );
-//! # Ok::<(), hypertxt_h1::Error>(())
+//! # Ok::<(), whitetext_h1::Error>(())
 //! ```
 //!
 //! Every function that reads peer data returns an [`Error`] for invalid

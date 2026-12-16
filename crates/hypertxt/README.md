@@ -22,8 +22,8 @@ for applications that drive the I/O themselves:
 
 | Feature | Module | Crate | Protocol |
 |---|---|---|---|
-| `h1` (default) | `hypertxt::h1` | `hypertxt-h1` | HTTP/1.1 |
-| `h2` (default) | `hypertxt::h2` | `hypertxt-h2` | HTTP/2 (`h2`, `h2c`) |
+| `h1` (default) | `hypertxt::h1` | `whitetext-h1` | HTTP/1.1 |
+| `h2` (default) | `hypertxt::h2` | `whitetext-h2` | HTTP/2 (`h2`, `h2c`) |
 | `ws` | `hypertxt::ws` | `hypertxt-ws` | WebSocket (RFC 6455) |
 
 With `ws` and `h1`, `hypertxt::websocket` adds WebSocket connections to the

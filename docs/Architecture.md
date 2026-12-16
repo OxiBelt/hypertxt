@@ -18,16 +18,16 @@ which layers are implemented.
 | Crate | Level | Contents | Published |
 |---|---|---|---|
 | `whitetext-core` | shared | Methods, status codes, versions, header fields, target URI components, request and response heads, field value syntax, dates, media types, entity tags (RFC 9110), URI references, resolution, normalization and percent-encoding (RFC 3986), data encodings (RFC 4648), and by feature authentication (`auth`), HTTP caching (`cache`), conditional requests (`conditional`), content negotiation (`negotiation`), range requests (`range`) and redirects (`redirect`); optional field syntaxes by feature ([Header fields](#header-fields)); `no_std` with `alloc` | yes |
-| `hypertxt-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
-| `hypertxt-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
+| `whitetext-h1` | low | HTTP/1.1 message syntax, body framing, persistent connections, `Upgrade` (RFC 9112) | yes |
+| `whitetext-h2` | low | HTTP/2 framing, HPACK, streams, flow control, settings (RFC 9113, RFC 7541) | yes |
 | `hypertxt-ws` | low | The WebSocket Protocol (RFC 6455): opening handshake over HTTP/1.1 and HTTP/2 (RFC 8441), framing, the connection state machine; `no_std` with `alloc` | yes |
-| `hypertxt-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
+| `whitetext-h3` | low | Placeholder for HTTP/3 (RFC 9114) | no |
 | `hypertxt-security` | low | HTTP authentication schemes, message signatures, digests and encrypted content coding, behind a cryptography provider interface | yes |
 | `hypertxt` | high | Client and server API; re-exports the low-level crates by feature | yes |
 | `hypertxt-e2e` | test tool | HTTP peer of the [Docker end-to-end tests](../tests/e2e/README.md) | no |
 
 The cargo-fuzz project in `fuzz/` is not a workspace member: it depends on
-`whitetext-core`, `hypertxt-h1`, `hypertxt-h2`, `hypertxt-ws` and
+`whitetext-core`, `whitetext-h1`, `whitetext-h2`, `hypertxt-ws` and
 `hypertxt-security` by path and fuzzes their untrusted-input surfaces
 ([Fuzz targets](../fuzz/README.md)).
 
@@ -45,14 +45,14 @@ unused ones).
 
 | Protocol | Transport | How it is selected | Crate | Status |
 |---|---|---|---|---|
-| HTTP/1.1 | TCP or TLS | Default; ALPN `http/1.1` over TLS | `hypertxt-h1` | Implemented over TCP; TLS planned |
-| HTTP/2 (`h2`) | TLS | ALPN `h2` | `hypertxt-h2` | Planned |
-| HTTP/2 (`h2c`) | TCP | Prior knowledge of HTTP/2 support; HTTP/1.1 `Upgrade: h2c` | `hypertxt-h2` | Implemented; the client uses prior knowledge only |
-| HTTP/3 | QUIC | ALPN `h3`, `Alt-Svc` / HTTPS records | `hypertxt-h3` | Waits for the QUIC library |
+| HTTP/1.1 | TCP or TLS | Default; ALPN `http/1.1` over TLS | `whitetext-h1` | Implemented over TCP; TLS planned |
+| HTTP/2 (`h2`) | TLS | ALPN `h2` | `whitetext-h2` | Planned |
+| HTTP/2 (`h2c`) | TCP | Prior knowledge of HTTP/2 support; HTTP/1.1 `Upgrade: h2c` | `whitetext-h2` | Implemented; the client uses prior knowledge only |
+| HTTP/3 | QUIC | ALPN `h3`, `Alt-Svc` / HTTPS records | `whitetext-h3` | Waits for the QUIC library |
 
 `h2c` means prior knowledge first. RFC 9113 deprecates the HTTP/1.1
 `Upgrade: h2c` mechanism of RFC 7540, but older peers such as
-`curl --http2` still use it, so `hypertxt-h2` can also start a connection
+`curl --http2` still use it, so `whitetext-h2` can also start a connection
 from an upgrade (see [Upgrade](#upgrade-from-http11)).
 
 ## I/O model
@@ -103,9 +103,9 @@ HTTP/1.1 is the first protocol of the high-level API; the server and the
 client also speak `h2c`, and HTTPS and `h2` come with the TLS
 integration.
 
-## HTTP/2 (`hypertxt-h2`)
+## HTTP/2 (`whitetext-h2`)
 
-`hypertxt-h2` is sans-I/O: it never reads or writes a socket. The caller
+`whitetext-h2` is sans-I/O: it never reads or writes a socket. The caller
 hands it the bytes it received and sends the bytes it produces, so the same
 code serves any transport, runtime or test harness. It is built in layers,
 each usable on its own:
@@ -291,16 +291,16 @@ as RFC 9113 alone says.
 
 | Extension | Feature | Sans-I/O | Tokio | Status |
 |---|---|---|---|---|
-| Extended `CONNECT` (RFC 8441) | `extended-connect` | `whitetext-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
-| Extensible priorities (RFC 9218) | `priority` | `whitetext-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` |
-| Alternative services (RFC 7838) | `alt-svc` | `whitetext-core`, `hypertxt-h2` | `hypertxt` | Done over `h2c` and HTTP/1.1, without using alternatives |
-| `ORIGIN` frame (RFC 8336) | `origin-frame` | `hypertxt-h2` | waits for `h2` | Sans-I/O done; unused over `h2c` |
+| Extended `CONNECT` (RFC 8441) | `extended-connect` | `whitetext-core`, `whitetext-h2` | `hypertxt` | Done over `h2c` |
+| Extensible priorities (RFC 9218) | `priority` | `whitetext-core`, `whitetext-h2` | `hypertxt` | Done over `h2c` |
+| Alternative services (RFC 7838) | `alt-svc` | `whitetext-core`, `whitetext-h2` | `hypertxt` | Done over `h2c` and HTTP/1.1, without using alternatives |
+| `ORIGIN` frame (RFC 8336) | `origin-frame` | `whitetext-h2` | waits for `h2` | Sans-I/O done; unused over `h2c` |
 
 #### Extended CONNECT (RFC 8441)
 
 `RequestHead::protocol` holds the `:protocol` pseudo-header field of an
 extended `CONNECT` request, such as `websocket`; HTTP/1.1 refuses to write
-a head that has one. With the `extended-connect` feature of `hypertxt-h2`:
+a head that has one. With the `extended-connect` feature of `whitetext-h2`:
 
 - a server with `Config::enable_connect_protocol` sends
   `SETTINGS_ENABLE_CONNECT_PROTOCOL` 1 and accepts `CONNECT` requests with
@@ -342,7 +342,7 @@ Dictionary whose unknown members and values out of range or of another
 type are ignored (§4), and a field that does not parse is ignored as a
 whole (RFC 9651 §4.2). Missing parameters take their defaults in requests
 and keep the client's value in responses (§8). With the `priority`
-feature of `hypertxt-h2`:
+feature of `whitetext-h2`:
 
 - each endpoint sends `SETTINGS_NO_RFC7540_PRIORITIES` 1, since it ignores
   the priority signals of RFC 7540, and a peer that changes the value of
@@ -411,7 +411,7 @@ not schedule.
   first drops the stale alternatives of every origin, then the origin
   whose last alternative expires first.
 
-With the `alt-svc` feature of `hypertxt-h2`, the `ALTSVC` frame (§4):
+With the `alt-svc` feature of `whitetext-h2`, the `ALTSVC` frame (§4):
 
 - a client reports one as `Event::AltSvc`: on stream 0 with the origin of
   the frame, normalized like `alt_svc::origin`, which the client ignores
@@ -451,7 +451,7 @@ request field (§5) has the syntax of `Authority`.
 The `ORIGIN` frame (0xc) lets a server list the origins a client may use
 an `h2` connection for: its Origin Set (§2.3). It applies only to `h2`;
 over `h2c` a client MUST ignore it (§2.2), and so must a client talking to
-a proxy. With the `origin-frame` feature of `hypertxt-h2`:
+a proxy. With the `origin-frame` feature of `whitetext-h2`:
 
 - `frame::OriginFrame` reads the frame on stream 0 and `frame::encode_origin`
   writes one; a frame on another stream is ignored, and an entry longer
@@ -477,7 +477,7 @@ server leave the feature off until `h2` over TLS exists.
 
 ### Upgrade from HTTP/1.1
 
-The HTTP/1.1 side of an upgrade (RFC 7540 §3.2) belongs to `hypertxt-h1`:
+The HTTP/1.1 side of an upgrade (RFC 7540 §3.2) belongs to `whitetext-h1`:
 the request with `Upgrade: h2c`, `Connection: Upgrade, HTTP2-Settings`
 and one `HTTP2-Settings` field, and the 101 (Switching Protocols)
 response. The connections then start in HTTP/2 with the request as
@@ -505,8 +505,8 @@ content, an inconsistency that a proxy could forward.
 ## WebSocket (`hypertxt-ws`)
 
 `hypertxt-ws` holds the WebSocket Protocol (RFC 6455) without I/O, on the
-heads of `whitetext-core`; it does not depend on `hypertxt-h1` or
-`hypertxt-h2`, so the same code serves a connection opened with either.
+heads of `whitetext-core`; it does not depend on `whitetext-h1` or
+`whitetext-h2`, so the same code serves a connection opened with either.
 Its updates are followed: RFC 8441 carries the opening handshake in an
 HTTP/2 extended `CONNECT`, the close codes 1012 to 1014 registered with
 IANA after RFC 6455 are accepted, and RFC 9110 replaces RFC 2616 for the
@@ -693,7 +693,7 @@ the `hypertxt` crate re-exports:
 | `legal`: 451 answers with a `blocked-by` link | none | RFC 7725 | Done |
 | `delta`: `A-IM` with weights, `IM`, `Delta-Base`, a server's view of a delta request (`A-IM` with a delta coding and `If-None-Match` entity tags), the 226 and 406 heads; no delta or compression formats and no caching of 226 | `delta` | RFC 3229 | Done |
 | `tcn`: `Negotiate`, `TCN`, `Variant-Vary`, structured entity tags, list and choice responses with the 506 check; feature tags, sets, predicates and features attributes, `Accept-Features` with three-valued truth; `Alternates` with variant descriptions; no remote variant selection algorithm (RFC 2295 defines none) | `tcn` | RFC 2295 | Done |
-| 428, 429, 431, 511 | none | RFC 6585 | Constants; `hypertxt-h1` and `hypertxt-h2` answer 431 to field sections over their limits |
+| 428, 429, 431, 511 | none | RFC 6585 | Constants; `whitetext-h1` and `whitetext-h2` answer 431 to field sections over their limits |
 
 `Method::QUERY` is not behind `query`: a registered method's safety and
 idempotence (RFC 9110 §16.1) do not depend on the features of a build, so
@@ -976,7 +976,7 @@ TLS integration; until then the opt-in above stands in for them.
 These are decided in the milestones that need them, not in the scaffold:
 
 - the TLS integration for `h2` and HTTPS (ALPN and certificate handling);
-- the interface to the QUIC library that `hypertxt-h3` will build on;
+- the interface to the QUIC library that `whitetext-h3` will build on;
 - whether the high-level client supports other protocol switches
   (`Upgrade`, plain `CONNECT` tunnels) than WebSocket; it refuses them for
   now.

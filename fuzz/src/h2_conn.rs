@@ -1,5 +1,5 @@
 //! `h2_server_conn` and `h2_client_conn`: the HTTP/2 connection state
-//! machine of `hypertxt-h2`, driven by a program of operations.
+//! machine of `whitetext-h2`, driven by a program of operations.
 //!
 //! Input: a configuration selector, a start mode, then operations, each an
 //! operation byte and its arguments: peer bytes in fuzzed pieces, polling,
@@ -27,16 +27,16 @@ mod seeds;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use hypertxt_h2::frame::{
-    self, DEFAULT_INITIAL_WINDOW_SIZE, ErrorCode, MAX_MAX_FRAME_SIZE, MAX_WINDOW_SIZE, PREFACE,
-    StreamId,
-};
-use hypertxt_h2::origin::OriginSet;
-use hypertxt_h2::{Config, Connection, Event, Role};
 use whitetext_core::{
     Authority, HeaderMap, HeaderName, HeaderValue, Method, PathAndQuery, RequestHead, ResponseHead,
     Scheme, StatusCode,
 };
+use whitetext_h2::frame::{
+    self, DEFAULT_INITIAL_WINDOW_SIZE, ErrorCode, MAX_MAX_FRAME_SIZE, MAX_WINDOW_SIZE, PREFACE,
+    StreamId,
+};
+use whitetext_h2::origin::OriginSet;
+use whitetext_h2::{Config, Connection, Event, Role};
 
 use crate::input::Input;
 

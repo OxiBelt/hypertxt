@@ -579,7 +579,7 @@ fn h1_chunked() -> Vec<Vec<u8>> {
 }
 
 fn h2_frame() -> Vec<Vec<u8>> {
-    use hypertxt_h2::frame::{self, ErrorCode, Setting, SettingId, StreamId};
+    use whitetext_h2::frame::{self, ErrorCode, Setting, SettingId, StreamId};
     let one = StreamId::new(1).unwrap();
     let mut out = vec![0];
     frame::encode_settings(

@@ -2,9 +2,9 @@
 
 ## Current baseline
 
-hypertxt has a Cargo workspace (`whitetext-core`, `hypertxt-h1`,
-`hypertxt-h2`, `hypertxt-security`, `hypertxt-ws`, the unpublished
-placeholder `hypertxt-h3`, the crate
+hypertxt has a Cargo workspace (`whitetext-core`, `whitetext-h1`,
+`whitetext-h2`, `hypertxt-security`, `hypertxt-ws`, the unpublished
+placeholder `whitetext-h3`, the crate
 applications depend on, `hypertxt`, and the unpublished end-to-end peer
 `hypertxt-e2e`) described in
 [Architecture](Architecture.md), with no published releases. The
@@ -101,7 +101,7 @@ unassigned (RFC 8264 §13.4).
 dependency for its features, sources, build scripts, licences, maintenance
 and `unsafe` code, and record the reason for it here.
 
-`whitetext-core`, `hypertxt-h1`, `hypertxt-h2` and `hypertxt-ws` have no
+`whitetext-core`, `whitetext-h1`, `whitetext-h2` and `hypertxt-ws` have no
 external dependencies. `hypertxt-security` keeps its cryptography behind a
 provider interface, like browntls; its RustCrypto provider (feature
 `rustcrypto`) holds the cryptographic dependencies until the project's own
@@ -169,9 +169,9 @@ The workspace version on `main` is always `0.0.0-dev`, the exact pins
 between the workspace crates are `=0.0.0-dev`, and nothing is published
 (`publish = false` in `[workspace.package]`). The released crates are listed
 in publication order in `RELEASE_CRATES` of
-`scripts/release/release_contract.py`: `whitetext-core`, `hypertxt-h1`,
-`hypertxt-h2`, `hypertxt-security`, `hypertxt-ws`, then `hypertxt`.
-`hypertxt-h3` and `hypertxt-e2e` are not released. The repository checks
+`scripts/release/release_contract.py`: `whitetext-core`, `whitetext-h1`,
+`whitetext-h2`, `hypertxt-security`, `hypertxt-ws`, then `hypertxt`.
+`whitetext-h3` and `hypertxt-e2e` are not released. The repository checks
 run `release_contract.py check-dev` on every change, and the Rust
 workflow's package job runs `release_contract.py package-check`, which
 stages HEAD as version `0.0.0` and packages and builds the released crates.
@@ -248,7 +248,7 @@ same staged archives:
 
    ```sh
    cd "$release_tmp/stage"
-   for crate in whitetext-core hypertxt-h1 hypertxt-h2 hypertxt-security hypertxt-ws hypertxt; do
+   for crate in whitetext-core whitetext-h1 whitetext-h2 hypertxt-security hypertxt-ws hypertxt; do
      cargo publish --package "$crate" --allow-dirty --locked \
        --registry crates-io --no-verify --target-dir "$release_tmp/target"
    done
@@ -265,5 +265,5 @@ same staged archives:
    exercises the OIDC upload. See the
    [crates.io documentation](https://crates.io/docs/trusted-publishing).
 
-A crate added to `RELEASE_CRATES` later (such as `hypertxt-h3`) repeats the
+A crate added to `RELEASE_CRATES` later (such as `whitetext-h3`) repeats the
 bootstrap for its first version.

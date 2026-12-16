@@ -1,5 +1,5 @@
 //! `h1_request_head` and `h1_response_head`: the HTTP/1.1 head parsers of
-//! `hypertxt-h1`, their writers and the body framing rules.
+//! `whitetext-h1`, their writers and the body framing rules.
 //!
 //! Input: a limits selector byte, then the bytes to parse.
 //!
@@ -9,11 +9,11 @@
 //! must never let `Content-Length` and `Transfer-Encoding` both frame the
 //! body (request smuggling, RFC 9112 §6.3).
 
-use hypertxt_h1::framing::{Framing, request_framing, response_framing, response_has_body};
-use hypertxt_h1::parse::{parse_request, parse_response};
-use hypertxt_h1::write::{TargetForm, write_request_head, write_response_head};
-use hypertxt_h1::{Error, Limits};
 use whitetext_core::{HeaderMap, HeaderName, HeaderValue, Method, RequestHead, ResponseHead};
+use whitetext_h1::framing::{Framing, request_framing, response_framing, response_has_body};
+use whitetext_h1::parse::{parse_request, parse_response};
+use whitetext_h1::write::{TargetForm, write_request_head, write_response_head};
+use whitetext_h1::{Error, Limits};
 
 use crate::h1_limits;
 

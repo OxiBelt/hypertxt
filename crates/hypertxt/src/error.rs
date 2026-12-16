@@ -18,19 +18,19 @@ pub enum ErrorKind {
     /// The HTTP/1.1 layer refused the peer's input or the caller's
     /// message.
     #[cfg(feature = "h1")]
-    Http1(hypertxt_h1::Error),
+    Http1(whitetext_h1::Error),
     /// The HTTP/2 connection failed: the peer broke the protocol, or ended
     /// the connection with an error.
     #[cfg(feature = "h2")]
-    Http2(hypertxt_h2::ConnectionError),
+    Http2(whitetext_h2::ConnectionError),
     /// The HTTP/2 stream of the exchange was reset with this error code,
     /// by the peer or because it broke the protocol on the stream. A
     /// request refused with `REFUSED_STREAM` was not processed.
     #[cfg(feature = "h2")]
-    Http2Stream(hypertxt_h2::frame::ErrorCode),
+    Http2Stream(whitetext_h2::frame::ErrorCode),
     /// The HTTP/2 layer refused to send the caller's message.
     #[cfg(feature = "h2")]
-    Http2Send(hypertxt_h2::SendError),
+    Http2Send(whitetext_h2::SendError),
     /// The target URI is invalid or has no authority.
     InvalidUri,
     /// The URI scheme is not supported: only `http` (and `ws` for
@@ -105,22 +105,22 @@ impl From<io::Error> for Error {
 }
 
 #[cfg(feature = "h1")]
-impl From<hypertxt_h1::Error> for Error {
-    fn from(error: hypertxt_h1::Error) -> Self {
+impl From<whitetext_h1::Error> for Error {
+    fn from(error: whitetext_h1::Error) -> Self {
         Self::new(ErrorKind::Http1(error))
     }
 }
 
 #[cfg(feature = "h2")]
-impl From<hypertxt_h2::ConnectionError> for Error {
-    fn from(error: hypertxt_h2::ConnectionError) -> Self {
+impl From<whitetext_h2::ConnectionError> for Error {
+    fn from(error: whitetext_h2::ConnectionError) -> Self {
         Self::new(ErrorKind::Http2(error))
     }
 }
 
 #[cfg(feature = "h2")]
-impl From<hypertxt_h2::SendError> for Error {
-    fn from(error: hypertxt_h2::SendError) -> Self {
+impl From<whitetext_h2::SendError> for Error {
+    fn from(error: whitetext_h2::SendError) -> Self {
         Self::new(ErrorKind::Http2Send(error))
     }
 }

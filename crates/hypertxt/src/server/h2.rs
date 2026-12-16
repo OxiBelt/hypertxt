@@ -11,10 +11,6 @@ use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use hypertxt_h2::frame::{ErrorCode, StreamId};
-#[cfg(feature = "priority")]
-use hypertxt_h2::priority::{Priority, PriorityParams, Scheduler};
-use hypertxt_h2::{Connection, Event};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, Sleep, sleep_until};
@@ -22,6 +18,10 @@ use whitetext_core::{
     HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
     StatusCode,
 };
+use whitetext_h2::frame::{ErrorCode, StreamId};
+#[cfg(feature = "priority")]
+use whitetext_h2::priority::{Priority, PriorityParams, Scheduler};
+use whitetext_h2::{Connection, Event};
 
 use super::{Config, Service};
 use crate::body::Body;

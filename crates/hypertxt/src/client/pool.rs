@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use hypertxt_h1::conn::ClientConnection;
 use tokio::net::TcpStream;
+use whitetext_h1::conn::ClientConnection;
 
 /// A host and port.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

@@ -42,8 +42,8 @@ DEV = "0.0.0-dev"
 # The released crates, in publication (dependency) order.
 RELEASE_CRATES = (
     "whitetext-core",
-    "hypertxt-h1",
-    "hypertxt-h2",
+    "whitetext-h1",
+    "whitetext-h2",
     "hypertxt-security",
     "hypertxt-ws",
     "hypertxt",

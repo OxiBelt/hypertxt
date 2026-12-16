@@ -112,13 +112,13 @@ mod websocket;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hypertxt_h1::Limits;
-use hypertxt_h1::conn::ClientConnection;
 use tokio::net::TcpStream;
 use whitetext_core::{
     HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead, Scheme, Uri,
     Version,
 };
+use whitetext_h1::Limits;
+use whitetext_h1::conn::ClientConnection;
 
 use crate::body::Body;
 use crate::error::{Error, ErrorKind};
@@ -207,7 +207,7 @@ struct Config {
     user_agent: Option<HeaderValue>,
     /// The HTTP/2 settings, when requests use `h2c` with prior knowledge.
     #[cfg(feature = "h2")]
-    http2: Option<hypertxt_h2::Config>,
+    http2: Option<whitetext_h2::Config>,
     /// Answers `401` challenges.
     #[cfg(feature = "auth")]
     authenticator: Option<auth::Shared>,
@@ -316,7 +316,7 @@ impl Builder {
     /// (RFC 8336 §2.2), so `Config::initial_origin` is cleared.
     #[cfg(feature = "h2")]
     #[cfg_attr(not(feature = "origin-frame"), allow(unused_mut))]
-    pub fn http2_config(mut self, mut config: hypertxt_h2::Config) -> Self {
+    pub fn http2_config(mut self, mut config: whitetext_h2::Config) -> Self {
         #[cfg(feature = "origin-frame")]
         {
             config.initial_origin = None;
@@ -715,8 +715,8 @@ impl Client {
                 || head.headers.contains(HeaderName::CONTENT_LENGTH)
                 || head.headers.contains(HeaderName::TRANSFER_ENCODING))
         {
-            return Err(hypertxt_h1::Error::from(hypertxt_h1::ErrorKind::User(
-                hypertxt_h1::UserError::InvalidHead,
+            return Err(whitetext_h1::Error::from(whitetext_h1::ErrorKind::User(
+                whitetext_h1::UserError::InvalidHead,
             ))
             .into());
         }
@@ -761,7 +761,7 @@ impl Client {
             io: stream,
             conn: ClientConnection::with_options(
                 self.inner.config.limits,
-                hypertxt_h1::write::TargetForm::Origin,
+                whitetext_h1::write::TargetForm::Origin,
             ),
         })
     }
@@ -771,7 +771,7 @@ impl Client {
 mod tests {
     #[test]
     fn h2c_ignores_origin_frames() {
-        let mut config = hypertxt_h2::Config::default();
+        let mut config = whitetext_h2::Config::default();
         config.initial_origin = Some("https://example.com".into());
         let builder = super::Client::builder().http2_config(config);
         let http2 = builder.config.http2.as_ref();

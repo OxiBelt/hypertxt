@@ -100,7 +100,7 @@ class MetadataTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory)
             copy_metadata(tree)
-            manifest = tree / "crates" / "hypertxt-h3" / "Cargo.toml"
+            manifest = tree / "crates" / "whitetext-h3" / "Cargo.toml"
             manifest.write_text(
                 manifest.read_text().replace("publish.workspace = true", "publish = true")
             )

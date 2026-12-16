@@ -3,8 +3,6 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use hypertxt_h1::conn::{ServerConnection, ServerEvent};
-use hypertxt_h1::framing::{Framing, request_framing, response_has_body};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
@@ -12,6 +10,8 @@ use whitetext_core::{
     HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead,
     StatusCode,
 };
+use whitetext_h1::conn::{ServerConnection, ServerEvent};
+use whitetext_h1::framing::{Framing, request_framing, response_has_body};
 
 use super::{Config, Service, Upgraded};
 use crate::body::{Body, BodySender, Frame};
@@ -31,7 +31,7 @@ type Handler<'a> = Pin<Box<dyn Future<Output = Response<Body>> + Send + 'a>>;
 /// transport if it switched protocols.
 ///
 /// `io` is any transport, such as a TCP or TLS stream. Peer errors are
-/// answered with the status [`hypertxt_h1::Error::status`] suggests
+/// answered with the status [`whitetext_h1::Error::status`] suggests
 /// before the connection closes, and also returned.
 pub async fn serve_connection<'a, T, S>(
     #[cfg_attr(not(feature = "h2"), allow(unused_mut))] mut io: T,
@@ -46,7 +46,7 @@ where
     let prefix = match &config.http2 {
         Some(h2_config) => match sniff(&mut io, config).await? {
             Sniffed::Http2(input) => {
-                let conn = hypertxt_h2::Connection::server(h2_config.clone());
+                let conn = whitetext_h2::Connection::server(h2_config.clone());
                 super::h2::serve(io, service, config, conn, &input).await?;
                 return Ok(None);
             }
@@ -106,7 +106,7 @@ enum Sniffed {
 /// and for the rest of the preface the head timeout.
 #[cfg(feature = "h2")]
 async fn sniff<T: AsyncRead + Unpin>(io: &mut T, config: &Config) -> Result<Sniffed, Error> {
-    let preface = hypertxt_h2::frame::PREFACE;
+    let preface = whitetext_h2::frame::PREFACE;
     let mut input = Vec::new();
     let mut chunk = vec![0; READ_BUF];
     let mut deadline = config.keep_alive_timeout.map(|t| Instant::now() + t);
@@ -167,7 +167,7 @@ struct Driver<'a, T> {
     /// The HTTP/2 connection that takes over once the 101 response to an
     /// `Upgrade: h2c` request is sent.
     #[cfg(feature = "h2")]
-    h2_upgrade: Option<hypertxt_h2::Connection>,
+    h2_upgrade: Option<whitetext_h2::Connection>,
 }
 
 enum Pending {
@@ -304,7 +304,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         if !head.headers.contains(HeaderName::UPGRADE) {
             return false;
         }
-        let Ok(conn) = hypertxt_h2::Connection::server_upgraded(h2_config.clone(), head.clone())
+        let Ok(conn) = whitetext_h2::Connection::server_upgraded(h2_config.clone(), head.clone())
         else {
             return false;
         };
@@ -363,7 +363,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         }
     }
 
-    fn on_peer_error(&mut self, error: hypertxt_h1::Error) -> Result<(), Error> {
+    fn on_peer_error(&mut self, error: whitetext_h1::Error) -> Result<(), Error> {
         if !error.is_peer() {
             return Err(error.into());
         }
@@ -540,8 +540,8 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         if status.is_informational() && !switching {
             // A service answers with its final response; an interim one
             // would leave the request unanswered.
-            return self.internal_error(hypertxt_h1::Error::from(hypertxt_h1::ErrorKind::User(
-                hypertxt_h1::UserError::InvalidHead,
+            return self.internal_error(whitetext_h1::Error::from(whitetext_h1::ErrorKind::User(
+                whitetext_h1::UserError::InvalidHead,
             )));
         }
         let has_body = response_has_body(&self.request_method, status);
@@ -586,7 +586,7 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
 
     /// Answers a response the service made invalid for HTTP/1.1 with 500
     /// and closes.
-    fn internal_error(&mut self, error: hypertxt_h1::Error) -> Result<(), Error> {
+    fn internal_error(&mut self, error: whitetext_h1::Error) -> Result<(), Error> {
         let mut head = ResponseHead::new(StatusCode::INTERNAL_SERVER_ERROR);
         head.headers
             .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(0));

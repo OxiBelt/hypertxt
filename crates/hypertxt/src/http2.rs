@@ -3,7 +3,7 @@
 //!
 //! A driver runs one connection in one task. It polls the transport, the
 //! streams' bodies and handlers together, then moves what became ready
-//! through the sans-I/O `hypertxt_h2::Connection`.
+//! through the sans-I/O `whitetext_h2::Connection`.
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -12,11 +12,11 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use hypertxt_h2::Connection;
-use hypertxt_h2::frame::StreamId;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::mpsc;
 use whitetext_core::HeaderMap;
+use whitetext_h2::Connection;
+use whitetext_h2::frame::StreamId;
 
 use crate::body::{Body, BodySender, Frame};
 use crate::error::{Error, ErrorKind};
@@ -481,7 +481,7 @@ pub(crate) async fn forward(mut body: Body, tx: mpsc::Sender<Item>) {
 }
 
 /// The error for a stream reset with `code`.
-pub(crate) fn reset_error(code: hypertxt_h2::frame::ErrorCode) -> Error {
+pub(crate) fn reset_error(code: whitetext_h2::frame::ErrorCode) -> Error {
     Error::new(ErrorKind::Http2Stream(code))
 }
 

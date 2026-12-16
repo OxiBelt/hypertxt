@@ -370,26 +370,12 @@ dependencies = [
 name = "hypertxt-fuzz"
 version = "0.0.0"
 dependencies = [
- "hypertxt-h1",
- "hypertxt-h2",
  "hypertxt-security",
  "hypertxt-ws",
  "libfuzzer-sys",
  "whitetext-core",
-]
-
-[[package]]
-name = "hypertxt-h1"
-version = "0.0.0-dev"
-dependencies = [
- "whitetext-core",
-]
-
-[[package]]
-name = "hypertxt-h2"
-version = "0.0.0-dev"
-dependencies = [
- "whitetext-core",
+ "whitetext-h1",
+ "whitetext-h2",
 ]
 
 [[package]]
@@ -807,6 +793,20 @@ dependencies = [
 [[package]]
 name = "whitetext-core"
 version = "0.0.0-dev"
+
+[[package]]
+name = "whitetext-h1"
+version = "0.0.0-dev"
+dependencies = [
+ "whitetext-core",
+]
+
+[[package]]
+name = "whitetext-h2"
+version = "0.0.0-dev"
+dependencies = [
+ "whitetext-core",
+]
 
 [[package]]
 name = "wnaf"

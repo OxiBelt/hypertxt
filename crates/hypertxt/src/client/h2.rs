@@ -4,7 +4,7 @@
 //! A connection runs in a task of its own, which takes requests through a
 //! channel. The task polls the transport, the request bodies and the
 //! callers together, and moves what became ready through the sans-I/O
-//! `hypertxt_h2::Connection`. Requests beyond the server's concurrency
+//! `whitetext_h2::Connection`. Requests beyond the server's concurrency
 //! limit wait in the task until a stream closes.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -14,12 +14,12 @@ use std::sync::Mutex;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use hypertxt_h2::frame::{ErrorCode, StreamId};
-use hypertxt_h2::{Connection, Event, SendError};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, Sleep, sleep_until};
 use whitetext_core::{HeaderMap, HeaderName, Method, RequestHead, Response, ResponseHead};
+use whitetext_h2::frame::{ErrorCode, StreamId};
+use whitetext_h2::{Connection, Event, SendError};
 
 use super::OnInformational;
 use super::pool::Key;
@@ -58,7 +58,7 @@ enum Outcome {
 #[derive(Clone, Debug)]
 pub(super) struct Connector {
     pub(super) connect_timeout: Option<Duration>,
-    pub(super) config: hypertxt_h2::Config,
+    pub(super) config: whitetext_h2::Config,
     pub(super) idle_timeout: Duration,
     /// Where alternative services that `ALTSVC` frames advertise go.
     #[cfg(feature = "alt-svc")]

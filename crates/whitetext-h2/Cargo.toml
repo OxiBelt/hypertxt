@@ -1,5 +1,5 @@
 [package]
-name = "hypertxt-h2"
+name = "whitetext-h2"
 description = "The HTTP/2 low-level connection layer of hypertxt, over TLS (h2) and cleartext (h2c)"
 version.workspace = true
 edition.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 # Released by scripts/release/release_contract.py (RELEASE_CRATES).
 publish.workspace = true
-documentation = "https://docs.rs/hypertxt-h2"
+documentation = "https://docs.rs/whitetext-h2"
 readme = "README.md"
 keywords = ["http", "http2", "h2", "h2c"]
 categories = ["network-programming", "web-programming::http-client", "web-programming::http-server"]

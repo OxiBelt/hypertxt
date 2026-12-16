@@ -25,8 +25,8 @@
 //! | `iri` | `iri` | Internationalized Resource Identifiers (RFC 3987) |
 //! | `origin` | `origin` | The Web origin concept and the `Origin` field (RFC 6454) |
 //!
-//! The protocol crates (`hypertxt-h1`, `hypertxt-h2` and later
-//! `hypertxt-h3`) map their wire formats onto these types, so code written
+//! The protocol crates (`whitetext-h1`, `whitetext-h2` and later
+//! `whitetext-h3`) map their wire formats onto these types, so code written
 //! against them does not depend on the negotiated HTTP version.
 //!
 //! The types validate what they hold against the rules that every HTTP
