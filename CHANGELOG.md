@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with `h1` and the `proxy-status` feature,
+  `proxy_status::error_type` maps a client error to the proxy error type
+  that describes it (RFC 9209 §2.3), and `proxy_status::error_response`
+  builds the answer of a gateway that could not forward a request: the
+  error type's recommended status and a `Proxy-Status` member with
+  `error`, without the error's message.
 - `whitetext-core`: the `Proxy-Status` field (RFC 9209) with the
   `next-hop-aliases` parameter (RFC 9532), in the `proxy_status` module and
   feature (needs `sf`; passed on by `whitetext`, off by default):
