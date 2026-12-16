@@ -6,6 +6,16 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with the `cache` and `cache-status` features,
+  `client::MemoryCache::cache_status(name)` makes the client's cache add its
+  `Cache-Status` member (RFC 9211) to each response, after those of the caches
+  before: `hit` with the `ttl` left (negative when stale) for a stored
+  response, including one served while it revalidates or because the server
+  failed; else `fwd` (`uri-miss`, `vary-miss`, `stale`, `request` when the
+  request's directives refused a fresh response, `method`, `bypass` for
+  requests with their own preconditions or `Range`), `fwd-status=304` for a
+  revalidation, the `ttl` of a response it may store, and `stored`. The `504`
+  that the cache makes for `only-if-cached` gets no member.
 - `whitetext-core`: the `Cache-Status` field (RFC 9211) in the
   `cache_status` module and feature (which enables `sf`; passed through by
   `whitetext`), and `HeaderName` constants for the fields of RFC 9211, RFC

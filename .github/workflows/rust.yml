@@ -65,6 +65,7 @@ jobs:
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,cache --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,immutable --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,stale-content --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,cache,cache-status --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features security --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,basic --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,bearer --locked -- -D warnings
@@ -196,6 +197,7 @@ jobs:
           cargo test -p whitetext --no-default-features --features h1,incremental --locked
           cargo test -p whitetext --no-default-features --features h1,immutable --locked
           cargo test -p whitetext --no-default-features --features h1,stale-content --locked
+          cargo test -p whitetext --no-default-features --features h1,cache,cache-status --locked
           cargo test -p whitetext --no-default-features --features h1,basic --locked
           cargo test -p whitetext --no-default-features --features h1,bearer --locked
           cargo test -p whitetext --no-default-features --features h1,digest-auth,rustcrypto --locked
