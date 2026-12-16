@@ -667,7 +667,7 @@ the `whitetext` crate passes through and extends with the Tokio side.
 
 | Feature | Module | Contents | Status |
 |---|---|---|---|
-| `forwarded` | `forwarded` | The `Forwarded` field (RFC 7239): elements with `for`, `by`, `host`, `proto` and extension parameters, node identifiers (IPv4, bracketed IPv6, `unknown`, obfuscated names and ports), lists over several field lines, appending an element as a new line; a malformed value or a repeated parameter invalidates the field | Done (sans-I/O) |
+| `forwarded` | `forwarded` | The `Forwarded` field (RFC 7239): elements with `for`, `by`, `host`, `proto` and extension parameters, node identifiers (IPv4, bracketed IPv6, `unknown`, obfuscated names and ports), lists over several field lines, appending an element as a new line; a malformed value or a repeated parameter invalidates the field. Tokio: `server::Builder::forwarded` with a `server::Forwarding` that sets what `for` and `by` disclose of the connection's addresses (nothing, `unknown`, a new obfuscated identifier per request, the IP address, or the address and port), `host`, `proto` and whether the incoming field is kept | Done |
 
 
 WebDAV (RFC 4918) and its binding extensions (RFC 5842) follow the same

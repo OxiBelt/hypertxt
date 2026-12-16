@@ -18,6 +18,10 @@
 //! (RFC 9218): the client's `Priority` field and `PRIORITY_UPDATE` frames,
 //! refined by a `Priority` field the service sets in the response.
 //!
+//! With the `forwarded` feature, [`Builder::forwarded`] adds an element
+//! for the connection to the `Forwarded` field of every request (RFC
+//! 7239), as a reverse proxy in front of other servers does.
+//!
 //! With the `query` feature, [`query`] checks QUERY requests (RFC 10008)
 //! and builds the responses that refuse them.
 //!
@@ -85,6 +89,8 @@ mod conn;
 mod digest;
 #[cfg(feature = "early-data")]
 mod early_data;
+#[cfg(feature = "forwarded")]
+mod forwarded;
 #[cfg(feature = "h2")]
 mod h2;
 mod informational;
@@ -130,6 +136,8 @@ pub use conn::serve_connection;
 pub use digest::{DEFAULT_MAX_NONCES, NONCE_COUNT_WINDOW, RequireDigest};
 #[cfg(feature = "early-data")]
 pub use early_data::RejectEarlyData;
+#[cfg(feature = "forwarded")]
+pub use forwarded::{Disclose, Forwarding, Incoming};
 pub use informational::Informational;
 #[cfg(feature = "mutual")]
 pub use mutual::{DEFAULT_MAX_MUTUAL_SESSIONS, RequireMutual};
@@ -228,6 +236,9 @@ pub struct Config {
     /// The alternative services advertised, and their field value.
     #[cfg(feature = "alt-svc")]
     pub(crate) alt_svc: Option<(whitetext_core::alt_svc::AltSvc, whitetext_core::HeaderValue)>,
+    /// The `Forwarded` element added to requests (RFC 7239).
+    #[cfg(feature = "forwarded")]
+    pub(crate) forwarded: Option<Forwarding>,
     on_upgrade: Option<UpgradeHook>,
 }
 
@@ -242,6 +253,8 @@ impl Default for Config {
             http2: Some(whitetext_h2::Config::default()),
             #[cfg(feature = "alt-svc")]
             alt_svc: None,
+            #[cfg(feature = "forwarded")]
+            forwarded: None,
             on_upgrade: None,
         }
     }
@@ -258,6 +271,8 @@ impl std::fmt::Debug for Config {
         f.field("http2", &self.http2);
         #[cfg(feature = "alt-svc")]
         f.field("alt_svc", &self.alt_svc.as_ref().map(|(a, _)| a));
+        #[cfg(feature = "forwarded")]
+        f.field("forwarded", &self.forwarded);
         f.field("on_upgrade", &self.on_upgrade.is_some()).finish()
     }
 }
@@ -366,6 +381,22 @@ impl Builder {
         self
     }
 
+    /// Adds an element to the `Forwarded` field of every request before
+    /// the service sees it (RFC 7239), as a reverse proxy that forwards
+    /// the requests does: `for` and `by` name the connection's peer and
+    /// local addresses as [`Forwarding`] says. `None` (the default) leaves
+    /// the field alone, as RFC 7239 §4 asks of proxies that are not
+    /// configured to disclose anything.
+    ///
+    /// [`Server::serve`] knows the addresses; [`serve_connection`] does not
+    /// apply this setting, so its callers call [`Forwarding::apply`] in
+    /// their service with the addresses of their transport.
+    #[cfg(feature = "forwarded")]
+    pub fn forwarded(mut self, forwarding: Option<Forwarding>) -> Self {
+        self.config.forwarded = forwarding;
+        self
+    }
+
     /// Takes over connections that switched protocols. Without a hook,
     /// they are closed.
     pub fn on_upgrade(
@@ -430,7 +461,7 @@ impl Server {
         let service = Arc::new(service);
         let config = Arc::new(self.config);
         loop {
-            let (stream, _) = match self.listener.accept().await {
+            let (stream, peer) = match self.listener.accept().await {
                 Ok(accepted) => accepted,
                 // Errors of one pending connection (RST before accept)
                 // and resource exhaustion are transient.
@@ -444,7 +475,25 @@ impl Server {
             let service = Arc::clone(&service);
             let config = Arc::clone(&config);
             tokio::spawn(async move {
-                let Ok(Some(upgraded)) = serve_connection(stream, &*service, &config).await else {
+                #[cfg(feature = "forwarded")]
+                let served = match &config.forwarded {
+                    Some(forwarding) => {
+                        let service = forwarded::Forwarder {
+                            forwarding: forwarding.clone(),
+                            peer: Some(peer),
+                            local: stream.local_addr().ok(),
+                            inner: service,
+                        };
+                        serve_connection(stream, &service, &config).await
+                    }
+                    None => serve_connection(stream, &*service, &config).await,
+                };
+                #[cfg(not(feature = "forwarded"))]
+                let served = {
+                    let _ = peer;
+                    serve_connection(stream, &*service, &config).await
+                };
+                let Ok(Some(upgraded)) = served else {
                     return;
                 };
                 #[cfg(feature = "ws")]

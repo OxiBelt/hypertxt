@@ -140,6 +140,7 @@ need TLS wait for browntls.
 | Step | Scope | Status |
 |---|---|---|
 | `Forwarded` field | RFC 7239: elements, node identifiers, `forwarded` module (sans-I/O) | Done |
+| `Forwarded` in the server | RFC 7239: `server::Builder::forwarded` adds an element for each connection, parameters configured one by one | Done |
 
 ## HTTP/3
 

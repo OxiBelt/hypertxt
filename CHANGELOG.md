@@ -6,6 +6,15 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with `h1` and the `forwarded` feature,
+  `server::Builder::forwarded` adds a `Forwarded` element (RFC 7239) to
+  every request before the service sees it. `server::Forwarding` sets what
+  `for` and `by` disclose of the connection's peer and local addresses
+  (`server::Disclose`: nothing, `unknown`, a new obfuscated identifier per
+  request, the IP address, or the address and port; `for` is obfuscated by
+  default as §5.2 asks), whether `host` and `proto` are added, and whether
+  the incoming field is kept or removed (`server::Incoming`).
+  `Forwarding::apply` does the same for callers of `serve_connection`.
 - `whitetext-core`: the `Forwarded` field (RFC 7239) in the `forwarded`
   module and feature (passed on by `whitetext`, off by default):
   `Forwarded` lists from one or several field lines, `Element`s with the
