@@ -1,4 +1,4 @@
-# Build configuration of the hypertxt repository (docs/Maintenance.md#cpu-baseline).
+# Build configuration of the whitetext repository (docs/Maintenance.md#cpu-baseline).
 #
 # x86-64 builds target the x86-64-v3 microarchitecture level (AVX2, BMI1,
 # BMI2, FMA, F16C, LZCNT, MOVBE on top of x86-64-v2) as their minimum CPU.
@@ -7,8 +7,8 @@
 # x86-64 CPUs. Other architectures keep their target's default CPU.
 #
 # Cargo applies this file to builds run inside this repository only: it does
-# not reach the builds of crates that depend on hypertxt from crates.io.
-# `hypertxt-core` refuses to compile for x86-64 below x86-64-v3, so those
+# not reach the builds of crates that depend on whitetext from crates.io.
+# `whitetext-core` refuses to compile for x86-64 below x86-64-v3, so those
 # builds must pass the same flag in their own configuration. A
 # `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` environment variable replaces
 # these flags instead of adding to them.

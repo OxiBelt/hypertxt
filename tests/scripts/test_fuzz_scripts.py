@@ -51,16 +51,16 @@ class PlanTests(unittest.TestCase):
 
     def test_changed_sources_select_their_targets(self):
         self.assertEqual(
-            targets(["crates/hypertxt-h2/src/hpack/table.rs"]),
+            targets(["crates/whitetext-h2/src/hpack/table.rs"]),
             {"hpack", "h2_server_conn", "h2_client_conn"},
         )
         self.assertEqual(
-            targets(["crates/hypertxt-h1/src/chunked.rs"]),
+            targets(["crates/whitetext-h1/src/chunked.rs"]),
             {"h1_chunked", "h1_server_conn", "h1_client_conn"},
         )
 
     def test_core_changes_select_the_targets_built_on_core(self):
-        selected = targets(["crates/hypertxt-core/src/uri.rs"])
+        selected = targets(["crates/whitetext-core/src/uri.rs"])
         self.assertIn("core_types", selected)
         self.assertIn("h1_request_head", selected)
         self.assertIn("h2_server_conn", selected)
@@ -75,7 +75,7 @@ class PlanTests(unittest.TestCase):
 
     def test_crate_manifest_selects_that_crates_targets(self):
         self.assertEqual(
-            targets(["crates/hypertxt-h2/Cargo.toml"]),
+            targets(["crates/whitetext-h2/Cargo.toml"]),
             {"h2_frame", "hpack", "h2_server_conn", "h2_client_conn"},
         )
 
@@ -92,7 +92,7 @@ class PlanTests(unittest.TestCase):
 
     def test_unrelated_change_selects_nothing(self):
         self.assertEqual(PLAN.matrix("target", ["README.md"], None), {"include": []})
-        self.assertEqual(PLAN.matrix("target", ["crates/hypertxt/src/lib.rs"], None), {"include": []})
+        self.assertEqual(PLAN.matrix("target", ["crates/whitetext/src/lib.rs"], None), {"include": []})
         self.assertEqual(json.dumps({"include": []}, separators=(",", ":")), '{"include":[]}')
 
     def test_target_filter(self):
@@ -125,7 +125,7 @@ class CheckTests(unittest.TestCase):
 
     def test_patterns_that_match_nothing_are_reported(self):
         text = (PLAN.FUZZ / "targets.toml").read_text()
-        text = text.replace('sources = ["crates/hypertxt-h2/src/frame/**"]', 'sources = ["crates/gone/**"]')
+        text = text.replace('sources = ["crates/whitetext-h2/src/frame/**"]', 'sources = ["crates/gone/**"]')
         errors = self.check_with(text)
         self.assertIn("h2_frame: pattern 'crates/gone/**' matches no file", errors)
 

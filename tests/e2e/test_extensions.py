@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import e2e  # noqa: E402
 import extensions  # noqa: E402
 
-PEER_SRC = e2e.ROOT / "crates" / "hypertxt-e2e" / "src"
+PEER_SRC = e2e.ROOT / "crates" / "whitetext-e2e" / "src"
 
 
 def curl_output(body: str, status: int, version: str = "1.1",
@@ -40,11 +40,11 @@ class StepsTest(unittest.TestCase):
 
     def test_suites_have_profiles(self) -> None:
         self.assertEqual(set(extensions.SUITE_PROFILES), set(e2e.SUITES))
-        for profile in (*extensions.SUITE_PROFILES.values(), extensions.HYPERTXT_PROFILE):
+        for profile in (*extensions.SUITE_PROFILES.values(), extensions.WHITETEXT_PROFILE):
             self.assertIn(profile, extensions.PROFILES)
 
     def test_peer_runs_the_same_steps(self) -> None:
-        """`hypertxt-e2e dav-client` reports the steps of `STEPS`, in order."""
+        """`whitetext-e2e dav-client` reports the steps of `STEPS`, in order."""
         source = (PEER_SRC / "webdav.rs").read_text()
         run = source[source.index("async fn run("):source.index("async fn properties(")]
         locks = source[source.index("async fn locks("):source.index("async fn expect(")]
@@ -62,7 +62,7 @@ class StepsTest(unittest.TestCase):
         self.assertIn(f'PATH: &str = "{extensions.HINTS_PATH}";', hints)
         webdav = (PEER_SRC / "webdav.rs").read_text()
         self.assertIn(f'NAMESPACE: &str = "{extensions.NAMESPACE}";', webdav)
-        self.assertIn('CONTENT: &str = "hypertxt-e2e\\n";', webdav)
+        self.assertIn('CONTENT: &str = "whitetext-e2e\\n";', webdav)
         self.assertEqual(extensions.CONTENT, e2e.BODY)
 
 
@@ -128,17 +128,17 @@ class CurlSessionTest(unittest.TestCase):
         self.assertIsNone(extensions.check_webdav("curl", "basic", 0, names, ""))
         failure = extensions.check_webdav("curl", "class2", 0, names, "")
         self.assertIn("after mkcol, put", failure)
-        failure = extensions.check_webdav("hypertxt", "basic", 1, "mkcol\n", "step put failed")
-        self.assertEqual(failure, "hypertxt exited with 1 after mkcol: step put failed")
+        failure = extensions.check_webdav("whitetext", "basic", 1, "mkcol\n", "step put failed")
+        self.assertEqual(failure, "whitetext exited with 1 after mkcol: step put failed")
 
 
 class HintsTest(unittest.TestCase):
-    def test_hypertxt_output(self) -> None:
+    def test_whitetext_output(self) -> None:
         output = f"{extensions.HINTS}{extensions.CONTENT}\n2"
-        self.assertIsNone(extensions.check_hints("hypertxt", "2", 0, output, ""))
-        self.assertIn("HTTP/1.1", extensions.check_hints("hypertxt", "1.1", 0, output, ""))
+        self.assertIsNone(extensions.check_hints("whitetext", "2", 0, output, ""))
+        self.assertIn("HTTP/1.1", extensions.check_hints("whitetext", "1.1", 0, output, ""))
         output = f"{extensions.CONTENT}\n2"
-        self.assertIn("expected", extensions.check_hints("hypertxt", "2", 0, output, ""))
+        self.assertIn("expected", extensions.check_hints("whitetext", "2", 0, output, ""))
 
     def test_curl_output(self) -> None:
         link = extensions.HINTS_LINK
@@ -194,13 +194,13 @@ class FakeRun:
         output = curl_output(body, step.statuses[0], version, token, dav="1, 2")
         return 0, output, ""
 
-    def start_hypertxt_server(self, protocol: str) -> str:
+    def start_whitetext_server(self, protocol: str) -> str:
         self.calls.append(("start", protocol))
-        return f"hypertxt-{protocol}"
+        return f"whitetext-{protocol}"
 
-    def start_hypertxt_dav_server(self, protocol: str) -> str:
+    def start_whitetext_dav_server(self, protocol: str) -> str:
         self.calls.append(("start-dav", protocol))
-        return f"hypertxt-dav-{protocol}"
+        return f"whitetext-dav-{protocol}"
 
 
 class ScenarioTest(unittest.TestCase):
@@ -217,7 +217,7 @@ class ScenarioTest(unittest.TestCase):
             for scenario in webdav:
                 expected = (
                     extensions.SUITE_PROFILES[suite] if scenario.server == "peer"
-                    else extensions.HYPERTXT_PROFILE
+                    else extensions.WHITETEXT_PROFILE
                 )
                 self.assertEqual(scenario.profile, expected)
 
@@ -235,22 +235,22 @@ class ScenarioTest(unittest.TestCase):
                 self.assertEqual((status, errors), (0, ""), scenario.name)
                 expected = [step.name for step in extensions.steps(scenario.profile)]
                 self.assertEqual(output.split(), expected)
-        self.assertEqual(servers, {"dav:h2c": "hypertxt-dav-h2c", "h2c": "hypertxt-h2c"})
+        self.assertEqual(servers, {"dav:h2c": "whitetext-dav-h2c", "h2c": "whitetext-h2c"})
         clients = [call for call in fake.calls if call[0] == "client"]
-        image = e2e.hypertxt_image("amd64")
+        image = e2e.whitetext_image("amd64")
         self.assertEqual(clients, [
-            ("client", image, "dav-client", "h2c", "http://server:8080/dav/hypertxt-h2c/",
+            ("client", image, "dav-client", "h2c", "http://server:8080/dav/whitetext-h2c/",
              "class2"),
             ("client", image, "dav-client", "h2c",
-             "http://hypertxt-dav-h2c:8080/hypertxt-h2c/", "class2"),
+             "http://whitetext-dav-h2c:8080/whitetext-h2c/", "class2"),
             ("client", image, "hints", "h2c", "http://server:8080/hints"),
-            ("client", image, "hints", "h2c", "http://hypertxt-h2c:8080/hints"),
+            ("client", image, "hints", "h2c", "http://whitetext-h2c:8080/hints"),
         ])
         urls = {call[3] for call in fake.calls if call[0] == "curl"}
         self.assertIn("http://server:8080/dav/curl-h2c/a.txt", urls)
-        self.assertIn("http://hypertxt-dav-h2c:8080/curl-h2c/a.txt", urls)
+        self.assertIn("http://whitetext-dav-h2c:8080/curl-h2c/a.txt", urls)
         self.assertIn("http://server:8080/hints", urls)
-        self.assertIn("http://hypertxt-h2c:8080/hints", urls)
+        self.assertIn("http://whitetext-h2c:8080/hints", urls)
 
     def test_hints_only_where_the_peer_sends_them(self) -> None:
         peer = {
@@ -264,13 +264,13 @@ class PeerConfigTest(unittest.TestCase):
     def test_nginx_serves_webdav_in_every_server(self) -> None:
         """Every server that answers itself, not the WebSocket proxy."""
         config = (e2e.PEER_DIR / "nginx.conf").read_text()
-        servers = config.count('location / { return 200 "hypertxt-e2e\\n"; }')
+        servers = config.count('location / { return 200 "whitetext-e2e\\n"; }')
         self.assertEqual(servers, 3)
-        self.assertEqual(config.count("include hypertxt-e2e-dav.conf;"), servers)
+        self.assertEqual(config.count("include whitetext-e2e-dav.conf;"), servers)
         dav = (e2e.PEER_DIR / "nginx-dav.conf").read_text()
         self.assertIn(f"location {extensions.PEER_DAV_PATH} {{", dav)
         dockerfile = (e2e.PEER_DIR / "nginx.Dockerfile").read_text()
-        self.assertIn("COPY nginx-dav.conf /etc/nginx/hypertxt-e2e-dav.conf", dockerfile)
+        self.assertIn("COPY nginx-dav.conf /etc/nginx/whitetext-e2e-dav.conf", dockerfile)
 
     def test_httpd_sends_early_hints(self) -> None:
         config = (e2e.PEER_DIR / "httpd.conf").read_text()
@@ -283,7 +283,7 @@ class PeerConfigTest(unittest.TestCase):
 
     def test_httpd_serves_webdav(self) -> None:
         config = (e2e.PEER_DIR / "httpd.conf").read_text()
-        directory = f"/usr/local/apache2/hypertxt-e2e{extensions.PEER_DAV_PATH.rstrip('/')}"
+        directory = f"/usr/local/apache2/whitetext-e2e{extensions.PEER_DAV_PATH.rstrip('/')}"
         self.assertIn(f"<Directory {directory}>\n    Dav On\n</Directory>", config)
         self.assertIn("LoadModule dav_fs_module", config)
 

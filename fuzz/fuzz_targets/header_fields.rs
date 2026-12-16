@@ -2,4 +2,4 @@
 
 use libfuzzer_sys::fuzz_target;
 
-fuzz_target!(|data: &[u8]| hypertxt_fuzz::header_fields(data));
+fuzz_target!(|data: &[u8]| whitetext_fuzz::header_fields(data));

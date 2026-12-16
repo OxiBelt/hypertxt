@@ -2,13 +2,13 @@
 
 They cover conditional requests, ranges, redirects, content negotiation,
 HTTP/1.0 requests and the client cache (RFC 9110, RFC 9111, RFC 1945), for
-the cleartext protocols hypertxt has:
+the cleartext protocols whitetext has:
 
-- `hypertxt -> <suite>` and `hypertxt -> hypertxt`: the `hypertxt-e2e
+- `whitetext -> <suite>` and `whitetext -> whitetext`: the `whitetext-e2e
   semantics-client` checks against the suite's server and against the
-  hypertxt semantics server. Both serve `/e2e.txt` with validators and
+  whitetext semantics server. Both serve `/e2e.txt` with validators and
   ranges and redirect `/redirect` to it;
-- `curl -> hypertxt`: curl requests to the hypertxt semantics server, one
+- `curl -> whitetext`: curl requests to the whitetext semantics server, one
   scenario per entry of `CURL_CHECKS`.
 
 `e2e.py run` calls `run()` after the plain scenarios.
@@ -22,9 +22,9 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 # The body of `/e2e.txt`, the same as the plain scenarios'.
-BODY = "hypertxt-e2e\n"
+BODY = "whitetext-e2e\n"
 # The semantics server's port and its entity tag and modification time of
-# `/e2e.txt` (crates/hypertxt-e2e/src/semantics.rs).
+# `/e2e.txt` (crates/whitetext-e2e/src/semantics.rs).
 PORT = 8090
 ETAG = '"e2e-1"'
 LAST_MODIFIED = "Thu, 01 Jan 2026 00:00:00 GMT"
@@ -190,7 +190,7 @@ def protocols_of(check: CurlCheck) -> tuple[str, ...]:
 def curl_checks(protocol: str) -> list[tuple[str, CurlCheck]]:
     """The curl checks of a protocol, with their scenario names."""
     return [
-        (f"curl -> hypertxt ({protocol}, semantics {check.name})", check)
+        (f"curl -> whitetext ({protocol}, semantics {check.name})", check)
         for check in CURL_CHECKS
         if protocol in protocols_of(check)
     ]
@@ -202,8 +202,8 @@ def scenario_names(suite: str, protocols: list[str]) -> list[str]:
     for protocol in protocols:
         if protocol not in CLEARTEXT:
             continue
-        names.append(f"hypertxt -> {suite} ({protocol}, semantics)")
-        names.append(f"hypertxt -> hypertxt ({protocol}, semantics)")
+        names.append(f"whitetext -> {suite} ({protocol}, semantics)")
+        names.append(f"whitetext -> whitetext ({protocol}, semantics)")
         names.extend(name for name, _ in curl_checks(protocol))
     return names
 
@@ -230,7 +230,7 @@ def run(
     """Run the semantics scenarios of a suite; return the failures.
 
     `current` is the run (`e2e.Run`), `ports` the suite's ports, `protocols`
-    the harness's protocol table and `image` the `hypertxt-e2e` image.
+    the harness's protocol table and `image` the `whitetext-e2e` image.
     """
     failures = 0
 
@@ -257,10 +257,10 @@ def run(
         names = scenario_names(suite, [protocol])
         if spec.capability not in capabilities:
             for name in names:
-                log(f"PENDING {name}: hypertxt does not implement {spec.description} yet")
+                log(f"PENDING {name}: whitetext does not implement {spec.description} yet")
             continue
 
-        # hypertxt against the suite's server.
+        # whitetext against the suite's server.
         client = docker(
             "run", "--rm", "--network", current.network, image,
             "semantics-client", spec.capability,
@@ -269,7 +269,7 @@ def run(
         result(names[0], None if client.returncode == 0 else
                f"{client.stdout.strip()} {client.stderr.strip()}".strip())
 
-        # The hypertxt semantics server, for hypertxt and for curl.
+        # The whitetext semantics server, for whitetext and for curl.
         host = f"semantics-{protocol}"
         try:
             current.start_server(image, host, "semantics-server", spec.capability, str(PORT))

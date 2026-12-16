@@ -6,9 +6,9 @@
 //! field serializes to a value that parses again to equal templates, each
 //! of which expands to a `Link` that serializes to a valid field value.
 
-use hypertxt_core::link;
-use hypertxt_core::link_template::{self, LinkTemplate};
-use hypertxt_core::uri_template::{UriTemplate, Value, Variables};
+use whitetext_core::link;
+use whitetext_core::link_template::{self, LinkTemplate};
+use whitetext_core::uri_template::{UriTemplate, Value, Variables};
 
 /// The expansion limit, small enough that repeated long values reach it.
 const MAX_LEN: usize = 4096;
