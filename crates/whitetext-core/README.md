@@ -19,10 +19,11 @@ Values (RFC 9651), `ext-value`, extended parameter values (RFC 8187),
 9727), `query` (RFC 10008), `incremental` (RFC 10036); `priority`, the
 `Priority` field (RFC 9218); and `alt-svc`, the `Alt-Svc` field and a
 cache of alternative services (RFC 7838); `forwarded`, the `Forwarded`
-field of proxies (RFC 7239). Extensions of the `cache`
-module (RFC 9111) come by feature as well: `immutable` (RFC 8246),
-`stale-content` (RFC 5861), and so does the `Cache-Status` field,
-`cache-status` (RFC 9211).
+field of proxies (RFC 7239); `proxy-status`, the `Proxy-Status` field (RFC
+9209, RFC 9532).
+Extensions of the `cache` module (RFC 9111) come by feature as well:
+`immutable` (RFC 8246), `stale-content` (RFC 5861), and so does the
+`Cache-Status` field, `cache-status` (RFC 9211).
 The crate is `no_std` (it needs `alloc`) and has no dependencies. See the
 [project README](https://github.com/OxiBelt/whitetext#readme).
 

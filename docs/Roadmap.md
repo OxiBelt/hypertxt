@@ -159,6 +159,7 @@ need TLS wait for browntls.
 |---|---|---|
 | `Forwarded` field | RFC 7239: elements, node identifiers, `forwarded` module (sans-I/O) | Done |
 | `Forwarded` in the server | RFC 7239: `server::Builder::forwarded` adds an element for each connection, parameters configured one by one | Done |
+| `Proxy-Status` field | RFC 9209 and RFC 9532: members, parameters, error types, `next-hop-aliases`, `proxy_status` module (sans-I/O) | Done |
 
 ## HTTP/3
 

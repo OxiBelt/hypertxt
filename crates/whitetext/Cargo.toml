@@ -134,6 +134,9 @@ query = ["sf", "whitetext-core/query"]
 incremental = ["sf", "whitetext-core/incremental"]
 # The `Forwarded` field of proxies (RFC 7239): `whitetext::forwarded`.
 forwarded = ["whitetext-core/forwarded"]
+# The `Proxy-Status` field (RFC 9209, RFC 9532): `whitetext::proxy_status`;
+# enables `sf`.
+proxy-status = ["sf", "whitetext-core/proxy-status"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `whitetext::security`
