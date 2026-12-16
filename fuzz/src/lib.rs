@@ -16,7 +16,11 @@
 
 pub mod input;
 pub mod seeds;
+mod seeds_proxy;
 
+mod bhttp_message;
+mod capsule_stream;
+mod connect_ip_packets;
 mod core_alt_svc;
 mod core_auth;
 mod core_cache;
@@ -43,7 +47,9 @@ mod header_fields;
 mod hpack;
 mod iri_origin;
 mod json_formats;
+mod masque_templates;
 mod negotiation_fields;
+mod proxy_fields;
 mod sec_auth;
 mod sec_digest_fields;
 mod sec_ece;
@@ -60,6 +66,9 @@ mod ws_frame;
 mod ws_handshake;
 mod ws_uri;
 
+pub use bhttp_message::bhttp_message;
+pub use capsule_stream::capsule_stream;
+pub use connect_ip_packets::connect_ip_packets;
 pub use core_alt_svc::core_alt_svc;
 pub use core_auth::core_auth;
 pub use core_cache::core_cache;
@@ -86,7 +95,9 @@ pub use header_fields::header_fields;
 pub use hpack::hpack;
 pub use iri_origin::iri_origin;
 pub use json_formats::json_formats;
+pub use masque_templates::masque_templates;
 pub use negotiation_fields::negotiation_fields;
+pub use proxy_fields::proxy_fields;
 pub use sec_auth::sec_basic_bearer;
 pub use sec_auth::sec_digest_auth;
 pub use sec_digest_fields::sec_digest_fields;

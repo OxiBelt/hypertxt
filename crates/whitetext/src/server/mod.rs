@@ -18,6 +18,17 @@
 //! (RFC 9218): the client's `Priority` field and `PRIORITY_UPDATE` frames,
 //! refined by a `Priority` field the service sets in the response.
 //!
+//! With the `forwarded` feature, [`Builder::forwarded`] adds an element
+//! for the connection to the `Forwarded` field of every request (RFC
+//! 7239), as a reverse proxy in front of other servers does.
+//!
+//! With the `cdn-loop` feature, [`DetectCdnLoop`] refuses requests that
+//! looped back through a CDN (RFC 8586) and adds the CDN's `CDN-Loop`
+//! entry to the others.
+//!
+//! With the `well-known` feature, [`WellKnownRoutes`] serves well-known
+//! URIs (RFC 8615) with documents or handlers of their own.
+//!
 //! With the `query` feature, [`query`] checks QUERY requests (RFC 10008)
 //! and builds the responses that refuse them.
 //!
@@ -78,13 +89,19 @@ mod auth;
 mod basic;
 #[cfg(feature = "bearer")]
 mod bearer;
+#[cfg(feature = "cdn-loop")]
+mod cdn_loop;
 #[cfg(feature = "conditional")]
 mod conditional;
 mod conn;
+#[cfg(feature = "connect-udp")]
+mod connect_udp;
 #[cfg(feature = "digest-auth")]
 mod digest;
 #[cfg(feature = "early-data")]
 mod early_data;
+#[cfg(feature = "forwarded")]
+mod forwarded;
 #[cfg(feature = "h2")]
 mod h2;
 mod informational;
@@ -102,6 +119,8 @@ pub mod query;
 mod range;
 #[cfg(feature = "scram")]
 mod scram;
+#[cfg(feature = "well-known")]
+mod well_known;
 
 use std::future::Future;
 use std::io;
@@ -127,13 +146,19 @@ pub use auth::AuthenticatedService;
 pub use basic::{BasicLogin, RequireBasic};
 #[cfg(feature = "bearer")]
 pub use bearer::RequireBearer;
+#[cfg(feature = "cdn-loop")]
+pub use cdn_loop::DetectCdnLoop;
 #[cfg(feature = "conditional")]
 pub use conditional::check_preconditions;
 pub use conn::serve_connection;
+#[cfg(feature = "connect-udp")]
+pub use connect_udp::UdpProxy;
 #[cfg(feature = "digest-auth")]
 pub use digest::{DEFAULT_MAX_NONCES, NONCE_COUNT_WINDOW, RequireDigest};
 #[cfg(feature = "early-data")]
 pub use early_data::RejectEarlyData;
+#[cfg(feature = "forwarded")]
+pub use forwarded::{Disclose, Forwarding, Incoming};
 pub use informational::Informational;
 #[cfg(feature = "live-ranges")]
 pub use live::LiveContent;
@@ -147,6 +172,8 @@ pub use negotiation::choose_media_type;
 pub use range::{MAX_RANGES, respond_with_ranges};
 #[cfg(feature = "scram")]
 pub use scram::{DEFAULT_MAX_SESSIONS, MAX_CLIENT_FIRST_LEN, RequireScram};
+#[cfg(feature = "well-known")]
+pub use well_known::WellKnownRoutes;
 
 /// Answers requests.
 ///
@@ -180,7 +207,7 @@ pub struct Upgraded<T> {
     /// Bytes already received from the peer in the new protocol.
     pub read_buf: Vec<u8>,
     /// Where the response asked the connection to go.
-    #[cfg_attr(not(feature = "ws"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "ws", feature = "capsule")), allow(dead_code))]
     pub(crate) claim: Option<crate::body::Claim>,
 }
 
@@ -194,25 +221,22 @@ impl<T: std::fmt::Debug> std::fmt::Debug for Upgraded<T> {
     }
 }
 
-#[cfg(feature = "ws")]
+#[cfg(any(feature = "ws", feature = "capsule"))]
 impl<T> Upgraded<T>
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
 {
-    /// Hands the connection to the [`websocket::Upgrade`] of the response
-    /// that switched protocols, as [`Server`] does before it calls the
-    /// [`on_upgrade`](Builder::on_upgrade) hook. Gives the connection
-    /// back when the response did not come from
-    /// [`Accept`](crate::websocket::Accept); if its `Upgrade` was dropped,
-    /// the connection is closed.
-    ///
-    /// [`websocket::Upgrade`]: crate::websocket::Upgrade
+    /// Hands the connection to the `Upgrade` of the response that
+    /// switched protocols, as [`Server`] does before it calls the
+    /// [`on_upgrade`](Builder::on_upgrade) hook: that of a WebSocket
+    /// `Accept` (feature `ws`) or a Capsule Protocol `Accept` (feature
+    /// `capsule`). Gives the connection back when the response came from
+    /// neither; if its `Upgrade` was dropped, the connection is closed.
     pub fn deliver(mut self) -> Option<Self> {
         match self.claim.take() {
             Some(claim) => {
-                // A WebSocket whose `Upgrade` is gone is dropped: the
-                // connection switched to it, so no other protocol can
-                // take over.
+                // A connection whose `Upgrade` is gone is dropped: it
+                // switched to that protocol, so no other can take over.
                 let _ = claim.send((Box::new(self.io), self.read_buf));
                 None
             }
@@ -236,6 +260,9 @@ pub struct Config {
     /// The alternative services advertised, and their field value.
     #[cfg(feature = "alt-svc")]
     pub(crate) alt_svc: Option<(whitetext_core::alt_svc::AltSvc, whitetext_core::HeaderValue)>,
+    /// The `Forwarded` element added to requests (RFC 7239).
+    #[cfg(feature = "forwarded")]
+    pub(crate) forwarded: Option<Forwarding>,
     on_upgrade: Option<UpgradeHook>,
 }
 
@@ -250,6 +277,8 @@ impl Default for Config {
             http2: Some(whitetext_h2::Config::default()),
             #[cfg(feature = "alt-svc")]
             alt_svc: None,
+            #[cfg(feature = "forwarded")]
+            forwarded: None,
             on_upgrade: None,
         }
     }
@@ -266,6 +295,8 @@ impl std::fmt::Debug for Config {
         f.field("http2", &self.http2);
         #[cfg(feature = "alt-svc")]
         f.field("alt_svc", &self.alt_svc.as_ref().map(|(a, _)| a));
+        #[cfg(feature = "forwarded")]
+        f.field("forwarded", &self.forwarded);
         f.field("on_upgrade", &self.on_upgrade.is_some()).finish()
     }
 }
@@ -374,6 +405,22 @@ impl Builder {
         self
     }
 
+    /// Adds an element to the `Forwarded` field of every request before
+    /// the service sees it (RFC 7239), as a reverse proxy that forwards
+    /// the requests does: `for` and `by` name the connection's peer and
+    /// local addresses as [`Forwarding`] says. `None` (the default) leaves
+    /// the field alone, as RFC 7239 §4 asks of proxies that are not
+    /// configured to disclose anything.
+    ///
+    /// [`Server::serve`] knows the addresses; [`serve_connection`] does not
+    /// apply this setting, so its callers call [`Forwarding::apply`] in
+    /// their service with the addresses of their transport.
+    #[cfg(feature = "forwarded")]
+    pub fn forwarded(mut self, forwarding: Option<Forwarding>) -> Self {
+        self.config.forwarded = forwarding;
+        self
+    }
+
     /// Takes over connections that switched protocols. Without a hook,
     /// they are closed.
     pub fn on_upgrade(
@@ -438,7 +485,7 @@ impl Server {
         let service = Arc::new(service);
         let config = Arc::new(self.config);
         loop {
-            let (stream, _) = match self.listener.accept().await {
+            let (stream, peer) = match self.listener.accept().await {
                 Ok(accepted) => accepted,
                 // Errors of one pending connection (RST before accept)
                 // and resource exhaustion are transient.
@@ -452,10 +499,28 @@ impl Server {
             let service = Arc::clone(&service);
             let config = Arc::clone(&config);
             tokio::spawn(async move {
-                let Ok(Some(upgraded)) = serve_connection(stream, &*service, &config).await else {
+                #[cfg(feature = "forwarded")]
+                let served = match &config.forwarded {
+                    Some(forwarding) => {
+                        let service = forwarded::Forwarder {
+                            forwarding: forwarding.clone(),
+                            peer: Some(peer),
+                            local: stream.local_addr().ok(),
+                            inner: service,
+                        };
+                        serve_connection(stream, &service, &config).await
+                    }
+                    None => serve_connection(stream, &*service, &config).await,
+                };
+                #[cfg(not(feature = "forwarded"))]
+                let served = {
+                    let _ = peer;
+                    serve_connection(stream, &*service, &config).await
+                };
+                let Ok(Some(upgraded)) = served else {
                     return;
                 };
-                #[cfg(feature = "ws")]
+                #[cfg(any(feature = "ws", feature = "capsule"))]
                 let Some(upgraded) = upgraded.deliver() else {
                     return;
                 };

@@ -74,6 +74,24 @@ pub enum ErrorKind {
     /// closed, or a control frame is invalid.
     #[cfg(feature = "ws")]
     WebSocketSend(whitetext_ws::conn::SendError),
+    /// A Capsule Protocol data stream is malformed (it ended inside a
+    /// capsule, RFC 9297 §3.3), a capsule is too large to encode, or the
+    /// response that opened a tunnel breaks the protocol (§3.2).
+    #[cfg(feature = "capsule")]
+    Capsule(whitetext_core::capsule::CapsuleError),
+    /// The server did not switch to the protocol of a tunnel: its final
+    /// response, without the body. Over HTTP/1.1 a tunnel needs 101
+    /// (Switching Protocols), over HTTP/2 a 2xx status.
+    #[cfg(feature = "capsule")]
+    TunnelRefused(Box<whitetext_core::ResponseHead>),
+    /// A UDP payload is longer than 65,527 bytes (RFC 9298 §5): it was not
+    /// sent, or it arrived and the tunnel must be aborted.
+    #[cfg(feature = "connect-udp")]
+    Datagram(whitetext_core::connect_udp::DatagramError),
+    /// A binary HTTP message (RFC 9292) cannot be encoded, or cannot be
+    /// sent as a request or response.
+    #[cfg(feature = "bhttp")]
+    BinaryMessage(whitetext_core::bhttp::InvalidMessage),
 }
 
 impl Error {
@@ -146,6 +164,27 @@ impl From<whitetext_ws::conn::SendError> for Error {
     }
 }
 
+#[cfg(feature = "capsule")]
+impl From<whitetext_core::capsule::CapsuleError> for Error {
+    fn from(error: whitetext_core::capsule::CapsuleError) -> Self {
+        Self::new(ErrorKind::Capsule(error))
+    }
+}
+
+#[cfg(feature = "connect-udp")]
+impl From<whitetext_core::connect_udp::DatagramError> for Error {
+    fn from(error: whitetext_core::connect_udp::DatagramError) -> Self {
+        Self::new(ErrorKind::Datagram(error))
+    }
+}
+
+#[cfg(feature = "bhttp")]
+impl From<whitetext_core::bhttp::InvalidMessage> for Error {
+    fn from(error: whitetext_core::bhttp::InvalidMessage) -> Self {
+        Self::new(ErrorKind::BinaryMessage(error))
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
@@ -175,6 +214,14 @@ impl fmt::Display for Error {
             ErrorKind::WebSocket(error) => error.fmt(f),
             #[cfg(feature = "ws")]
             ErrorKind::WebSocketSend(error) => error.fmt(f),
+            #[cfg(feature = "capsule")]
+            ErrorKind::Capsule(error) => write!(f, "Capsule Protocol error: {error}"),
+            #[cfg(feature = "capsule")]
+            ErrorKind::TunnelRefused(head) => write!(f, "tunnel refused with {}", head.status),
+            #[cfg(feature = "connect-udp")]
+            ErrorKind::Datagram(error) => error.fmt(f),
+            #[cfg(feature = "bhttp")]
+            ErrorKind::BinaryMessage(error) => error.fmt(f),
         }
     }
 }
@@ -197,6 +244,12 @@ impl std::error::Error for Error {
             ErrorKind::WebSocket(error) => Some(error),
             #[cfg(feature = "ws")]
             ErrorKind::WebSocketSend(error) => Some(error),
+            #[cfg(feature = "capsule")]
+            ErrorKind::Capsule(error) => Some(error),
+            #[cfg(feature = "connect-udp")]
+            ErrorKind::Datagram(error) => Some(error),
+            #[cfg(feature = "bhttp")]
+            ErrorKind::BinaryMessage(error) => Some(error),
             _ => None,
         }
     }

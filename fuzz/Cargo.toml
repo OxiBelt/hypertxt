@@ -21,14 +21,20 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "alt-svc",
   "api-catalog",
   "auth",
+  "bhttp",
   "cache",
   "cache-groups",
   "cache-status",
+  "capsule",
+  "cdn-loop",
   "client-hints",
   "conditional",
+  "connect-ip",
+  "connect-udp",
   "content-disposition",
   "delta",
   "deprecation",
+  "forwarded",
   "immutable",
   "incremental",
   "iri",
@@ -39,6 +45,7 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "origin",
   "patch",
   "problem-details",
+  "proxy-status",
   "query",
   "range",
   "redirect",
@@ -47,6 +54,7 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "targeted-cache-control",
   "tcn",
   "webdav",
+  "well-known",
 ] }
 whitetext-h1 = { path = "../crates/whitetext-h1" }
 whitetext-h2 = { path = "../crates/whitetext-h2", features = ["alt-svc", "extended-connect", "origin-frame", "priority"] }
@@ -405,6 +413,41 @@ bench = false
 [[bin]]
 name = "sec_mutual_exchange"
 path = "fuzz_targets/sec_mutual_exchange.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proxy_fields"
+path = "fuzz_targets/proxy_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "capsule_stream"
+path = "fuzz_targets/capsule_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "masque_templates"
+path = "fuzz_targets/masque_templates.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "connect_ip_packets"
+path = "fuzz_targets/connect_ip_packets.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bhttp_message"
+path = "fuzz_targets/bhttp_message.rs"
 test = false
 doc = false
 bench = false

@@ -127,6 +127,31 @@ pub const TARGETS: &[Target] = &[
         crate::sec_mutual_exchange,
         crate::sec_mutual::sec_mutual_exchange_seeds,
     ),
+    (
+        "proxy_fields",
+        crate::proxy_fields,
+        crate::seeds_proxy::proxy_fields,
+    ),
+    (
+        "capsule_stream",
+        crate::capsule_stream,
+        crate::seeds_proxy::capsule_stream,
+    ),
+    (
+        "masque_templates",
+        crate::masque_templates,
+        crate::seeds_proxy::masque_templates,
+    ),
+    (
+        "connect_ip_packets",
+        crate::connect_ip_packets,
+        crate::seeds_proxy::connect_ip_packets,
+    ),
+    (
+        "bhttp_message",
+        crate::bhttp_message,
+        crate::seeds_proxy::bhttp_message,
+    ),
 ];
 
 /// Programs for `ws_conn`: a server and a client receiving fragments,

@@ -323,3 +323,23 @@ sources = ["crates/whitetext-security/src/mutual/**", "crates/whitetext-security
 topic = "security"
 harness = ["fuzz/src/sec_mutual.rs", "fuzz/src/sec_mutual/**"]
 sources = ["crates/whitetext-security/src/mutual/**", "crates/whitetext-security/src/crypto/pake.rs", "crates/whitetext-security/src/crypto/rustcrypto/pake*.rs", "crates/whitetext-security/src/crypto/mod.rs", "crates/whitetext-security/src/crypto/hmac.rs", "crates/whitetext-security/src/crypto/kdf.rs", "crates/whitetext-security/src/crypto/rustcrypto.rs", "crates/whitetext-security/src/crypto/rustcrypto/signature.rs", "crates/whitetext-security/src/precis/**", "crates/whitetext-core/src/auth.rs", "crates/whitetext-core/src/ext_value.rs", "crates/whitetext-core/src/encoding.rs"]
+
+[targets.proxy_fields]
+topic = "proxy"
+sources = ["crates/whitetext-core/src/forwarded/**", "crates/whitetext-core/src/proxy_status/**", "crates/whitetext-core/src/cdn_loop/**", "crates/whitetext-core/src/well_known.rs", "crates/whitetext-core/src/sf/**", "crates/whitetext-core/src/field.rs"]
+
+[targets.capsule_stream]
+topic = "proxy"
+sources = ["crates/whitetext-core/src/capsule/**", "crates/whitetext-core/src/connect_udp/mod.rs", "crates/whitetext-core/src/connect_ip/mod.rs"]
+
+[targets.masque_templates]
+topic = "proxy"
+sources = ["crates/whitetext-core/src/masque.rs", "crates/whitetext-core/src/connect_udp/**", "crates/whitetext-core/src/connect_ip/mod.rs", "crates/whitetext-core/src/connect_ip/scope.rs", "crates/whitetext-core/src/uri_template.rs", "crates/whitetext-core/src/uri/percent.rs", "crates/whitetext-core/src/uri.rs"]
+
+[targets.connect_ip_packets]
+topic = "proxy"
+sources = ["crates/whitetext-core/src/connect_ip/capsules.rs", "crates/whitetext-core/src/connect_ip/packet.rs", "crates/whitetext-core/src/connect_ip/scope.rs", "crates/whitetext-core/src/capsule/**"]
+
+[targets.bhttp_message]
+topic = "proxy"
+sources = ["crates/whitetext-core/src/bhttp/**", "crates/whitetext-core/src/capsule/varint.rs", "crates/whitetext-core/src/header/**", "crates/whitetext-core/src/field.rs", "crates/whitetext-core/src/uri.rs"]
