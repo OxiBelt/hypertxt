@@ -25,6 +25,14 @@ all-features = true
 auth = []
 # HTTP caching (RFC 9111): `whitetext_core::cache`.
 cache = []
+# Immutable responses (RFC 8246): the `immutable` directive in
+# `whitetext_core::cache`.
+immutable = ["cache"]
+# Serving stale responses (RFC 5861): `stale-while-revalidate` and
+# `stale-if-error` in `whitetext_core::cache`.
+stale-content = ["cache"]
+# The `Cache-Status` field (RFC 9211): `whitetext_core::cache_status`.
+cache-status = ["sf"]
 # Conditional requests (RFC 9110 §13): `whitetext_core::conditional`.
 conditional = []
 # Content negotiation (RFC 9110 §12): `whitetext_core::negotiation`.
@@ -91,6 +99,28 @@ query = ["sf"]
 # Incremental forwarding (RFC 10036): `whitetext_core::incremental`, the
 # `Incremental` Structured Field and the `Proxy-Status` refusals.
 incremental = ["sf"]
+# The `Forwarded` field of proxies (RFC 7239): `whitetext_core::forwarded`.
+forwarded = []
+# The `Proxy-Status` field (RFC 9209) with `next-hop-aliases` (RFC 9532):
+# `whitetext_core::proxy_status`.
+proxy-status = ["sf"]
+# Loop detection in CDNs, the `CDN-Loop` field (RFC 8586):
+# `whitetext_core::cdn_loop`.
+cdn-loop = []
+# Well-known URIs (RFC 8615): `whitetext_core::well_known`.
+well-known = []
+# The Capsule Protocol and HTTP Datagrams (RFC 9297):
+# `whitetext_core::capsule`.
+capsule = ["sf"]
+# Proxying UDP in HTTP (RFC 9298): `whitetext_core::connect_udp`, URI
+# templates of UDP proxies, targets and UDP payloads in HTTP Datagrams.
+connect-udp = ["capsule", "uri-template"]
+# Proxying IP in HTTP (RFC 9484): `whitetext_core::connect_ip`, URI templates
+# of IP proxies, request scopes, the address and route capsules, and IP
+# packets in HTTP Datagrams.
+connect-ip = ["capsule", "uri-template"]
+# Binary Representation of HTTP Messages (RFC 9292): `whitetext_core::bhttp`.
+bhttp = []
 
 [[test]]
 name = "sf_suite"

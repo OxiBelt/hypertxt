@@ -119,6 +119,17 @@ cargo clippy -p whitetext-security --all-targets --no-default-features --feature
 cargo clippy -p whitetext-security --all-targets --no-default-features --features bearer --locked -- -D warnings
 cargo clippy -p whitetext --all-targets --no-default-features --features h1,query --locked -- -D warnings
 cargo clippy -p whitetext --all-targets --no-default-features --features h1,incremental --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,cache --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,immutable --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,stale-content --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,forwarded --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,proxy-status --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,cdn-loop --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,well-known --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,capsule --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,connect-udp --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,connect-ip --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,bhttp --locked -- -D warnings
 cargo clippy -p whitetext-security --all-targets --no-default-features --features digest-auth --locked -- -D warnings
 cargo clippy -p whitetext-security --all-targets --no-default-features --features digest-fields --locked -- -D warnings
 cargo clippy -p whitetext-security --all-targets --no-default-features --features ece --locked -- -D warnings

@@ -34,6 +34,8 @@
 //! |---|---|---|
 //! | `auth` | `whitetext::auth` (RFC 9110 §11) | `client::Authenticator` answers `401` challenges |
 //! | `cache` | `whitetext::cache` (RFC 9111) | `client::Builder::cache` with a `client::MemoryCache` |
+//! | `immutable` | `whitetext::cache` (RFC 8246) | `client::MemoryCache` serves fresh `immutable` responses to reloads |
+//! | `stale-content` | `whitetext::cache` (RFC 5861) | `client::MemoryCache` honours `stale-while-revalidate` and `stale-if-error` |
 //! | `conditional` | `whitetext::conditional` (RFC 9110 §13) | `server::check_preconditions` answers `304` and `412` |
 //! | `negotiation` | `whitetext::negotiation` (RFC 9110 §12) | `server::choose_media_type` answers `406` |
 //! | `range` | `whitetext::range` (RFC 9110 §14) | `server::respond_with_ranges` answers `206` and `416` |
@@ -60,6 +62,7 @@
 //! | `linkset` (default) | `whitetext::linkset` | Link sets (RFC 9264) |
 //! | `query` (default) | `whitetext::query` | The QUERY method's fields and checks (RFC 10008) |
 //! | `incremental` (default) | `whitetext::incremental` | Incremental forwarding of messages (RFC 10036) |
+//! | `cache-status` | `whitetext::cache_status` | The `Cache-Status` field (RFC 9211) |
 //! | `api-catalog` (default) | `whitetext::api_catalog` | API catalogs (RFC 9727) |
 //!
 //! HTTP extensions are features too, off by default; each enables the
@@ -86,7 +89,26 @@
 //! `early-data` adds `whitetext::early_data` (RFC 8470) and a server
 //! wrapper that answers 425 (Too Early); `delta` adds `whitetext::delta`,
 //! the negotiation of delta encoding (RFC 3229); `tcn` adds
-//! `whitetext::tcn`, transparent content negotiation (RFC 2295).
+//! `whitetext::tcn`, transparent content negotiation (RFC 2295);
+//! `forwarded` adds `whitetext::forwarded`, the `Forwarded` field of
+//! proxies (RFC 7239), and with `h1` `server::Builder::forwarded`, which
+//! adds an element for each request's connection; `proxy-status` adds
+//! `whitetext::proxy_status`, the `Proxy-Status` field (RFC 9209, RFC
+//! 9532), which with `h1` maps client errors to proxy error types for
+//! gateways (`proxy_status::error_response`); `cdn-loop` adds
+//! `whitetext::cdn_loop`, the `CDN-Loop` field (RFC 8586), and with `h1`
+//! `server::DetectCdnLoop`, which refuses looping requests; `well-known`
+//! adds `whitetext::well_known`, well-known URIs (RFC 8615), and with
+//! `h1` `server::WellKnownRoutes` and `client::Client::well_known`;
+//! `capsule` adds `whitetext::capsule`, the Capsule Protocol and HTTP
+//! Datagrams (RFC 9297), and with `h1` tunnels that carry capsules
+//! (`capsule::Accept`, `client::Client::open_tunnel`); `connect-udp` adds
+//! `whitetext::connect_udp`, proxying UDP in HTTP (RFC 9298), and with
+//! `h1` `client::Client::connect_udp` and `server::UdpProxy`; `connect-ip`
+//! adds `whitetext::connect_ip`, proxying IP in HTTP (RFC 9484) without
+//! I/O, since IP proxying requires TLS; `bhttp` adds `whitetext::bhttp`,
+//! binary HTTP messages (RFC 9292) and their conversions from and to
+//! requests and responses, and with `h1` `client::Client::send_binary`.
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
@@ -124,15 +146,27 @@
 //! and the
 //! [roadmap](https://github.com/OxiBelt/whitetext/blob/main/docs/Roadmap.md).
 
+#[cfg(feature = "bhttp")]
+pub mod bhttp;
 mod body;
+#[cfg(feature = "capsule")]
+pub mod capsule;
 #[cfg(feature = "h1")]
 pub mod client;
 pub mod clock;
+#[cfg(feature = "connect-udp")]
+pub mod connect_udp;
 mod error;
 #[cfg(all(feature = "h1", feature = "h2"))]
 mod http2;
+#[cfg(feature = "proxy-status")]
+pub mod proxy_status;
+#[cfg(all(feature = "forwarded", feature = "h1"))]
+mod random;
 #[cfg(feature = "h1")]
 pub mod server;
+#[cfg(all(feature = "h1", any(feature = "ws", feature = "capsule")))]
+mod tunnel;
 #[cfg(feature = "webdav")]
 pub mod webdav;
 #[cfg(all(feature = "ws", feature = "h1"))]
