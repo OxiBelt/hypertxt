@@ -155,9 +155,17 @@ PROTOCOLS: dict[str, Protocol] = {
 }
 
 # The paths of the `whitetext-e2e` WebSocket server: it greets with `BODY`
-# and then echoes messages, or closes right after the greeting.
-WS_ECHO_PATH = "/"
+# and then echoes messages, or closes right after the greeting. The echo
+# path is a well-known URI (RFC 8307), which the whitetext client parses
+# as one; the server answers any path.
+WS_ECHO_PATH = "/.well-known/whitetext-e2e"
 WS_GREETING_PATH = "/greeting"
+# The extension offer of curl's WebSocket handshakes: compression (RFC
+# 7692), which the whitetext server declines by naming no extension in its
+# response (RFC 7692 §5). curl writes the response head first
+# (`--dump-header -`, since `%header{}` is empty for WebSocket transfers),
+# which must have no `Sec-WebSocket-Extensions`.
+WS_EXTENSION_OFFER = "permessage-deflate; client_max_window_bits"
 
 
 @dataclass(frozen=True)
@@ -531,6 +539,12 @@ class Run:
             )
         elif method == "POST":
             request = ("--header", "Incremental: ?1", "--data-binary", BODY)
+        if spec.websocket:
+            assert method == "GET", "WebSocket handshakes are GET requests"
+            request = (
+                "--header", f"Sec-WebSocket-Extensions: {WS_EXTENSION_OFFER}",
+                "--dump-header", "-",
+            )
         result = docker(
             "run", "--rm", "--network", self.network,
             "--volume", f"{self.volume}:/pki:ro",
@@ -658,6 +672,16 @@ def check_output(
         return extensions.check_hints(scenario.client, spec.version, status, output, errors)
     if scenario.extension in proxy.PROXY_EXTENSIONS:
         return check_proxy(scenario, status, output, errors)
+    if spec.websocket and scenario.client == "curl" and status == 0:
+        # `docker()` reads text, which turns CRLF into LF.
+        head, _, output = output.replace("\r\n", "\n").partition("\n\n")
+        named = [
+            line for line in head.split("\n")
+            if line.lower().startswith("sec-websocket-extensions:")
+        ]
+        if named:
+            return (f"{named[0]!r} answered to {WS_EXTENSION_OFFER!r}, "
+                    f"expected no extension")
     body, _, negotiated = output.rpartition("\n")
     if status != 0:
         return f"{scenario.client} exited with {status}: {errors.strip()}"
