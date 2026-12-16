@@ -217,6 +217,8 @@ header_names! {
 header_names! {
     /// `forwarded` (RFC 7239 §4).
     FORWARDED = "forwarded";
+    /// `cdn-loop` (RFC 8586 §2).
+    CDN_LOOP = "cdn-loop";
 }
 
 impl HeaderName {

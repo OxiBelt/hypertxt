@@ -20,8 +20,8 @@ Values (RFC 9651), `ext-value`, extended parameter values (RFC 8187),
 `Priority` field (RFC 9218); and `alt-svc`, the `Alt-Svc` field and a
 cache of alternative services (RFC 7838); `forwarded`, the `Forwarded`
 field of proxies (RFC 7239); `proxy-status`, the `Proxy-Status` field (RFC
-9209, RFC 9532). The crate is `no_std` (it needs
-`alloc`) and has no dependencies. See the
+9209, RFC 9532); `cdn-loop`, the `CDN-Loop` field (RFC 8586). The crate
+is `no_std` (it needs `alloc`) and has no dependencies. See the
 [project README](https://github.com/OxiBelt/whitetext#readme).
 
 On x86-64, the x86-64-v3 CPU level is required (AVX2, BMI2 and FMA, among

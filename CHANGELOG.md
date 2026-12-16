@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the `CDN-Loop` field (RFC 8586) in the `cdn_loop`
+  module and feature (passed on by `whitetext`, off by default): `CdnLoop`
+  and `CdnInfo` with host or pseudonym identifiers and parameters,
+  `cdn_loop::count`, which counts an identifier leniently so that a
+  malformed field cannot hide it, and `cdn_loop::append`;
+  `HeaderName::CDN_LOOP`.
 - `whitetext`: with `h1` and the `proxy-status` feature,
   `proxy_status::error_type` maps a client error to the proxy error type
   that describes it (RFC 9209 §2.3), and `proxy_status::error_response`
