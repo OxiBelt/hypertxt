@@ -70,6 +70,7 @@
 
 mod accept;
 mod driver;
+mod random;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -83,6 +84,7 @@ use crate::error::Error;
 
 pub use accept::{Accept, Upgrade};
 pub(crate) use driver::{Io, Transport};
+pub(crate) use random::{client_connection, key_nonce};
 pub use whitetext_ws::conn::{Config, Event, Message};
 pub use whitetext_ws::frame::CloseCode;
 
@@ -336,38 +338,4 @@ impl Receiver {
     pub async fn recv(&mut self) -> Option<Result<Event, Error>> {
         self.events.recv().await
     }
-}
-
-/// 16 octets for keys and masks, which RFC 6455 asks to be unpredictable
-/// (§4.1, §5.3, §10.3).
-///
-/// They come from SipHash, keyed with the random keys of
-/// [`std::hash::RandomState`], over a counter: a pseudorandom function
-/// that a peer cannot predict without the keys. The standard library
-/// draws the keys from the operating system but promises neither the
-/// algorithm nor keys of cryptographic quality (on a target without
-/// operating-system randomness they are fixed); a dedicated source of
-/// entropy would need a new dependency (docs/Architecture.md).
-pub(crate) fn random_bytes() -> [u8; 16] {
-    use std::hash::{BuildHasher, RandomState};
-    use std::sync::OnceLock;
-    use std::sync::atomic::AtomicU64;
-    static STATE: OnceLock<RandomState> = OnceLock::new();
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let state = STATE.get_or_init(RandomState::new);
-    let mut out = [0; 16];
-    for half in out.as_chunks_mut::<8>().0 {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        *half = state.hash_one(n).to_le_bytes();
-    }
-    out
-}
-
-/// A client connection, which masks its frames with keys from
-/// [`random_bytes`].
-pub(crate) fn client_connection(config: Config) -> whitetext_ws::conn::Connection {
-    whitetext_ws::conn::Connection::client(config, || {
-        let [a, b, c, d, ..] = random_bytes();
-        [a, b, c, d]
-    })
 }
