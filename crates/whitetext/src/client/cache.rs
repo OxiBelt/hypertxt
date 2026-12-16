@@ -513,15 +513,18 @@ async fn handle(
         let response = hit.response(&hit.policy, received, &head.method);
         return Ok((response, Source::Stored, served(&hit.policy, received)));
     }
+    // A `200` to `HEAD` freshens a stored `GET` response like a `304`
+    // when it describes the same representation (RFC 9111 §4.3.5).
+    let stored_length = hit.body.len() as u64;
     match hit
         .policy
-        .after_revalidation(&conditional, &response.head, sent, received)
+        .after_head(&conditional, &response.head, sent, received, stored_length)
     {
         Revalidation::NotModified(updated) => {
             let served = hit.response(&updated, received, &head.method);
             let handling = Handling::Forwarded {
                 reason,
-                status: Some(StatusCode::NOT_MODIFIED.as_u16()),
+                status: Some(response.status().as_u16()),
                 ttl: Some(ttl(&updated, received)),
                 stored: None,
             };
@@ -548,6 +551,17 @@ async fn handle(
             Ok((served, Source::Revalidated(confirmation), handling))
         }
         Revalidation::Modified(policy) => {
+            let handling = Handling::received(reason, &policy, received);
+            let (response, commit) = store(cache, key, &head, policy, response);
+            let handling = handling.with_stored(commit.is_some());
+            Ok((response, Source::Network(commit), handling))
+        }
+        // A `200` to `HEAD` about another representation: the stored
+        // response is stale and goes, this one is new.
+        Revalidation::Unmatched if response.status() == StatusCode::OK => {
+            cache.remove(hit.id);
+            let policy =
+                CachePolicy::new(&cache.options, &conditional, &response.head, sent, received);
             let handling = Handling::received(reason, &policy, received);
             let (response, commit) = store(cache, key, &head, policy, response);
             let handling = handling.with_stored(commit.is_some());
