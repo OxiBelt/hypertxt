@@ -1,4 +1,4 @@
-//! `core_field`: the field value syntax of `hypertxt_core::field`.
+//! `core_field`: the field value syntax of `whitetext_core::field`.
 //!
 //! The input is split as a list, with and without comments: elements are
 //! non-empty, trimmed, and appear in order in the input. Each element is
@@ -9,7 +9,7 @@
 //! or quoted string read back unchanged, and weights round-trip through
 //! `Display`.
 
-use hypertxt_core::field::{self, Cursor, Weight};
+use whitetext_core::field::{self, Cursor, Weight};
 
 /// The `core_field` fuzz target.
 pub fn core_field(data: &[u8]) {

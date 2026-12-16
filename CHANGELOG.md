@@ -7,17 +7,39 @@ published crate of the workspace (docs/Maintenance.md#releases).
 ## Unreleased
 
 - Docker end-to-end tests: authentication scenarios (`tests/e2e/security.py`)
-  for `http1` and `h2c`. curl and `hypertxt-e2e auth-client` request
+  for `http1` and `h2c`. curl and `whitetext-e2e auth-client` request
   `/auth/basic` from nginx and httpd (`Basic`, RFC 7617, for a test user of
   `peer/htpasswd`), and `/auth/basic` and `/auth/bearer` (RFC 6750) from
-  `hypertxt-e2e auth-server`, each with the right secret (200 and the body)
+  `whitetext-e2e auth-server`, each with the right secret (200 and the body)
   and a wrong one (401, and the scheme's challenge for curl). `Digest` (RFC
   7616) runs against httpd's `mod_auth_digest` (`MD5`, `peer/htdigest`) and
-  the hypertxt server (`SHA-256`), with the hypertxt client requiring the
+  the whitetext server (`SHA-256`), with the whitetext client requiring the
   servers' `rspauth`. `SCRAM-SHA-256` (RFC 7804) and `Mutual` (RFC 8120) run
-  between the hypertxt client and server, and curl checks their first
+  between the whitetext client and server, and curl checks their first
   challenge.
-- `hypertxt`: Mutual authentication (RFC 8120, with the KAM3 algorithms of RFC
+- The WebSocket client of `whitetext` (feature `ws`) draws its
+  `Sec-WebSocket-Key` nonces and masking keys from the operating system
+  through `getrandom` (RFC 6455 §10.3), instead of SipHash over a counter;
+  `getrandom` becomes an optional dependency of `whitetext`, enabled by
+  `ws`. `Client::websocket` refuses invalid `ws` URIs, such as one with a
+  fragment, with `ErrorKind::InvalidUri` (§3, §4.1). Over HTTP/1.1, the
+  client opens at most one WebSocket connection at a time to each IP
+  address and port (§4.1): a handshake waits for the one before it to the
+  same address.
+- `whitetext_ws::uri`: `WebSocketUri` parses `ws` and `wss` URIs (RFC 6455
+  §3), refusing fragments, and gives the host, the port, the resource name,
+  the secure flag and the request head of the handshake; `well_known_name`
+  and `WebSocketUri::well_known` read and build their well-known URIs (RFC
+  8307, RFC 8615).
+- The project is renamed from hypertxt to whitetext, with its repository
+  (`OxiBelt/whitetext`). The crates are `whitetext`, `whitetext-core`,
+  `whitetext-h1`, `whitetext-h2`, `whitetext-security`, `whitetext-ws` and the
+  unpublished `whitetext-h3`; paths become `whitetext::h1`,
+  `whitetext::security` and so on, with the same modules and features. The
+  client's default `User-Agent` is `whitetext/<version>`, the WebDAV file
+  system's temporary names start with `.~whitetext-`, and Digest nonces
+  carry a new key label, so a nonce from an older build does not verify.
+- `whitetext`: Mutual authentication (RFC 8120, with the KAM3 algorithms of RFC
   8121) in the Tokio client and server, with `h1` and the `mutual` feature
   (which now turns `auth` on, and takes `zeroize` for the password it holds).
   `client::MutualAuthenticator` runs the exchange through the request's
@@ -54,13 +76,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
   clients would refuse, is refused when the wrapper is built
   (`mutual::Server::new` now checks it). The caller's synchronous lookup gives
   the stored credentials at the key exchange and the identity at each verified
-  request. `hypertxt-security`: `mutual::ClientSession::target` and
+  request. `whitetext-security`: `mutual::ClientSession::target` and
   `mutual::ClientSession::covers`, which tells whether the `path` of the
   401-KEX-S1 covers a request path; a string parameter that a quoted string
   cannot hold (a control character, read in the RFC 8187 syntax) is written in
   the RFC 8187 syntax, so that every Mutual message read can be written again
   (it failed with `mutual::Error::Malformed` before, found by `sec_mutual`).
-- `hypertxt`: SCRAM authentication (RFC 7804, SCRAM-SHA-256 of RFC 7677
+- `whitetext`: SCRAM authentication (RFC 7804, SCRAM-SHA-256 of RFC 7677
   over the messages of RFC 5802) in the Tokio client and server, with `h1` and
   the `scram` feature (which now turns `auth` on, and takes `zeroize` for the
   password and secret it holds). `client::ScramAuthenticator` runs the two round
@@ -86,10 +108,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   mechanism, with made-up credentials derived from the same name so that they
   get the same answers as a wrong password, and adds `Authentication-Info` to
   verified responses. Reauthentication (RFC 7804 §5.1) is not implemented.
-  `hypertxt-security`: `scram::StoredCredentials::fake` makes those credentials
+  `whitetext-security`: `scram::StoredCredentials::fake` makes those credentials
   (a salt from an HMAC of the name under a server secret of at least
   `scram::MIN_SECRET_LEN` octets, random keys).
-- `hypertxt`: authentication over several round trips in the client.
+- `whitetext`: authentication over several round trips in the client.
   `client::Authenticator` gets a `session` method (by default `None`, which
   keeps the one answer of `respond`) that returns a
   `client::AuthSession` for each request: it may send credentials before
@@ -109,9 +131,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   nonce within the request but not a refusal of its credentials, and with
   `preemptive` sends credentials before any challenge to a request in the
   challenge's `domain` once the server accepted the realm's credentials.
-  `hypertxt-security`: `digest_auth::ResponseCheck::verify` checks
+  `whitetext-security`: `digest_auth::ResponseCheck::verify` checks
   `Authentication-Info` without a session.
-- `hypertxt`: Digest access authentication (RFC 7616) in the Tokio client
+- `whitetext`: Digest access authentication (RFC 7616) in the Tokio client
   and server, with `h1` and the `digest-auth` feature (which now turns
   `auth` on, and takes `zeroize` for the passwords the authenticator
   holds). `client::DigestAuthenticator` answers the strongest `Digest`
@@ -142,11 +164,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
   fails its request: a client that sustains more than `max_nonces`
   verified requests per issue second can make other clients' requests
   fail, so `max_nonces` is sized to the peak of verified requests per
-  second. `hypertxt-security` adds `DigestServer::realm`,
+  second. `whitetext-security` adds `DigestServer::realm`,
   `NonceKey::clock_skew` and `NonceKey::check_issued`, which gives the
   issue time of every nonce of the key, those from further in the future
   than the clock skew included.
-- `hypertxt`: `Basic` (RFC 7617) and `Bearer` (RFC 6750) authentication in
+- `whitetext`: `Basic` (RFC 7617) and `Bearer` (RFC 6750) authentication in
   the Tokio client and server, with `h1` and the `basic` and `bearer`
   features (which now turn `auth` on). The client gets
   `client::BasicAuthenticator` and `client::BearerAuthenticator`, which
@@ -162,10 +184,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   and, by opt-in only, from a bounded form body (read only for requests
   without a `Bearer` `Authorization`) or the URI query (with
   `Cache-Control: private`). The passwords of `Basic` are cleared when
-  dropped, which adds `zeroize` as a dependency of `hypertxt` with
+  dropped, which adds `zeroize` as a dependency of `whitetext` with
   `basic`.
 - Fuzzing: the `security` topic, with the fuzz project depending on
-  `hypertxt-security` with every mechanism feature, and its targets
+  `whitetext-security` with every mechanism feature, and its targets
   `sec_precis` (the PRECIS profiles of RFC 8265), `sec_ece` (the
   `aes128gcm` content coding of RFC 8188, decoding untrusted bodies and
   round trips with truncated and corrupted records), `sec_digest_fields`
@@ -188,7 +210,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   KAM3 of RFC 8121: its messages, scopes and received key shares) and
   `sec_mutual_exchange` (Mutual authentication: the nonce window of a
   session, and exchanges with tampered values).
-- `hypertxt-security`: Mutual authentication (RFC 8120) in the `mutual`
+- `whitetext-security`: Mutual authentication (RFC 8120) in the `mutual`
   module (feature `mutual`), with the KAM3 algorithms of RFC 8121
   (`iso-kam3-dl-2048-sha256`, `iso-kam3-dl-4096-sha512`,
   `iso-kam3-ec-p256-sha256`, `iso-kam3-ec-p521-sha512`): the 401-INIT,
@@ -204,7 +226,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   RustCrypto implementation checks every received element (range and
   subgroup of the MODP groups, curve points) and refuses identity
   results; it adds the `p521` and `crypto-bigint` dependencies.
-- `hypertxt-security`: Digest access authentication (RFC 7616) in the
+- `whitetext-security`: Digest access authentication (RFC 7616) in the
   `digest_auth` module (feature `digest-auth`): `MD5`, `SHA-256`,
   `SHA-512-256` and their `-sess` variants through the crypto provider,
   `qop` `auth` and `auth-int` (with an incremental entity digest),
@@ -220,13 +242,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
   hook for nonce freshness and replays, builds `Authentication-Info`, and
   offers stateless HMAC-SHA-256 nonces with a timestamp and a small
   clock-skew allowance. Parameter counts and sizes are bounded.
-- `hypertxt-security`: the `Basic` authentication scheme (RFC 7617) in
+- `whitetext-security`: the `Basic` authentication scheme (RFC 7617) in
   the `basic` module (feature `basic`): challenges with `realm` and
   `charset="UTF-8"`, client credentials with the PRECIS
   UsernameCasePreserved and OpaqueString profiles (RFC 8265) under
   `charset="UTF-8"`, and strict decoding of received credentials, bounded
   to 4096 octets by default, with a constant-time password comparison.
-- `hypertxt-security`: `Bearer` tokens (RFC 6750 as updated by RFC 9700)
+- `whitetext-security`: `Bearer` tokens (RFC 6750 as updated by RFC 9700)
   in the `bearer` module (feature `bearer`): `b64token` checks,
   `Authorization: Bearer` credentials, the `access_token` of form bodies
   (refused with a body that is not ASCII or with `GET`, `HEAD`, `DELETE`,
@@ -236,7 +258,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   it, RFC 9700 §4.3.2), one method per request, and `WWW-Authenticate`
   challenges with `realm`, `scope`, `error`, `error_description` and
   `error_uri` and the status code of each error.
-- `hypertxt-security`: HTTP Origin-Bound Authentication (RFC 7486) in the
+- `whitetext-security`: HTTP Origin-Bound Authentication (RFC 7486) in the
   `hoba` module (feature `hoba`): the `challenge`, `max-age` and `realm`
   parameters of the challenge, the to-be-signed blob of RFC 7486 §2, the
   `kid.challenge.nonce.sig` client result in the `result` parameter,
@@ -250,7 +272,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `Hobareg` field and the fresh challenge body, with bounds on every
   field. Registration, logout and HOBA-js are
   left to applications.
-- `hypertxt-security`: SCRAM authentication (RFC 7804) in the `scram`
+- `whitetext-security`: SCRAM authentication (RFC 7804) in the `scram`
   module (feature `scram`): SCRAM-SHA-256 and the legacy SCRAM-SHA-1,
   client and server state machines over the messages of RFC 5802
   without channel binding (a GS2 header other than `n` is refused, as
@@ -261,84 +283,84 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `WWW-Authenticate`, `Authorization` and `Authentication-Info`, PRECIS
   profiles for usernames and passwords (RFC 8265), constant-time
   checks, and bounds on message sizes and iteration counts.
-- `hypertxt-core`: the `Sunset` field (RFC 8594) in the `sunset` module,
-  behind the `sunset` feature (on by default in `hypertxt`): an HTTP-date
+- `whitetext-core`: the `Sunset` field (RFC 8594) in the `sunset` module,
+  behind the `sunset` feature (on by default in `whitetext`): an HTTP-date
   read in any of its formats and written as an IMF-fixdate, compared with
   the current time and, with `deprecation`, a `Deprecation` date; and
   `HeaderName::SUNSET`.
 - Docker end-to-end tests: header-field scenarios (`GET /fields`) in both
-  directions for HTTP/1.1 and `h2c`; `hypertxt-e2e` parses the `Link`,
+  directions for HTTP/1.1 and `h2c`; `whitetext-e2e` parses the `Link`,
   `Link-Template`, `Content-Disposition`, `Accept-CH`, `Deprecation` and
   `Sunset` fields that nginx and Apache httpd send and sends them to curl.
-- `hypertxt-core`: API catalogs (RFC 9727) in the `api_catalog` module,
-  behind the `api-catalog` feature (on by default in `hypertxt`): the
+- `whitetext-core`: API catalogs (RFC 9727) in the `api_catalog` module,
+  behind the `api-catalog` feature (on by default in `whitetext`): the
   well-known path, profile, catalog documents and `api-catalog` links.
 - Docker end-to-end tests: WebDAV and Early Hints scenarios. curl and the
-  hypertxt WebDAV client run the same requests (collections, files,
+  whitetext WebDAV client run the same requests (collections, files,
   properties, `COPY`, `MOVE` and locks) against nginx's WebDAV module,
-  Apache httpd's mod_dav and the hypertxt file system server; curl and the
-  hypertxt client read 103 (Early Hints) from the hypertxt server and,
+  Apache httpd's mod_dav and the whitetext file system server; curl and the
+  whitetext client read 103 (Early Hints) from the whitetext server and,
   on HTTP/2, from httpd. The
   httpd suite moves to the Debian httpd image, whose APR has the DBM
   driver that mod_dav_fs needs for dead properties.
-- `hypertxt-core`: the `tcn` feature (passed on by `hypertxt`) with
+- `whitetext-core`: the `tcn` feature (passed on by `whitetext`) with
   `tcn`, transparent content negotiation (RFC 2295): `Negotiate`, `TCN`
   and `Variant-Vary`, structured entity tags, list and choice responses,
   506 (Variant Also Negotiates) for a variant that negotiates too, and
   feature negotiation: feature sets, predicates, features attributes and
   `Accept-Features`; and `Alternates` with its variant descriptions.
-- `hypertxt-core`: the `delta` feature (passed on by `hypertxt`) with
+- `whitetext-core`: the `delta` feature (passed on by `whitetext`) with
   `delta`, the negotiation of delta encoding (RFC 3229): `A-IM`, `IM`,
   `Delta-Base`, delta requests and the 226 (IM Used) and 406 heads,
   without the delta and compression formats.
-- `hypertxt-core`: the `patch` feature (passed on by `hypertxt`) with
+- `whitetext-core`: the `patch` feature (passed on by `whitetext`) with
   `patch::AcceptPatch`, the `Accept-Patch` field of RFC 5789 and its 415
   answer; the `early-data` feature with `early_data`, the `Early-Data`
   field and 425 (Too Early) of RFC 8470, and `server::RejectEarlyData` in
-  `hypertxt`; and `legal`, 451 answers with a `blocked-by` link (RFC
+  `whitetext`; and `legal`, 451 answers with a `blocked-by` link (RFC
   7725).
-- `hypertxt` (`webdav`): `webdav::FileSystem` supports locking (RFC
+- `whitetext` (`webdav`): `webdav::FileSystem` supports locking (RFC
   4918 class 2): `LOCK` and `UNLOCK`, lock tokens in `If`, 423 for writes
   without the tokens of the locks they change, `DAV:lockdiscovery` and
   `DAV:supportedlock`, with limits on the lock count and timeout.
-- `hypertxt` (`webdav`): `webdav::FileSystem`, a class 1 WebDAV server
+- `whitetext` (`webdav`): `webdav::FileSystem`, a class 1 WebDAV server
   `Service` over a directory (`GET`, `HEAD`, `PUT`, `DELETE`, `MKCOL`,
   `COPY`, `MOVE`, `PROPFIND`, `PROPPATCH` with in-memory dead properties
   and `If` entity tags) that keeps requests under its root, refuses
   symbolic links and bounds request, upload, listing and property sizes.
-- `hypertxt` (`webdav`): `webdav::DavClient`, the WebDAV methods of RFC
+- `whitetext` (`webdav`): `webdav::DavClient`, the WebDAV methods of RFC
   4918 and RFC 5842 on `Client` (`OPTIONS` compliance classes,
   `PROPFIND`, `PROPPATCH`, `MKCOL`, `DELETE`, `COPY`, `MOVE`, `LOCK` and
   refresh, `UNLOCK`, `BIND`, `UNBIND`, `REBIND`), with `DAV:error`
   conditions and 207 answers as errors and a response body size limit.
-  `hypertxt-core` adds `webdav::Resource`, the common properties of a
+  `whitetext-core` adds `webdav::Resource`, the common properties of a
   resource read from a `PROPFIND` answer.
-- `hypertxt-core` (`webdav`): `LockTable`, the write locks of a WebDAV
+- `whitetext-core` (`webdav`): `LockTable`, the write locks of a WebDAV
   server without I/O or clock: conflicts between exclusive and shared
   locks of depth 0 and infinity, refresh, `UNLOCK`, expiry, the locks
   covering a resource, the lock tokens a write must submit (one for each
   locked resource it changes), and the creator of each lock (RFC 4918
   §6, §7, §9.10, §9.11); `urn_uuid` makes lock tokens from random bytes.
-- `hypertxt-core` (`webdav`): the WebDAV header fields: `If` (RFC 4918
+- `whitetext-core` (`webdav`): the WebDAV header fields: `If` (RFC 4918
   §10.4) with its evaluation against the caller's resource state and
   the state tokens it submits, `DAV` compliance classes, `Destination`
   and `Lock-Token`, and the `Simple-ref` and `Coded-URL` forms they use.
-- `hypertxt-core` (`webdav`): the WebDAV request and response bodies of
+- `whitetext-core` (`webdav`): the WebDAV request and response bodies of
   RFC 4918 and RFC 5842 (`PropFind`, `PropPatch`, `MultiStatus`,
   `LockInfo`, `LockDiscovery`, `SupportedLock`, `Condition`, `Bind` and
   the binding properties) and the `Depth`, `Timeout` and `Overwrite`
   values.
-- `hypertxt-core`: the `webdav` feature (passed on by `hypertxt`) and
+- `whitetext-core`: the `webdav` feature (passed on by `whitetext`) and
   `webdav::xml`, the XML reader and writer of WebDAV bodies: namespaces
   resolved to expanded names, no document type declarations or entities
   beyond the predefined ones, UTF-8 only, bounded depth and counts, and
   no recursion.
-- `hypertxt`: interim responses in the high-level API, in HTTP/1.1 and
+- `whitetext`: interim responses in the high-level API, in HTTP/1.1 and
   `h2c`: a service sends 103 (Early Hints, RFC 8297) and other 1xx
   responses before its final response through `server::Informational`,
   and `Client::request_with_informational` passes the interim responses
   it receives to a callback. New error kind `ErrorKind::Informational`.
-- `hypertxt-core`: the WebDAV methods (RFC 4918) and binding methods
+- `whitetext-core`: the WebDAV methods (RFC 4918) and binding methods
   (RFC 5842) as `Method` constants, safe and idempotent as the IANA method
   registry records them; the status codes 207, 208, 226, 423, 424, 425,
   451, 506, 507, 508 and 511 (RFC 4918, 5842, 3229, 8470, 7725, 2295 and
@@ -349,7 +371,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   closed, as it does for `PUT` and `DELETE`; a repeated `COPY` or `MOVE`
   may then report a different status, such as 404 when the first attempt
   had moved the source.
-- `hypertxt-h1`: HTTP/1.1 conformance fixes (RFC 9112, RFC 9110):
+- `whitetext-h1`: HTTP/1.1 conformance fixes (RFC 9112, RFC 9110):
   - a request whose last transfer coding is not `chunked` gets `400`, not
     `501`;
   - a response whose last coding is not `chunked` is read until the
@@ -365,11 +387,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
   - the response to an unparseable request is close-delimited, and
     cannot use `Transfer-Encoding`.
 - Docker E2E: HTTP semantics and caching scenarios (`tests/e2e/semantics.py`)
-  for HTTP/1.1 and h2c: the hypertxt client's conditional requests, ranges,
-  redirects and cache against nginx, httpd and hypertxt, and curl against
-  the hypertxt server for preconditions, ranges, redirects, negotiation and
+  for HTTP/1.1 and h2c: the whitetext client's conditional requests, ranges,
+  redirects and cache against nginx, httpd and whitetext, and curl against
+  the whitetext server for preconditions, ranges, redirects, negotiation and
   HTTP/1.0.
-- `hypertxt-h2`: HTTP/2 conformance fixes (RFC 9113):
+- `whitetext-h2`: HTTP/2 conformance fixes (RFC 9113):
   - split `cookie` fields are joined into one with `; ` (§8.2.3);
   - fields that `connection` names are not sent (§8.2.2);
   - `http` and `https` requests without `:authority` or `host` are
@@ -380,108 +402,108 @@ published crate of the workspace (docs/Maintenance.md#releases).
     recently closed streams is a `PROTOCOL_ERROR` (§5.1.1);
   - streams the peer makes this endpoint reset before it answered count
     against `max_cancelled_streams` ("MadeYouReset", CVE-2025-8671).
-- `hypertxt`: the HTTP/2 server answers `500` when a response's
+- `whitetext`: the HTTP/2 server answers `500` when a response's
   `content-length` differs from its body's known length, and a closing
   HTTP/2 server connection reads what the client still sends for up to a
   second.
-- `hypertxt`: the server dates its error responses, and after a peer
+- `whitetext`: the server dates its error responses, and after a peer
   error it reads what the client still sends (for up to 2 s, when a head
   timeout is set) before closing, so that the error response is not lost
   to a reset. The client cache does not store transfer-coded bodies.
-- `hypertxt-core`: HTTP caching of RFC 9111 (`cache`, feature `cache`):
+- `whitetext-core`: HTTP caching of RFC 9111 (`cache`, feature `cache`):
   `Cache-Control` directives, `delta-seconds`, `Age`, case-insensitive
   dates, and `CachePolicy`, which decides whether a response is
   storable, its freshness lifetime and age, how a later request may use
   it (with `Vary` and the request directives), its revalidation request
   and its update from a `304`; `CacheKey` (with an optional request
   content digest) and `invalidated` for unsafe methods.
-- `hypertxt`: the `cache` feature, passing the policy through, and a
+- `whitetext`: the `cache` feature, passing the policy through, and a
   private client cache: `client::Builder::cache` with an in-memory
   `client::MemoryCache` for `GET` and `HEAD` (size limit, least
   recently used eviction, revalidation, stale responses on errors,
   invalidation by unsafe methods), and for `QUERY` when
   `CacheOptions::method` allows it, keyed on the request content held in
   memory and its `Content-*` fields (RFC 10008 §2.7).
-- `hypertxt-core`: content negotiation of RFC 9110 §12 (`negotiation`,
+- `whitetext-core`: content negotiation of RFC 9110 §12 (`negotiation`,
   feature `negotiation`): `Accept` media ranges with specificity,
   `Accept-Charset`, `Accept-Encoding` (with the implicit `identity`) and
   `Accept-Language` (RFC 4647 basic filtering), each giving qualities and
   the best of a server's alternatives, and `add_vary`.
-- `hypertxt`: the `negotiation` feature, with `server::choose_media_type`
+- `whitetext`: the `negotiation` feature, with `server::choose_media_type`
   answering `406`.
-- `hypertxt-core`: range requests of RFC 9110 §14 (`range`, feature
+- `whitetext-core`: range requests of RFC 9110 §14 (`range`, feature
   `range`): `Range` in the `bytes` unit resolved against a length (with
   overlapping and touching ranges merged in request order),
   `Content-Range`, and `multipart/byteranges` parts with a checked
   `Boundary`.
-- `hypertxt`: the `range` feature, with `server::respond_with_ranges`
+- `whitetext`: the `range` feature, with `server::respond_with_ranges`
   answering `206` and `416` for a representation held in memory.
-- `hypertxt-core`: conditional requests of RFC 9110 §13 (`conditional`,
+- `whitetext-core`: conditional requests of RFC 9110 §13 (`conditional`,
   feature `conditional`): preconditions read from the request fields and
   evaluated in the order of §13.2.2, `If-Range`, and the head of a `304`.
-- `hypertxt`: the `conditional` feature, with
+- `whitetext`: the `conditional` feature, with
   `server::check_preconditions` answering `304` and `412`.
-- `hypertxt-core`: redirects of RFC 9110 §15.4 (`redirect`, feature
+- `whitetext-core`: redirects of RFC 9110 §15.4 (`redirect`, feature
   `redirect`): the next target, method and content of a `301`, `302`,
   `303`, `307` or `308`, and the fields to drop across origins.
-- `hypertxt`: the `redirect` feature, with
+- `whitetext`: the `redirect` feature, with
   `client::Builder::follow_redirects` (off by default) and
   `client::RedirectPolicy` for refusing redirects or changing the next
   request. A body held in memory is shared, not copied, when the client
   keeps it for sending again.
-- `hypertxt-core`: the Web origin concept of RFC 6454 (`origin`, feature
+- `whitetext-core`: the Web origin concept of RFC 6454 (`origin`, feature
   `origin`): origins of URI references, same-origin comparison, the ASCII
   serialization and the `Origin` field (`HeaderName::ORIGIN`). The
-  `hypertxt` feature `origin` passes it through. A fuzz target
+  `whitetext` feature `origin` passes it through. A fuzz target
   (`iri_origin`) covers IRIs and origins.
-- `hypertxt-core`: Internationalized Resource Identifiers of RFC 3987
+- `whitetext-core`: Internationalized Resource Identifiers of RFC 3987
   (`iri`, feature `iri`): IRI references with the `ucschar` and
   `iprivate` rules and without bidirectional formatting characters, their
   mapping to URIs (§3.1), the conversion of URIs back to IRIs (§3.2),
-  resolution and comparison through normalized URIs. The `hypertxt`
+  resolution and comparison through normalized URIs. The `whitetext`
   feature `iri` passes it through.
-- `hypertxt-core`: URI references of RFC 3986 (`uri::Reference`): strict
+- `whitetext-core`: URI references of RFC 3986 (`uri::Reference`): strict
   parsing with user information and fragments, resolution against a base
   (§5.2), syntax- and scheme-based normalization (§6.2.2, §6.2.3) and
   conversion to and from request targets; host kinds (`uri::Host`); and
   percent-encoding with component sets (`uri::percent`).
-- `hypertxt-core`: the authentication framework of RFC 9110 §11 (`auth`,
+- `whitetext-core`: the authentication framework of RFC 9110 §11 (`auth`,
   feature `auth`): challenges, credentials, `token68` and authentication
   parameters, with secrets kept out of `Debug`.
-- `hypertxt`: the `auth` feature, with `client::Authenticator` (given
+- `whitetext`: the `auth` feature, with `client::Authenticator` (given
   the request, the `401` head and its challenges) for sending a request
   again with credentials.
-- `hypertxt`: incremental delivery (RFC 10036) in the high-level API. The
+- `whitetext`: incremental delivery (RFC 10036) in the high-level API. The
   client and server docs state that bodies are never buffered whole, so a
   request and its response marked `Incremental: ?1` carry content in both
   directions at once; integration tests check it over HTTP/1.1 and h2c,
   and the Docker end-to-end matrix runs an incremental `POST` from curl
-  and from hypertxt to the hypertxt server, whose echo of the first piece
-  the hypertxt client waits for before sending the second.
-- `hypertxt-core`: incremental forwarding (RFC 10036) in the
+  and from whitetext to the whitetext server, whose echo of the first piece
+  the whitetext client waits for before sending the second.
+- `whitetext-core`: incremental forwarding (RFC 10036) in the
   `incremental` module and feature (needs `sf`; on by default in
-  `hypertxt`, re-exported as `hypertxt::incremental`): reading and writing
+  `whitetext`, re-exported as `whitetext::incremental`): reading and writing
   the `Incremental` field (only a Boolean counts, parameters are ignored),
   and the 501 and 429 refusals of RFC 10036 §4 with their `Proxy-Status`
   field; `HeaderName::INCREMENTAL` and `HeaderName::PROXY_STATUS`.
-- `hypertxt`: QUERY (RFC 10008) in the high-level API. `Client::query`
+- `whitetext`: QUERY (RFC 10008) in the high-level API. `Client::query`
   sends a QUERY request with its required `Content-Type`, and, when the
   content is held in memory, retries it on a stale pooled connection like
   any idempotent request; with the
   `query` feature, `server::query::check` and `server::query::refusal`
   answer a QUERY request that fails the checks of RFC 10008 §2.1 with 400
   or 415 and `Accept-Query`. The Docker end-to-end matrix sends QUERY from
-  curl and from hypertxt to the hypertxt server over HTTP/1.1 and h2c.
-- `hypertxt-core`: the QUERY method (RFC 10008). `Method::QUERY`, safe
+  curl and from whitetext to the whitetext server over HTTP/1.1 and h2c.
+- `whitetext-core`: the QUERY method (RFC 10008). `Method::QUERY`, safe
   and idempotent, in every build; the `query` module and feature (needs
-  `sf`; on by default in `hypertxt`, re-exported as `hypertxt::query`)
+  `sf`; on by default in `whitetext`, re-exported as `whitetext::query`)
   with the `Accept-Query` field (`AcceptQuery`, `MediaRange`, matched
   against the shared `media_type::MediaType`), the request checks of RFC
   10008 §2.1 (`check_request`: 400 without a valid `Content-Type` or with
   a media range such as `text/*`, 415 outside `Accept-Query`; quoted
   parameter values may hold obs-text, as RFC 9110 §5.6.4 allows) and
   `redirect_method` (§2.5); `HeaderName::ACCEPT_QUERY`.
-- `hypertxt-h1`: optimistic protocol transitions (RFC 9931). A server
+- `whitetext-h1`: optimistic protocol transitions (RFC 9931). A server
   response that refuses `CONNECT` closes the connection without reading
   the requests after it, whatever the request's `Connection` options;
   `CONNECT` requests with `Transfer-Encoding` or a non-zero
@@ -490,185 +512,185 @@ published crate of the workspace (docs/Maintenance.md#releases).
   connection after a refused `CONNECT`; a request line whose method
   bytes cannot form a token, such as a TLS record sent before a refused
   `Upgrade`, fails at once instead of waiting for the end of a head.
-- `hypertxt`: the high-level client refuses a `CONNECT` request with a
+- `whitetext`: the high-level client refuses a `CONNECT` request with a
   body before connecting and documents that it takes no protocol switch,
   so it never sends data optimistically (RFC 9931); integration tests
   cover the high-level server against the RFC 9931 smuggling example.
-- `hypertxt-core`: link sets (RFC 9264) in the `linkset` module, behind the
-  `linkset` feature (on by default in `hypertxt`): `application/linkset`
+- `whitetext-core`: link sets (RFC 9264) in the `linkset` module, behind the
+  `linkset` feature (on by default in `whitetext`): `application/linkset`
   and `application/linkset+json`, read into and written from `Link`s.
-- `hypertxt-core`: Problem Details for HTTP APIs (RFC 9457) in the
+- `whitetext-core`: Problem Details for HTTP APIs (RFC 9457) in the
   `problem_details` module, behind the `problem-details` feature (on by
-  default in `hypertxt`): reading and writing `application/problem+json`.
-- `hypertxt-core`: JSON (RFC 8259) in the `json` module, behind the `json`
-  feature (on by default in `hypertxt`): a strict parser with the I-JSON
+  default in `whitetext`): reading and writing `application/problem+json`.
+- `whitetext-core`: JSON (RFC 8259) in the `json` module, behind the `json`
+  feature (on by default in `whitetext`): a strict parser with the I-JSON
   rules (RFC 7493) and a nesting limit, and a compact serializer.
-- `hypertxt-core`: the `Deprecation` field (RFC 9745) in the `deprecation`
-  module, behind the `deprecation` feature (on by default in `hypertxt`),
+- `whitetext-core`: the `Deprecation` field (RFC 9745) in the `deprecation`
+  module, behind the `deprecation` feature (on by default in `whitetext`),
   with a check against a `Sunset` date, and `HeaderName::DEPRECATION`.
-- `hypertxt-core`: HTTP Client Hints (RFC 8942) in the `client_hints`
+- `whitetext-core`: HTTP Client Hints (RFC 8942) in the `client_hints`
   module, behind the `client-hints` feature (on by default in
-  `hypertxt`): the `Accept-CH` field and `HeaderName::ACCEPT_CH`.
-- `hypertxt-core`: the `Link-Template` field (RFC 9652) in the
+  `whitetext`): the `Accept-CH` field and `HeaderName::ACCEPT_CH`.
+- `whitetext-core`: the `Link-Template` field (RFC 9652) in the
   `link_template` module, behind the `link-template` feature (on by
-  default in `hypertxt`): parsing, building and expansion into `Link`s,
+  default in `whitetext`): parsing, building and expansion into `Link`s,
   and `HeaderName::LINK_TEMPLATE`.
-- `hypertxt-core`: URI Templates (RFC 6570, levels 1 to 4) in the
+- `whitetext-core`: URI Templates (RFC 6570, levels 1 to 4) in the
   `uri_template` module, behind the `uri-template` feature (on by default
-  in `hypertxt`), tested against the uritemplate-test suite.
-- `hypertxt-core`: Web Linking (RFC 8288, which obsoletes RFC 5988) in the
-  `link` module, behind the `link` feature (on by default in `hypertxt`):
+  in `whitetext`), tested against the uritemplate-test suite.
+- `whitetext-core`: Web Linking (RFC 8288, which obsoletes RFC 5988) in the
+  `link` module, behind the `link` feature (on by default in `whitetext`):
   the `Link` field parsed as RFC 8288 Appendix B describes, with `title*`
   and other extended attributes decoded, a builder, constants for common
   relation types, and `HeaderName::LINK`.
-- `hypertxt-core`: the `Content-Disposition` field (RFC 6266) in the
+- `whitetext-core`: the `Content-Disposition` field (RFC 6266) in the
   `content_disposition` module, behind the `content-disposition` feature
-  (on by default in `hypertxt`): parsing with `filename*` preferred over
+  (on by default in `whitetext`): parsing with `filename*` preferred over
   `filename`, a sanitized file name, and building with a UTF-8
   `filename*` and an ASCII fallback; `HeaderName::CONTENT_DISPOSITION`.
-- `hypertxt-core`: extended parameter values (RFC 8187) in the
+- `whitetext-core`: extended parameter values (RFC 8187) in the
   `ext_value` module, behind the `ext-value` feature (on by default in
-  `hypertxt`): decoding of UTF-8 and ISO-8859-1 values with their language
+  `whitetext`): decoding of UTF-8 and ISO-8859-1 values with their language
   tag, and UTF-8 encoding.
-- `hypertxt-core`: Structured Field Values for HTTP (RFC 9651) in the
-  `sf` module, behind the `sf` feature (on by default in `hypertxt`, which
-  re-exports it as `hypertxt::sf`): parsing of Items, Lists and
+- `whitetext-core`: Structured Field Values for HTTP (RFC 9651) in the
+  `sf` module, behind the `sf` feature (on by default in `whitetext`, which
+  re-exports it as `whitetext::sf`): parsing of Items, Lists and
   Dictionaries, also from several field lines, and canonical
   serialization, tested against the HTTP working group's
   structured-field-tests.
-- `hypertxt-core`: HTTP dates (`date::HttpDate`) in the three formats of
+- `whitetext-core`: HTTP dates (`date::HttpDate`) in the three formats of
   RFC 9110 §5.6.7 with two-digit years read relative to a given time,
   `Retry-After` values, media types (`media_type::MediaType`) and entity
   tags with their strong and weak comparisons (`etag::EntityTag`).
-- `hypertxt`: `clock` converts between `HttpDate` and `SystemTime`; the
+- `whitetext`: `clock` converts between `HttpDate` and `SystemTime`; the
   server's `Date` field uses it.
-- `hypertxt-core`: the common field value syntax of RFC 9110 §5.6
+- `whitetext-core`: the common field value syntax of RFC 9110 §5.6
   (`field`): comma-separated lists, tokens, quoted strings, comments,
   parameters and weights; and the field names of RFC 9110 and RFC 9111 as
   `HeaderName` constants.
-- `hypertxt-core`: the RFC 4648 data encodings (`encoding`): base64,
+- `whitetext-core`: the RFC 4648 data encodings (`encoding`): base64,
   base64url, base32, base32hex and base16, with and without padding, and
   strict canonical decoding.
-- `hypertxt-security`: HTTP Message Signatures (RFC 9421) in the
+- `whitetext-security`: HTTP Message Signatures (RFC 9421) in the
   `signatures` module (feature `signatures`): derived and field component
   values (`sf`, `key`, `bs`, `tr`, `req`), signature bases,
   `Signature-Input`, `Signature` and `Accept-Signature`, signing with the
   provider's algorithms or HMAC-SHA256, and verification against a policy
   (required components, algorithms, age and expiry against a time the
   caller gives, tag) with bounds on labels, components and base size.
-- `hypertxt-security`: digital signatures in the crypto provider: the
+- `whitetext-security`: digital signatures in the crypto provider: the
   `SignatureScheme` table of `CryptoProvider` (RSASSA-PSS with SHA-512,
   RSASSA-PKCS1-v1_5 with SHA-256 and SHA-1, ECDSA P-256 and P-384 with
   fixed-length `r || s` signatures, Ed25519), with keys loaded from
   PKCS #8, PKCS #1, SEC 1, SPKI and raw encodings, and the RustCrypto
   implementation on `rsa`, `p256`, `p384` and `ed25519-dalek`.
-- `hypertxt-security`: Digest Fields (RFC 9530) in the `digest_fields`
+- `whitetext-security`: Digest Fields (RFC 9530) in the `digest_fields`
   module, behind the `digest-fields` feature: parsing of `Content-Digest`,
   `Repr-Digest` and their `Want-*` preference fields, incremental
   `sha-256` and `sha-512` digests with the crypto provider, canonical
   field values, constant-time verification and the choice of algorithm
   from a preference field. The deprecated algorithms of the registry are
   recognized but never computed nor accepted.
-- `hypertxt-security`: a new sans-I/O crate for the HTTP security
-  mechanisms, re-exported as `hypertxt::security` with the `security`
+- `whitetext-security`: a new sans-I/O crate for the HTTP security
+  mechanisms, re-exported as `whitetext::security` with the `security`
   feature. Its `crypto` module holds the `CryptoProvider` interface
   (hashes, AES-128-GCM, random numbers), HMAC, HKDF, PBKDF2 and
   constant-time comparison, and the RustCrypto provider (feature
   `rustcrypto`, on by default).
-- `hypertxt-security`: the `precis` module (feature `precis`), with the
+- `whitetext-security`: the `precis` module (feature `precis`), with the
   PRECIS username and password profiles of RFC 8265
   (`UsernameCaseMapped`, `UsernameCasePreserved`, `OpaqueString`) over
   the string classes of RFC 8264, on Unicode 18.0 tables generated by
   `scripts/unicode/generate_tables.py`.
-- `hypertxt-security`: the `aes128gcm` encrypted content coding (RFC 8188)
+- `whitetext-security`: the `aes128gcm` encrypted content coding (RFC 8188)
   as the sans-I/O `ece` module (feature `ece`): a streaming `Encoder` and
   `Decoder` with key lookup by key ID, `encrypt` and `decrypt`, and a
   record size limit for the decoder (1 MiB by default).
 - x86-64 builds of the repository (tests, CI and the Docker end-to-end
   image) target x86-64-v3 as their minimum CPU through
   `.cargo/config.toml`.
-- The crates require the x86-64-v3 CPU level on x86-64: `hypertxt-core`
+- The crates require the x86-64-v3 CPU level on x86-64: `whitetext-core`
   does not compile for x86-64 without its target features, so
   applications build with `-C target-cpu=x86-64-v3`.
 - Repository foundation: workspace and crate layout, MSRV 1.100.0, CI,
   Docker end-to-end matrix and crates.io release automation. No library
   functionality yet.
-- `hypertxt-core`: the shared HTTP types (`Method`, `StatusCode`,
+- `whitetext-core`: the shared HTTP types (`Method`, `StatusCode`,
   `Version`, `HeaderName`, `HeaderValue`, `HeaderMap`, `Scheme`,
   `Authority`, `PathAndQuery`, `Uri`, `RequestHead`, `ResponseHead`,
-  `Request` and `Response`), re-exported at the root of `hypertxt`.
-- `hypertxt-h1`: HTTP/1.1 message syntax without I/O: request and response
+  `Request` and `Response`), re-exported at the root of `whitetext`.
+- `whitetext-h1`: HTTP/1.1 message syntax without I/O: request and response
   heads, trailer sections, body framing that refuses ambiguous
   `Content-Length` and `Transfer-Encoding` combinations, the chunked
   transfer coding and limits on peer-controlled input; and the
   `ServerConnection` and `ClientConnection` state machines (persistent
   connections, pipelined requests answered in order, `100-continue`,
   `Upgrade` and `CONNECT`).
-- `hypertxt`: the high-level HTTP/1.1 API on Tokio: `client::Client` with
+- `whitetext`: the high-level HTTP/1.1 API on Tokio: `client::Client` with
   a connection pool, `server::Server` and `server::serve_connection` with
   `server::Service`, streamed `Body`, time limits against idle and slow
   peers, and an upgrade hook.
-- Docker end-to-end tests: `hypertxt-e2e` runs HTTP/1.1 as a client
+- Docker end-to-end tests: `whitetext-e2e` runs HTTP/1.1 as a client
   against nginx and Apache httpd and as a server for curl.
-- `hypertxt-h2`: the HTTP/2 framing layer (`frame`): decoding and encoding
+- `whitetext-h2`: the HTTP/2 framing layer (`frame`): decoding and encoding
   of every RFC 9113 frame type with the checks a frame needs on its own.
-- `hypertxt-h2`: HPACK field compression (`hpack`, RFC 7541) with bounded
+- `whitetext-h2`: HPACK field compression (`hpack`, RFC 7541) with bounded
   decoding of untrusted field blocks.
-- `hypertxt-h2`: the sans-I/O connection state machine (`conn`) for
-  clients and servers, mapping messages onto the `hypertxt-core` heads,
+- `whitetext-h2`: the sans-I/O connection state machine (`conn`) for
+  clients and servers, mapping messages onto the `whitetext-core` heads,
   with flow control driven by the application and limits against abusive
   peers. Server push is not supported.
-- `hypertxt-h2`: starting a connection from an HTTP/1.1 `Upgrade: h2c`
+- `whitetext-h2`: starting a connection from an HTTP/1.1 `Upgrade: h2c`
   (`Connection::client_upgraded`, `Connection::server_upgraded`,
   `Config::upgrade_settings`).
-- `hypertxt`: the server speaks HTTP/2 over cleartext (`h2c`) with prior
+- `whitetext`: the server speaks HTTP/2 over cleartext (`h2c`) with prior
   knowledge or after `Upgrade: h2c`, with concurrent streams, flow
   control following the service's reads, and `Builder::http2` and
   `Builder::http2_config`. `ErrorKind` gains `Http2`, `Http2Stream` and
   `Http2Send`.
-- `hypertxt`: the client speaks HTTP/2 over cleartext with prior
+- `whitetext`: the client speaks HTTP/2 over cleartext with prior
   knowledge (`client::Builder::http2_prior_knowledge`), with one shared
   connection per host; requests a closing connection did not send go to
   a new one, and small in-memory requests the server refused unprocessed
   are sent once more.
 - Fuzzing: a cargo-fuzz project (`fuzz/`, outside the workspace) with
-  property-checking targets for the `hypertxt-core` parsers, the HTTP/1.1
+  property-checking targets for the `whitetext-core` parsers, the HTTP/1.1
   heads, chunked coding and connection state machines, and the HTTP/2
   frames, HPACK and connection state machine; a Fuzz workflow that fuzzes
   changed targets on pull requests and every target weekly, sealing
   findings to the maintainers' certificate; and a stable-toolchain check
   of the harnesses in the Rust workflow.
-- Docker end-to-end tests: `hypertxt-e2e` also runs `h2c` with prior
+- Docker end-to-end tests: `whitetext-e2e` also runs `h2c` with prior
   knowledge as a client against nginx and Apache httpd and as a server
   for curl.
 - Extended `CONNECT` (RFC 8441), feature `extended-connect`:
-  `RequestHead::protocol` in `hypertxt-core`,
-  `SETTINGS_ENABLE_CONNECT_PROTOCOL` and `:protocol` in `hypertxt-h2`,
+  `RequestHead::protocol` in `whitetext-core`,
+  `SETTINGS_ENABLE_CONNECT_PROTOCOL` and `:protocol` in `whitetext-h2`,
   and tunnels such as WebSockets in the bodies of the `h2c` client and
-  server of `hypertxt` (`server::Builder::extended_connect`). `CONNECT`
+  server of `whitetext` (`server::Builder::extended_connect`). `CONNECT`
   streams refuse content lengths and trailers where RFC 9110 and RFC 9113
   forbid them, and a plain `CONNECT` needs an authority with a port.
 - Extensible priorities (RFC 9218), feature `priority`: the `Priority`
-  field in `hypertxt_core::priority`, `PRIORITY_UPDATE`,
+  field in `whitetext_core::priority`, `PRIORITY_UPDATE`,
   `SETTINGS_NO_RFC7540_PRIORITIES` and a response `Scheduler` in
-  `hypertxt-h2`, and the `h2c` server of `hypertxt` sends responses in
+  `whitetext-h2`, and the `h2c` server of `whitetext` sends responses in
   the order of their priorities.
 - Alternative services (RFC 7838), feature `alt-svc`: the `Alt-Svc`
   field and a bounded cache of advertised alternatives in
-  `hypertxt_core::alt_svc`, re-exported as `hypertxt::alt_svc`, and the
-  `ALTSVC` frame in `hypertxt-h2` (`Event::AltSvc`,
+  `whitetext_core::alt_svc`, re-exported as `whitetext::alt_svc`, and the
+  `ALTSVC` frame in `whitetext-h2` (`Event::AltSvc`,
   `Connection::send_altsvc`); the server advertises alternatives
   (`server::Builder::alt_svc`) and the client keeps what servers advertise
   (`Client::alternatives`, `Client::network_changed`) without connecting
   to them.
-- The WebSocket Protocol (RFC 6455) in the new crate `hypertxt-ws`, without
+- The WebSocket Protocol (RFC 6455) in the new crate `whitetext-ws`, without
   I/O: the opening handshake over HTTP/1.1 and over an HTTP/2 extended
   `CONNECT` (`handshake::ClientHandshake`, `handshake::ServerHandshake`),
   frame headers, masking and close payloads (`frame`), and the connection
   state machine (`conn::Connection`): messages, fragments, control
   frames, UTF-8 checks, a message size limit and the closing handshake.
-- WebSocket connections on Tokio, feature `ws` of `hypertxt` (which also
-  re-exports `hypertxt-ws` as `hypertxt::ws`): `websocket::WebSocket`
+- WebSocket connections on Tokio, feature `ws` of `whitetext` (which also
+  re-exports `whitetext-ws` as `whitetext::ws`): `websocket::WebSocket`
   with its `Sender` and `Receiver` halves, `Client::websocket` and
   `Client::websocket_with` for `ws://` URIs, and `websocket::Accept` and
   `websocket::Upgrade` for services, over HTTP/1.1 `Upgrade` and, with
@@ -676,10 +698,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   hands a connection over for callers of `serve_connection`, and
   `server::Upgraded` is now `#[non_exhaustive]`; new error kinds
   `WebSocketHandshake`, `WebSocket` and `WebSocketSend`.
-- The `ORIGIN` frame (RFC 8336), feature `origin-frame` of `hypertxt-h2`
-  and `hypertxt`: `frame::OriginFrame`, `frame::encode_origin`, the
+- The `ORIGIN` frame (RFC 8336), feature `origin-frame` of `whitetext-h2`
+  and `whitetext`: `frame::OriginFrame`, `frame::encode_origin`, the
   bounded `origin::OriginSet`, `Config::initial_origin`,
   `Connection::origin_set`, `Connection::origin_misdirected`,
   `Connection::send_origin` and `SendError::InvalidOrigin`, for `h2`
-  connections; without an initial origin, as over `h2c` (the `hypertxt`
+  connections; without an initial origin, as over `h2c` (the `whitetext`
   client clears it), the frame is ignored.

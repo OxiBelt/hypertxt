@@ -1,22 +1,22 @@
 """HTTP authentication scenarios of the Docker end-to-end matrix.
 
-They run the authentication schemes of `hypertxt-security` through the
-Tokio client and server, for the cleartext protocols hypertxt has:
+They run the authentication schemes of `whitetext-security` through the
+Tokio client and server, for the cleartext protocols whitetext has:
 
-- `curl -> <suite>` and `hypertxt -> <suite>`: the schemes the suite's
+- `curl -> <suite>` and `whitetext -> <suite>`: the schemes the suite's
   server has (`SUITE_SCHEMES`), on `PATHS` (`peer/nginx-auth.conf`,
   `peer/httpd.conf`). curl's runs check the peer's configuration. Apache
-  httpd's `Digest` has only `MD5`, which the hypertxt client answers
-  there only (the hypertxt server offers `SHA-256`); both servers send
-  `rspauth`, which the hypertxt client requires;
-- `curl -> hypertxt` and `hypertxt -> hypertxt`: every scheme of `SCHEMES`
-  against `hypertxt-e2e auth-server`, reachable as `auth-<protocol>` on
+  httpd's `Digest` has only `MD5`, which the whitetext client answers
+  there only (the whitetext server offers `SHA-256`); both servers send
+  `rspauth`, which the whitetext client requires;
+- `curl -> whitetext` and `whitetext -> whitetext`: every scheme of `SCHEMES`
+  against `whitetext-e2e auth-server`, reachable as `auth-<protocol>` on
   `PORT`. curl has no SCRAM or Mutual: for those, it only checks the
   first challenge of a request without credentials.
 
 Each runs with the right secret, which must get `BODY` with 200, and with
 a wrong one, which must get 401 (with the scheme's challenge, which curl
-prints). The hypertxt client is `hypertxt-e2e auth-client`, whose
+prints). The whitetext client is `whitetext-e2e auth-client`, whose
 authenticator answers the challenges itself: a request that it cannot
 authenticate ends with the server's 401, not an error. The credentials
 are test values on a Docker network of the run; `allow_insecure_http`
@@ -33,20 +33,20 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 # The body of a protected resource, the same as the plain scenarios'.
-BODY = "hypertxt-e2e\n"
+BODY = "whitetext-e2e\n"
 # The realm, user, password and token of every server
-# (crates/hypertxt-e2e/src/auth.rs, peer/htpasswd, peer/htdigest).
-REALM = "hypertxt-e2e"
+# (crates/whitetext-e2e/src/auth.rs, peer/htpasswd, peer/htdigest).
+REALM = "whitetext-e2e"
 USER = "e2e-user"
 PASSWORD = "e2e-pencil"
 TOKEN = "e2e-token"
 # The secret of the refused requests: a password or a token.
 WRONG = "e2e-wrong"
-# The port of the hypertxt authentication server.
+# The port of the whitetext authentication server.
 PORT = 8091
 # Protocols over TLS wait for the TLS integration.
 CLEARTEXT = ("http1", "h2c")
-# How long the hypertxt server may take to answer, in seconds.
+# How long the whitetext server may take to answer, in seconds.
 READY_TIMEOUT = 60
 
 SCHEMES = ("basic", "bearer", "digest", "scram", "mutual")
@@ -71,9 +71,9 @@ class Scenario:
 
     name: str
     protocol: str
-    # "curl" or "hypertxt".
+    # "curl" or "whitetext".
     client: str
-    # "peer" or "hypertxt".
+    # "peer" or "whitetext".
     server: str
     scheme: str
     # Whether the client has a wrong secret, or none, and must get 401.
@@ -97,11 +97,11 @@ def scenarios(suite: str, protocols: list[str]) -> list[Scenario]:
     for protocol in protocols:
         if protocol not in CLEARTEXT:
             continue
-        for server in ("peer", "hypertxt"):
+        for server in ("peer", "whitetext"):
             schemes = SUITE_SCHEMES[suite] if server == "peer" else SCHEMES
-            target = suite if server == "peer" else "hypertxt"
+            target = suite if server == "peer" else "whitetext"
             for scheme in schemes:
-                for client in ("curl", "hypertxt"):
+                for client in ("curl", "whitetext"):
                     for wrong in (False, True):
                         label = f"{scheme}, wrong secret" if wrong else scheme
                         if client == "curl" and scheme not in CURL_SCHEMES:
@@ -140,14 +140,14 @@ class Outcome:
     status: int
     version: str
     body: str
-    # The `WWW-Authenticate` field, as curl prints it; None for hypertxt.
+    # The `WWW-Authenticate` field, as curl prints it; None for whitetext.
     challenge: str | None = None
 
 
 def parse_output(client: str, output: str) -> Outcome | None:
     """The outcome of a client's output: curl's body, status, version and
     challenge (`curl_arguments`), or the status, version and body of
-    `hypertxt-e2e auth-client`; None if it has another shape."""
+    `whitetext-e2e auth-client`; None if it has another shape."""
     if client == "curl":
         parts = output.rsplit("\n", 3)
         if len(parts) != 4:
@@ -201,7 +201,7 @@ def run(
     """Run the authentication scenarios of a suite; return the failures.
 
     `current` is the run (`e2e.Run`), `ports` the suite's ports, `protocols`
-    the harness's protocol table and `image` the `hypertxt-e2e` image.
+    the harness's protocol table and `image` the `whitetext-e2e` image.
     """
     failures = 0
 
@@ -220,7 +220,7 @@ def run(
         own = scenarios(suite, [protocol])
         if spec.capability not in capabilities:
             for scenario in own:
-                log(f"PENDING {scenario.name}: hypertxt does not implement "
+                log(f"PENDING {scenario.name}: whitetext does not implement "
                     f"{spec.description} yet")
             continue
         host = f"auth-{protocol}"
@@ -246,7 +246,7 @@ def run(
 
 
 def start(current: Any, image: str, host: str, protocol: str, spec: Any) -> str | None:
-    """Start the hypertxt authentication server of `protocol` as `host`
+    """Start the whitetext authentication server of `protocol` as `host`
     and wait until it answers; the failure, or None."""
     try:
         current.start_server(

@@ -1,5 +1,5 @@
 //! `sec_digest_fields`: the Digest Fields of
-//! `hypertxt_security::digest_fields` (RFC 9530).
+//! `whitetext_security::digest_fields` (RFC 9530).
 //!
 //! The first byte chooses the mode.
 //!
@@ -28,9 +28,9 @@
 
 use crate::input::{Input, put_short_field};
 use crate::split;
-use hypertxt_core::sf::{BareItem, Dictionary, Key, ListEntry};
-use hypertxt_security::crypto::rustcrypto;
-use hypertxt_security::digest_fields::{
+use whitetext_core::sf::{BareItem, Dictionary, Key, ListEntry};
+use whitetext_security::crypto::rustcrypto;
+use whitetext_security::digest_fields::{
     Algorithm, DigestField, DigestHasher, Digests, Error, FieldError, MAX_PREFERENCE, VerifyError,
     WantDigest,
 };

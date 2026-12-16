@@ -1,4 +1,4 @@
-//! `h2_frame`: the HTTP/2 framing layer of `hypertxt-h2`.
+//! `h2_frame`: the HTTP/2 framing layer of `whitetext-h2`.
 //!
 //! Input: a byte choosing `SETTINGS_MAX_FRAME_SIZE`, then a stream of
 //! frames.
@@ -12,11 +12,11 @@
 //! unknown frames, must read their payload only on success and encode back
 //! to the same frame.
 
-use hypertxt_h2::frame::{
+use whitetext_h2::frame::{
     self, DEFAULT_MAX_FRAME_SIZE, FRAME_HEADER_LEN, Frame, FrameError, FrameHeader,
     MAX_MAX_FRAME_SIZE,
 };
-use hypertxt_h2::origin::OriginSet;
+use whitetext_h2::origin::OriginSet;
 
 /// The `h2_frame` fuzz target.
 pub fn h2_frame(data: &[u8]) {

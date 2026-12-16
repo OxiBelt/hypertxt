@@ -1,4 +1,4 @@
-//! `core_encoding`: the RFC 4648 encodings of `hypertxt_core::encoding`.
+//! `core_encoding`: the RFC 4648 encodings of `whitetext_core::encoding`.
 //!
 //! The whole input is decoded with every encoding: a text that decodes must
 //! be the canonical encoding of what it decodes to (base16 up to letter
@@ -8,7 +8,7 @@
 //! and what it accepts re-encodes to a text that decodes strictly to the
 //! same bytes.
 
-use hypertxt_core::encoding::{
+use whitetext_core::encoding::{
     BASE16, BASE32, BASE32_NOPAD, BASE32HEX, BASE32HEX_NOPAD, BASE64, BASE64_NOPAD, BASE64URL,
     BASE64URL_NOPAD, Encoding,
 };

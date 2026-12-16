@@ -1,4 +1,4 @@
-//! `ws_conn`: the WebSocket connection state machine of `hypertxt-ws`
+//! `ws_conn`: the WebSocket connection state machine of `whitetext-ws`
 //! (RFC 6455 §5 to §7).
 //!
 //! Input: a role byte (low bit: client), a limit selector, then
@@ -13,8 +13,8 @@
 //! nothing. Messages stay within the limit, and a failed connection keeps
 //! failing.
 
-use hypertxt_ws::conn::{Config, Connection, Event, Message, Role};
-use hypertxt_ws::frame::{CloseCode, ClosePayload, FrameHeader, MAX_CONTROL_PAYLOAD, OpCode};
+use whitetext_ws::conn::{Config, Connection, Event, Message, Role};
+use whitetext_ws::frame::{CloseCode, ClosePayload, FrameHeader, MAX_CONTROL_PAYLOAD, OpCode};
 
 use crate::input::Input;
 
@@ -166,7 +166,7 @@ impl Sent {
             assert!(!header.opcode.is_reserved() && header.opcode != OpCode::CONTINUATION);
             let mut payload = self.buf[len..len + payload_len].to_vec();
             if let Some(key) = header.mask {
-                hypertxt_ws::frame::apply_mask(&mut payload, key, 0);
+                whitetext_ws::frame::apply_mask(&mut payload, key, 0);
             }
             if header.opcode.is_control() {
                 assert!(payload.len() <= MAX_CONTROL_PAYLOAD);

@@ -1,6 +1,6 @@
-# Contributing to hypertxt
+# Contributing to whitetext
 
-hypertxt is a Rust HTTP library project in initial development. Its crates
+whitetext is a Rust HTTP library project in initial development. Its crates
 are unreleased and have no stable API or support commitment yet. This
 document is the source of truth for contributor workflow;
 [AGENTS.md](AGENTS.md) provides agent orientation and
@@ -99,36 +99,36 @@ Rust checks (the toolchain is pinned to the MSRV by `rust-toolchain.toml`):
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo clippy -p hypertxt-h2 --all-targets --no-default-features --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features h1 --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features h2 --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features security --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features h1,basic --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features h1,bearer --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features h1,digest-auth --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features h1,digest-auth,rustcrypto --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features scram --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features h1,scram --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features h1,scram,rustcrypto --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features mutual --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features h1,mutual --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features h1,mutual,rustcrypto --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features basic --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features bearer --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features h1,query --locked -- -D warnings
-cargo clippy -p hypertxt --all-targets --no-default-features --features h1,incremental --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features digest-auth --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features digest-fields --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features ece --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features precis --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features signatures --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features scram --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features hoba --locked -- -D warnings
-cargo clippy -p hypertxt-security --all-targets --no-default-features --features mutual --locked -- -D warnings
+cargo clippy -p whitetext-h2 --all-targets --no-default-features --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1 --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h2 --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features security --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,basic --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,bearer --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,digest-auth --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,digest-auth,rustcrypto --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features scram --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,scram --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,scram,rustcrypto --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features mutual --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,mutual --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,mutual,rustcrypto --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features basic --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features bearer --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,query --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,incremental --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features digest-auth --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features digest-fields --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features ece --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features precis --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features signatures --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features scram --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features hoba --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features mutual --locked -- -D warnings
 cargo test --workspace --all-features --locked
-cargo test -p hypertxt-h2 --no-default-features --locked
+cargo test -p whitetext-h2 --no-default-features --locked
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --locked
 ```
 
@@ -177,8 +177,8 @@ pull requests and commits.
 The Docker end-to-end matrix runs HTTP clients and servers in separate
 containers: nginx and Apache httpd with curl as the reference client, over
 HTTP/1.1, h2c and h2, on Linux x86-64 and Linux aarch64 runners only; it does
-not run on Windows or macOS. Its hypertxt scenarios run for the protocols
-hypertxt implements (HTTP/1.1 over TCP so far) and are pending for the others.
+not run on Windows or macOS. Its whitetext scenarios run for the protocols
+whitetext implements (HTTP/1.1 over TCP so far) and are pending for the others.
 It needs a Linux host with Docker, OpenSSL and the musl target of the host;
 see [Docker end-to-end tests](tests/e2e/README.md):
 

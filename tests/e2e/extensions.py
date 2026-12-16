@@ -5,17 +5,17 @@
 
 - `webdav`: a client runs the steps of `STEPS` in a new collection of a
   WebDAV server and checks every answer. curl runs them one request at a
-  time; `hypertxt-e2e dav-client` runs them with the hypertxt WebDAV
+  time; `whitetext-e2e dav-client` runs them with the whitetext WebDAV
   client and prints the name of each step that passed. The servers are
   the suites' own (nginx's WebDAV module, Apache httpd's mod_dav, see
-  `peer/`) and `hypertxt-e2e dav-server`, the hypertxt file system server.
+  `peer/`) and `whitetext-e2e dav-server`, the whitetext file system server.
   A server's profile says which steps it supports: nginx only has the
-  methods that change the namespace (`basic`); Apache httpd and hypertxt
+  methods that change the namespace (`basic`); Apache httpd and whitetext
   also have properties and locks (`class2`, RFC 4918 compliance class 2);
 - `hints`: `GET HINTS_PATH` from a server that sends 103 (Early Hints)
-  with `HINTS_LINK` before its final response: the plain `hypertxt-e2e
+  with `HINTS_LINK` before its final response: the plain `whitetext-e2e
   server`, and Apache httpd on HTTP/2 (`H2EarlyHint`, `SUITE_HINTS`).
-  curl prints every response head it gets; `hypertxt-e2e hints` prints the
+  curl prints every response head it gets; `whitetext-e2e hints` prints the
   interim responses as `HINTS`, then the body and version as `client`.
   nginx sends Early Hints only from a proxied backend, and httpd none on
   HTTP/1.1, so those have no hints scenarios.
@@ -28,38 +28,38 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 # The body of the file the WebDAV steps write: the plain scenarios' body.
-CONTENT = "hypertxt-e2e\n"
+CONTENT = "whitetext-e2e\n"
 
 EXTENSIONS = ("webdav", "hints")
 
 # The WebDAV profiles: `class2` servers run all steps, `basic` ones those
 # without `Step.class2`.
 PROFILES = ("basic", "class2")
-# The profile of each suite's server, and of the hypertxt server.
+# The profile of each suite's server, and of the whitetext server.
 SUITE_PROFILES = {"nginx": "basic", "httpd": "class2"}
-HYPERTXT_PROFILE = "class2"
+WHITETEXT_PROFILE = "class2"
 
 # Where the collections of the scenarios go, by server: the suites' servers
 # serve WebDAV under `/dav/` (their other paths are read-only), the
-# hypertxt server from its root.
+# whitetext server from its root.
 PEER_DAV_PATH = "/dav/"
-HYPERTXT_DAV_PATH = "/"
+WHITETEXT_DAV_PATH = "/"
 
-# The hypertxt WebDAV server: its port, and the empty directory it
+# The whitetext WebDAV server: its port, and the empty directory it
 # serves, a tmpfs owned by the user of the image.
-HYPERTXT_DAV_PORT = 8080
-HYPERTXT_DAV_ROOT = "/srv"
-HYPERTXT_DAV_TMPFS = f"{HYPERTXT_DAV_ROOT}:uid=65532,gid=65532,mode=0700,size=16m"
+WHITETEXT_DAV_PORT = 8080
+WHITETEXT_DAV_ROOT = "/srv"
+WHITETEXT_DAV_TMPFS = f"{WHITETEXT_DAV_ROOT}:uid=65532,gid=65532,mode=0700,size=16m"
 
 HINTS_PATH = "/hints"
 # The HTTP versions (`Protocol.version`) on which each suite's server sends
 # Early Hints for `HINTS_PATH`.
 SUITE_HINTS: dict[str, tuple[str, ...]] = {"nginx": (), "httpd": ("2",)}
 HINTS_LINK = "</style.css>; rel=preload; as=style"
-# What `hypertxt-e2e hints` prints for the interim responses.
+# What `whitetext-e2e hints` prints for the interim responses.
 HINTS = f"103 {HINTS_LINK}\n"
 
-NAMESPACE = "urn:hypertxt-e2e"
+NAMESPACE = "urn:whitetext-e2e"
 XML_TYPE = 'application/xml; charset="utf-8"'
 PROPFIND_ALL = (
     '<?xml version="1.0" encoding="utf-8"?>'
@@ -249,7 +249,7 @@ def check_webdav(
 ) -> str | None:
     """Check a WebDAV scenario: every step of `profile` passed, in order.
     `output` names the steps that passed, one per line, as
-    `hypertxt-e2e dav-client` prints them and `e2e.py` collects them from
+    `whitetext-e2e dav-client` prints them and `e2e.py` collects them from
     the curl steps."""
     expected = [step.name for step in steps(profile)]
     passed = output.split()
@@ -274,7 +274,7 @@ def check_hints(
     rest, _, negotiated = output.rpartition("\n")
     if negotiated != version:
         return f"HTTP/{negotiated}, expected HTTP/{version}"
-    if client == "hypertxt":
+    if client == "whitetext":
         if rest != HINTS + CONTENT:
             return f"read {rest!r}, expected {HINTS + CONTENT!r}"
         return None

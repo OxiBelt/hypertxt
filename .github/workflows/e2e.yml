@@ -1,13 +1,13 @@
 name: Docker E2E
 
-# HTTP interoperability between hypertxt and other implementations (nginx,
+# HTTP interoperability between whitetext and other implementations (nginx,
 # Apache httpd, curl), each in its own container on a Docker network, for
 # every target architecture. tests/e2e/e2e.py defines the matrix, the
 # scenarios and the checks; tests/e2e/README.md explains how to run them
-# locally. The hypertxt scenarios of a protocol run once hypertxt implements
+# locally. The whitetext scenarios of a protocol run once whitetext implements
 # it and are pending until then; the reference client checks the matrix
 # itself for every protocol that a peer server answers (the WebSocket ones
-# go through a peer proxy to hypertxt, tests/e2e/README.md).
+# go through a peer proxy to whitetext, tests/e2e/README.md).
 
 on:
   push:
@@ -51,7 +51,7 @@ jobs:
         id: matrix
         run: echo "e2e=$(python3 -B tests/e2e/e2e.py matrix)" >> "${GITHUB_OUTPUT}"
 
-  # Each job builds the static hypertxt-e2e image natively on a runner of
+  # Each job builds the static whitetext-e2e image natively on a runner of
   # its architecture and runs one peer suite.
   e2e:
     name: E2E ${{ matrix.arch }} vs ${{ matrix.description }}
@@ -77,7 +77,7 @@ jobs:
       - name: Install Rust
         run: scripts/ci/install-rust.sh "${{ matrix.rust_target }}"
 
-      - name: Build the hypertxt-e2e image
+      - name: Build the whitetext-e2e image
         run: python3 -B tests/e2e/e2e.py build --arch "${{ matrix.arch }}"
 
       - name: Build the peer images
@@ -89,13 +89,13 @@ jobs:
             --arch "${{ matrix.arch }}" \
             --suite "${{ matrix.suite }}" \
             --skip-build \
-            --artifact-dir "${RUNNER_TEMP}/hypertxt-e2e-logs"
+            --artifact-dir "${RUNNER_TEMP}/whitetext-e2e-logs"
 
       - name: Upload diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hypertxt-e2e-logs-${{ matrix.arch }}-${{ matrix.suite }}
-          path: ${{ runner.temp }}/hypertxt-e2e-logs
+          name: whitetext-e2e-logs-${{ matrix.arch }}-${{ matrix.suite }}
+          path: ${{ runner.temp }}/whitetext-e2e-logs
           if-no-files-found: ignore
           retention-days: 7

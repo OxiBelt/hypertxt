@@ -32,21 +32,21 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REPOSITORY = "OxiBelt/hypertxt"
+REPOSITORY = "OxiBelt/whitetext"
 ORIGINS = {
-    "https://github.com/OxiBelt/hypertxt",
-    "https://github.com/OxiBelt/hypertxt.git",
-    "git@github.com:OxiBelt/hypertxt.git",
+    "https://github.com/OxiBelt/whitetext",
+    "https://github.com/OxiBelt/whitetext.git",
+    "git@github.com:OxiBelt/whitetext.git",
 }
 DEV = "0.0.0-dev"
 # The released crates, in publication (dependency) order.
 RELEASE_CRATES = (
-    "hypertxt-core",
-    "hypertxt-h1",
-    "hypertxt-h2",
-    "hypertxt-security",
-    "hypertxt-ws",
-    "hypertxt",
+    "whitetext-core",
+    "whitetext-h1",
+    "whitetext-h2",
+    "whitetext-security",
+    "whitetext-ws",
+    "whitetext",
 )
 REGISTRY = ["crates-io"]
 STABLE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
