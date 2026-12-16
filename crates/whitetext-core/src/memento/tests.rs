@@ -176,6 +176,14 @@ fn timemap_reads_writes_and_selects() {
     )
     .unwrap();
     assert!(few.mementos().is_empty());
+    // Targets the parser takes but a link cannot hold again are left out.
+    let odd = TimeMap::parse(
+        b"<a>; rel=original, <g\"x>; rel=timegate, \
+          <m\"x>; rel=memento; datetime=\"Sat, 01 Jan 2000 00:00:00 GMT\"",
+    )
+    .unwrap();
+    assert!(odd.timegates().is_empty() && odd.mementos().is_empty());
+    assert_eq!(TimeMap::parse(odd.serialize(None).as_bytes()), Ok(odd));
     assert_eq!(
         Memento::new("bad\r\n", at("Sat, 01 Jan 2000 00:00:00 GMT")),
         Err(InvalidMemento)
