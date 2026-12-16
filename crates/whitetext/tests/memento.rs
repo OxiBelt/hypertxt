@@ -62,6 +62,14 @@ async fn start() -> (String, Arc<TimeMap>) {
                 "/timegate" => timegate_response(&request.head, &map, Some(&timemap)),
                 "/timemap" => timemap_response(&request.head, &map, Some(&timemap)),
                 "/plain" => text(head, "plain"),
+                "/https" => {
+                    head.status = StatusCode::FOUND;
+                    head.headers.append(
+                        HeaderName::LOCATION,
+                        HeaderValue::from_static("https://archive.invalid/web/1"),
+                    );
+                    text(head, "")
+                }
                 _ => match path
                     .strip_prefix("/web/")
                     .and_then(|i| i.parse::<usize>().ok())
@@ -207,4 +215,18 @@ async fn timemap_is_served_as_link_format() {
     let (head, body) = send(&client, Method::HEAD, &uri, HeaderMap::new()).await;
     assert_eq!(head.status, StatusCode::OK);
     assert!(body.is_empty());
+}
+
+#[tokio::test]
+async fn a_target_the_client_cannot_reach_ends_the_way() {
+    let (base, _) = start().await;
+    let client = Client::new();
+    // `https` waits for TLS: the redirect is the answer, not an error.
+    let found = client
+        .get_memento(&format!("{base}/https"), at(DATES[0]))
+        .await
+        .unwrap();
+    assert!(!found.is_memento());
+    assert_eq!(found.response.status(), StatusCode::FOUND);
+    assert_eq!(found.uri.path_and_query().path(), "/https");
 }
