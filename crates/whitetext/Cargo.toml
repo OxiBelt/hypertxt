@@ -63,6 +63,9 @@ stale-content = ["cache", "whitetext-core/stale-content"]
 # The `Cache-Status` field (RFC 9211): `whitetext::cache_status`, and with
 # `cache` a member for `client::MemoryCache` (`MemoryCache::cache_status`).
 cache-status = ["sf", "whitetext-core/cache-status"]
+# Targeted cache control (RFC 9213): `whitetext::cache` and
+# `client::MemoryCache` obey the fields of `CacheOptions::targets`.
+targeted-cache-control = ["cache", "sf", "whitetext-core/targeted-cache-control"]
 # Conditional requests (RFC 9110 §13): `whitetext::conditional`, and
 # `server::check_preconditions` (with `h1`).
 conditional = ["whitetext-core/conditional"]

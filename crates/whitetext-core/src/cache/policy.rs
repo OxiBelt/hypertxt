@@ -50,6 +50,10 @@ pub struct CacheOptions {
     max_heuristic: u64,
     #[cfg(feature = "immutable")]
     pub(super) immutable_over_http: bool,
+    /// The targeted fields this cache obeys, most applicable first (RFC
+    /// 9213 §2.2).
+    #[cfg(feature = "targeted-cache-control")]
+    pub(super) targets: Vec<HeaderName>,
 }
 
 impl CacheOptions {
@@ -65,6 +69,8 @@ impl CacheOptions {
             max_heuristic: 86_400,
             #[cfg(feature = "immutable")]
             immutable_over_http: false,
+            #[cfg(feature = "targeted-cache-control")]
+            targets: Vec::new(),
         }
     }
 
@@ -315,6 +321,9 @@ pub struct CachePolicy {
     /// (RFC 8246 §3).
     #[cfg(feature = "immutable")]
     pub(super) immutable_context: super::immutable::Context,
+    /// Whether `control` comes from a targeted field (RFC 9213).
+    #[cfg(feature = "targeted-cache-control")]
+    targeted: bool,
 }
 
 impl CachePolicy {
@@ -332,6 +341,8 @@ impl CachePolicy {
         let mut head = response.clone();
         remove_not_stored(&mut head.headers);
         add_date(&mut head.headers, response_time);
+        #[cfg_attr(not(feature = "targeted-cache-control"), allow(unused_variables))]
+        let (control, targeted) = response_control(options, &head.headers);
         let request_no_store = CacheControl::from_headers(&request.headers)
             .map_or(true, |control| control.contains("no-store"));
         Self {
@@ -340,12 +351,14 @@ impl CachePolicy {
             authorized: request.headers.contains(HeaderName::AUTHORIZATION),
             request_no_store,
             vary: Vary::of(&response.headers, &request.headers),
-            control: CacheControl::from_headers(&head.headers).ok(),
+            control,
             head,
             request_time,
             response_time,
             #[cfg(feature = "immutable")]
             immutable_context,
+            #[cfg(feature = "targeted-cache-control")]
+            targeted,
         }
     }
 
@@ -400,7 +413,7 @@ impl CachePolicy {
         }
         control.contains("public")
             || (!shared && control.private().is_some())
-            || self.head.headers.contains(HeaderName::EXPIRES)
+            || self.expires().is_some()
             || control.contains("max-age")
             || (shared && control.contains("s-maxage"))
             || HEURISTICALLY_CACHEABLE.contains(&status.as_u16())
@@ -422,7 +435,7 @@ impl CachePolicy {
         if let Some(secs) = control.max_age() {
             return secs.unwrap_or(0);
         }
-        if let Some(expires) = self.head.headers.get(HeaderName::EXPIRES) {
+        if let Some(expires) = self.expires() {
             // An invalid date, such as `0`, is in the past (§5.3).
             return parse_date(expires.as_bytes(), self.response_time)
                 .map_or(0, |expires| secs_between(self.date_value(), expires));
@@ -443,6 +456,16 @@ impl CachePolicy {
             }
             _ => 0,
         }
+    }
+
+    /// The `Expires` of the response, unless a targeted field replaces it
+    /// (RFC 9213 §2.2).
+    fn expires(&self) -> Option<&HeaderValue> {
+        #[cfg(feature = "targeted-cache-control")]
+        if self.targeted {
+            return None;
+        }
+        self.head.headers.get(HeaderName::EXPIRES)
     }
 
     /// The `Date` of the response, or when it was received (RFC 9110
@@ -651,7 +674,13 @@ impl CachePolicy {
         // The `304` may change `Vary`: match later requests against the
         // fields of this one.
         updated.vary = Vary::of(&updated.head.headers, &request.headers);
-        updated.control = CacheControl::from_headers(&updated.head.headers).ok();
+        #[cfg_attr(not(feature = "targeted-cache-control"), allow(unused_variables))]
+        let (control, targeted) = response_control(&updated.options, &updated.head.headers);
+        updated.control = control;
+        #[cfg(feature = "targeted-cache-control")]
+        {
+            updated.targeted = targeted;
+        }
         updated.request_time = request_time;
         updated.response_time = response_time;
         Revalidation::NotModified(updated)
@@ -683,6 +712,20 @@ impl CachePolicy {
         }
         !stored.contains(HeaderName::ETAG) && !stored.contains(HeaderName::LAST_MODIFIED)
     }
+}
+
+/// The directives that rule a stored response: those of the first
+/// targeted field of the cache that is valid and not empty (RFC 9213
+/// §2.2), else those of `Cache-Control` (`None` if it does not parse);
+/// and whether they came from a targeted field.
+fn response_control(options: &CacheOptions, headers: &HeaderMap) -> (Option<CacheControl>, bool) {
+    #[cfg(feature = "targeted-cache-control")]
+    if let Some(control) = super::targeted::select(options, headers) {
+        return (Some(control), true);
+    }
+    #[cfg(not(feature = "targeted-cache-control"))]
+    let _ = options;
+    (CacheControl::from_headers(headers).ok(), false)
 }
 
 /// Whether request directives `asked` refuse stale responses: `max-age`

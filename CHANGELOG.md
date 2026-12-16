@@ -6,6 +6,19 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: targeted cache control (RFC 9213) in the `cache` module,
+  with the `targeted-cache-control` feature (which enables `cache` and `sf`;
+  passed through by `whitetext`). `CacheOptions::targets` sets the target list
+  (empty by default); the first field of it that a response has with a valid,
+  non-empty Dictionary, such as `CDN-Cache-Control`, replaces the response's
+  `Cache-Control` and `Expires` for the policy, and a `304` reads it again.
+  `targeted_control` maps a targeted field to `CacheControl` directives:
+  Booleans true become directives without arguments, Integers, Tokens and
+  Strings their arguments, and values that break the type of their directive
+  (a `max-age` that is not a non-negative Integer, a `no-store` that is not
+  true, a `no-cache` that is neither true nor a String) or of no directive
+  (false, Decimals, Byte Sequences, Dates, Display Strings, inner lists) are
+  ignored, with parameters.
 - `whitetext`: with the `cache` and `cache-status` features,
   `client::MemoryCache::cache_status(name)` makes the client's cache add its
   `Cache-Status` member (RFC 9211) to each response, after those of the caches
