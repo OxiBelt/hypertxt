@@ -63,7 +63,14 @@ by digest in `tests/e2e/peer/` and updated by Dependabot.
   checks the semantics server: 304, 412, 206 with one or more ranges,
   `If-Range` with a tag and a date, 416, a redirect, content negotiation
   with 406, and an HTTP/1.0 request. The suites' servers serve `/e2e.txt`
-  as a static file and redirect `/redirect` to it.
+  as a static file and redirect `/redirect` to it. The semantics server
+  also serves the caching extension routes under `/caching/`, which
+  `whitetext-e2e caching-client` checks with the client cache (immutable
+  reloads, `stale-while-revalidate`, `Cache-Status`, `CDN-Cache-Control`,
+  cache groups, freshening with `HEAD`), `Client::get_live` and
+  `Client::get_memento`; curl checks an immutable response, a range of
+  live content (`bytes 0-5/*`) and the Memento TimeGate (`302`, `400`,
+  followed), TimeMap and Memento fields.
 - **WebSocket**: neither nginx nor httpd is a WebSocket server, so the
   suite's server is a proxy on port 8082 to the `whitetext-e2e` server of
   `ws`, reachable as `whitetext-ws`: nginx and httpd over HTTP/1.1, and
@@ -128,8 +135,9 @@ header fields for `/fields`. `fields <capability> <url>` fetches like
 harness starts one `whitetext-e2e` server per protocol, reachable as
 `whitetext-<protocol>` on port 8080, when the first scenario needs it.
 `semantics-client <capability> <base>` and `semantics-server <capability>
-<port>` run the semantics scenarios. When a protocol lands, add it to
-`CAPABILITIES` and to these commands in the same change, and to
+<port>` run the semantics scenarios, and `caching-client <capability>
+<base>` the caching ones against the semantics server. When a protocol
+lands, add it to `CAPABILITIES` and to these commands in the same change, and to
 `semantics.CLEARTEXT` if it should run the semantics scenarios; the
 harness unit tests check that every capability runs both ways in some
 suite, and QUERY and the incremental POST from curl and from whitetext.
