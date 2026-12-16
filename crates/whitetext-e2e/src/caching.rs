@@ -267,7 +267,11 @@ fn expect(what: &str, ok: bool) -> Result<(), Failure> {
 /// cache; a force reload (`no-cache`) goes to the server (RFC 8246 §2).
 async fn immutable(h2: bool, base: &str) -> Result<(), Failure> {
     let options = CacheOptions::private().immutable_over_http(true);
-    let client = cached_client(h2, MemoryCache::new(1 << 20).with_options(options));
+    let cache = MemoryCache::new(1 << 20)
+        .with_options(options)
+        .cache_status("e2e")
+        .map_err(|error| format!("cache name: {error}"))?;
+    let client = cached_client(h2, cache);
     let path = "/caching/immutable";
     send(&client, Method::GET, base, path, &[]).await?;
     let (head, body) = send(
@@ -290,9 +294,18 @@ async fn immutable(h2: bool, base: &str) -> Result<(), Failure> {
         &[(HeaderName::CACHE_CONTROL, "no-cache")],
     )
     .await?;
-    // Revalidated with a 304: `Age` 0 is still from the cache, so ask
-    // the cache's own count instead: nothing more to check than success.
-    expect("force reload failed", head.status == StatusCode::OK)
+    // Revalidated with a `304`, which `Cache-Status` shows.
+    let member = head
+        .headers
+        .get(HeaderName::CACHE_STATUS)
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
+        .unwrap_or_default();
+    expect(
+        &format!("force reload not sent to the server: Cache-Status {member:?}"),
+        head.status == StatusCode::OK
+            && member.contains("fwd=request")
+            && member.contains("fwd-status=304"),
+    )
 }
 
 /// Within `stale-while-revalidate`, a stale response is served at once
