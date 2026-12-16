@@ -1,4 +1,4 @@
-//! `core_range`: range requests with `hypertxt_core::range` (RFC 9110 §14).
+//! `core_range`: range requests with `whitetext_core::range` (RFC 9110 §14).
 //!
 //! The first two bytes are a representation length and the third a part
 //! limit; the rest is parsed as a `Range` and as a `Content-Range`. What
@@ -7,7 +7,7 @@
 //! touch (an empty representation is sent whole); a
 //! `Content-Range` lies within its complete length.
 
-use hypertxt_core::range::{ByteRanges, ContentRange, Resolution};
+use whitetext_core::range::{ByteRanges, ContentRange, Resolution};
 
 /// The `core_range` fuzz target.
 pub fn core_range(data: &[u8]) {

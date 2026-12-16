@@ -12,7 +12,7 @@ Describe the use case, desired behavior, alternatives, compatibility effects,
 and relevant security boundaries. Architecture is still under design.
 Report undisclosed vulnerabilities through
 [private vulnerability
-reporting](https://github.com/OxiBelt/hypertxt/security/advisories/new).
+reporting](https://github.com/OxiBelt/whitetext/security/advisories/new).
 
 ## Assistance
 

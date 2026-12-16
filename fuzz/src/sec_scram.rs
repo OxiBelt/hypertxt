@@ -1,4 +1,4 @@
-//! `sec_scram`: SCRAM authentication of `hypertxt_security::scram` (RFC
+//! `sec_scram`: SCRAM authentication of `whitetext_security::scram` (RFC
 //! 7804 over RFC 5802, with SCRAM-SHA-256 of RFC 7677 and SCRAM-SHA-1).
 //!
 //! The first byte chooses the mode.
@@ -31,13 +31,13 @@
 //!   without being spent, and verifying spends it (by value).
 
 use crate::input::{Input, put_short_field};
-use hypertxt_core::auth::{Challenge, Credentials};
-use hypertxt_core::encoding::BASE64;
-use hypertxt_core::field::is_token;
-use hypertxt_security::crypto::HmacKey;
-use hypertxt_security::crypto::rustcrypto::provider;
-use hypertxt_security::precis::{OpaqueString, UsernameCasePreserved};
-use hypertxt_security::scram::{
+use whitetext_core::auth::{Challenge, Credentials};
+use whitetext_core::encoding::BASE64;
+use whitetext_core::field::is_token;
+use whitetext_security::crypto::HmacKey;
+use whitetext_security::crypto::rustcrypto::provider;
+use whitetext_security::precis::{OpaqueString, UsernameCasePreserved};
+use whitetext_security::scram::{
     Client, ClientFinal, ClientFirst, Error, Limits, Mechanism, ScramChallenge, ScramCredentials,
     ScramInfo, ServerFinal, ServerFirst, StoredCredentials,
 };

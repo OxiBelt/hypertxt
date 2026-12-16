@@ -1,4 +1,4 @@
-//! Fuzz harnesses for hypertxt.
+//! Fuzz harnesses for whitetext.
 //!
 //! Each public function here is the body of the fuzz target of the same name
 //! in `fuzz_targets/`. Keeping the bodies in a library lets the pinned stable
@@ -55,6 +55,7 @@ mod webdav_xml;
 mod ws_conn;
 mod ws_frame;
 mod ws_handshake;
+mod ws_uri;
 
 pub use core_alt_svc::core_alt_svc;
 pub use core_auth::core_auth;
@@ -96,8 +97,9 @@ pub use webdav_xml::webdav_xml;
 pub use ws_conn::ws_conn;
 pub use ws_frame::ws_frame;
 pub use ws_handshake::ws_handshake;
+pub use ws_uri::ws_uri;
 
-use hypertxt_h1::Limits;
+use whitetext_h1::Limits;
 
 /// HTTP/1.1 limits chosen by `selector`: the defaults for most values, or
 /// small limits that the fuzzer can reach with short inputs.

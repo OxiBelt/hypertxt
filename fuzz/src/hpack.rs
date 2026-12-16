@@ -1,4 +1,4 @@
-//! `hpack`: HPACK field compression of `hypertxt-h2` (RFC 7541).
+//! `hpack`: HPACK field compression of `whitetext-h2` (RFC 7541).
 //!
 //! Input: a mode byte, then a program for that mode.
 //!
@@ -13,7 +13,7 @@
 //!   decoder that applies the same table sizes, must give back its fields;
 //!   a field sent as sensitive must come back sensitive.
 
-use hypertxt_h2::hpack::{DecodeError, Decoder, Encoder, FieldRef, HeaderField};
+use whitetext_h2::hpack::{DecodeError, Decoder, Encoder, FieldRef, HeaderField};
 
 use crate::input::{Input, put_short_field};
 

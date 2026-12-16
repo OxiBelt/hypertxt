@@ -1,4 +1,4 @@
-//! `core_cache`: HTTP caching with `hypertxt_core::cache` (RFC 9111).
+//! `core_cache`: HTTP caching with `whitetext_core::cache` (RFC 9111).
 //!
 //! The first byte picks a shared or private cache, the method of a later
 //! request and the response status; the next two the response delay and
@@ -14,12 +14,12 @@
 //! has one `Age`, the current one; a `304` with the stored strong entity
 //! tag updates it; invalidation stays within the target's origin.
 
-use hypertxt_core::cache::{
+use whitetext_core::cache::{
     self, BeforeRequest, CacheControl, CacheOptions, CachePolicy, MAX_DELTA_SECONDS, Revalidation,
 };
-use hypertxt_core::date::HttpDate;
-use hypertxt_core::etag::EntityTag;
-use hypertxt_core::{
+use whitetext_core::date::HttpDate;
+use whitetext_core::etag::EntityTag;
+use whitetext_core::{
     HeaderMap, HeaderName, HeaderValue, Method, RequestHead, ResponseHead, StatusCode, Uri,
 };
 
@@ -112,7 +112,7 @@ pub fn core_cache(data: &[u8]) {
     let varied: Vec<HeaderName> = response
         .headers
         .get_all(HeaderName::VARY)
-        .flat_map(|v| hypertxt_core::field::list(v.as_bytes()).collect::<Vec<_>>())
+        .flat_map(|v| whitetext_core::field::list(v.as_bytes()).collect::<Vec<_>>())
         .filter_map(|n| HeaderName::from_bytes(n).ok())
         .collect();
     if let Some(name) = varied.first() {

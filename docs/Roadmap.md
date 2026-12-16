@@ -3,15 +3,15 @@
 | Milestone | Scope | Status |
 |---|---|---|
 | Foundation | Workspace and crate layout, MSRV, CI, Docker end-to-end matrix, release workflow | In progress |
-| Shared types | `hypertxt-core`: RFC 9110 semantics | In progress |
-| HTTP/1.1 | `hypertxt-h1`: RFC 9112 low-level layer | Done over TCP, in the Docker end-to-end matrix; TLS waits for browntls |
-| HTTP/2 | `hypertxt-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | `h2c` done, in the Docker end-to-end matrix; `h2` waits for browntls |
-| Security mechanisms | `hypertxt-security`: HTTP authentication, message signatures, digests, encrypted content coding | In progress |
-| Header fields | Optional field syntaxes of `hypertxt-core`: Structured Fields, links, content disposition, origins and related RFCs | In progress |
-| High-level API | `hypertxt`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
+| Shared types | `whitetext-core`: RFC 9110 semantics | In progress |
+| HTTP/1.1 | `whitetext-h1`: RFC 9112 low-level layer | Done over TCP, in the Docker end-to-end matrix; TLS waits for browntls |
+| HTTP/2 | `whitetext-h2`: RFC 9113 and RFC 7541, `h2` and `h2c` | `h2c` done, in the Docker end-to-end matrix; `h2` waits for browntls |
+| Security mechanisms | `whitetext-security`: HTTP authentication, message signatures, digests, encrypted content coding | In progress |
+| Header fields | Optional field syntaxes of `whitetext-core`: Structured Fields, links, content disposition, origins and related RFCs | In progress |
+| High-level API | `whitetext`: client and server over the low-level layers | In progress (HTTP/1.1 and `h2c` over TCP) |
 | HTTP extensions | RFC 8441, RFC 9218, RFC 7838, RFC 8336 as cargo features | In progress |
-| WebSocket | `hypertxt-ws`: RFC 6455 over HTTP/1.1 and HTTP/2 (RFC 8441), and the `hypertxt` API | `ws://` done over HTTP/1.1 and `h2c`, in the Docker end-to-end matrix; `wss://` waits for browntls |
-| HTTP/3 | `hypertxt-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
+| WebSocket | `whitetext-ws`: RFC 6455 over HTTP/1.1 and HTTP/2 (RFC 8441), and the `whitetext` API | `ws://` done over HTTP/1.1 and `h2c`, in the Docker end-to-end matrix; `wss://` waits for browntls |
+| HTTP/3 | `whitetext-h3`: RFC 9114 and QPACK (RFC 9204) | Blocked on the QUIC library |
 
 ## Foundation
 
@@ -22,7 +22,7 @@ library functionality:
 - Rust 1.100.0 as the MSRV, pinned in `rust-toolchain.toml`;
 - CI: lint, MSRV check, a unit test matrix over toolchains and hosts,
   packaging and dependency policy;
-- the Docker end-to-end matrix, whose hypertxt scenarios are pending until
+- the Docker end-to-end matrix, whose whitetext scenarios are pending until
   the protocols are implemented;
 - the crates.io release workflows with Trusted Publishing (OIDC) and a
   checksum-verified bootstrap of the first release;
@@ -30,7 +30,7 @@ library functionality:
 
 ## Shared types
 
-`hypertxt-core` holds the types that the protocol layers and the
+`whitetext-core` holds the types that the protocol layers and the
 high-level API share: methods, status codes, versions, header fields, the
 target URI components and the request and response heads. It is `no_std`
 with `alloc` and has no dependencies. Message bodies stay with the layers
@@ -41,7 +41,7 @@ and the high-level API defines its own body type.
 
 The HTTP/2 milestone covers `h2c` first, over cleartext TCP; `h2` over TLS
 waits for the TLS integration. The low-level layers of
-[`hypertxt-h2`](Architecture.md#http2-hypertxt-h2) land in this order:
+[`whitetext-h2`](Architecture.md#http2-whitetext-h2) land in this order:
 
 | Step | Scope | Status |
 |---|---|---|
@@ -55,9 +55,9 @@ waits for the TLS integration. The low-level layers of
 
 ## Security mechanisms
 
-`hypertxt-security` lands one mechanism at a time, each sans-I/O first and
+`whitetext-security` lands one mechanism at a time, each sans-I/O first and
 then in the high-level API
-([Architecture](Architecture.md#security-hypertxt-security)):
+([Architecture](Architecture.md#security-whitetext-security)):
 
 | Step | Scope | Status |
 |---|---|---|
@@ -73,9 +73,9 @@ then in the high-level API
 
 ## Header fields
 
-Field syntaxes land in `hypertxt-core` as optional modules
+Field syntaxes land in `whitetext-core` as optional modules
 ([Architecture](Architecture.md#header-fields)), each with its high-level
-use in `hypertxt` where one is needed:
+use in `whitetext` where one is needed:
 
 | Step | Scope | Status |
 |---|---|---|
@@ -109,22 +109,24 @@ followed: RFC 9113 for RFC 7540, and RFC 9110 for RFC 7230 and RFC 7231.
 
 ## WebSocket
 
-The WebSocket Protocol (RFC 6455) lives in the published `hypertxt-ws`
-crate without I/O ([WebSocket](Architecture.md#websocket-hypertxt-ws)), and
-the `hypertxt` crate adds the Tokio API on top. It lands in this order:
+The WebSocket Protocol (RFC 6455) lives in the published `whitetext-ws`
+crate without I/O ([WebSocket](Architecture.md#websocket-whitetext-ws)), and
+the `whitetext` crate adds the Tokio API on top. It lands in this order:
 
 | Step | Scope | Status |
 |---|---|---|
 | Handshake and framing | Opening handshake over HTTP/1.1 and HTTP/2, frame headers, masking, close payloads | Done (sans-I/O) |
 | Connection | Messages, fragments, control frames, UTF-8 checks, the closing handshake, limits | Done (sans-I/O) |
-| Tokio API | `ws://` client and server over HTTP/1.1 `Upgrade` and `h2c` extended `CONNECT` (`hypertxt::websocket`) | Done; `wss://` waits for browntls |
-| End-to-end tests | WebSocket scenarios in the Docker matrix: curl, and nginx and Apache httpd as proxies | Done |
+| URIs | `ws` and `wss` URIs (§3) and their well-known URIs (RFC 8307) | Done (sans-I/O) |
+| Extensions | `permessage-deflate` (RFC 7692) | Not planned yet: compression is left out for now; servers decline it, clients do not offer it |
+| Tokio API | `ws://` client and server over HTTP/1.1 `Upgrade` and `h2c` extended `CONNECT` (`whitetext::websocket`) | Done; `wss://` waits for browntls |
+| End-to-end tests | WebSocket scenarios in the Docker matrix: curl, and nginx and Apache httpd as proxies; subprotocol negotiation, a well-known URI (RFC 8307) and declined `permessage-deflate` offers (RFC 7692 §5) | Done |
 
 ## HTTP extensions
 
 | Step | Scope | Status |
 |---|---|---|
-| Optimistic protocol transitions | RFC 9931: refused `CONNECT` closes, no optimistic switch in the client, `hypertxt-h1` and `hypertxt` | Done |
+| Optimistic protocol transitions | RFC 9931: refused `CONNECT` closes, no optimistic switch in the client, `whitetext-h1` and `whitetext` | Done |
 | QUERY method | RFC 10008: `Method::QUERY`, `query` module (sans-I/O) | Done |
 | QUERY in the high-level API | RFC 10008: `Client::query`, `server::query`, client caching keyed on the content (`cache`), end-to-end scenarios | Done |
 | Incremental forwarding | RFC 10036: `Incremental` field and refusals, `incremental` module (sans-I/O) | Done |
@@ -133,5 +135,5 @@ the `hypertxt` crate adds the Tokio API on top. It lands in this order:
 ## HTTP/3
 
 HTTP/3 runs over QUIC. It will be implemented once the project's own QUIC
-library exists; until then `hypertxt-h3` is an unpublished placeholder and
-the `hypertxt` crate has no `h3` feature.
+library exists; until then `whitetext-h3` is an unpublished placeholder and
+the `whitetext` crate has no `h3` feature.

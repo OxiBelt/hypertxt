@@ -17,41 +17,41 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import e2e  # noqa: E402
 import security  # noqa: E402
 
-PEER_SOURCE = e2e.ROOT / "crates" / "hypertxt-e2e" / "src" / "auth.rs"
+PEER_SOURCE = e2e.ROOT / "crates" / "whitetext-e2e" / "src" / "auth.rs"
 
 
 def scenario(scheme: str = "basic", client: str = "curl", wrong: bool = False):
-    return security.Scenario("x", "http1", client, "hypertxt", scheme, wrong)
+    return security.Scenario("x", "http1", client, "whitetext", scheme, wrong)
 
 
 class OutputTest(unittest.TestCase):
-    def test_parses_curl_and_hypertxt(self) -> None:
-        curl = security.parse_output("curl", "hypertxt-e2e\n\n200\n1.1\n")
-        self.assertEqual(curl, security.Outcome(200, "1.1", "hypertxt-e2e\n", ""))
-        hypertxt = security.parse_output("hypertxt", "401\n2\n")
-        self.assertEqual(hypertxt, security.Outcome(401, "2", "", None))
+    def test_parses_curl_and_whitetext(self) -> None:
+        curl = security.parse_output("curl", "whitetext-e2e\n\n200\n1.1\n")
+        self.assertEqual(curl, security.Outcome(200, "1.1", "whitetext-e2e\n", ""))
+        whitetext = security.parse_output("whitetext", "401\n2\n")
+        self.assertEqual(whitetext, security.Outcome(401, "2", "", None))
         self.assertIsNone(security.parse_output("curl", "body"))
-        self.assertIsNone(security.parse_output("hypertxt", "x\n2\n"))
+        self.assertIsNone(security.parse_output("whitetext", "x\n2\n"))
 
     def test_checks(self) -> None:
-        good = "hypertxt-e2e\n\n200\n1.1\n"
+        good = "whitetext-e2e\n\n200\n1.1\n"
         self.assertIsNone(security.check(scenario(), "1.1", 0, good, ""))
         self.assertIn("HTTP/2", security.check(scenario(), "2", 0, good, "") or "")
         self.assertIn("exited", security.check(scenario(), "1.1", 7, good, "x") or "")
         self.assertIn("body", security.check(
             scenario(), "1.1", 0, "other\n200\n1.1\n", "") or "")
-        refused = 'denied\n401\n1.1\nBasic realm="hypertxt-e2e"'
+        refused = 'denied\n401\n1.1\nBasic realm="whitetext-e2e"'
         self.assertIsNone(security.check(scenario(wrong=True), "1.1", 0, refused, ""))
         self.assertIn("status", security.check(scenario(), "1.1", 0, refused, "") or "")
         self.assertIn("challenge", security.check(
             scenario("bearer", wrong=True), "1.1", 0, refused, "") or "")
         self.assertIn("status", security.check(
             scenario(wrong=True), "1.1", 0, good, "") or "")
-        # The hypertxt client: no challenge to check.
+        # The whitetext client: no challenge to check.
         self.assertIsNone(security.check(
-            scenario(client="hypertxt", wrong=True), "2", 0, "401\n2\n", ""))
+            scenario(client="whitetext", wrong=True), "2", 0, "401\n2\n", ""))
         self.assertIn("unexpected", security.check(
-            scenario(client="hypertxt"), "2", 0, "", "") or "")
+            scenario(client="whitetext"), "2", 0, "", "") or "")
 
     def test_curl_sends_each_scheme(self) -> None:
         basic = security.curl_arguments(scenario())
@@ -69,14 +69,14 @@ class ScenarioTest(unittest.TestCase):
                 found = security.scenarios(suite, list(spec.ports))
                 names = [s.name for s in found]
                 self.assertEqual(len(names), len(set(names)))
-                self.assertIn(f"hypertxt -> {suite} (http1, basic)", names)
-                self.assertIn("curl -> hypertxt (h2c, bearer, wrong secret)", names)
+                self.assertIn(f"whitetext -> {suite} (http1, basic)", names)
+                self.assertIn("curl -> whitetext (h2c, bearer, wrong secret)", names)
                 self.assertTrue({s.protocol for s in found} <= set(security.CLEARTEXT))
                 for scheme in security.SCHEMES:
                     for wrong in (False, True):
                         self.assertTrue(any(
                             s.scheme == scheme and s.wrong == wrong
-                            and s.client == "hypertxt" and s.server == "hypertxt"
+                            and s.client == "whitetext" and s.server == "whitetext"
                             for s in found
                         ))
                 peer = {s.scheme for s in found if s.server == "peer"}
@@ -113,7 +113,7 @@ class ScenarioTest(unittest.TestCase):
             f"{security.USER}:{{SHA}}{digest.decode()}\n",
         )
         nginx = (e2e.PEER_DIR / "nginx.conf").read_text()
-        self.assertEqual(nginx.count("include /etc/nginx/hypertxt-e2e-auth.conf;"), 3)
+        self.assertEqual(nginx.count("include /etc/nginx/whitetext-e2e-auth.conf;"), 3)
         auth = (e2e.PEER_DIR / "nginx-auth.conf").read_text()
         self.assertIn(f"location = {security.PATHS['basic']} {{", auth)
         self.assertIn(f'auth_basic "{security.REALM}";', auth)

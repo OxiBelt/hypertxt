@@ -5,10 +5,10 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 
-use hypertxt_core::auth::{self, AuthData, AuthParam, Credentials};
-use hypertxt_core::field;
-use hypertxt_security::crypto::{CryptoProvider, rustcrypto};
-use hypertxt_security::digest_auth::{
+use whitetext_core::auth::{self, AuthData, AuthParam, Credentials};
+use whitetext_core::field;
+use whitetext_security::crypto::{CryptoProvider, rustcrypto};
+use whitetext_security::digest_auth::{
     Algorithm, DigestChallenge, DigestClient, DigestCredentials, DigestServer, EntityDigest, Error,
     MAX_PARAM_LEN, MutualAuth, NonceCheck, NonceKey, Qop, RequestInfo, ResponseCheck, StoredSecret,
     Username, Verified, VerifyError,

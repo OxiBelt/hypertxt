@@ -1,14 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
-  "crates/hypertxt-core",
-  "crates/hypertxt-h1",
-  "crates/hypertxt-h2",
-  "crates/hypertxt-h3",
-  "crates/hypertxt-security",
-  "crates/hypertxt-ws",
-  "crates/hypertxt",
-  "crates/hypertxt-e2e",
+  "crates/whitetext-core",
+  "crates/whitetext-h1",
+  "crates/whitetext-h2",
+  "crates/whitetext-h3",
+  "crates/whitetext-security",
+  "crates/whitetext-ws",
+  "crates/whitetext",
+  "crates/whitetext-e2e",
 ]
 # The cargo-fuzz project has its own workspace and lockfile (fuzz/README.md).
 exclude = ["fuzz"]
@@ -21,7 +21,7 @@ edition = "2024"
 # The MSRV. rust-toolchain.toml pins the same version.
 rust-version = "1.100.0"
 license = "Apache-2.0"
-repository = "https://github.com/OxiBelt/hypertxt"
+repository = "https://github.com/OxiBelt/whitetext"
 # Nothing is published from the development tree; the release tooling sets
 # `publish = ["crates-io"]` on the released crates when it stages a release.
 publish = false
@@ -29,11 +29,11 @@ publish = false
 [workspace.dependencies]
 # Exact pins between the workspace crates: they are released together with
 # one version, which the release tooling stages in place of `0.0.0-dev`.
-hypertxt-core = { path = "crates/hypertxt-core", version = "=0.0.0-dev" }
-hypertxt-h1 = { path = "crates/hypertxt-h1", version = "=0.0.0-dev" }
-hypertxt-h2 = { path = "crates/hypertxt-h2", version = "=0.0.0-dev" }
-hypertxt-security = { path = "crates/hypertxt-security", version = "=0.0.0-dev", default-features = false }
-hypertxt-ws = { path = "crates/hypertxt-ws", version = "=0.0.0-dev" }
+whitetext-core = { path = "crates/whitetext-core", version = "=0.0.0-dev" }
+whitetext-h1 = { path = "crates/whitetext-h1", version = "=0.0.0-dev" }
+whitetext-h2 = { path = "crates/whitetext-h2", version = "=0.0.0-dev" }
+whitetext-security = { path = "crates/whitetext-security", version = "=0.0.0-dev", default-features = false }
+whitetext-ws = { path = "crates/whitetext-ws", version = "=0.0.0-dev" }
 # The lower bound is the newest Tokio LTS line, as in browntls
 # (docs/Maintenance.md#dependencies); crates add the features they need.
 tokio = { version = "1.53", default-features = false }

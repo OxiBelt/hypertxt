@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import e2e  # noqa: E402
 import semantics  # noqa: E402
 
-PEER_SOURCE = e2e.ROOT / "crates" / "hypertxt-e2e" / "src" / "semantics.rs"
+PEER_SOURCE = e2e.ROOT / "crates" / "whitetext-e2e" / "src" / "semantics.rs"
 
 
 class CurlOutputTest(unittest.TestCase):
@@ -32,7 +32,7 @@ class CurlOutputTest(unittest.TestCase):
     def test_skips_the_heads_of_redirects(self) -> None:
         output = (
             "HTTP/1.1 301 Moved Permanently\r\nLocation: /e2e.txt\r\n\r\n"
-            "HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\nhypertxt-e2e\n\n200 1"
+            "HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\nwhitetext-e2e\n\n200 1"
         )
         response = semantics.parse_curl(output)
         assert response is not None
@@ -110,7 +110,7 @@ class ScenarioTest(unittest.TestCase):
             self.assertTrue(set(semantics.protocols_of(check)) <= set(semantics.CLEARTEXT))
             self.assertTrue(check.path.startswith("/"))
 
-    def test_cleartext_protocols_are_hypertxt_capabilities(self) -> None:
+    def test_cleartext_protocols_are_whitetext_capabilities(self) -> None:
         for protocol in semantics.CLEARTEXT:
             self.assertIsNotNone(e2e.PROTOCOLS[protocol].capability)
 
@@ -118,8 +118,8 @@ class ScenarioTest(unittest.TestCase):
         for suite, spec in e2e.SUITES.items():
             with self.subTest(suite=suite):
                 names = semantics.scenario_names(suite, list(spec.ports))
-                self.assertIn(f"hypertxt -> {suite} (http1, semantics)", names)
-                self.assertIn("curl -> hypertxt (h2c, semantics redirect)", names)
+                self.assertIn(f"whitetext -> {suite} (http1, semantics)", names)
+                self.assertIn("curl -> whitetext (h2c, semantics redirect)", names)
                 self.assertEqual(len(names), len(set(names)))
                 self.assertFalse(any("tls" in name for name in names))
 

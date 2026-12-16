@@ -63,7 +63,7 @@ class ReleaseSectionTest(unittest.TestCase):
                     contract.release_section(version, changelog)
 
     def test_rejects_another_event_ref(self) -> None:
-        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "OxiBelt/hypertxt",
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "OxiBelt/whitetext",
                                      "GITHUB_REF": "refs/heads/main"}):
             with self.assertRaisesRegex(ValueError, "exact tag ref"):
                 contract.validate("1.2.3", "a" * 40)
@@ -100,7 +100,7 @@ class MetadataTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory)
             copy_metadata(tree)
-            manifest = tree / "crates" / "hypertxt-h3" / "Cargo.toml"
+            manifest = tree / "crates" / "whitetext-h3" / "Cargo.toml"
             manifest.write_text(
                 manifest.read_text().replace("publish.workspace = true", "publish = true")
             )
@@ -120,17 +120,17 @@ class MetadataTest(unittest.TestCase):
 
 class RegistryTest(unittest.TestCase):
     def test_index_paths(self) -> None:
-        self.assertEqual(registry.index_url("hypertxt"), "https://index.crates.io/hy/pe/hypertxt")
+        self.assertEqual(registry.index_url("whitetext"), "https://index.crates.io/wh/it/whitetext")
         self.assertEqual(registry.index_url("Abc"), "https://index.crates.io/3/a/abc")
         self.assertEqual(registry.index_url("ab"), "https://index.crates.io/2/ab")
         self.assertEqual(registry.index_url("a"), "https://index.crates.io/1/a")
 
     def test_check_skips_identical_and_rejects_conflicts(self) -> None:
         digest = "a" * 64
-        digests = [("hypertxt-core", "1.2.3", digest), ("hypertxt", "1.2.3", digest)]
-        existing = {"name": "hypertxt-core", "vers": "1.2.3", "yanked": False, "cksum": digest}
+        digests = [("whitetext-core", "1.2.3", digest), ("whitetext", "1.2.3", digest)]
+        existing = {"name": "whitetext-core", "vers": "1.2.3", "yanked": False, "cksum": digest}
         with patch.object(registry, "find", side_effect=[existing, None]):
-            self.assertEqual(registry.check(digests), ["hypertxt"])
+            self.assertEqual(registry.check(digests), ["whitetext"])
         for conflict in ({**existing, "cksum": "b" * 64}, {**existing, "yanked": True}):
             with patch.object(registry, "find", return_value=conflict):
                 with self.assertRaises(RuntimeError):
@@ -139,9 +139,9 @@ class RegistryTest(unittest.TestCase):
     def test_digest_list(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "digests.txt"
-            path.write_text(f"hypertxt 1.2.3 {'c' * 64}\n")
-            self.assertEqual(registry.read_digests(path), [("hypertxt", "1.2.3", "c" * 64)])
-            path.write_text("hypertxt 1.2.3 nothex\n")
+            path.write_text(f"whitetext 1.2.3 {'c' * 64}\n")
+            self.assertEqual(registry.read_digests(path), [("whitetext", "1.2.3", "c" * 64)])
+            path.write_text("whitetext 1.2.3 nothex\n")
             with self.assertRaises(RuntimeError):
                 registry.read_digests(path)
 

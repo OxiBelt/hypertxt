@@ -2,4 +2,4 @@
 
 use libfuzzer_sys::fuzz_target;
 
-fuzz_target!(|data: &[u8]| hypertxt_fuzz::ws_handshake(data));
+fuzz_target!(|data: &[u8]| whitetext_fuzz::ws_handshake(data));

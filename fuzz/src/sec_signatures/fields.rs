@@ -15,8 +15,8 @@
 
 use super::{Keys, Msg};
 use crate::input::Input;
-use hypertxt_core::sf::{Dictionary, Item};
-use hypertxt_security::signatures::{
+use whitetext_core::sf::{Dictionary, Item};
+use whitetext_security::signatures::{
     self, AcceptSignatureField, ComponentId, Config, Error, Message, SignatureField,
     SignatureInputField, SignatureParams, VerifyPolicy,
 };

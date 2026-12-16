@@ -31,9 +31,11 @@
 use super::fields::check_base;
 use super::{Keys, Msg};
 use crate::input::Input;
-use hypertxt_core::sf::{Dictionary, Key};
-use hypertxt_core::{Authority, HeaderName, HeaderValue, Method, PathAndQuery, Scheme, StatusCode};
-use hypertxt_security::signatures::{
+use whitetext_core::sf::{Dictionary, Key};
+use whitetext_core::{
+    Authority, HeaderName, HeaderValue, Method, PathAndQuery, Scheme, StatusCode,
+};
+use whitetext_security::signatures::{
     self, Algorithm, ComponentId, Config, Derived, Error, SignKey, SignatureField,
     SignatureInputField, SignatureParams, VerifyPolicy,
 };

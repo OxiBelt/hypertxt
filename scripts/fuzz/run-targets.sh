@@ -44,7 +44,7 @@ findings="${FUZZ_FINDINGS:-${repo}/fuzz/findings}"
 mkdir -p "${findings}"
 cd "${repo}/fuzz"
 # cargo-fuzz passes its own flags in RUSTFLAGS, which replaces the x86-64-v3
-# level that .cargo/config.toml sets (and hypertxt-core refuses to compile
+# level that .cargo/config.toml sets (and whitetext-core refuses to compile
 # below it), so add the level here (docs/Maintenance.md#cpu-baseline). A
 # caller's own target-cpu (native, x86-64-v4) wins.
 if [[ "$(uname -m)" == x86_64 && "${RUSTFLAGS:-}" != *target-cpu* ]]; then
