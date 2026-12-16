@@ -12,18 +12,20 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `CONNECT` without an authority; `encode` refuses the same, and field
   values with surrounding whitespace. `prepare_forwarding` leaves
   `Content-Length` as a single value, refuses several `Host` fields or
-  one that differs from the authority, and refuses a 204 with content or
-  `Content-Length`.
+  one that differs from the authority (the scheme's default port aside),
+  and refuses a 204 with content or `Content-Length` and an interim
+  response with `Content-Length`.
 - `whitetext`: `server::UdpProxy` checks and uses an IPv4-mapped IPv6
   target as IPv4, refuses loopback and link-local destinations unless
   `allow` says otherwise, gives up resolving a name after 10 seconds
   (`dns_timeout`), relays each direction on its own so that a client slow
-  to read does not hold up what it sends, and closes an HTTP/1.1
+  to read does not hold up what it sends (a relay that ends lets a
+  payload it is writing complete first), and closes an HTTP/1.1
   connection after a refusal, as `capsule::Accept::read` now does too.
   `UdpTunnel` drops a `DATAGRAM` capsule longer than its `max_value_len`
-  instead of failing. `Client::open_tunnel` requires `Connection:
-  upgrade` in a 101 response and replaces a `Connection` field of the
-  request.
+  that could hold a UDP payload, and still fails on a longer one.
+  `Client::open_tunnel` requires `Connection: upgrade` in a 101 response
+  and replaces a `Connection` field of the request.
 - `whitetext-core`: `connect_udp` templates no longer match an unencoded
   `*`, which only `connect_ip` takes as its wildcard; `connect_ip`
   `parse_packet` refuses bytes after the packet, stops at the Fragment

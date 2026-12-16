@@ -456,6 +456,15 @@ fn requests_are_prepared_for_forwarding() {
     let mut authority = request.clone();
     authority.head.authority = Some(Authority::from_bytes(b"EXAMPLE.com:8080").unwrap());
     authority.prepare_forwarding().unwrap();
+    // The scheme's default port is the same as none.
+    let mut default_port = BinaryRequest::new(RequestHead::new(Method::GET, PathAndQuery::ROOT));
+    default_port.head.scheme = Some(Scheme::HTTPS);
+    default_port.head.authority = Some(Authority::from_bytes(b"example.com").unwrap());
+    let (name, value) = field("host", "example.com:443");
+    default_port.head.headers.append(name, value);
+    default_port.clone().prepare_forwarding().unwrap();
+    default_port.head.scheme = Some(Scheme::HTTP);
+    assert!(default_port.prepare_forwarding().is_err());
     authority.head.authority = Some(Authority::from_bytes(b"other.example").unwrap());
     assert!(authority.prepare_forwarding().is_err());
     let mut bad_host = BinaryRequest::new(RequestHead::new(Method::GET, PathAndQuery::ROOT));
@@ -497,4 +506,11 @@ fn responses_are_prepared_for_forwarding() {
     let (name, value) = field("content-length", "0");
     no_content.head.headers.append(name, value);
     assert!(no_content.prepare_forwarding(&Method::GET).is_err());
+    // Nor does an interim response have a Content-Length.
+    let mut interim = ResponseHead::new(StatusCode::from_u16(103).unwrap());
+    let (name, value) = field("content-length", "0");
+    interim.headers.append(name, value);
+    let mut early = BinaryResponse::new(ResponseHead::new(StatusCode::OK));
+    early.informational.push(interim);
+    assert!(early.prepare_forwarding(&Method::GET).is_err());
 }

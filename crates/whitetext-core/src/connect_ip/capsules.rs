@@ -63,9 +63,9 @@ pub enum IpCapsule {
 impl IpCapsule {
     /// Reads `capsule`: `Ok(None)` for another capsule type. A malformed
     /// value, an `ADDRESS_REQUEST` without addresses, with Request ID 0 or
-    /// with a Request ID twice,
-    /// and an unordered or overlapping `ROUTE_ADVERTISEMENT` fail: the
-    /// receiver must then abort the stream (§4.7, RFC 9297 §3.3). Ranges
+    /// with a Request ID twice, and an unordered or overlapping
+    /// `ROUTE_ADVERTISEMENT` fail: the receiver must then abort the stream
+    /// (§4.7, RFC 9297 §3.3). Ranges
     /// with protocol 0 that overlap ranges of another protocol, which
     /// validating is optional, are not refused.
     pub fn decode(capsule: &Capsule) -> Result<Option<Self>, InvalidIpCapsule> {
