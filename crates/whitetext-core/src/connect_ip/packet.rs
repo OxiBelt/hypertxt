@@ -36,7 +36,8 @@ fn parse_v4(packet: &[u8]) -> Result<PacketInfo, InvalidPacket> {
         .ok_or(InvalidPacket("truncated IPv4 header"))?;
     let header_len = usize::from(header[0] & 0x0f) * 4;
     let total_len = usize::from(u16::from_be_bytes([header[2], header[3]]));
-    if header_len < 20 || total_len < header_len || total_len > packet.len() {
+    // A datagram holds exactly one packet (§6).
+    if header_len < 20 || total_len < header_len || total_len != packet.len() {
         return Err(InvalidPacket("invalid IPv4 lengths"));
     }
     Ok(PacketInfo {
@@ -56,7 +57,9 @@ fn parse_v6(packet: &[u8]) -> Result<PacketInfo, InvalidPacket> {
         .first_chunk()
         .ok_or(InvalidPacket("truncated IPv6 header"))?;
     let payload_len = usize::from(u16::from_be_bytes([header[4], header[5]]));
-    if 40 + payload_len > packet.len() {
+    // A datagram holds exactly one packet (§6); a jumbogram, with a
+    // Payload Length of 0, is longer than any datagram can be.
+    if 40 + payload_len != packet.len() {
         return Err(InvalidPacket("invalid IPv6 payload length"));
     }
     let mut source = [0; 16];
@@ -69,13 +72,23 @@ fn parse_v6(packet: &[u8]) -> Result<PacketInfo, InvalidPacket> {
     loop {
         let len = match next {
             // Hop-by-Hop, Routing, Destination Options, Mobility, HIP,
-            // Shim6: 8-octet units after the first 8.
-            0 | 43 | 60 | 135 | 139 | 140 => {
+            // Shim6 and the experimental 253 and 254 (RFC 7045): 8-octet
+            // units after the first 8.
+            0 | 43 | 60 | 135 | 139 | 140 | 253 | 254 => {
                 let units = *rest.get(1).ok_or(TRUNCATED_EXTENSION)?;
                 (usize::from(units) + 1) * 8
             }
-            // Fragment.
-            44 => 8,
+            // Fragment. Only the first fragment (offset 0) holds the
+            // headers that follow; the Next Header of a later one names
+            // the first of them, which is as far as the packet tells.
+            44 => {
+                let offset = rest.get(2..4).ok_or(TRUNCATED_EXTENSION)?;
+                if u16::from_be_bytes([offset[0], offset[1]]) >> 3 != 0 {
+                    next = *rest.first().ok_or(TRUNCATED_EXTENSION)?;
+                    break;
+                }
+                8
+            }
             // Authentication Header: 4-octet units after the first 8.
             51 => {
                 let units = *rest.get(1).ok_or(TRUNCATED_EXTENSION)?;

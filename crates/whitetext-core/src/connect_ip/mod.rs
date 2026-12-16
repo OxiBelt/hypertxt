@@ -155,7 +155,7 @@ impl Template {
     pub fn match_scope(&self, path_and_query: &str) -> Result<Scope, ScopeError> {
         let vars = self
             .0
-            .match_variables(path_and_query)
+            .match_variables(path_and_query, true)
             .ok_or(ScopeError::NoMatch)?;
         Scope::from_variables(
             vars.get("target").map(String::as_str),

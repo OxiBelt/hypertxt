@@ -19,12 +19,12 @@
 //! ```
 //!
 //! Registered names are `segment-nz` (RFC 3986 §3.3): one path segment,
-//! with no `/` (§3). A registration may define more path, a query or a
-//! fragment after the name. The prefix is well-known only at the top of
-//! the path: `/foo/.well-known/example` is not a well-known URI (§3).
-//! Well-known URIs are defined for `http` and `https` (§3) and for `ws`
-//! and `wss` (RFC 8307); [`supports_scheme`] says which schemes this
-//! module builds URIs for.
+//! with no `/` (§3), and not the dot-segment `.` or `..`. A registration
+//! may define more path, a query or a fragment after the name. The prefix
+//! is well-known only at the top of the path: `/foo/.well-known/example`
+//! is not a well-known URI (§3). Well-known URIs are defined for `http`
+//! and `https` (§3) and for `ws` and `wss` (RFC 8307); [`supports_scheme`]
+//! says which schemes this module builds URIs for.
 //!
 //! Paths are compared as they are written: the prefix must appear
 //! literally, not percent-encoded, as clients send it.
@@ -113,9 +113,11 @@ pub fn supports_scheme(scheme: &Scheme) -> bool {
     matches!(scheme.as_str(), "http" | "https" | "ws" | "wss")
 }
 
-/// `segment-nz = 1*pchar` (RFC 3986 §3.3).
+/// `segment-nz = 1*pchar` (RFC 3986 §3.3), other than the dot-segments
+/// `.` and `..`, which name no resource of their own: reference
+/// resolution removes them (RFC 3986 §5.2.4).
 fn is_segment_nz(name: &[u8]) -> bool {
-    !name.is_empty() && percent::is_valid(name, percent::is_pchar)
+    !name.is_empty() && name != b"." && name != b".." && percent::is_valid(name, percent::is_pchar)
 }
 
 /// A name that is not a `segment-nz`, or a scheme without well-known
@@ -148,7 +150,7 @@ mod tests {
         ] {
             assert_eq!(WellKnown::new(name).unwrap().name(), name);
         }
-        for name in ["", "a/b", "a b", "%zz", "a?b", "a#b", "\u{e9}"] {
+        for name in ["", "a/b", "a b", "%zz", "a?b", "a#b", "\u{e9}", ".", ".."] {
             assert_eq!(WellKnown::new(name), Err(InvalidWellKnown), "{name}");
         }
     }
@@ -164,6 +166,8 @@ mod tests {
             "/.well-known/",
             "/.well-known",
             "/.well-known//x",
+            "/.well-known/../x",
+            "/.well-known/.",
             "/.well-known/a b",
             "/.WELL-KNOWN/example",
             "/%2Ewell-known/example",

@@ -6,6 +6,44 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: `bhttp::decode` no longer accepts a truncated header
+  section, only empty content and trailer sections (RFC 9292 §3.8), and
+  refuses `:protocol` outside a `CONNECT` request and an extended
+  `CONNECT` without an authority; `encode` refuses the same, and field
+  values with surrounding whitespace. `prepare_forwarding` leaves
+  `Content-Length` as a single value, refuses several `Host` fields or
+  one that differs from the authority (the scheme's default port aside),
+  and refuses a 204 with content or `Content-Length` and an interim
+  response with `Content-Length`.
+- `whitetext`: `server::UdpProxy` checks and uses an IPv4-mapped IPv6
+  target as IPv4, refuses loopback and link-local destinations unless
+  `allow` says otherwise, gives up resolving a name after 10 seconds
+  (`dns_timeout`), relays each direction on its own so that a client slow
+  to read does not hold up what it sends (a relay that ends lets a
+  payload it is writing complete first), and closes an HTTP/1.1
+  connection after a refusal, as `capsule::Accept::read` now does too.
+  `UdpTunnel` drops a `DATAGRAM` capsule longer than its `max_value_len`
+  that could hold a UDP payload, and still fails on a longer one.
+  `Client::open_tunnel` requires `Connection: upgrade` in a 101 response
+  and replaces a `Connection` field of the request.
+- `whitetext-core`: `connect_udp` templates no longer match an unencoded
+  `*`, which only `connect_ip` takes as its wildcard; `connect_ip`
+  `parse_packet` refuses bytes after the packet, stops at the Fragment
+  header of a later fragment and skips the experimental extension
+  headers 253 and 254, and an `ADDRESS_REQUEST` with a Request ID twice
+  is malformed.
+- `whitetext-core`: `well_known` refuses the names `.` and `..`, and
+  `Proxy-Status` refuses members named by an empty String. `whitetext`:
+  a `WellKnownRoutes` document answers only at its own URI (404 below
+  it); `proxy_status::error_type` maps an unusable local address to
+  `proxy_internal_error` and a name that resolves to no address to
+  `dns_error`.
+- `whitetext-core`: `cdn_loop::count` no longer treats a quote as the
+  start of a quoted string, so an unterminated one on another line cannot
+  hide this CDN's entry; `Forwarded::push` ignores elements without
+  parameters. `whitetext`: with `Incoming::Keep`, the server removes an
+  incoming `Forwarded` field that does not parse before adding its
+  element.
 - `whitetext-core`: `forwarded` drops elements without parameters (`;`
   alone) when parsing and leaves them out when writing, so that every
   `Forwarded` value that parses writes back to one that parses equal

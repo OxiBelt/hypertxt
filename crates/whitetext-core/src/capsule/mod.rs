@@ -177,8 +177,9 @@ impl Decoder {
         }
         // Not above `max_value_len`, so it fits in usize.
         let length = usize::try_from(length).ok()?;
-        let value = input.get(start..start + length)?.to_vec();
-        self.pos += start + length;
+        let end = start.checked_add(length)?;
+        let value = input.get(start..end)?.to_vec();
+        self.pos += end;
         Some(Event::Capsule(Capsule::new(capsule_type, value)))
     }
 

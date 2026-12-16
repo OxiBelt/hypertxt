@@ -70,7 +70,9 @@ fn wrong_types_are_ignored() {
 
 #[test]
 fn invalid_fields() {
-    for value in ["1", "?1", "(a b)", "p, 2", "p;", "p,,", ":aGk=:"] {
+    for value in [
+        "1", "?1", "(a b)", "p, 2", "p;", "p,,", ":aGk=:", "\"\"", "p, \"\"",
+    ] {
         assert_eq!(parse(value), Err(InvalidProxyStatus), "{value}");
     }
     assert!(

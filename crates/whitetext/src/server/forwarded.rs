@@ -4,7 +4,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use whitetext_core::forwarded::{self, Element, Node};
+use whitetext_core::forwarded::{self, Element, Forwarded, Node};
 use whitetext_core::uri::Scheme;
 use whitetext_core::{HeaderName, Request, RequestHead, Response};
 
@@ -35,7 +35,10 @@ pub enum Disclose {
 #[non_exhaustive]
 pub enum Incoming {
     /// Keep them and append the new element (§7.2): for a server that
-    /// trusts the proxies in front of it.
+    /// trusts the proxies in front of it. A field that does not parse is
+    /// removed instead, so that a malformed incoming line (an unterminated
+    /// quoted string, say) cannot make the whole field unreadable or
+    /// swallow the element this server adds (§8.1).
     #[default]
     Keep,
     /// Remove them before adding the new element (§4): for a server that
@@ -103,8 +106,9 @@ impl Forwarding {
         self
     }
 
-    /// Whether to add `host`, the authority the request was sent to: its
-    /// `Host` field, or the authority of its target.
+    /// Whether to add `host`, the authority the request was sent to: the
+    /// authority of its target (absolute or authority form, or `:authority`)
+    /// if it has one, its `Host` field otherwise (RFC 9112 §3.2.2).
     pub fn host(mut self, enabled: bool) -> Self {
         self.host = enabled;
         self
@@ -152,15 +156,16 @@ impl Forwarding {
 
     /// Applies the configuration to `head`, a request received from `peer`
     /// on the server's address `local`: removes the incoming field if so
-    /// configured and appends the new element as a new field line. With
-    /// every parameter off, only the removal happens.
+    /// configured, or if it does not parse, and appends the new element as
+    /// a new field line. With every parameter off, only the removal
+    /// happens.
     pub fn apply(
         &self,
         head: &mut RequestHead,
         peer: Option<SocketAddr>,
         local: Option<SocketAddr>,
     ) {
-        if self.incoming == Incoming::Remove {
+        if self.incoming == Incoming::Remove || Forwarded::from_headers(&head.headers).is_err() {
             head.headers.remove(HeaderName::FORWARDED);
         }
         let element = self.element(head, peer, local);

@@ -94,9 +94,14 @@ mod client_errors {
             io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable => {
                 ErrorType::DestinationIpUnroutable
             }
-            io::ErrorKind::AddrNotAvailable => ErrorType::DestinationNotFound,
-            // `lookup_host` reports a failed name resolution as an
-            // uncategorized error whose message names it.
+            // A local address that cannot be used is this proxy's problem,
+            // not the destination's.
+            io::ErrorKind::AddrNotAvailable => ErrorType::ProxyInternalError,
+            // The standard library reports a failed name resolution as an
+            // uncategorized error, and Tokio a resolution to no address as
+            // `InvalidInput`; only their messages say so. This is a best
+            // effort: other wording falls through to
+            // `proxy_internal_error`.
             _ if is_dns_failure(error) => ErrorType::DnsError,
             _ => ErrorType::ProxyInternalError,
         }
@@ -104,7 +109,9 @@ mod client_errors {
 
     fn is_dns_failure(error: &io::Error) -> bool {
         let text = error.to_string();
-        text.contains("failed to lookup address") || text.contains("Name or service not known")
+        text.contains("failed to lookup address")
+            || text.contains("Name or service not known")
+            || text.contains("could not resolve to any address")
     }
 
     /// The response with which the intermediary `proxy` answers a request
@@ -150,12 +157,21 @@ mod client_errors {
                     io::ErrorKind::PermissionDenied,
                     ErrorType::ProxyInternalError,
                 ),
+                (
+                    io::ErrorKind::AddrNotAvailable,
+                    ErrorType::ProxyInternalError,
+                ),
             ] {
                 let error = Error::from(io::Error::from(kind));
                 assert_eq!(error_type(&error), expected, "{kind:?}");
             }
             let dns = io::Error::other("failed to lookup address information: x");
             assert_eq!(error_type(&Error::from(dns)), ErrorType::DnsError);
+            let none = io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "could not resolve to any address",
+            );
+            assert_eq!(error_type(&Error::from(none)), ErrorType::DnsError);
         }
 
         #[test]

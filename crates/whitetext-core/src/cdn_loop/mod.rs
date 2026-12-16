@@ -90,20 +90,29 @@ impl CdnLoop {
 /// How many entries of the `CDN-Loop` field of `headers` carry the
 /// identifier `id`, compared without regard to ASCII case.
 ///
-/// The field is read leniently: each list element counts by the
-/// identifier it starts with, whatever its parameters, and elements that
-/// are not entries are skipped. A client cannot then hide an identifier by
-/// breaking the field elsewhere (RFC 8586 §3).
+/// The field is read leniently: the lines are split at every comma, quoted
+/// strings included, and each piece counts by the identifier it starts
+/// with, whatever follows. A client cannot then hide an identifier by
+/// breaking the field elsewhere (RFC 8586 §3), not even with an
+/// unterminated quoted string that would swallow the entries a later hop
+/// appends to the same line. A comma inside a quoted parameter value can
+/// only make the count higher, which refuses the request of the client
+/// that sent it.
 pub fn count(headers: &HeaderMap, id: &str) -> usize {
     headers
         .get_all(HeaderName::CDN_LOOP)
-        .flat_map(|line| field::list(line.as_bytes()))
-        .filter(|element| {
-            let end = element
+        .flat_map(|line| line.as_bytes().split(|&b| b == b','))
+        .filter(|piece| {
+            let start = piece
+                .iter()
+                .position(|&b| !field::is_ows(b))
+                .unwrap_or(piece.len());
+            let piece = &piece[start..];
+            let end = piece
                 .iter()
                 .position(|&b| b == b';' || field::is_ows(b))
-                .unwrap_or(element.len());
-            element[..end].eq_ignore_ascii_case(id.as_bytes())
+                .unwrap_or(piece.len());
+            !piece.is_empty() && piece[..end].eq_ignore_ascii_case(id.as_bytes())
         })
         .count()
 }

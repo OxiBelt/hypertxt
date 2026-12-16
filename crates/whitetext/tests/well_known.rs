@@ -83,6 +83,14 @@ async fn routes() {
         "GET, HEAD"
     );
 
+    // A document is only at its own URI; a query does not matter.
+    for path in ["/.well-known/security.txt/", "/.well-known/security.txt/x"] {
+        let (status, _) = send(addr, Method::GET, path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    let (status, _) = send(addr, Method::GET, "/.well-known/security.txt?x=1").await;
+    assert_eq!(status, StatusCode::OK);
+
     // Handlers see what follows the name, the query included.
     let (_, response) = send(addr, Method::GET, "/.well-known/masque/udp/h/53/?x=1").await;
     assert_eq!(

@@ -166,6 +166,8 @@ fn invalid_targets() {
             TargetError::NoMatch,
         ),
         ("/.well-known/masque/udp/a,b/443/", TargetError::NoMatch),
+        // The unencoded wildcard belongs to RFC 9484 only.
+        ("/.well-known/masque/udp/*/443/", TargetError::NoMatch),
     ] {
         assert_eq!(template.match_target(path), Err(error), "{path}");
     }

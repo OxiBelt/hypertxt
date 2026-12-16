@@ -308,9 +308,13 @@ fn malformed_capsules() {
         (ADDRESS_ASSIGN, &[1, 5, 192, 0, 2, 11, 32]),
         (ADDRESS_ASSIGN, &[1, 4, 192, 0, 2, 11, 24]),
         (ADDRESS_ASSIGN, &[1, 4, 192, 0, 2, 11, 33]),
-        // An empty request, and Request ID 0.
+        // An empty request, Request ID 0, and a Request ID twice.
         (ADDRESS_REQUEST, &[]),
         (ADDRESS_REQUEST, &[0, 4, 0, 0, 0, 0, 32]),
+        (
+            ADDRESS_REQUEST,
+            &[1, 4, 0, 0, 0, 0, 32, 1, 4, 0, 0, 0, 0, 32],
+        ),
         // A range whose start is above its end.
         (ROUTE_ADVERTISEMENT, &[4, 192, 0, 2, 9, 192, 0, 2, 1, 0]),
         // Overlapping, and out of order by version and by protocol.
@@ -390,6 +394,8 @@ fn ipv4_packets() {
         &ipv4(64, 17, b"x")[..20],
         b"",
         &[0x55; 40][..],
+        // Bytes after the packet.
+        &[&ipv4(64, 17, b"x")[..], b"!"].concat()[..],
     ] {
         assert!(parse_packet(invalid).is_err(), "{invalid:?}");
     }
@@ -444,6 +450,20 @@ fn ipv6_extension_headers() {
     let mut short = ipv6(17, b"abc");
     short.truncate(41);
     assert!(parse_packet(&short).is_err());
+    let mut long = ipv6(17, b"abc");
+    long.push(0);
+    assert!(parse_packet(&long).is_err());
+    // A later fragment: what follows its Fragment header is not a header.
+    let mut later = vec![6, 0, 0, 8, 0, 0, 0, 1];
+    later.extend_from_slice(&[0, 0xff, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(parse_packet(&ipv6(44, &later)).unwrap().protocol, 6);
+    // The experimental extension headers 253 and 254 are skipped.
+    let mut experimental = vec![254, 0, 0, 0, 0, 0, 0, 0];
+    experimental.extend_from_slice(&[17, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        parse_packet(&ipv6(253, &experimental)).unwrap().protocol,
+        17
+    );
 }
 
 #[test]

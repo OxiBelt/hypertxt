@@ -178,7 +178,9 @@ impl Member {
     }
 
     fn from_item(item: Item) -> Result<Self, InvalidProxyStatus> {
-        match item.bare_item {
+        match &item.bare_item {
+            // An intermediary's name is not empty, as in `new` (§2).
+            BareItem::String(s) if s.is_empty() => Err(InvalidProxyStatus),
             BareItem::String(_) | BareItem::Token(_) => Ok(Self { item }),
             _ => Err(InvalidProxyStatus),
         }

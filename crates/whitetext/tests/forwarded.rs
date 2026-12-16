@@ -104,3 +104,16 @@ async fn h2c_requests_get_the_element_too() {
     let body = get(&client, addr, None).await;
     assert_eq!(body, "for=127.0.0.1");
 }
+
+#[tokio::test]
+async fn a_malformed_incoming_field_is_replaced() {
+    let addr = start(Some(Forwarding::new())).await;
+    let client = Client::new();
+    let body = get(&client, addr, Some("for=\"garbage")).await;
+    let field = Forwarded::parse_lines(body.lines()).unwrap();
+    assert_eq!(field.elements().len(), 1);
+    assert!(matches!(
+        field.first_for().unwrap().name(),
+        NodeName::Obfuscated(_)
+    ));
+}

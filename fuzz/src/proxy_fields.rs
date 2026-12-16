@@ -99,10 +99,9 @@ fn cdn_loop(lines: &[&[u8]]) {
         assert_eq!(CdnLoop::from_headers(&headers), parsed);
         if let Ok(parsed) = &parsed {
             for info in parsed.entries() {
-                assert_eq!(
-                    cdn_loop::count(&headers, info.id()),
-                    parsed.count(info.id())
-                );
+                // Lenient counting splits at commas in quoted strings too:
+                // it may count more, never less.
+                assert!(cdn_loop::count(&headers, info.id()) >= parsed.count(info.id()));
             }
         }
     }

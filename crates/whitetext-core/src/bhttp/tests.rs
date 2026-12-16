@@ -217,7 +217,7 @@ fn extended_connect_and_connect() {
     request
         .encode(Framing::IndeterminateLength, &mut bytes)
         .unwrap();
-    assert_eq!(decode(&bytes), Ok(BinaryMessage::Request(request)));
+    assert_eq!(decode(&bytes), Ok(BinaryMessage::Request(request.clone())));
 
     let mut connect = RequestHead::new(Method::CONNECT, PathAndQuery::from_bytes(b"/").unwrap());
     connect.path = None;
@@ -226,6 +226,43 @@ fn extended_connect_and_connect() {
     let mut bytes = Vec::new();
     connect.encode(Framing::KnownLength, &mut bytes).unwrap();
     assert_eq!(decode(&bytes), Ok(BinaryMessage::Request(connect)));
+
+    // `:protocol` belongs to CONNECT, which then needs an authority (RFC
+    // 8441 §4).
+    let mut get = request.head.clone();
+    get.method = Method::GET;
+    let mut no_authority = request.head.clone();
+    no_authority.authority = None;
+    for head in [get, no_authority] {
+        let request = BinaryRequest::new(head);
+        assert!(
+            request
+                .encode(Framing::KnownLength, &mut Vec::new())
+                .is_err()
+        );
+    }
+    // GET https://x/ with `:protocol: a`.
+    let bytes = hex("00 03474554 056874747073 0178 012f 0c 093a70726f746f636f6c 0161");
+    assert!(decode(&bytes).is_err());
+    // The same as CONNECT decodes.
+    let mut connect = bytes.clone();
+    connect.splice(1..5, hex("07434f4e4e454354"));
+    assert!(decode(&connect).is_ok());
+}
+
+#[test]
+fn values_with_surrounding_whitespace_are_not_encoded() {
+    for value in [" x", "x\t"] {
+        let mut request = BinaryRequest::new(RequestHead::new(Method::GET, PathAndQuery::ROOT));
+        request.head.scheme = Some(Scheme::HTTP);
+        let (name, value) = field("x-a", value);
+        request.trailers.append(name, value);
+        assert!(
+            request
+                .encode(Framing::KnownLength, &mut Vec::new())
+                .is_err()
+        );
+    }
 }
 
 /// A known-length GET for `http` `/` with the header section `fields`.
@@ -312,8 +349,8 @@ fn invalid_messages() {
 
 #[test]
 fn truncation_at_section_boundaries() {
-    // Control data only: every section is empty (§3.8).
-    let BinaryMessage::Response(response) = decode(&hex("01 40c8")).unwrap() else {
+    // Empty content and trailers after the header section (§3.8).
+    let BinaryMessage::Response(response) = decode(&hex("01 40c8 00")).unwrap() else {
         panic!();
     };
     assert_eq!(
@@ -321,11 +358,18 @@ fn truncation_at_section_boundaries() {
         BinaryResponse::new(ResponseHead::new(StatusCode::OK))
     );
     assert_eq!(
-        decode(&hex("03 40c8")),
+        decode(&hex("03 40c8 00")),
         Ok(BinaryMessage::Response(BinaryResponse::new(
             ResponseHead::new(StatusCode::OK)
         )))
     );
+    // The header section itself may not be truncated, nor an interim
+    // response's.
+    for truncated in ["01 40c8", "03 40c8", "01 4064", "03 4064 00 40c8"] {
+        assert!(decode(&hex(truncated)).is_err(), "{truncated}");
+    }
+    assert!(decode(&hex("00 03474554 0468747470 00 012f")).is_err());
+    assert!(decode(&hex("00 03474554 0468747470 00 012f 00")).is_ok());
     // Indeterminate content cut inside or after a chunk, and a section
     // after a field line: only empty parts may be truncated.
     assert!(decode(&hex("03 40c8 00 05 6869")).is_err());
@@ -398,12 +442,31 @@ fn requests_are_prepared_for_forwarding() {
         wrong.head.headers.insert(name, value);
         assert!(wrong.prepare_forwarding().is_err(), "{length:?}");
     }
+    // A list of equal lengths is left as one value.
+    let mut list = request.clone();
+    let (name, value) = field("content-length", "3, 3,");
+    list.head.headers.insert(name, value);
+    list.prepare_forwarding().unwrap();
+    assert_eq!(list.head.headers.get("content-length").unwrap(), "3");
+    // Several Host fields, or one that is not the authority, fail.
     let mut two_hosts = request.clone();
-    two_hosts.head.headers.remove("content-length");
     let (name, value) = field("host", "other.example");
     two_hosts.head.headers.append(name, value);
-    two_hosts.prepare_forwarding().unwrap();
-    assert!(two_hosts.head.authority.is_none());
+    assert!(two_hosts.prepare_forwarding().is_err());
+    let mut authority = request.clone();
+    authority.head.authority = Some(Authority::from_bytes(b"EXAMPLE.com:8080").unwrap());
+    authority.prepare_forwarding().unwrap();
+    // The scheme's default port is the same as none.
+    let mut default_port = BinaryRequest::new(RequestHead::new(Method::GET, PathAndQuery::ROOT));
+    default_port.head.scheme = Some(Scheme::HTTPS);
+    default_port.head.authority = Some(Authority::from_bytes(b"example.com").unwrap());
+    let (name, value) = field("host", "example.com:443");
+    default_port.head.headers.append(name, value);
+    default_port.clone().prepare_forwarding().unwrap();
+    default_port.head.scheme = Some(Scheme::HTTP);
+    assert!(default_port.prepare_forwarding().is_err());
+    authority.head.authority = Some(Authority::from_bytes(b"other.example").unwrap());
+    assert!(authority.prepare_forwarding().is_err());
     let mut bad_host = BinaryRequest::new(RequestHead::new(Method::GET, PathAndQuery::ROOT));
     let (name, value) = field("host", "a b");
     bad_host.head.headers.append(name, value);
@@ -434,4 +497,20 @@ fn responses_are_prepared_for_forwarding() {
     let (name, value) = field("x-checksum", "1");
     not_modified.trailers.append(name, value);
     assert!(not_modified.prepare_forwarding(&Method::GET).is_err());
+    // A 204 has no content and no Content-Length.
+    let mut no_content = BinaryResponse::new(ResponseHead::new(StatusCode::NO_CONTENT));
+    no_content.clone().prepare_forwarding(&Method::GET).unwrap();
+    no_content.content = b"x".to_vec();
+    assert!(no_content.clone().prepare_forwarding(&Method::GET).is_err());
+    no_content.content.clear();
+    let (name, value) = field("content-length", "0");
+    no_content.head.headers.append(name, value);
+    assert!(no_content.prepare_forwarding(&Method::GET).is_err());
+    // Nor does an interim response have a Content-Length.
+    let mut interim = ResponseHead::new(StatusCode::from_u16(103).unwrap());
+    let (name, value) = field("content-length", "0");
+    interim.headers.append(name, value);
+    let mut early = BinaryResponse::new(ResponseHead::new(StatusCode::OK));
+    early.informational.push(interim);
+    assert!(early.prepare_forwarding(&Method::GET).is_err());
 }

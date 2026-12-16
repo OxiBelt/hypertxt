@@ -62,9 +62,10 @@ pub enum IpCapsule {
 
 impl IpCapsule {
     /// Reads `capsule`: `Ok(None)` for another capsule type. A malformed
-    /// value, an `ADDRESS_REQUEST` without addresses or with Request ID 0,
-    /// and an unordered or overlapping `ROUTE_ADVERTISEMENT` fail: the
-    /// receiver must then abort the stream (§4.7, RFC 9297 §3.3). Ranges
+    /// value, an `ADDRESS_REQUEST` without addresses, with Request ID 0 or
+    /// with a Request ID twice, and an unordered or overlapping
+    /// `ROUTE_ADVERTISEMENT` fail: the receiver must then abort the stream
+    /// (§4.7, RFC 9297 §3.3). Ranges
     /// with protocol 0 that overlap ranges of another protocol, which
     /// validating is optional, are not refused.
     pub fn decode(capsule: &Capsule) -> Result<Option<Self>, InvalidIpCapsule> {
@@ -151,6 +152,13 @@ impl IpCapsule {
                 }
                 if addresses.iter().any(|a| a.request_id == 0) {
                     return Err(InvalidIpCapsule("Request ID 0"));
+                }
+                // Request IDs are never reused (§4.7.2), so one capsule
+                // cannot hold an ID twice.
+                let mut ids: Vec<u64> = addresses.iter().map(|a| a.request_id).collect();
+                ids.sort_unstable();
+                if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err(InvalidIpCapsule("Request ID used twice"));
                 }
                 Ok(())
             }

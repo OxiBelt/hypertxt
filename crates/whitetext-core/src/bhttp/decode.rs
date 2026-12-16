@@ -88,14 +88,14 @@ fn request(input: &mut Input<'_>, known: bool) -> Result<BinaryRequest, InvalidM
         version: Version::Http11,
         headers: HeaderMap::new(),
     };
-    let (headers, protocol) = section(input, known, Pseudo::Request)?;
+    let (headers, protocol) = section(input, known, Pseudo::Request, false)?;
     head.headers = headers;
     head.protocol = protocol;
     if !valid_control_data(&head) {
         return Err(InvalidMessage("invalid request control data"));
     }
     let content = content(input, known)?;
-    let (trailers, _) = section(input, known, Pseudo::None)?;
+    let (trailers, _) = section(input, known, Pseudo::None, true)?;
     Ok(BinaryRequest {
         head,
         content,
@@ -105,12 +105,15 @@ fn request(input: &mut Input<'_>, known: bool) -> Result<BinaryRequest, InvalidM
 
 /// Whether the control data follow the rules of the HTTP/2 pseudo-header
 /// fields (§3.4, RFC 9113 §8.3.1): a `CONNECT` request (without a
-/// protocol) has only an authority; others have a scheme and a path.
+/// protocol) has only an authority; an extended `CONNECT` (with a
+/// protocol, RFC 8441 §4) has a scheme, an authority and a path; other
+/// methods have a scheme and a path, and no protocol.
 pub(super) fn valid_control_data(head: &RequestHead) -> bool {
-    if head.method == Method::CONNECT && head.protocol.is_none() {
-        head.scheme.is_none() && head.path.is_none() && head.authority.is_some()
-    } else {
-        head.scheme.is_some() && head.path.is_some()
+    match (head.method == Method::CONNECT, head.protocol.is_some()) {
+        (true, false) => head.scheme.is_none() && head.path.is_none() && head.authority.is_some(),
+        (true, true) => head.scheme.is_some() && head.path.is_some() && head.authority.is_some(),
+        (false, false) => head.scheme.is_some() && head.path.is_some(),
+        (false, true) => false,
     }
 }
 
@@ -135,14 +138,14 @@ fn response(input: &mut Input<'_>, known: bool) -> Result<BinaryResponse, Invali
             .and_then(|s| StatusCode::from_u16(s).ok())
             .ok_or(InvalidMessage("invalid status code"))?;
         let mut head = ResponseHead::new(status);
-        head.headers = section(input, known, Pseudo::None)?.0;
+        head.headers = section(input, known, Pseudo::None, false)?.0;
         if !status.is_informational() {
             break head;
         }
         informational.push(head);
     };
     let content = content(input, known)?;
-    let (trailers, _) = section(input, known, Pseudo::None)?;
+    let (trailers, _) = section(input, known, Pseudo::None, true)?;
     Ok(BinaryResponse {
         informational,
         head,
@@ -159,12 +162,21 @@ enum Pseudo {
     None,
 }
 
-/// A field section (§3.6), and the `:protocol` of a request.
+/// A field section (§3.6), and the `:protocol` of a request. Only the
+/// trailer section, when `trailing`, may be truncated (§3.8).
 fn section(
     input: &mut Input<'_>,
     known: bool,
     pseudo: Pseudo,
+    trailing: bool,
 ) -> Result<(HeaderMap, Option<Protocol>), InvalidMessage> {
+    let first_length = |input: &mut Input<'_>| {
+        if trailing {
+            input.length_or_end()
+        } else {
+            input.varint()
+        }
+    };
     let mut fields = HeaderMap::new();
     let mut protocol = None;
     let mut regular = false;
@@ -185,7 +197,7 @@ fn section(
         Ok(())
     };
     if known {
-        let len = input.length_or_end()?;
+        let len = first_length(input)?;
         let mut lines = Input {
             rest: input.take(len)?,
         };
@@ -198,8 +210,8 @@ fn section(
             add(name, value)?;
         }
     } else {
-        // Only an empty section may be truncated (§3.8).
-        let mut len = input.length_or_end()?;
+        // Only an empty trailer section may be truncated (§3.8).
+        let mut len = first_length(input)?;
         while len != 0 {
             let name = input.take(len)?;
             let value = input.prefixed()?;
@@ -213,14 +225,20 @@ fn section(
 /// A field value that would not make an HTTP/2 message malformed (RFC 9113
 /// §8.2.1): no NUL, CR or LF, and no leading or trailing space or tab.
 fn field_value(value: &[u8]) -> Result<HeaderValue, InvalidMessage> {
-    let ws = |b: &u8| *b == b' ' || *b == b'\t';
-    if value.first().is_some_and(ws) || value.last().is_some_and(ws) {
+    if has_surrounding_whitespace(value) {
         return Err(InvalidMessage("field value with surrounding whitespace"));
     }
     HeaderValue::from_bytes(value).map_err(|_| InvalidMessage("invalid field value"))
 }
 
-/// The content (§3.1, §3.2).
+/// Whether `value` starts or ends with a space or a tab.
+pub(super) fn has_surrounding_whitespace(value: &[u8]) -> bool {
+    let ws = |b: &u8| *b == b' ' || *b == b'\t';
+    value.first().is_some_and(ws) || value.last().is_some_and(ws)
+}
+
+/// The content (§3.1, §3.2), which may be truncated when empty (§3.8);
+/// the trailer section that follows must then be truncated too.
 fn content(input: &mut Input<'_>, known: bool) -> Result<Vec<u8>, InvalidMessage> {
     if known {
         let len = input.length_or_end()?;

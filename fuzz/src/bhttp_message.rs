@@ -92,17 +92,16 @@ fn forwarded_response(response: &BinaryResponse, content: Option<&[u8]>) {
     check_length(&response.head.headers, content, &response.trailers);
 }
 
-/// A kept `Content-Length` is the length of the content, and is gone when
-/// trailer fields follow content.
+/// A kept `Content-Length` is a single field line holding the length of
+/// the content, and is gone when trailer fields follow content.
 fn check_length(fields: &HeaderMap, content: Option<&[u8]>, trailers: &HeaderMap) {
     let Some(content) = content else {
         return;
     };
-    for value in fields.get_all(HeaderName::CONTENT_LENGTH) {
+    let lengths: Vec<_> = fields.get_all(HeaderName::CONTENT_LENGTH).collect();
+    if !lengths.is_empty() {
         assert!(trailers.is_empty());
-        for element in value.as_bytes().split(|&b| b == b',') {
-            let digits = core::str::from_utf8(element.trim_ascii()).unwrap();
-            assert_eq!(digits.parse::<u64>(), Ok(content.len() as u64));
-        }
+        assert_eq!(lengths.len(), 1);
+        assert_eq!(lengths[0].as_bytes(), content.len().to_string().as_bytes());
     }
 }

@@ -28,10 +28,15 @@ enum Route {
 /// wrapped service.
 ///
 /// A request is routed by the name after `/.well-known/` at the top of its
-/// path (§3), whatever follows the name, since registrations may define
-/// more path, a query or a fragment. A name can serve a fixed
-/// [`document`](Self::document), answered to `GET` and `HEAD` (405 with
-/// `Allow` otherwise), or a [`handler`](Self::handler) of its own. The
+/// path (§3). A name can serve a fixed [`document`](Self::document), at
+/// exactly its well-known URI (a query aside) and answered to `GET` and
+/// `HEAD` (405 with `Allow` otherwise; 404 for paths below the name), or a
+/// [`handler`](Self::handler) of its own, which also takes every path
+/// below the name, since registrations may define more path, a query or
+/// a fragment. Paths are matched as received, without normalization: a
+/// percent-encoded prefix or name (`/.well-known/%73ecurity.txt`) is not
+/// routed, and handlers get the path as the client wrote it, dot-segments
+/// and percent-encodings included, so they must check it themselves. The
 /// well-known locations represent the whole origin (§4.1): what they
 /// serve is configured here, by the application, and nothing else writes
 /// to them.
@@ -78,8 +83,9 @@ impl<S> WellKnownRoutes<S> {
     }
 
     /// Serves `content`, of media type `content_type`, at the well-known
-    /// URI `name`, replacing an earlier route of the name. Fails for a
-    /// name that is not a `segment-nz` or an invalid media type value.
+    /// URI `name` (and 404 below it), replacing an earlier route of the
+    /// name. Fails for a name that is not a `segment-nz` or an invalid
+    /// media type value.
     pub fn document(
         self,
         name: &str,
@@ -110,14 +116,15 @@ impl<S> WellKnownRoutes<S> {
         Ok(self)
     }
 
-    /// The route of `request`, if a registered name takes it.
-    fn find(&self, request: &Request<Body>) -> Option<&Route> {
+    /// The route of `request`, if a registered name takes it, with
+    /// whether the path goes on below the name.
+    fn find(&self, request: &Request<Body>) -> Option<(&Route, bool)> {
         let path = request.head.path.as_ref()?.path();
-        let (name, _) = well_known::split(path)?;
+        let (name, rest) = well_known::split(path)?;
         self.routes
             .iter()
             .find(|(n, _)| n.name() == name)
-            .map(|(_, route)| route)
+            .map(|(_, route)| (route, !rest.is_empty()))
     }
 }
 
@@ -129,10 +136,14 @@ impl<S: Service> Service for WellKnownRoutes<S> {
             Inner(F),
         }
         let answer = match self.find(&request) {
-            Some(Route::Document(content_type, content)) => {
+            Some((Route::Document(..), true)) => Answer::Now(Response::new(
+                ResponseHead::new(StatusCode::NOT_FOUND),
+                Body::empty(),
+            )),
+            Some((Route::Document(content_type, content), false)) => {
                 Answer::Now(document(&request, content_type, content))
             }
-            Some(Route::Handler(handler)) => Answer::Routed(handler(request)),
+            Some((Route::Handler(handler), _)) => Answer::Routed(handler(request)),
             None => Answer::Inner(self.inner.call(request)),
         };
         async move {
