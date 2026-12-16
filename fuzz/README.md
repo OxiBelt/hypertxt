@@ -1,7 +1,7 @@
 # Fuzz targets
 
 A [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) project for the
-untrusted-input surfaces of hypertxt: the shared types and header-field
+untrusted-input surfaces of whitetext: the shared types and header-field
 syntaxes of `whitetext-core`,
 the HTTP/1.1 head parsers, writers, body framing, chunked coding and
 connection state machines of `whitetext-h1`, the HTTP/2 framing layer,
