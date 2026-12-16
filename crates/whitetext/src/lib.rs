@@ -106,7 +106,8 @@
 //! `whitetext::connect_udp`, proxying UDP in HTTP (RFC 9298), and with
 //! `h1` `client::Client::connect_udp` and `server::UdpProxy`; `connect-ip`
 //! adds `whitetext::connect_ip`, proxying IP in HTTP (RFC 9484) without
-//! I/O, since IP proxying requires TLS.
+//! I/O, since IP proxying requires TLS; `bhttp` adds `whitetext::bhttp`,
+//! binary HTTP messages (RFC 9292).
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography

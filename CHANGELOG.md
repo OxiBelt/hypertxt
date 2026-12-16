@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: binary HTTP messages (RFC 9292, `message/bhttp`) in
+  the `bhttp` module and the `bhttp` feature (passed on by `whitetext`,
+  off by default): `BinaryRequest` and `BinaryResponse` (with interim
+  responses, content and trailers) encoded with known or indeterminate
+  lengths, and a strict `decode` that refuses invalid field names and
+  values, pseudo-fields other than a request's `:protocol`, non-zero
+  padding and truncation other than of empty trailing sections.
+  Connection-specific fields are left out when encoding.
 - `whitetext-core`: proxying IP in HTTP (RFC 9484) in the `connect_ip`
   module and the `connect-ip` feature (needs `capsule` and `uri-template`;
   passed on by `whitetext`, off by default): IP proxy URI `Template`s and

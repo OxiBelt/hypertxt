@@ -119,6 +119,8 @@ connect-udp = ["capsule", "uri-template"]
 # of IP proxies, request scopes, the address and route capsules, and IP
 # packets in HTTP Datagrams.
 connect-ip = ["capsule", "uri-template"]
+# Binary Representation of HTTP Messages (RFC 9292): `whitetext_core::bhttp`.
+bhttp = []
 
 [[test]]
 name = "sf_suite"
