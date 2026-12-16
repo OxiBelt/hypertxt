@@ -9,4 +9,7 @@ COPY nginx-dav.conf /etc/nginx/whitetext-e2e-dav.conf
 RUN mkdir -p /var/lib/whitetext-e2e/dav && chown nginx:nginx /var/lib/whitetext-e2e/dav
 COPY nginx-fields.conf /etc/nginx/whitetext-e2e-fields.conf
 COPY e2e.txt /usr/share/whitetext-e2e/e2e.txt
+# The authentication scenarios: `Basic` for the test user (no secret).
+COPY nginx-auth.conf /etc/nginx/whitetext-e2e-auth.conf
+COPY htpasswd /etc/nginx/whitetext-e2e.htpasswd
 CMD ["nginx", "-c", "/etc/nginx/whitetext-e2e.conf", "-g", "daemon off;"]

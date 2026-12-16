@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- Docker end-to-end tests: authentication scenarios (`tests/e2e/security.py`)
+  for `http1` and `h2c`. curl and `whitetext-e2e auth-client` request
+  `/auth/basic` from nginx and httpd (`Basic`, RFC 7617, for a test user of
+  `peer/htpasswd`), and `/auth/basic` and `/auth/bearer` (RFC 6750) from
+  `whitetext-e2e auth-server`, each with the right secret (200 and the body)
+  and a wrong one (401, and the scheme's challenge for curl).
 - `whitetext-core`: `bhttp::decode` no longer accepts a truncated header
   section, only empty content and trailer sections (RFC 9292 §3.8), and
   refuses `:protocol` outside a `CONNECT` request and an extended

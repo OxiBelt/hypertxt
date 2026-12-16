@@ -41,7 +41,9 @@
 //!   scenarios ([`proxy`]);
 //! - `semantics-client <protocol> <base>` and
 //!   `semantics-server <protocol> <port>`: conditional requests, ranges,
-//!   redirects, negotiation and caching ([`semantics`]).
+//!   redirects, negotiation and caching ([`semantics`]);
+//! - `auth-client <protocol> <scheme> <url> <secret>` and
+//!   `auth-server <protocol> <port>`: HTTP authentication ([`auth`]).
 //!
 //! The WebSocket capabilities are `ws` (RFC 6455 over HTTP/1.1) and
 //! `ws-h2c` (RFC 8441 over `h2c` with prior knowledge). Their client takes
@@ -50,6 +52,7 @@
 //! accepts WebSocket handshakes, as [`websocket`] describes, and answers
 //! other requests like the `http/1.1` or `h2c` server.
 
+mod auth;
 mod fields;
 mod hints;
 mod proxy;
@@ -103,7 +106,9 @@ const USAGE: &str = "usage: whitetext-e2e <capabilities | version | \
                      dav-client <protocol> <url> <basic | class2> | \
                      dav-server <protocol> <port> <root> | \
                      semantics-client <protocol> <base> | \
-                     semantics-server <protocol> <port>>";
+                     semantics-server <protocol> <port> | \
+                     auth-client <protocol> <scheme> <url> <secret> | \
+                     auth-server <protocol> <port>>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -187,6 +192,33 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             };
             runtime(report(semantics::server(protocol, port)))
+        }
+        ["auth-client", protocol, scheme, url, secret] => {
+            if let Err(code) = check_protocol(protocol) {
+                return code;
+            }
+            let Some(scheme) = auth::Scheme::parse(scheme) else {
+                eprintln!("unknown scheme `{scheme}`\n{USAGE}");
+                return ExitCode::from(2);
+            };
+            runtime(async {
+                match auth::client(protocol, scheme, url, secret).await {
+                    Ok(output) => {
+                        print!("{output}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(failure) => {
+                        eprintln!("{failure}");
+                        ExitCode::FAILURE
+                    }
+                }
+            })
+        }
+        ["auth-server", protocol, port] => {
+            match check_protocol(protocol).and_then(|()| parse_port(port)) {
+                Ok(port) => runtime(report(auth::server(protocol, port))),
+                Err(code) => code,
+            }
         }
         _ => {
             eprintln!("{USAGE}");
