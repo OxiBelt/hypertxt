@@ -20,6 +20,7 @@
 //! | `cache` | `cache` | HTTP caching (RFC 9111) |
 //! | `immutable` | `cache` | Immutable responses (RFC 8246); enables `cache` |
 //! | `stale-content` | `cache` | `stale-while-revalidate` and `stale-if-error` (RFC 5861); enables `cache` |
+//! | `targeted-cache-control` | `cache` | Targeted cache control such as `CDN-Cache-Control` (RFC 9213); enables `cache` and `sf` |
 //! | `conditional` | `conditional` | Conditional requests (RFC 9110 §13) |
 //! | `negotiation` | `negotiation` | Content negotiation (RFC 9110 §12) |
 //! | `range` | `range` | Range requests (RFC 9110 §14) |

@@ -20,7 +20,8 @@ Values (RFC 9651), `ext-value`, extended parameter values (RFC 8187),
 `Priority` field (RFC 9218); and `alt-svc`, the `Alt-Svc` field and a
 cache of alternative services (RFC 7838). Extensions of the `cache`
 module (RFC 9111) come by feature as well: `immutable` (RFC 8246),
-`stale-content` (RFC 5861), and so does the `Cache-Status` field,
+`stale-content` (RFC 5861), `targeted-cache-control` (RFC 9213), and so
+does the `Cache-Status` field,
 `cache-status` (RFC 9211).
 The crate is `no_std` (it needs `alloc`) and has no dependencies. See the
 [project README](https://github.com/OxiBelt/whitetext#readme).
