@@ -82,6 +82,7 @@ pub const TARGETS: &[Target] = &[
     ("ws_frame", crate::ws_frame, ws_frame),
     ("ws_handshake", crate::ws_handshake, ws_handshake),
     ("ws_conn", crate::ws_conn, ws_conn),
+    ("ws_uri", crate::ws_uri, ws_uri),
     ("webdav_xml", crate::webdav_xml, webdav_xml),
     ("webdav_fields", crate::webdav_fields, webdav_fields),
     (
@@ -211,6 +212,24 @@ fn ws_handshake() -> Vec<Vec<u8>> {
           Sec-WebSocket-Protocol: chat\r\n\r\n",
         b"\x01HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
           Connection: Upgrade\r\nSec-WebSocket-Accept: x\r\n\r\n",
+    ]
+    .iter()
+    .map(|s| s.to_vec())
+    .collect()
+}
+
+fn ws_uri() -> Vec<Vec<u8>> {
+    [
+        // RFC 6455 §1.3 and §3; RFC 8307 well-known URIs.
+        &b"\x00ws://server.example.com/chat"[..],
+        b"\x00WSS://[2001:db8::1]:8443?x=1",
+        b"\x00ws://a/p?",
+        b"\x00ws://a/.well-known/example/more?q",
+        b"\x00ws://a/chat#top",
+        b"\x00http://a/",
+        b"\x01example",
+        b"\x03a%2Fb:c@d",
+        b"\x01a/b",
     ]
     .iter()
     .map(|s| s.to_vec())

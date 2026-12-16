@@ -58,6 +58,7 @@ mod webdav_xml;
 mod ws_conn;
 mod ws_frame;
 mod ws_handshake;
+mod ws_uri;
 
 pub use core_alt_svc::core_alt_svc;
 pub use core_auth::core_auth;
@@ -102,6 +103,7 @@ pub use webdav_xml::webdav_xml;
 pub use ws_conn::ws_conn;
 pub use ws_frame::ws_frame;
 pub use ws_handshake::ws_handshake;
+pub use ws_uri::ws_uri;
 
 use whitetext_h1::Limits;
 
