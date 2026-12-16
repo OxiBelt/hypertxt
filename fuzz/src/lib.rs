@@ -61,6 +61,7 @@ mod webdav_xml;
 mod ws_conn;
 mod ws_frame;
 mod ws_handshake;
+mod ws_uri;
 
 pub use bhttp_message::bhttp_message;
 pub use capsule_stream::capsule_stream;
@@ -107,6 +108,7 @@ pub use webdav_xml::webdav_xml;
 pub use ws_conn::ws_conn;
 pub use ws_frame::ws_frame;
 pub use ws_handshake::ws_handshake;
+pub use ws_uri::ws_uri;
 
 use whitetext_h1::Limits;
 
