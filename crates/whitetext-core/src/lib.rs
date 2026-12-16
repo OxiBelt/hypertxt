@@ -26,6 +26,7 @@
 //! | `negotiation` | `negotiation` | Content negotiation (RFC 9110 §12) |
 //! | `range` | `range` | Range requests (RFC 9110 §14) |
 //! | `live-ranges` | `range::live` | Random access to live content (RFC 8673); enables `range` |
+//! | `memento` | `memento` | Time-based access to past states of resources, Memento (RFC 7089); enables `link` |
 //! | `redirect` | `redirect` | Following redirects (RFC 9110 §15.4) |
 //! | `iri` | `iri` | Internationalized Resource Identifiers (RFC 3987) |
 //! | `origin` | `origin` | The Web origin concept and the `Origin` field (RFC 6454) |
@@ -156,6 +157,8 @@ pub mod link_template;
 #[cfg(feature = "linkset")]
 pub mod linkset;
 pub mod media_type;
+#[cfg(feature = "memento")]
+pub mod memento;
 mod message;
 mod method;
 #[cfg(feature = "negotiation")]

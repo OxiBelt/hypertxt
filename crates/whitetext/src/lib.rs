@@ -42,6 +42,7 @@
 //! | `negotiation` | `whitetext::negotiation` (RFC 9110 §12) | `server::choose_media_type` answers `406` |
 //! | `range` | `whitetext::range` (RFC 9110 §14) | `server::respond_with_ranges` answers `206` and `416` |
 //! | `live-ranges` | `whitetext::range::live` (RFC 8673) | `server::LiveContent` serves growing content, `client::Client::get_live` asks for it |
+//! | `memento` | `whitetext::memento` (RFC 7089) | |
 //! | `redirect` | `whitetext::redirect` (RFC 9110 §15.4) | `client::Builder::follow_redirects` |
 //! | `iri` | `whitetext::iri` (RFC 3987) | |
 //! | `origin` | `whitetext::origin` (RFC 6454) | |

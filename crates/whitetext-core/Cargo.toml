@@ -41,6 +41,9 @@ targeted-cache-control = ["cache", "sf"]
 cache-groups = ["cache", "sf"]
 # Random access to live content (RFC 8673): `whitetext_core::range::live`.
 live-ranges = ["range"]
+# Memento (RFC 7089), time-based access to past states of resources:
+# `whitetext_core::memento`.
+memento = ["link"]
 # Conditional requests (RFC 9110 §13): `whitetext_core::conditional`.
 conditional = []
 # Content negotiation (RFC 9110 §12): `whitetext_core::negotiation`.

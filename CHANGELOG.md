@@ -6,6 +6,21 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: Memento (RFC 7089), time-based access to past states of
+  resources, in the `memento` module with the `memento` feature (which
+  enables `link`; passed through by `whitetext`). `accept_datetime`,
+  `memento_datetime` and `parse_datetime` read datetimes, which must be
+  IMF-fixdates in GMT exactly as RFC 7089 writes them, and `ask` sets
+  `Accept-Datetime`. `TimeMap` holds the Mementos of an Original Resource in
+  the order of their datetimes, reads and writes the `application/link-format`
+  serialization (§5), and `select` chooses the Memento closest to a datetime
+  (the earlier of two equally close, the most recent one without a datetime).
+  `timegate_redirect` builds a TimeGate's `302` with `Location`,
+  `Vary: accept-datetime` and the first, last and chosen Mementos as links,
+  `400` for an invalid `Accept-Datetime` and `404` for an empty TimeMap;
+  `memento_fields` adds `Memento-Datetime` and the navigation links of a
+  Memento's response, `original_links` the links of an Original Resource,
+  and `Links::from_headers` reads them back.
 - `whitetext`: live content (RFC 8673) with `h1` and the `live-ranges`
   feature. `server::LiveContent` holds content that grows while it is served,
   as a shift buffer of the last `max_held` bytes (`append`, `finish`, `held`),
