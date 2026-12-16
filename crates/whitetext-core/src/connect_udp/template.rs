@@ -2,19 +2,17 @@
 
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
-use alloc::vec::Vec;
 use core::fmt;
 
 use super::{Target, TargetError};
+pub use crate::masque::InvalidTemplate;
+use crate::masque::ProxyTemplate;
 use crate::uri::{Authority, Scheme, Uri};
-use crate::uri_template::{UriTemplate, Variables};
+use crate::uri_template::Variables;
 
 /// The path of the default template (§2), for clients that know only the
 /// proxy's host and port.
 pub const DEFAULT_PATH: &str = "/.well-known/masque/udp/{target_host}/{target_port}/";
-
-/// The longest expansion of a template.
-const MAX_EXPANSION: usize = 8 * 1024;
 
 /// A UDP proxy's URI Template (§2), checked against every requirement of
 /// §2: level 3 or lower, absolute with a scheme, an authority and a path
@@ -26,54 +24,16 @@ const MAX_EXPANSION: usize = 8 * 1024;
 /// proxy [`match_target`](Self::match_target)es the path and query of a
 /// request against it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Template {
-    template: UriTemplate,
-    scheme: Scheme,
-    authority: Authority,
-    /// The path and query part, from the first `/` after the authority.
-    parts: Vec<Part>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Part {
-    Literal(String),
-    /// `{a,b}`: values of unreserved characters and percent-encodings,
-    /// separated by commas.
-    Simple(Vec<String>),
-    /// `{?a,b}` or `{&a,b}`: `name=value` pairs after `?` or `&`.
-    Query(char, Vec<String>),
-}
+pub struct Template(ProxyTemplate);
 
 impl Template {
     /// Parses and checks a template (§2).
     pub fn parse(template: &str) -> Result<Self, InvalidTemplate> {
-        if !template.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
-            return Err(InvalidTemplate("characters outside 0x21-0x7E"));
-        }
-        let parsed = UriTemplate::parse(template).map_err(|_| InvalidTemplate("not a template"))?;
-        let (scheme, rest) = template
-            .split_once("://")
-            .ok_or(InvalidTemplate("not in absolute form"))?;
-        let scheme =
-            Scheme::from_bytes(scheme.as_bytes()).map_err(|_| InvalidTemplate("invalid scheme"))?;
-        let slash = rest.find('/').ok_or(InvalidTemplate("no path"))?;
-        let (authority, path) = rest.split_at(slash);
-        if authority.is_empty() || authority.contains(['{', '?', '#']) {
-            return Err(InvalidTemplate("invalid authority"));
-        }
-        let authority = Authority::from_bytes(authority.as_bytes())
-            .map_err(|_| InvalidTemplate("invalid authority"))?;
-        let parts = parse_parts(path)?;
-        let names: Vec<&str> = parsed.variable_names().collect();
-        if !names.contains(&"target_host") || !names.contains(&"target_port") {
+        let template = ProxyTemplate::parse(template)?;
+        if !template.has_variable("target_host") || !template.has_variable("target_port") {
             return Err(InvalidTemplate("no target_host or target_port"));
         }
-        Ok(Self {
-            template: parsed,
-            scheme,
-            authority,
-            parts,
-        })
+        Ok(Self(template))
     }
 
     /// The default template of a proxy (§2): [`DEFAULT_PATH`] at `scheme`
@@ -88,17 +48,17 @@ impl Template {
 
     /// The template as given.
     pub fn as_str(&self) -> &str {
-        self.template.as_str()
+        self.0.as_str()
     }
 
     /// The scheme of the proxy.
     pub fn scheme(&self) -> &Scheme {
-        &self.scheme
+        self.0.scheme()
     }
 
     /// The authority of the proxy.
     pub fn authority(&self) -> &Authority {
-        &self.authority
+        self.0.authority()
     }
 
     /// The URI of a request for `target` (§3): the template expanded with
@@ -116,11 +76,7 @@ impl Template {
         let mut vars = extra.clone();
         vars.set("target_host", target.host.to_variable());
         vars.set("target_port", target.port.to_string());
-        let uri = self
-            .template
-            .expand_with_limit(&vars, MAX_EXPANSION)
-            .map_err(|_| InvalidTemplate("expansion failed"))?;
-        Uri::from_bytes(uri.as_bytes()).map_err(|_| InvalidTemplate("expansion is not a URI"))
+        self.0.expand(&vars)
     }
 
     /// The target of a request whose path and query are `path_and_query`
@@ -141,54 +97,9 @@ impl Template {
         &self,
         path_and_query: &str,
     ) -> Result<BTreeMap<String, String>, TargetError> {
-        let mut vars = BTreeMap::new();
-        let mut rest = path_and_query;
-        for (i, part) in self.parts.iter().enumerate() {
-            match part {
-                Part::Literal(literal) => {
-                    rest = rest
-                        .strip_prefix(literal.as_str())
-                        .ok_or(TargetError::NoMatch)?;
-                }
-                Part::Simple(names) => {
-                    let mut end = value_len(rest, true);
-                    // The value stops where the next literal starts.
-                    if let Some(Part::Literal(next)) = self.parts.get(i + 1)
-                        && let Some(at) = rest[..end].find(next.as_str())
-                    {
-                        end = at;
-                    }
-                    let (values, tail) = rest.split_at(end);
-                    rest = tail;
-                    let values: Vec<&str> = values.split(',').collect();
-                    if values.len() > names.len() {
-                        return Err(TargetError::NoMatch);
-                    }
-                    for (name, value) in names.iter().zip(values) {
-                        insert(&mut vars, name, value)?;
-                    }
-                }
-                Part::Query(first, names) => {
-                    let mut lead = *first;
-                    while let Some(pair) = rest.strip_prefix(lead) {
-                        let Some((name, after)) = pair.split_once('=') else {
-                            break;
-                        };
-                        if !names.iter().any(|n| n == name) || vars.contains_key(name) {
-                            break;
-                        }
-                        let end = value_len(after, false);
-                        insert(&mut vars, name, &after[..end])?;
-                        rest = &after[end..];
-                        lead = '&';
-                    }
-                }
-            }
-        }
-        if !rest.is_empty() {
-            return Err(TargetError::NoMatch);
-        }
-        Ok(vars)
+        self.0
+            .match_variables(path_and_query)
+            .ok_or(TargetError::NoMatch)
     }
 }
 
@@ -205,94 +116,3 @@ impl core::str::FromStr for Template {
         Self::parse(s)
     }
 }
-
-/// Records a value, refusing a variable that appears twice with
-/// different values.
-fn insert(vars: &mut BTreeMap<String, String>, name: &str, value: &str) -> Result<(), TargetError> {
-    match vars.get(name) {
-        Some(seen) if seen != value => Err(TargetError::NoMatch),
-        Some(_) => Ok(()),
-        None => {
-            vars.insert(String::from(name), String::from(value));
-            Ok(())
-        }
-    }
-}
-
-/// The length of the expanded value at the start of `s`: unreserved
-/// characters and percent-encodings, and commas when `commas` (between
-/// the values of a simple expression).
-fn value_len(s: &str, commas: bool) -> usize {
-    s.bytes()
-        .position(|b| !(is_unreserved(b) || b == b'%' || commas && b == b','))
-        .unwrap_or(s.len())
-}
-
-fn is_unreserved(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~')
-}
-
-/// Splits the path and query of a template into literals and
-/// expressions, refusing what §2 does not allow.
-fn parse_parts(mut path: &str) -> Result<Vec<Part>, InvalidTemplate> {
-    let mut parts = Vec::new();
-    while !path.is_empty() {
-        let Some(start) = path.find('{') else {
-            parts.push(literal(path)?);
-            break;
-        };
-        if start > 0 {
-            parts.push(literal(&path[..start])?);
-        }
-        // The template parsed, so every expression is closed.
-        let end = path[start..]
-            .find('}')
-            .ok_or(InvalidTemplate("not a template"))?
-            + start;
-        let expression = &path[start + 1..end];
-        let (operator, list) = match expression.as_bytes().first() {
-            Some(b'?' | b'&') => (expression.chars().next(), &expression[1..]),
-            Some(b'+' | b'#' | b'.' | b'/' | b';') => {
-                return Err(InvalidTemplate("operator not allowed"));
-            }
-            _ => (None, expression),
-        };
-        if list.contains([':', '*']) {
-            return Err(InvalidTemplate("level 4 modifier"));
-        }
-        let names = list.split(',').map(String::from).collect();
-        parts.push(match operator {
-            Some(op) => Part::Query(op, names),
-            None => Part::Simple(names),
-        });
-        path = &path[end + 1..];
-    }
-    Ok(parts)
-}
-
-fn literal(text: &str) -> Result<Part, InvalidTemplate> {
-    if text.contains('#') {
-        return Err(InvalidTemplate("fragment"));
-    }
-    Ok(Part::Literal(String::from(text)))
-}
-
-/// Why a URI Template is not a valid UDP proxy template (§2), or could
-/// not be expanded to a URI.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InvalidTemplate(&'static str);
-
-impl InvalidTemplate {
-    /// What is wrong.
-    pub fn reason(&self) -> &'static str {
-        self.0
-    }
-}
-
-impl fmt::Display for InvalidTemplate {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "invalid UDP proxy URI template: {}", self.0)
-    }
-}
-
-impl core::error::Error for InvalidTemplate {}

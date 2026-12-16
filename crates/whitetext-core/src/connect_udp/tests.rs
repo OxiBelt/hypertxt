@@ -5,7 +5,8 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 
 use super::*;
 use crate::Protocol;
-use crate::header::HeaderValue;
+use crate::header::{HeaderName, HeaderValue};
+use crate::method::Method;
 use crate::uri::{Authority, PathAndQuery, Scheme};
 use crate::uri_template::Variables;
 
