@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with the `targeted-cache-control` feature, `client::MemoryCache`
+  obeys the targeted fields (RFC 9213) of the target list of its
+  `CacheOptions`, such as `CDN-Cache-Control` for a cache that serves as a
+  CDN; the list is empty unless set.
 - `whitetext-core`: targeted cache control (RFC 9213) in the `cache` module,
   with the `targeted-cache-control` feature (which enables `cache` and `sf`;
   passed through by `whitetext`). `CacheOptions::targets` sets the target list

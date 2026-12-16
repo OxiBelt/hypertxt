@@ -76,6 +76,11 @@ const OWN_PRECONDITIONS: [HeaderName; 6] = [
 /// (an error or a `5xx`), a stale response is served only within the
 /// `stale-if-error` of the request, else of the response.
 ///
+/// With the `targeted-cache-control` feature (RFC 9213), the cache obeys
+/// the targeted fields of [`CacheOptions::targets`]: a cache that serves
+/// as a CDN would set `[HeaderName::CDN_CACHE_CONTROL]`. A client's cache
+/// is no CDN, so the list is empty unless set.
+///
 /// A private cache serves stored responses whatever the request's
 /// credentials: do not share one between users. When the cache holds
 /// more than its size, the least recently used responses are dropped.
