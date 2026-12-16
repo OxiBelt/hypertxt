@@ -130,6 +130,8 @@ proxy-status = ["sf", "whitetext-core/proxy-status"]
 # `server::DetectCdnLoop`, which answers loops with `Proxy-Status`, so it
 # enables `proxy-status`.
 cdn-loop = ["proxy-status", "whitetext-core/cdn-loop"]
+# Well-known URIs (RFC 8615): `whitetext::well_known`.
+well-known = ["whitetext-core/well-known"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `whitetext::security`
