@@ -3,7 +3,9 @@ name: Release preflight
 # Shared by prepare-release-draft.yml and publish-crates.yml: checks that
 # the tagged commit passed CI on main, stages the release from the tag in a
 # disposable worktree (scripts/release/release_contract.py), tests and
-# packages it, and returns the archive digests and the release notes.
+# packages it, and returns the archive digests and the release notes. The
+# musl jobs then stage, test and package it again against musl libc in
+# Alpine Linux and require the same archive digests.
 
 on:
   workflow_call:
@@ -98,3 +100,51 @@ jobs:
             printf 'notes=%s\n' "$(base64 -w0 "${RUNNER_TEMP}/release-notes.md")"
             printf 'prerelease=%s\n' "${prerelease}"
           } >> "${GITHUB_OUTPUT}"
+
+  # x86-64 and aarch64 natively, riscv64 cross-built on x86-64 with its tests
+  # under QEMU (scripts/ci/alpine.sh). The stage and target directories are
+  # inside the container; the digest list is written under target/ of the
+  # checkout, which the container mounts, to compare it here.
+  musl:
+    name: Preflight (Alpine ${{ matrix.arch }})
+    needs: preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+          - arch: riscv64
+            runner: ubuntu-26.04
+            cross_target: riscv64gc-unknown-linux-musl
+    steps:
+      - name: Check out the exact tag commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Stage, test and package the tagged release in Alpine Linux
+        env:
+          VERSION: ${{ inputs.version }}
+          REVISION: ${{ inputs.revision }}
+          CROSS_TARGET: ${{ matrix.cross_target }}
+          ALPINE_ENV: GITHUB_REPOSITORY GITHUB_REF
+        run: |
+          mkdir -p target
+          scripts/ci/alpine.sh python3 -B scripts/release/release_contract.py stage \
+            "${VERSION}" "${REVISION}" \
+            --stage-dir /tmp/release-stage --target-dir /tmp/release-target \
+            --body-output /tmp/release-notes.md \
+            --digest-output target/musl-release-digests.txt
+
+      - name: Require the digests of the glibc preflight
+        env:
+          EXPECTED_DIGESTS: ${{ needs.preflight.outputs.digests }}
+        run: test "$(base64 -w0 target/musl-release-digests.txt)" = "${EXPECTED_DIGESTS}"

@@ -175,6 +175,9 @@ in publication order in `RELEASE_CRATES` of
 run `release_contract.py check-dev` on every change, and the Rust
 workflow's package job runs `release_contract.py package-check`, which
 stages HEAD as version `0.0.0` and packages and builds the released crates.
+Its package-musl job runs the same check against musl libc in Alpine Linux
+on x86-64, aarch64 and riscv64 (cross-built on x86-64,
+`scripts/ci/alpine.sh`).
 
 `release_contract.py stage` checks the tag (`X.Y.Z` or `X.Y.Z-beta.N`, no
 `v`), that its commit is on `main` and is a development tree, and that
@@ -191,7 +194,7 @@ it uploads exactly those archives.
 |---|---|---|
 | [`prepare-release-draft.yml`](../.github/workflows/prepare-release-draft.yml) | Push of a version tag | Preflight, then a draft GitHub release with the changelog section; the job summary lists the archive digests |
 | [`publish-crates.yml`](../.github/workflows/publish-crates.yml) | Publication of that release | Preflight again, check the release, reproduce the digests before authenticating, upload the crates crates.io does not have yet, verify the index checksums |
-| [`release-preflight.yml`](../.github/workflows/release-preflight.yml) | Called by both | Require successful `push` runs of the repository checks, Rust and Docker E2E workflows on the tagged `main` commit; stage, test and package |
+| [`release-preflight.yml`](../.github/workflows/release-preflight.yml) | Called by both | Require successful `push` runs of the repository checks, Rust and Docker E2E workflows on the tagged `main` commit; stage, test and package; then stage, test and package again against musl in Alpine Linux on x86-64, aarch64 and riscv64 (riscv64 tests under QEMU) and require the same archive digests |
 
 The publishing job runs in the `crates-io` environment with
 `id-token: write` and gets a short-lived token from
