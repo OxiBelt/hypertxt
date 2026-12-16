@@ -6,6 +6,16 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the `Cache-Status` field (RFC 9211) in the
+  `cache_status` module and feature (which enables `sf`; passed through by
+  `whitetext`), and `HeaderName` constants for the fields of RFC 9211, RFC
+  9213, RFC 9875 and RFC 7089. `CacheStatus` reads the members, the cache
+  closest to the origin first: an `Entry` has its cache's name (a String or a
+  Token), `hit`, `fwd` (`Forward`), `fwd-status`, `ttl`, `stored`,
+  `collapsed`, `key` and `detail`; members that do not name a cache are
+  skipped, parameters of the wrong type ignored and unknown ones kept.
+  `Entry::append_to` adds a cache's member as a new field line, after those of
+  the caches before it.
 - `whitetext`: with the `stale-content` feature, `client::MemoryCache` serves
   a response within its `stale-while-revalidate` (RFC 5861) at once and
   revalidates it in a background task, one at a time for each stored

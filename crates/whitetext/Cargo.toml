@@ -60,6 +60,9 @@ immutable = ["cache", "whitetext-core/immutable"]
 # `stale-while-revalidate` and `stale-if-error`, and so does
 # `client::MemoryCache`.
 stale-content = ["cache", "whitetext-core/stale-content"]
+# The `Cache-Status` field (RFC 9211): `whitetext::cache_status`, and with
+# `cache` a member for `client::MemoryCache` (`MemoryCache::cache_status`).
+cache-status = ["sf", "whitetext-core/cache-status"]
 # Conditional requests (RFC 9110 §13): `whitetext::conditional`, and
 # `server::check_preconditions` (with `h1`).
 conditional = ["whitetext-core/conditional"]

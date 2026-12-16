@@ -213,6 +213,23 @@ header_names! {
     PROXY_STATUS = "proxy-status";
 }
 
+// HTTP caching extensions and Memento: RFC 9211, RFC 9213, RFC 9875 and
+// RFC 7089.
+header_names! {
+    /// `cache-status` (RFC 9211 §2).
+    CACHE_STATUS = "cache-status";
+    /// `cdn-cache-control` (RFC 9213 §3), a targeted cache control field.
+    CDN_CACHE_CONTROL = "cdn-cache-control";
+    /// `cache-groups` (RFC 9875 §2).
+    CACHE_GROUPS = "cache-groups";
+    /// `cache-group-invalidation` (RFC 9875 §3).
+    CACHE_GROUP_INVALIDATION = "cache-group-invalidation";
+    /// `accept-datetime` (RFC 7089 §2.1.1).
+    ACCEPT_DATETIME = "accept-datetime";
+    /// `memento-datetime` (RFC 7089 §2.1.1).
+    MEMENTO_DATETIME = "memento-datetime";
+}
+
 impl HeaderName {
     /// A name from a static string, for constants.
     ///

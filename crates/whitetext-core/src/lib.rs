@@ -54,6 +54,7 @@
 //! | `linkset` | [`linkset`] | Link sets (RFC 9264); enables `link` and `json` |
 //! | `query` | [`query`] | The QUERY method's fields and checks (RFC 10008) |
 //! | `incremental` | [`incremental`] | Incremental forwarding of messages (RFC 10036) |
+//! | `cache-status` | [`cache_status`] | The `Cache-Status` field (RFC 9211); enables `sf` |
 //! | `api-catalog` | [`api_catalog`] | API catalogs (RFC 9727); enables `linkset` |
 //! | `priority` | [`priority`] | The `Priority` field (RFC 9218); enables `sf` |
 //! | `alt-svc` | [`alt_svc`] | The `Alt-Svc` field and a cache of alternative services (RFC 7838) |
@@ -117,6 +118,8 @@ pub mod api_catalog;
 pub mod auth;
 #[cfg(feature = "cache")]
 pub mod cache;
+#[cfg(feature = "cache-status")]
+pub mod cache_status;
 #[cfg(feature = "client-hints")]
 pub mod client_hints;
 #[cfg(feature = "conditional")]

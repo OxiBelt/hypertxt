@@ -708,9 +708,9 @@ separately; the 102 (Processing) status it defined was removed by RFC
 ## Caching extensions
 
 Extensions of HTTP caching (RFC 9111) extend the `cache` module of
-`whitetext-core`, each behind a Cargo feature of its own that enables
-`cache` and that the `whitetext` crate passes through, adding what its
-`client::MemoryCache` does with it. The policy stays sans-I/O: it decides
+`whitetext-core`, or add a module of their own, each behind a Cargo
+feature of its own that the `whitetext` crate passes through, adding what
+its `client::MemoryCache` does with it. The policy stays sans-I/O: it decides
 from request and response heads and the caller's clock, and the client's
 cache acts on its decisions.
 
@@ -718,6 +718,7 @@ cache acts on its decisions.
 |---|---|---|---|
 | `immutable` | Immutable responses (RFC 8246) | A fresh response with `immutable` is not revalidated on a reload (request `max-age`), only on a force reload (`no-cache`); honoured for `https` targets and content with a known end (§3), for `http` targets only with `CacheOptions::immutable_over_http` | Reloads served from the cache, force reloads revalidated |
 | `stale-content` | `stale-while-revalidate` and `stale-if-error` (RFC 5861) | `BeforeRequest::StaleWhileRevalidate` within the response's window; `stale-if-error` of the request, else of the response, bounds `serves_stale_on_error`; RFC 9111 wins where it forbids stale responses (`must-revalidate`, `no-cache`, shared `proxy-revalidate` and `s-maxage`, request `no-cache`, `max-age`, `min-fresh`), and no `Warning` is added | Stale responses within `stale-while-revalidate` served and revalidated in the background, one revalidation per stored response at a time, foreground for requests with `Authorization`; stale answers to errors and `5xx` within `stale-if-error` |
+| `cache-status` | The `Cache-Status` field (RFC 9211) | `cache_status` (needs `sf`, not `cache`): members read with unknown parameters kept and malformed ones skipped, a member written as a new field line after those of earlier caches | Planned |
 
 ## Smaller extensions
 
