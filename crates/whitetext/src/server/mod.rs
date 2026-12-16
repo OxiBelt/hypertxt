@@ -26,6 +26,9 @@
 //! looped back through a CDN (RFC 8586) and adds the CDN's `CDN-Loop`
 //! entry to the others.
 //!
+//! With the `well-known` feature, [`WellKnownRoutes`] serves well-known
+//! URIs (RFC 8615) with documents or handlers of their own.
+//!
 //! With the `query` feature, [`query`] checks QUERY requests (RFC 10008)
 //! and builds the responses that refuse them.
 //!
@@ -110,6 +113,8 @@ pub mod query;
 mod range;
 #[cfg(feature = "scram")]
 mod scram;
+#[cfg(feature = "well-known")]
+mod well_known;
 
 use std::future::Future;
 use std::io;
@@ -155,6 +160,8 @@ pub use negotiation::choose_media_type;
 pub use range::{MAX_RANGES, respond_with_ranges};
 #[cfg(feature = "scram")]
 pub use scram::{DEFAULT_MAX_SESSIONS, MAX_CLIENT_FIRST_LEN, RequireScram};
+#[cfg(feature = "well-known")]
+pub use well_known::WellKnownRoutes;
 
 /// Answers requests.
 ///

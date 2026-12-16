@@ -108,6 +108,8 @@ mod scram;
 mod space;
 #[cfg(feature = "ws")]
 mod websocket;
+#[cfg(feature = "well-known")]
+mod well_known;
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with `h1` and the `well-known` feature,
+  `server::WellKnownRoutes` wraps a service so that well-known URIs (RFC
+  8615) are answered by fixed documents (`GET` and `HEAD`, 405 with
+  `Allow` otherwise) or handlers of their own, routed by the name at the
+  top of the path, and `Client::well_known` fetches a well-known URI of an
+  origin.
 - `whitetext-core`: well-known URIs (RFC 8615) in the `well_known` module
   and feature (passed on by `whitetext`, off by default): `WellKnown`
   names (`segment-nz`), their paths and URIs for `http`, `https`, `ws` and
