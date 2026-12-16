@@ -6,9 +6,16 @@
 //! other path it sends every text and binary message back until the
 //! client closes. Other requests get the answer of the HTTP server.
 //!
-//! The client sends [`MESSAGE`], expects the greeting and then the echo,
-//! closes normally, waits for the server's close frame and prints the
-//! greeting. It sends first
+//! The server chooses [`SUBPROTOCOL`] when the client offers it, and no
+//! subprotocol otherwise, and declines every extension, such as
+//! `permessage-deflate` (RFC 7692 §5), by naming none.
+//!
+//! The client parses its `ws://` URL as a WebSocket URI (RFC 6455 §3; the
+//! harness gives it a well-known URI, RFC 8307), offers
+//! [`UNKNOWN_SUBPROTOCOL`] and then [`SUBPROTOCOL`], and fails unless the
+//! server chose the latter. It sends [`MESSAGE`], expects the greeting and
+//! then the echo, closes normally, waits for the server's close frame and
+//! prints the greeting. It sends first
 //! because Apache httpd's RFC 8441 proxy (`H2WebSockets`, 2.4.72) may
 //! hold the server's first message until the client sends one.
 
@@ -16,7 +23,8 @@ use std::process::ExitCode;
 
 use whitetext::client::Client;
 use whitetext::websocket::{Accept, CloseCode, Event, Message, Options, WebSocket};
-use whitetext::{Body, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri};
+use whitetext::ws::uri::WebSocketUri;
+use whitetext::{Body, Request, Response, ResponseHead, StatusCode};
 
 use crate::{BODY, CLIENT_TIMEOUT};
 
@@ -26,6 +34,12 @@ const MESSAGE: &str = "whitetext-e2e client\n";
 
 /// The path on which the server closes right after its greeting.
 pub(crate) const GREETING_PATH: &str = "/greeting";
+
+/// The subprotocol both sides know.
+const SUBPROTOCOL: &str = "whitetext-e2e";
+
+/// A subprotocol the client prefers but the server does not know.
+const UNKNOWN_SUBPROTOCOL: &str = "whitetext-e2e-unknown";
 
 /// Runs the client against `url` (`ws://`), over `h2c` with RFC 8441 when
 /// `h2c` is set, and prints the greeting, a newline and the HTTP version of
@@ -51,13 +65,20 @@ pub(crate) async fn client(h2c: bool, url: &str) -> ExitCode {
 
 /// The greeting, echo and closing handshake of the client.
 async fn exchange(client: &Client, url: &str) -> Result<(String, String), String> {
-    let uri = Uri::from_bytes(url.as_bytes()).map_err(|_| format!("invalid URL `{url}`"))?;
-    let head = RequestHead::from_uri(Method::GET, uri);
+    let uri = WebSocketUri::parse(url.as_bytes())
+        .map_err(|error| format!("invalid WebSocket URL `{url}`: {error}"))?;
+    let options = Options::default().protocols([UNKNOWN_SUBPROTOCOL, SUBPROTOCOL]);
     let (mut socket, response) = client
-        .websocket_with(head, Options::default())
+        .websocket_with(uri.request_head(), options)
         .await
         .map_err(|error| format!("handshake: {error}"))?;
     let version = response.version.as_str().to_owned();
+    if socket.protocol() != Some(SUBPROTOCOL) {
+        return Err(format!(
+            "subprotocol {:?}, expected {SUBPROTOCOL:?}",
+            socket.protocol()
+        ));
+    }
     socket
         .send_text(MESSAGE)
         .await
@@ -119,11 +140,20 @@ pub(crate) async fn answer(request: Request<Body>) -> Response<Body> {
         path.as_deref().unwrap_or(""),
         request.head.version,
     );
+    let offered = request
+        .head
+        .headers
+        .get("sec-websocket-extensions")
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
+    if let Some(offered) = offered {
+        eprintln!("declining WebSocket extensions: {offered}");
+    }
     let accept = match Accept::read(request) {
         Ok(accept) => accept,
         Err(refusal) => return refusal,
     };
-    let (response, upgrade) = match accept.accept(None) {
+    let protocol = accept.protocols().any(|p| p == SUBPROTOCOL);
+    let (response, upgrade) = match accept.accept(protocol.then_some(SUBPROTOCOL)) {
         Ok(accepted) => accepted,
         Err(error) => {
             eprintln!("cannot accept: {error}");

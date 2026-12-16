@@ -162,3 +162,8 @@ pub use whitetext_security as security;
 #[cfg(feature = "ws")]
 #[doc(inline)]
 pub use whitetext_ws as ws;
+
+// `ws` without `h1` only re-exports `whitetext-ws`; the client that draws
+// its keys and masks from `getrandom` needs `h1`.
+#[cfg(all(feature = "ws", not(feature = "h1")))]
+use getrandom as _;
