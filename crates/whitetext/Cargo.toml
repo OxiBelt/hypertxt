@@ -68,6 +68,9 @@ targeted-cache-control = ["cache", "sf", "whitetext-core/targeted-cache-control"
 # Cache groups (RFC 9875): `whitetext::cache` reads `Cache-Groups` and
 # `Cache-Group-Invalidation`, and `client::MemoryCache` invalidates groups.
 cache-groups = ["cache", "sf", "whitetext-core/cache-groups"]
+# Random access to live content (RFC 8673): `whitetext::range::live`, and
+# with `h1` `server::LiveContent`, which serves growing content.
+live-ranges = ["range", "whitetext-core/live-ranges"]
 # Conditional requests (RFC 9110 §13): `whitetext::conditional`, and
 # `server::check_preconditions` (with `h1`).
 conditional = ["whitetext-core/conditional"]
