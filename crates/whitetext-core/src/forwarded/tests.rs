@@ -118,9 +118,11 @@ fn parameters() {
     assert_eq!(f.elements().len(), 1);
     let mut with_empty = Forwarded::new();
     with_empty.push(Element::new());
+    assert!(with_empty.is_empty());
     assert_eq!(with_empty.to_header_value(), None);
     with_empty.push(Element::new().with_for(Node::unknown()));
     with_empty.push(Element::new());
+    assert_eq!(with_empty.elements().len(), 1);
     let value = with_empty.to_header_value().unwrap();
     assert_eq!(value.as_bytes(), b"for=unknown");
 }

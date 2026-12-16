@@ -129,9 +129,13 @@ impl Forwarded {
         self.elements.is_empty()
     }
 
-    /// Adds an element at the end, as the next proxy does.
+    /// Adds an element at the end, as the next proxy does. An element
+    /// without parameters is ignored: it has no field syntax (§4), so a
+    /// parsed list never holds one either.
     pub fn push(&mut self, element: Element) {
-        self.elements.push(element);
+        if !element.is_empty() {
+            self.elements.push(element);
+        }
     }
 
     /// The `for` node of the first element: the client that made the

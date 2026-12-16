@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: `cdn_loop::count` no longer treats a quote as the
+  start of a quoted string, so an unterminated one on another line cannot
+  hide this CDN's entry; `Forwarded::push` ignores elements without
+  parameters. `whitetext`: with `Incoming::Keep`, the server removes an
+  incoming `Forwarded` field that does not parse before adding its
+  element.
 - `whitetext-core`: `forwarded` drops elements without parameters (`;`
   alone) when parsing and leaves them out when writing, so that every
   `Forwarded` value that parses writes back to one that parses equal

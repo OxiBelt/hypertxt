@@ -66,6 +66,12 @@ fn strict_and_lenient_reading() {
     assert!(CdnLoop::from_headers(&h).is_err());
     assert_eq!(count(&h, "mycdn.example"), 2);
     assert_eq!(count(&HeaderMap::new(), "mycdn.example"), 0);
+    // An unterminated quoted string from the client cannot swallow the
+    // entry a hop appended, even once a later hop merges the lines.
+    let merged = headers(&["evil;x=\", mycdn.example"]);
+    assert_eq!(count(&merged, "mycdn.example"), 1);
+    let split = headers(&["evil;x=\"", "mycdn.example"]);
+    assert_eq!(count(&split, "mycdn.example"), 1);
     assert!(
         CdnLoop::from_headers(&HeaderMap::new())
             .unwrap()
