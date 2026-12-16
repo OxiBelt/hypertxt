@@ -117,6 +117,8 @@ the `whitetext` crate adds the Tokio API on top. It lands in this order:
 |---|---|---|
 | Handshake and framing | Opening handshake over HTTP/1.1 and HTTP/2, frame headers, masking, close payloads | Done (sans-I/O) |
 | Connection | Messages, fragments, control frames, UTF-8 checks, the closing handshake, limits | Done (sans-I/O) |
+| URIs | `ws` and `wss` URIs (§3) and their well-known URIs (RFC 8307) | Done (sans-I/O) |
+| Extensions | `permessage-deflate` (RFC 7692) | Not planned yet: compression is left out for now; servers decline it, clients do not offer it |
 | Tokio API | `ws://` client and server over HTTP/1.1 `Upgrade` and `h2c` extended `CONNECT` (`whitetext::websocket`) | Done; `wss://` waits for browntls |
 | End-to-end tests | WebSocket scenarios in the Docker matrix: curl, and nginx and Apache httpd as proxies | Done |
 
