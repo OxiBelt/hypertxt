@@ -142,7 +142,7 @@ sans-I/O part in `whitetext-core` and the Tokio part in `whitetext`
 | Step | Scope | Status |
 |---|---|---|
 | Immutable responses | RFC 8246: `immutable` in the cache policy | Sans-I/O done |
-| Immutable responses in the client | RFC 8246: `MemoryCache` on reloads | Planned |
+| Immutable responses in the client | RFC 8246: `MemoryCache` on reloads | Done |
 
 ## HTTP/3
 

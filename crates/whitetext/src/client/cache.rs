@@ -56,6 +56,15 @@ const OWN_PRECONDITIONS: [HeaderName; 6] = [
 /// was sent to. A request with `only-if-cached` that the cache cannot
 /// answer gets a `504 Gateway Timeout` (§5.2.1.7).
 ///
+/// With the `immutable` feature, a fresh response with `Cache-Control:
+/// immutable` (RFC 8246) answers a reload (a request `max-age`, such as
+/// `max-age=0`) from the cache; a force reload (request `no-cache`) still
+/// revalidates it. As RFC 8246 §3 asks, this holds for `https` targets
+/// and, since whitetext has no TLS yet, for `http` ones only once
+/// [`CacheOptions::immutable_over_http`] allows them in
+/// [`with_options`](Self::with_options), and only for content whose end
+/// was known (not read until the connection closed).
+///
 /// A private cache serves stored responses whatever the request's
 /// credentials: do not share one between users. When the cache holds
 /// more than its size, the least recently used responses are dropped.

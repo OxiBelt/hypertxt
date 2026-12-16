@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with the `immutable` feature, `client::MemoryCache` answers a
+  reload (a request `max-age`) of a fresh `immutable` response (RFC 8246)
+  from the cache, and revalidates it on a force reload (request `no-cache`)
+  or once it is stale. `http` targets need
+  `CacheOptions::immutable_over_http`, as RFC 8246 §3 asks.
 - `whitetext-core`: immutable responses (RFC 8246) in the `cache` module,
   with the `immutable` feature (which enables `cache`; passed through by
   `whitetext`). `CachePolicy::before_request` serves a fresh response with
