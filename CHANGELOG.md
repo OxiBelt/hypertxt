@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with `h1` and the `capsule` feature, tunnels that carry
+  capsules (RFC 9297) on Tokio: `capsule::Tunnel` (send, send HTTP
+  Datagrams, receive, finish, split) over an HTTP/1.1 connection after 101
+  or an `h2c` extended `CONNECT` stream; `capsule::Accept` and
+  `capsule::Upgrade` in a server's service; `Client::open_tunnel`, which
+  sends no capsule before the response; `ErrorKind::Capsule` and
+  `ErrorKind::TunnelRefused`. `server::Upgraded::deliver` also hands
+  connections to capsule tunnels.
 - `whitetext-core`: the Capsule Protocol and HTTP Datagrams (RFC 9297) in
   the `capsule` module and feature (needs `sf`; passed on by `whitetext`,
   off by default): `capsule::varint` (RFC 9000 §16), `Capsule` and the

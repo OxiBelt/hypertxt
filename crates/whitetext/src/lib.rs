@@ -98,7 +98,8 @@
 //! adds `whitetext::well_known`, well-known URIs (RFC 8615), and with
 //! `h1` `server::WellKnownRoutes` and `client::Client::well_known`;
 //! `capsule` adds `whitetext::capsule`, the Capsule Protocol and HTTP
-//! Datagrams (RFC 9297).
+//! Datagrams (RFC 9297), and with `h1` tunnels that carry capsules
+//! (`capsule::Accept`, `client::Client::open_tunnel`).
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
@@ -137,6 +138,8 @@
 //! [roadmap](https://github.com/OxiBelt/whitetext/blob/main/docs/Roadmap.md).
 
 mod body;
+#[cfg(feature = "capsule")]
+pub mod capsule;
 #[cfg(feature = "h1")]
 pub mod client;
 pub mod clock;
@@ -149,6 +152,8 @@ pub mod proxy_status;
 mod random;
 #[cfg(feature = "h1")]
 pub mod server;
+#[cfg(all(feature = "h1", any(feature = "ws", feature = "capsule")))]
+mod tunnel;
 #[cfg(feature = "webdav")]
 pub mod webdav;
 #[cfg(all(feature = "ws", feature = "h1"))]

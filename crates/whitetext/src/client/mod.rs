@@ -86,6 +86,8 @@ mod basic;
 mod bearer;
 #[cfg(feature = "cache")]
 mod cache;
+#[cfg(feature = "capsule")]
+mod capsule;
 #[cfg(feature = "digest-auth")]
 mod digest;
 mod exchange;

@@ -39,10 +39,10 @@ pub struct Body {
 }
 
 /// Takes over a server connection after the 101 response that a
-/// `websocket::Accept` made.
-#[cfg(all(feature = "ws", feature = "h1"))]
-pub(crate) type Claim = crate::websocket::Claim;
-#[cfg(not(all(feature = "ws", feature = "h1")))]
+/// `websocket::Accept` or a `capsule::Accept` made.
+#[cfg(all(feature = "h1", any(feature = "ws", feature = "capsule")))]
+pub(crate) type Claim = crate::tunnel::Claim;
+#[cfg(not(all(feature = "h1", any(feature = "ws", feature = "capsule"))))]
 pub(crate) type Claim = std::convert::Infallible;
 
 enum Inner {
@@ -78,7 +78,7 @@ impl Body {
 
     /// An empty body whose response hands the connection to `claim` once
     /// it switched protocols.
-    #[cfg(all(feature = "ws", feature = "h1"))]
+    #[cfg(all(feature = "h1", any(feature = "ws", feature = "capsule")))]
     pub(crate) fn upgrade(claim: Claim) -> Self {
         let mut body = Self::empty();
         body.upgrade = Some(claim);
