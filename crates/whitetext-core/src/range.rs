@@ -13,6 +13,9 @@
 //! sent. Whether a range is honoured at all also depends on `If-Range`
 //! (§13.1.5, in the `conditional` module) and on the method: only `GET`.
 //!
+//! With the `live-ranges` feature, [`live`] serves ranges of content that
+//! grows while it is served (RFC 8673).
+//!
 //! ```
 //! use whitetext_core::range::{ByteRanges, ContentRange, Resolution};
 //!
@@ -30,6 +33,9 @@ use core::ops::Range;
 
 use crate::field::{self, Cursor, InvalidField};
 use crate::{HeaderName, HeaderValue};
+
+#[cfg(feature = "live-ranges")]
+pub mod live;
 
 /// One `range-spec` of the `bytes` unit (RFC 9110 §14.1.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -385,3 +391,8 @@ fn text_value(text: String) -> HeaderValue {
 #[cfg(test)]
 #[path = "range_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[cfg(feature = "live-ranges")]
+#[path = "range/live_tests.rs"]
+mod live_tests;

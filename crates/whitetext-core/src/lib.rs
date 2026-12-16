@@ -25,6 +25,7 @@
 //! | `conditional` | `conditional` | Conditional requests (RFC 9110 §13) |
 //! | `negotiation` | `negotiation` | Content negotiation (RFC 9110 §12) |
 //! | `range` | `range` | Range requests (RFC 9110 §14) |
+//! | `live-ranges` | `range::live` | Random access to live content (RFC 8673); enables `range` |
 //! | `redirect` | `redirect` | Following redirects (RFC 9110 §15.4) |
 //! | `iri` | `iri` | Internationalized Resource Identifiers (RFC 3987) |
 //! | `origin` | `origin` | The Web origin concept and the `Origin` field (RFC 6454) |

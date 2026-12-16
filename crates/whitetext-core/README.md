@@ -22,7 +22,8 @@ cache of alternative services (RFC 7838). Extensions of the `cache`
 module (RFC 9111) come by feature as well: `immutable` (RFC 8246),
 `stale-content` (RFC 5861), `targeted-cache-control` (RFC 9213),
 `cache-groups` (RFC 9875), and so does the `Cache-Status` field,
-`cache-status` (RFC 9211).
+`cache-status` (RFC 9211); `live-ranges` adds ranges of live content to
+the `range` module (RFC 8673).
 The crate is `no_std` (it needs `alloc`) and has no dependencies. See the
 [project README](https://github.com/OxiBelt/whitetext#readme).
 

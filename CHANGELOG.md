@@ -6,6 +6,19 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: random access to live content (RFC 8673) in
+  `range::live`, with the `live-ranges` feature (which enables `range`;
+  passed through by `whitetext`). `LIVE_LAST_BYTE_POS` is 2^53 - 1, the last
+  position that §4 recommends; `ByteRanges::live` and `ByteRanges::live_to`
+  ask for content as it is appended; `accessible` reads the positions of a
+  `bytes a-b/*` answer and `is_live_response` whether a server sends live
+  content (it repeats the requested last position). `resolve` decides a
+  server's answer from the positions it holds now and whether the content
+  still grows: `LiveResolution::Live` (`Content-Range: bytes start-last/*`)
+  for a range that ends beyond what is held and starts at most at its end,
+  `Available` for what is held now (a shift buffer starts at its first held
+  position, §3.2; a complete length only for finished content that starts at
+  0), `Unsatisfiable`, or `Ignore` for several ranges.
 - `whitetext`: with the `cache-groups` feature, `client::MemoryCache`
   invalidates cache groups (RFC 9875): invalidating a stored response after an
   unsafe request (RFC 9111 §4.4) also invalidates the responses of the same
