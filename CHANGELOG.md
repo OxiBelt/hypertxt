@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the `webdav-add-member` feature (passed on by
+  `whitetext`), `webdav_add_member`: the `DAV:add-member` property and the
+  `DAV:allow-client-defined-uri` precondition of `POST` to collections (RFC
+  5995), and `Slug` values (RFC 5023 §9.7, `HeaderName::SLUG`).
 - `whitetext-core`: the `webdav-mkcol` feature (passed on by `whitetext`),
   `webdav_mkcol`: extended `MKCOL` (RFC 5689) request and response bodies,
   readable and writable under another root for CalDAV's `MKCALENDAR`, the

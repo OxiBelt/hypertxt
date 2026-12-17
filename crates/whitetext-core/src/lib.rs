@@ -62,6 +62,7 @@
 //! | `prefer` | [`prefer`] | The `Prefer` and `Preference-Applied` fields (RFC 7240) |
 //! | `webdav-prefer` | [`webdav_prefer`] | `Prefer` in WebDAV (RFC 8144); enables `webdav` and `prefer` |
 //! | `webdav-mkcol` | [`webdav_mkcol`] | Extended `MKCOL` (RFC 5689); enables `webdav` |
+//! | `webdav-add-member` | [`webdav_add_member`] | `POST` to add collection members (RFC 5995); enables `webdav` |
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
@@ -217,6 +218,8 @@ pub mod uri_template;
 mod version;
 #[cfg(feature = "webdav")]
 pub mod webdav;
+#[cfg(feature = "webdav-add-member")]
+pub mod webdav_add_member;
 #[cfg(feature = "webdav-mkcol")]
 pub mod webdav_mkcol;
 #[cfg(feature = "webdav-prefer")]

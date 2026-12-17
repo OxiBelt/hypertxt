@@ -127,6 +127,9 @@ webdav-prefer = ["webdav", "prefer", "whitetext-core/webdav-prefer"]
 # Extended MKCOL (RFC 5689): `whitetext::webdav_mkcol`, and with `h1` its
 # use by `webdav::FileSystem` and `webdav::DavClient`.
 webdav-mkcol = ["webdav", "whitetext-core/webdav-mkcol"]
+# POST to add collection members (RFC 5995): `whitetext::webdav_add_member`,
+# and with `h1` its use by `webdav::FileSystem` and `webdav::DavClient`.
+webdav-add-member = ["webdav", "whitetext-core/webdav-add-member"]
 # PATCH (RFC 5789): `whitetext::patch`.
 patch = ["whitetext-core/patch"]
 # Early data (RFC 8470): `whitetext::early_data` and, with `h1`,
