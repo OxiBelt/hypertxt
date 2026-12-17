@@ -1,7 +1,9 @@
 //! Text matches (RFC 6352 §10.5.4) and their collations (§8.3, RFC
 //! 4790).
 
+use alloc::borrow::Cow;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
 
 use super::name;
@@ -17,10 +19,13 @@ pub enum Collation {
     ///
     /// This module folds each character to the lower case of its upper
     /// case, full mappings included (`ß` matches `SS`, the Kelvin sign
-    /// matches `k`), without the canonical and compatibility
-    /// decomposition (NFKD) of RFC 5051: precomposed and decomposed forms
-    /// of one character (`é` and `e` with a combining acute accent) do
-    /// not match, and neither do compatibility forms (`ﬁ` and `fi`).
+    /// matches `k`), and the capital sharp s `ẞ` (U+1E9E), whose lower
+    /// case is `ß`, to `ss` like `ß`, so that `ẞ`, `ß` and `SS` all match
+    /// and folding a folded text changes nothing. It does without the
+    /// canonical and compatibility decomposition (NFKD) of RFC 5051:
+    /// precomposed and decomposed forms of one character (`é` and `e`
+    /// with a combining acute accent) do not match, and neither do
+    /// compatibility forms (`ﬁ` and `fi`).
     #[default]
     UnicodeCasemap,
     /// `i;ascii-casemap` (RFC 4790 §9.2): ASCII letters compared without
@@ -56,22 +61,6 @@ impl Collation {
             Self::AsciiCasemap => "i;ascii-casemap",
             Self::Octet => "i;octet",
             Self::Other(id) => id,
-        }
-    }
-
-    /// `text` in the form this collation compares, `None` for an
-    /// [`Other`](Self::Other) collation, which this module cannot apply.
-    fn fold(&self, text: &str) -> Option<String> {
-        match self {
-            Self::Octet => Some(String::from(text)),
-            Self::AsciiCasemap => Some(text.to_ascii_lowercase()),
-            Self::UnicodeCasemap => Some(
-                text.chars()
-                    .flat_map(char::to_uppercase)
-                    .flat_map(char::to_lowercase)
-                    .collect(),
-            ),
-            Self::Other(_) => None,
         }
     }
 }
@@ -124,12 +113,20 @@ impl MatchType {
 /// parameter value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TextMatch {
-    /// The text to find, as written (whitespace included).
+    /// The text to find, as written (whitespace included). A parsed
+    /// filter holds at most [`Filter::MAX_TEXT_LEN`] bytes.
+    ///
+    /// [`Filter::MAX_TEXT_LEN`]: super::Filter::MAX_TEXT_LEN
     pub text: String,
     /// The `collation` attribute; `i;unicode-casemap` by default.
     pub collation: Collation,
     /// The `negate-condition` attribute: whether the test matches when
-    /// the text is not found.
+    /// the text is not found. A negated match is true exactly when the
+    /// same match, not negated, is false for the value it tests (RFC 6352
+    /// §10.5.4): the value of one property, or one parameter of one
+    /// property as a whole ([`ParamCondition::Defined`]).
+    ///
+    /// [`ParamCondition::Defined`]: super::ParamCondition::Defined
     pub negate: bool,
     /// The `match-type` attribute; `contains` by default.
     pub match_type: MatchType,
@@ -154,14 +151,19 @@ impl TextMatch {
     }
 
     /// Reads a `CARDDAV:text-match` element. The error names the
-    /// attribute that is wrong.
+    /// attribute that is wrong, or is `limit` for a text longer than
+    /// [`Filter::MAX_TEXT_LEN`](super::Filter::MAX_TEXT_LEN).
     pub(crate) fn read(element: &Element) -> Result<Self, &'static str> {
+        let text = element.text();
+        if text.len() > super::Filter::MAX_TEXT_LEN {
+            return Err("limit");
+        }
         let match_type = match attribute(element, "match-type") {
             None => MatchType::Contains,
             Some(value) => MatchType::from_value(value).ok_or("match-type")?,
         };
         Ok(Self {
-            text: element.text(),
+            text,
             collation: attribute(element, "collation")
                 .map_or_else(Collation::default, Collation::from_id),
             negate: yes_no(element, "negate-condition", false)?,
@@ -189,29 +191,175 @@ impl TextMatch {
         element
     }
 
-    /// Whether the text is found in `value` as the match type and the
-    /// collation say, before negation. `None` for an
-    /// [`Other`](Collation::Other) collation.
-    pub(crate) fn found(&self, value: &str) -> Option<bool> {
-        let value = self.collation.fold(value)?;
-        let text = self.collation.fold(&self.text)?;
-        // The `str` searches are linear in the lengths.
-        Some(match self.match_type {
-            MatchType::Equals => value == text,
-            MatchType::Contains => value.contains(text.as_str()),
-            MatchType::StartsWith => value.starts_with(text.as_str()),
-            MatchType::EndsWith => value.ends_with(text.as_str()),
-        })
-    }
-
     /// Whether `value` matches: the text is found, or with
     /// `negate-condition`, it is not. A match with an
     /// [`Other`](Collation::Other) collation, which this module cannot
     /// apply, never matches, negated or not: a server refuses the query
     /// first ([`Filter::unsupported_collation`]).
     ///
+    /// The time is linear in the lengths of `value` and the text. To test
+    /// many values, [`Filter::prepare`] folds the text once.
+    ///
     /// [`Filter::unsupported_collation`]: super::Filter::unsupported_collation
+    /// [`Filter::prepare`]: super::Filter::prepare
     pub fn matches(&self, value: &str) -> bool {
-        self.found(value).is_some_and(|found| found != self.negate)
+        let needle = Needle::new(self);
+        match needle.form() {
+            Form::AsWritten => needle.found(value) != self.negate,
+            Form::Folded => needle.found(&fold_unicode(value)) != self.negate,
+            Form::Unsupported => false,
+        }
     }
+}
+
+/// Folds `text` as `i;unicode-casemap` compares it here (see
+/// [`Collation::UnicodeCasemap`]).
+pub(crate) fn fold_unicode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_ascii() {
+            out.push(c.to_ascii_lowercase());
+        } else if c == '\u{1e9e}' {
+            // `ẞ` lowers to `ß`, which folds to `ss`.
+            out.push_str("ss");
+        } else {
+            out.extend(c.to_uppercase().flat_map(char::to_lowercase));
+        }
+    }
+    out
+}
+
+/// The form of a value that a [`Needle`] searches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    /// The value as it is: `i;octet` and `i;ascii-casemap`, which folds
+    /// as it compares.
+    AsWritten,
+    /// The value folded by [`fold_unicode`]: `i;unicode-casemap`.
+    Folded,
+    /// None: a collation this module cannot apply.
+    Unsupported,
+}
+
+/// A text match prepared to test many values: its text folded once, and
+/// for an `i;ascii-casemap` `contains` match, the table of a
+/// Knuth-Morris-Pratt search, so that each test takes time linear in the
+/// length of the value alone.
+#[derive(Clone, Debug)]
+pub(crate) struct Needle<'a> {
+    text_match: &'a TextMatch,
+    /// The text, folded as the collation compares.
+    text: Cow<'a, str>,
+    /// For each prefix of `text`, the length of its longest proper prefix
+    /// that is also its suffix; empty unless the search uses it.
+    table: Vec<usize>,
+}
+
+impl<'a> Needle<'a> {
+    pub(crate) fn new(text_match: &'a TextMatch) -> Self {
+        let raw = text_match.text.as_str();
+        let text = match text_match.collation {
+            Collation::UnicodeCasemap => Cow::Owned(fold_unicode(raw)),
+            Collation::AsciiCasemap if raw.bytes().any(|b| b.is_ascii_uppercase()) => {
+                Cow::Owned(raw.to_ascii_lowercase())
+            }
+            _ => Cow::Borrowed(raw),
+        };
+        let table = match (&text_match.collation, text_match.match_type) {
+            (Collation::AsciiCasemap, MatchType::Contains) => prefix_table(text.as_bytes()),
+            _ => Vec::new(),
+        };
+        Self {
+            text_match,
+            text,
+            table,
+        }
+    }
+
+    /// The form of the values that [`found`](Self::found) takes.
+    pub(crate) fn form(&self) -> Form {
+        match self.text_match.collation {
+            Collation::Octet | Collation::AsciiCasemap => Form::AsWritten,
+            Collation::UnicodeCasemap => Form::Folded,
+            Collation::Other(_) => Form::Unsupported,
+        }
+    }
+
+    /// Whether the match type is `contains`.
+    pub(crate) fn is_contains(&self) -> bool {
+        self.text_match.match_type == MatchType::Contains
+    }
+
+    /// The `negate-condition` of the match.
+    pub(crate) fn negate(&self) -> bool {
+        self.text_match.negate
+    }
+
+    /// Whether the text is found in `value`, given in the
+    /// [`form`](Self::form) of the collation, as the match type says,
+    /// before negation. The time is linear in the length of `value`: a
+    /// text longer than the value is not searched for, and the `str`
+    /// searches of `core` (Two-Way, or a vectorised scan for short texts)
+    /// are linear in the lengths of both.
+    pub(crate) fn found(&self, value: &str) -> bool {
+        let text = self.text.as_ref();
+        let Some(rest) = value.len().checked_sub(text.len()) else {
+            return false;
+        };
+        let ascii = self.text_match.collation == Collation::AsciiCasemap;
+        let (value_bytes, text_bytes) = (value.as_bytes(), text.as_bytes());
+        match self.text_match.match_type {
+            MatchType::Equals if ascii => value_bytes.eq_ignore_ascii_case(text_bytes),
+            MatchType::StartsWith if ascii => value_bytes
+                .get(..text.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(text_bytes)),
+            MatchType::EndsWith if ascii => value_bytes
+                .get(rest..)
+                .is_some_and(|end| end.eq_ignore_ascii_case(text_bytes)),
+            MatchType::Contains if ascii => search_ascii(value_bytes, text_bytes, &self.table),
+            MatchType::Equals => value == text,
+            MatchType::Contains => value.contains(text),
+            MatchType::StartsWith => value.starts_with(text),
+            MatchType::EndsWith => value.ends_with(text),
+        }
+    }
+}
+
+/// The prefix table of a Knuth-Morris-Pratt search for `text`.
+fn prefix_table(text: &[u8]) -> Vec<usize> {
+    let mut table = alloc::vec![0; text.len()];
+    let mut k = 0;
+    for i in 1..text.len() {
+        while k > 0 && text[i] != text[k] {
+            k = table[k - 1];
+        }
+        if text[i] == text[k] {
+            k += 1;
+        }
+        table[i] = k;
+    }
+    table
+}
+
+/// Whether `text`, in ASCII lower case, is in `value` with ASCII letters
+/// compared without regard to case: a Knuth-Morris-Pratt search with the
+/// [`prefix_table`] of `text`, linear in the length of `value`.
+fn search_ascii(value: &[u8], text: &[u8], table: &[usize]) -> bool {
+    if text.is_empty() {
+        return true;
+    }
+    let mut k = 0;
+    for &b in value {
+        let b = b.to_ascii_lowercase();
+        while k > 0 && text[k] != b {
+            k = table[k - 1];
+        }
+        if text[k] == b {
+            k += 1;
+            if k == text.len() {
+                return true;
+            }
+        }
+    }
+    false
 }

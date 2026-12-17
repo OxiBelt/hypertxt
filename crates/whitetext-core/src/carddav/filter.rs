@@ -10,7 +10,6 @@ use super::name;
 use super::property::SupportedCollationSet;
 use super::xml::{attribute, property_name, single};
 use crate::content_line::is_name;
-use crate::vcard::{Property, VCard};
 use crate::webdav::xml::{Element, Name, Node};
 
 /// How the tests of a filter or a property filter combine: the `test`
@@ -52,7 +51,7 @@ impl Test {
 
     /// Combines `results`, which are computed only as far as needed. No
     /// result at all matches, for either test.
-    fn combine(self, mut results: impl Iterator<Item = bool>) -> bool {
+    pub(super) fn combine(self, mut results: impl Iterator<Item = bool>) -> bool {
         match self {
             Self::AnyOf => {
                 let mut empty = true;
@@ -88,7 +87,8 @@ pub struct Filter {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PropFilter {
     /// The property name, in upper case, with a group or not, such as
-    /// `EMAIL` or `X-ABC.TEL`; matched as [`Property::is_named`] says.
+    /// `EMAIL` or `X-ABC.TEL`; matched as
+    /// [`Property::is_named`](crate::vcard::Property::is_named) says.
     pub name: String,
     /// The `test` attribute: how the text matches and the parameter
     /// filters combine.
@@ -127,10 +127,16 @@ pub struct ParamFilter {
 pub enum ParamCondition {
     /// `CARDDAV:is-not-defined`: no such parameter on the property.
     IsNotDefined,
-    /// The parameter exists and, with a `CARDDAV:text-match`, one of its
-    /// values matches (with `negate-condition`, none does). A value with
-    /// commas, such as the quoted list of `TYPE="work,voice"`, is tested
-    /// whole and part by part.
+    /// The parameter exists and, with a `CARDDAV:text-match`, matches it.
+    ///
+    /// The parameter of one property is tested as a whole: every
+    /// parameter of the name on the property (vCard 3.0 may repeat
+    /// `TYPE`), each of their values, and each part of a value with
+    /// commas, such as the quoted list of `TYPE="work,voice"`, as well as
+    /// the whole value. The text is found when it is found in any of
+    /// them; with `negate-condition`, the match is true when it is found
+    /// in none, as a negated match of a property value is true when the
+    /// text is not found in that value.
     Defined(Option<TextMatch>),
 }
 
@@ -140,7 +146,8 @@ pub enum ParamCondition {
 /// way: a missing or malformed `name`, a `test`, `match-type` or
 /// `negate-condition` attribute with another value than RFC 6352 allows,
 /// a `CARDDAV:is-not-defined` beside other tests, two text matches in a
-/// parameter filter, or more than [`Filter::MAX_TESTS`] tests
+/// parameter filter, more than [`Filter::MAX_TESTS`] tests or a text
+/// match longer than [`Filter::MAX_TEXT_LEN`]
 /// ([`is_limit`](Self::is_limit)). RFC 6352 defines no precondition for
 /// an invalid filter: a server answers 400 (Bad Request), and 403
 /// (Forbidden) with the
@@ -155,12 +162,13 @@ pub struct InvalidFilter {
 
 impl InvalidFilter {
     /// The element or attribute that is wrong; `limit` for a filter with
-    /// too many tests.
+    /// too many tests or too long a text.
     pub fn what(&self) -> &'static str {
         self.what
     }
 
-    /// Whether the filter has more than [`Filter::MAX_TESTS`] tests.
+    /// Whether the filter has more than [`Filter::MAX_TESTS`] tests, or a
+    /// text match longer than [`Filter::MAX_TEXT_LEN`] bytes.
     pub fn is_limit(&self) -> bool {
         self.what == "limit"
     }
@@ -196,10 +204,29 @@ impl Budget {
 
 impl Filter {
     /// The most tests of a parsed filter: property filters, text matches
-    /// and parameter filters together. Evaluating a filter against a vCard
-    /// takes time linear in the number of tests times the size of the
-    /// vCard, so this bounds the work of each evaluation.
-    pub const MAX_TESTS: usize = 1024;
+    /// and parameter filters together.
+    ///
+    /// Evaluating a filter against a vCard ([`Filter::matches`],
+    /// [`PreparedFilter::matches`]) takes time linear in the number of
+    /// tests times the size of the vCard: a property filter looks at each
+    /// property once, and each of its tests reads each value it applies
+    /// to (the value of each property of its name, or each value of a
+    /// parameter and its comma-separated parts) in time linear in the
+    /// length of that value alone, whatever the length of its text. Each
+    /// value is unescaped and case-folded at most once per vCard, however
+    /// many tests read it. Preparing the filter ([`Filter::prepare`], or
+    /// each call of [`Filter::matches`]) takes time linear in the length
+    /// of its texts, each at most [`MAX_TEXT_LEN`](Self::MAX_TEXT_LEN)
+    /// bytes in a parsed filter. Memory beyond the filter and the vCard
+    /// is linear in their sizes.
+    ///
+    /// [`PreparedFilter::matches`]: super::PreparedFilter::matches
+    pub const MAX_TESTS: usize = 256;
+
+    /// The longest text of a `CARDDAV:text-match` in a parsed filter, in
+    /// bytes of UTF-8. A longer one is refused as a filter over the limit
+    /// ([`InvalidFilter::is_limit`]), like a filter with too many tests.
+    pub const MAX_TEXT_LEN: usize = 1024;
 
     /// Reads a `CARDDAV:filter` element (RFC 6352 §10.5). Elements that
     /// CardDAV does not define are ignored (RFC 4918 §17).
@@ -255,27 +282,6 @@ impl Filter {
             .into_iter()
             .map(|t| &t.collation)
             .find(|c| !supported.supports(c))
-    }
-
-    /// Whether `card` matches the filter (RFC 6352 §10.5): any or all of
-    /// the property filters match, every vCard without property filters.
-    ///
-    /// A property filter matches when one property of its name (in any
-    /// group, or in its group if it names one) passes any or all of its
-    /// text matches and parameter filters together, as its `test` says;
-    /// two tests are not passed by two different properties. Text matches
-    /// test the whole value, unescaped as text (RFC 6350 §3.4), so the
-    /// fields of a compound value such as `N` are matched together with
-    /// the semicolons between them. A parameter filter's text match tests
-    /// each value of the parameters of its name, and each part of a value
-    /// with commas. Matches with a collation
-    /// that this module cannot apply never match; a server checks
-    /// [`unsupported_collation`](Self::unsupported_collation) first.
-    pub fn matches(&self, card: &VCard) -> bool {
-        self.prop_filters.is_empty()
-            || self
-                .test
-                .combine(self.prop_filters.iter().map(|f| f.matches(card)))
     }
 }
 
@@ -369,25 +375,6 @@ impl PropFilter {
         }
         element
     }
-
-    /// Whether `card` matches the property filter, as
-    /// [`Filter::matches`] says.
-    pub fn matches(&self, card: &VCard) -> bool {
-        let mut properties = card.properties_named(&self.name);
-        match &self.condition {
-            PropCondition::IsNotDefined => properties.next().is_none(),
-            PropCondition::Defined {
-                text_matches,
-                param_filters,
-            } => properties.any(|property| {
-                let text = (!text_matches.is_empty()).then(|| property.text());
-                let text = text.as_deref().unwrap_or("");
-                let texts = text_matches.iter().map(|t| t.matches(text));
-                let params = param_filters.iter().map(|p| p.matches(property));
-                self.test.combine(texts.chain(params))
-            }),
-        }
-    }
 }
 
 impl ParamFilter {
@@ -409,39 +396,6 @@ impl ParamFilter {
             }
             ParamCondition::Defined(Some(text)) => element.with_child(text.to_element()),
             ParamCondition::Defined(None) => element,
-        }
-    }
-
-    /// Whether `property` matches the parameter filter, as
-    /// [`Filter::matches`] says.
-    pub fn matches(&self, property: &Property) -> bool {
-        let mut parameters = property
-            .parameters
-            .iter()
-            .filter(|p| p.name.eq_ignore_ascii_case(&self.name))
-            .peekable();
-        match &self.condition {
-            ParamCondition::IsNotDefined => parameters.peek().is_none(),
-            ParamCondition::Defined(None) => parameters.peek().is_some(),
-            ParamCondition::Defined(Some(text_match)) => {
-                if parameters.peek().is_none() {
-                    return false;
-                }
-                // Each value, and the parts of a quoted list such as
-                // `TYPE="work,voice"` (RFC 6350 §5.6).
-                let values = parameters.flat_map(|p| &p.values).flat_map(|value| {
-                    let parts = value.contains(',').then(|| value.split(','));
-                    core::iter::once(value.as_str()).chain(parts.into_iter().flatten())
-                });
-                let mut found = Some(false);
-                for value in values {
-                    found = text_match.found(value);
-                    if found != Some(false) {
-                        break;
-                    }
-                }
-                found.is_some_and(|found| found != text_match.negate)
-            }
         }
     }
 }

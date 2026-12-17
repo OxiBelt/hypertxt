@@ -38,8 +38,9 @@ pub struct ObjectInfo {
 ///    type.
 /// 3. [`VALID_ADDRESS_DATA`]: `body` is not exactly one vCard that
 ///    [`VCard::parse`] reads within `limits` (with one `VERSION`).
-/// 4. [`SUPPORTED_ADDRESS_DATA`]: `supported` does not list the media type
-///    with the `VERSION` of the vCard.
+/// 4. [`SUPPORTED_ADDRESS_DATA`]: the `VERSION` of the vCard is not 3.0
+///    or 4.0, the versions this module interprets ([`vcard::Version`]),
+///    or `supported` does not list the media type with it.
 /// 5. [`VALID_ADDRESS_DATA`]: the vCard does not have exactly one `UID`,
 ///    with a value (§5.1), or has no `FN`, which vCard 3.0 and 4.0 both
 ///    require.
@@ -73,8 +74,8 @@ pub fn validate_object(
         return Err(SUPPORTED_ADDRESS_DATA);
     }
     let card = VCard::parse(body, limits).map_err(|_| VALID_ADDRESS_DATA)?;
-    let version = card.version_value().unwrap_or("").trim_matches([' ', '\t']);
-    let data_type = AddressDataType::new(essence, version);
+    let version = card.version().ok_or(SUPPORTED_ADDRESS_DATA)?;
+    let data_type = AddressDataType::new(essence, version.as_str());
     if !supported.supports(&data_type) {
         return Err(SUPPORTED_ADDRESS_DATA);
     }

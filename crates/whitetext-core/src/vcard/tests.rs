@@ -152,7 +152,7 @@ fn text_values() {
 
 #[test]
 fn built_vcards_and_parameters() {
-    let card = VCard::new(Version::V3)
+    let card = VCard::new(Version::V4)
         .with_property(Property::text_property("FN", "Jane Doe"))
         .with_property(
             Property::new("EMAIL", "jane@example.com")
@@ -165,7 +165,7 @@ fn built_vcards_and_parameters() {
         )
         .with_property(Property::text_property("NOTE", &"x".repeat(300)));
     let text = card.to_text().unwrap();
-    assert!(text.starts_with("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Jane Doe\r\n"));
+    assert!(text.starts_with("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Jane Doe\r\n"));
     assert!(text.contains("home.EMAIL;TYPE=INTERNET;X-LABEL=\"a^'b;c\",^^:"));
     assert!(text.ends_with("END:VCARD\r\n"));
     round_trip(&card);
@@ -182,6 +182,60 @@ fn built_vcards_and_parameters() {
     assert_eq!(Version::from_value(" 3.0"), Some(Version::V3));
     assert_eq!(Version::from_value("2.1"), None);
     assert_eq!(Version::V4.to_string(), "4.0");
+}
+
+#[test]
+fn versions_and_parameter_escapes() {
+    // RFC 6868 escapes are decoded in vCard 4.0 only, wherever VERSION is.
+    let v4 = parse("BEGIN:VCARD\nNOTE;X=a^nb^'c^^:x\nVERSION:4.0\nEND:VCARD\n").unwrap();
+    assert_eq!(v4.properties[0].parameters[0].value(), "a\nb\"c^");
+    round_trip(&v4);
+    for version in ["3.0", "2.1", "5.0"] {
+        let text =
+            alloc::format!("BEGIN:VCARD\nNOTE;X=a^nb^'c^^:x\nVERSION:{version}\nEND:VCARD\n");
+        let card = parse(&text).unwrap();
+        assert_eq!(card.properties[0].parameters[0].value(), "a^nb^'c^^");
+        assert!(card.to_text().unwrap().contains("NOTE;X=a^nb^'c^^:x\r\n"));
+        round_trip(&card);
+    }
+    // vCard 3.0 cannot write line breaks and double quotes in parameter
+    // values; they are left out.
+    let quoted = VCard::new(Version::V3)
+        .with_property(Property::new("NOTE", "x").with_parameter(Parameter::new("X", "a\"b\nc;^")));
+    assert!(quoted.to_text().unwrap().contains("NOTE;X=\"abc;^\":x\r\n"));
+    // Only a VERSION without a group counts.
+    let grouped = "BEGIN:VCARD\nx.VERSION:4.0\nVERSION:3.0\nEND:VCARD\n";
+    let card = parse(grouped).unwrap();
+    assert_eq!(
+        (card.version(), card.version_value()),
+        (Some(Version::V3), Some("3.0"))
+    );
+    let only_grouped = "BEGIN:VCARD\nx.VERSION:4.0\nFN:a\nEND:VCARD\n";
+    assert_eq!(kind(only_grouped), ParseErrorKind::Structure);
+    // Other versions parse, but are not interpreted.
+    let old = parse("BEGIN:VCARD\nVERSION:2.1\nFN:a\nEND:VCARD\n").unwrap();
+    assert_eq!((old.version(), old.version_value()), (None, Some("2.1")));
+}
+
+#[test]
+fn control_characters_in_written_values() {
+    // Line breaks are escaped and other control characters left out, so
+    // a value cannot add lines.
+    let card = VCard::new(Version::V4).with_property(Property::new(
+        "NOTE",
+        "x\r\nEND:VCARD\rBEGIN:VCARD\ny\u{1}z\tw",
+    ));
+    let text = card.to_text().unwrap();
+    assert!(
+        text.contains("NOTE:x\\nEND:VCARD\\nBEGIN:VCARD\\nyz\tw\r\n"),
+        "{text}"
+    );
+    let back = parse(&text).unwrap();
+    assert_eq!(back.properties.len(), 2);
+    assert_eq!(
+        back.properties[1].text(),
+        "x\nEND:VCARD\nBEGIN:VCARD\nyz\tw"
+    );
 }
 
 #[test]

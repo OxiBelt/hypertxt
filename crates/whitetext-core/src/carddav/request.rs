@@ -86,13 +86,14 @@ pub enum QueryError {
     Body(BodyError),
     /// The `CARDDAV:filter` is not valid: 400 (Bad Request), or 403
     /// (Forbidden) with the [`SUPPORTED_FILTER`] precondition for a filter
-    /// with too many tests ([`InvalidFilter::is_limit`]).
+    /// with too many tests or too long a text
+    /// ([`InvalidFilter::is_limit`]).
     Filter(InvalidFilter),
 }
 
 impl QueryError {
     /// The status code of the answer: 400 (Bad Request), or 403
-    /// (Forbidden) for a filter with too many tests.
+    /// (Forbidden) for a filter with too many tests or too long a text.
     pub fn status(&self) -> StatusCode {
         match self {
             Self::Filter(error) if error.is_limit() => StatusCode::FORBIDDEN,
@@ -101,7 +102,8 @@ impl QueryError {
     }
 
     /// The precondition a server reports in a `DAV:error` body: for a
-    /// filter with too many tests, [`SUPPORTED_FILTER`]. RFC 6352 has no
+    /// filter with too many tests or too long a text,
+    /// [`SUPPORTED_FILTER`]. RFC 6352 has no
     /// precondition for the other errors.
     pub fn condition(&self) -> Option<Name> {
         match self {

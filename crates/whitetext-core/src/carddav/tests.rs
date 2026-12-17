@@ -567,8 +567,10 @@ fn address_data_requests() {
 
     let full = card(
         "BEGIN:VCARD\r\nFN:A\r\nVERSION:4.0\r\nX-ABC.TEL;TYPE=work:1\r\nTEL:2\r\n\
-         x-abc-1.TEL:3\r\nPHOTO;MEDIATYPE=image/png:data:x\r\nNOTE:n\r\nEND:VCARD\r\n",
+         x-abc-1.TEL:3\r\nPHOTO;MEDIATYPE=image/png:data:x\r\nNOTE:n\r\nX.VERSION:9\r\n\
+         END:VCARD\r\n",
     );
+    // Only the VERSION without a group is always kept.
     let shaped = request.shape(&full);
     let lines: Vec<String> = shaped
         .properties
@@ -860,6 +862,19 @@ fn stored_objects() {
             String::from_utf8_lossy(&body)
         );
     }
+    // Versions other than 3.0 and 4.0 parse, but are never stored.
+    let old = SupportedAddressData {
+        types: vec![AddressDataType::new("text/vcard", "2.1")],
+    };
+    let v21 = "BEGIN:VCARD\nVERSION:2.1\nFN:A\nUID:1\nEND:VCARD\n";
+    let stored = validate_object(
+        v21.as_bytes(),
+        "text/vcard",
+        &old,
+        None,
+        &Default::default(),
+    );
+    assert_eq!(stored, Err(condition::SUPPORTED_ADDRESS_DATA));
 }
 
 #[test]

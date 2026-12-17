@@ -7,31 +7,41 @@
 //! before the name (`item1.EMAIL`, RFC 6350 §3.3, RFC 2426 §4), so parsing
 //! checks that syntax, unfolds lines (also folds inside UTF-8 sequences,
 //! and bare LF line breaks that many producers write), decodes parameter
-//! values (with the `^` escapes of RFC 6868) and matches `BEGIN:VCARD`
-//! with `END:VCARD`. It keeps property values as written; the accessors
+//! values (with the `^` escapes of RFC 6868 in vCard 4.0 only: RFC 6868
+//! updates RFC 6350, not RFC 2426, so the parameter values of other
+//! versions are kept as written) and matches `BEGIN:VCARD` with
+//! `END:VCARD`. It keeps property values as written; the accessors
 //! of [`Property`] decode them on demand: [`text`](Property::text),
 //! [`list`](Property::list) and [`structured`](Property::structured) for
 //! the compound values of `N` and `ADR` (RFC 6350 §3.4). Names of
 //! properties and parameters are case-insensitive and kept in upper case;
 //! groups are kept as written and compared without regard to case.
 //!
-//! A vCard must hold exactly one `VERSION` property ([`Version`] reads
-//! it); parsing does not check which other properties a vCard must or
-//! may have, nor that `VERSION` comes first as vCard 4.0 asks. Writing
-//! produces CRLF line breaks and folds lines at 75 octets, never inside a
-//! UTF-8 sequence.
+//! A vCard must hold exactly one `VERSION` property without a group,
+//! with a value; a grouped property such as `item1.VERSION` is not it.
+//! Parsing accepts any value, but only versions 3.0 and 4.0 are
+//! interpreted ([`Version`]): the parameter values of another version
+//! are kept as written, its grammar is not otherwise followed, and
+//! CardDAV refuses to store it (`carddav::validate_object`, feature
+//! `carddav`). Parsing does not check which other properties a
+//! vCard must or may have, nor that `VERSION` comes first as vCard 4.0
+//! asks. Writing produces CRLF line breaks and folds lines at 75 octets,
+//! never inside a UTF-8 sequence ([`VCard::write`]).
 //!
 //! vCards do not nest. vCard 3.0 carries the vCard of an `AGENT` as an
 //! escaped text value (RFC 2426 §2.4.2, §3.5.4), which stays the value of
 //! its property; a `BEGIN:VCARD` inside a vCard, as vCard 2.1 wrote
 //! agents, is refused ([`ParseErrorKind::Structure`]), as is any other
 //! `BEGIN`. vCard 2.1, whose grammar differs (parameters without names,
-//! quoted-printable values), is not read.
+//! quoted-printable values), is not interpreted: such a vCard parses only
+//! where its lines follow the content line syntax of vCard 3.0, and its
+//! values are kept as written.
 //!
 //! The parser treats its input as untrusted: it does not recurse, and
 //! [`Limits`] bound the lines and the parameters (vCard parsing does not
 //! use [`Limits::max_depth`]). The caller bounds the input length.
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -39,7 +49,7 @@ use core::fmt;
 pub use crate::content_line::{
     Limits, Parameter, ParseError, ParseErrorKind, escape_text, split_list, unescape_text,
 };
-use crate::content_line::{is_name, parse_line, split_unescaped, unfold, write_line};
+use crate::content_line::{decode_caret, is_name, parse_line, split_unescaped, unfold, write_line};
 
 /// The media type of vCards (RFC 6350 §10.1), for both vCard 3.0 and 4.0.
 pub const MEDIA_TYPE: &str = "text/vcard";
@@ -89,7 +99,10 @@ pub struct Property {
     pub name: String,
     /// The parameters, in order.
     pub parameters: Vec<Parameter>,
-    /// The value, as written: escapes of text values are not decoded.
+    /// The value, as written: escapes of text values are not decoded. A
+    /// parsed value holds no control character other than tab; writing
+    /// escapes line breaks and leaves out other control characters
+    /// ([`VCard::write`]).
     pub value: String,
 }
 
@@ -129,14 +142,21 @@ impl Property {
     /// property of that group.
     pub fn is_named(&self, name: &str) -> bool {
         match name.split_once('.') {
-            Some((group, name)) => {
+            Some((group, name)) => self.is_named_in(Some(group), name),
+            None => self.is_named_in(None, name),
+        }
+    }
+
+    /// Whether the property is named `name` in `group`, or with any group
+    /// or none when `group` is `None`, as [`is_named`](Self::is_named)
+    /// compares names.
+    pub(crate) fn is_named_in(&self, group: Option<&str>, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name)
+            && group.is_none_or(|group| {
                 self.group
                     .as_deref()
                     .is_some_and(|g| g.eq_ignore_ascii_case(group))
-                    && self.name.eq_ignore_ascii_case(name)
-            }
-            None => self.name.eq_ignore_ascii_case(name),
-        }
+            })
     }
 
     /// The first parameter named `name` (compared without regard to case).
@@ -242,15 +262,18 @@ impl VCard {
 
     /// Parses a stream of one vCard or more and nothing outside them (the
     /// `vcard-entity` of RFC 6350 §3.3). Each must hold one `VERSION`
-    /// property, with a value. A group before `BEGIN` or `END`, which RFC
-    /// 2426 allows, is ignored.
+    /// property without a group, with a value. A group before `BEGIN` or
+    /// `END`, which RFC 2426 allows, is ignored. The RFC 6868 escapes of
+    /// parameter values are decoded in vCard 4.0 only, once the whole
+    /// vCard is read, since vCard 3.0 does not require `VERSION` to come
+    /// first.
     pub fn parse_all(input: &[u8], limits: &Limits) -> Result<Vec<Self>, ParseError> {
         let lines = unfold(input, limits.max_lines)?;
         let mut done: Vec<Self> = Vec::new();
         let mut current: Option<Self> = None;
         for (index, bytes) in lines.iter().enumerate() {
             let number = index + 1;
-            let line = parse_line(bytes, number, true, limits)?;
+            let line = parse_line(bytes, number, true, false, limits)?;
             let err = |kind| ParseError::new(kind, number);
             match line.name.as_str() {
                 "BEGIN" | "END" => {
@@ -272,6 +295,10 @@ impl VCard {
                     }
                     if !has_one_version(&card) {
                         return Err(err(ParseErrorKind::Structure));
+                    }
+                    let mut card = card;
+                    if card.version() == Some(Version::V4) {
+                        decode_carets(&mut card);
                     }
                     done.push(card);
                 }
@@ -300,6 +327,19 @@ impl VCard {
     /// `DIGIT` and `-`), or a property named `BEGIN` or `END`; those of a
     /// parsed vCard never are. It does not check that the vCard has a
     /// `VERSION`.
+    ///
+    /// No content line can hold a line break or another control character
+    /// but tab, so values that hold them are changed, never written as
+    /// they are: a line break of a value (CRLF, LF or CR) is written as
+    /// the text escape `\n` (RFC 6350 §3.4, RFC 2426 §4), which is what
+    /// it means in a text value and which a value of another type cannot
+    /// carry anyway, and other control characters are left out. Parameter
+    /// values of vCard 4.0 are written with the escapes of RFC 6868 for
+    /// carets, line breaks and double quotes; vCard 3.0 and the other
+    /// versions have none, so carets are written as they are and line
+    /// breaks and double quotes are left out. Other control characters of
+    /// parameter values are left out. A parsed vCard holds none of these,
+    /// so it is written back without change.
     pub fn to_text(&self) -> Result<String, InvalidName> {
         let mut out = String::new();
         self.write(&mut out)?;
@@ -309,7 +349,8 @@ impl VCard {
     /// Appends the vCard to `out`, as [`to_text`](Self::to_text). On
     /// failure, `out` holds the lines written before the invalid name.
     pub fn write(&self, out: &mut String) -> Result<(), InvalidName> {
-        write_line(None, "BEGIN", &[], "VCARD", out);
+        let carets = self.version() == Some(Version::V4);
+        write_line(None, "BEGIN", &[], "VCARD", carets, out);
         for property in &self.properties {
             let named = |name: &str| is_name(name).then_some(()).ok_or(InvalidName);
             named(&property.name)?;
@@ -328,21 +369,29 @@ impl VCard {
                 property.group.as_deref(),
                 &property.name,
                 &property.parameters,
-                &property.value,
+                &escape_breaks(&property.value),
+                carets,
                 out,
             );
         }
-        write_line(None, "END", &[], "VCARD", out);
+        write_line(None, "END", &[], "VCARD", carets, out);
         Ok(())
     }
 
-    /// The value of the first `VERSION` property, if any.
+    /// The value of the first `VERSION` property without a group, if any.
     pub fn version_value(&self) -> Option<&str> {
-        self.property("VERSION").map(|p| p.value.as_str())
+        self.versions().next().map(|p| p.value.as_str())
     }
 
-    /// The version of vCard of the first `VERSION` property, if it names
-    /// one that this module knows.
+    /// The `VERSION` properties without a group; a parsed vCard has one.
+    fn versions(&self) -> impl Iterator<Item = &Property> {
+        self.properties
+            .iter()
+            .filter(|p| p.group.is_none() && p.name.eq_ignore_ascii_case("VERSION"))
+    }
+
+    /// The version of vCard of the first `VERSION` property without a
+    /// group, if it names one that this module knows.
     pub fn version(&self) -> Option<Version> {
         self.version_value().and_then(Version::from_value)
     }
@@ -366,13 +415,44 @@ impl VCard {
     }
 }
 
-/// Whether `card` has exactly one `VERSION` property, with a value.
+/// Whether `card` has exactly one `VERSION` property without a group,
+/// with a value.
 fn has_one_version(card: &VCard) -> bool {
-    let mut versions = card.properties_named("VERSION");
+    let mut versions = card.versions();
     match (versions.next(), versions.next()) {
         (Some(version), None) => !version.value.is_empty(),
         _ => false,
     }
+}
+
+/// Decodes the RFC 6868 escapes of the parameter values of `card`.
+fn decode_carets(card: &mut VCard) {
+    for property in &mut card.properties {
+        for parameter in &mut property.parameters {
+            for value in &mut parameter.values {
+                if value.contains('^') {
+                    *value = decode_caret(value);
+                }
+            }
+        }
+    }
+}
+
+/// `value` with its line breaks (CRLF, LF or CR) written as `\n`.
+fn escape_breaks(value: &str) -> Cow<'_, str> {
+    if !value.contains(['\r', '\n']) {
+        return Cow::Borrowed(value);
+    }
+    let mut out = String::with_capacity(value.len() + 1);
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\r' | '\n' => out.push_str("\\n"),
+            c => out.push(c),
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// A name that cannot be written: empty, with characters other than

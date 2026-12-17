@@ -118,9 +118,10 @@ impl AddressDataRequest {
     /// the properties named by a `CARDDAV:prop`, as
     /// [`Property::is_named`] matches them, in their order, without their
     /// value when every `CARDDAV:prop` that names one has `novalue`. The
-    /// `VERSION` property is always kept, with its value, so that the
-    /// result is still a vCard of its version; RFC 6352 lets the result
-    /// lack other properties that a vCard needs, such as `FN` and `UID`.
+    /// `VERSION` property (without a group) is always kept, with its
+    /// value, so that the result is still a vCard of its version; RFC 6352
+    /// lets the result lack other properties that a vCard needs, such as
+    /// `FN` and `UID`.
     ///
     /// The work is linear in the size of `card` times the logarithm of
     /// the number of `CARDDAV:prop`s.
@@ -136,7 +137,7 @@ impl AddressDataRequest {
         }
         let mut shaped = VCard::default();
         for property in &card.properties {
-            if property.name.eq_ignore_ascii_case("VERSION") {
+            if property.group.is_none() && property.name.eq_ignore_ascii_case("VERSION") {
                 shaped.properties.push(property.clone());
                 continue;
             }

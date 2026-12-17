@@ -17,7 +17,8 @@
 //!   `CARDDAV:address-data` ([`AddressDataRequest`]), which also shapes a
 //!   vCard into the answer;
 //! - the query [`Filter`]s with their [`TextMatch`]es and [`Collation`]s,
-//!   and their evaluation against a vCard ([`Filter::matches`]);
+//!   and their evaluation against a vCard ([`Filter::matches`], or
+//!   [`PreparedFilter`] for many vCards);
 //! - the address data of a response ([`AddressData`]);
 //! - the checks of an address object resource that a server stores
 //!   ([`validate_object`], RFC 6352 §5.1 and §6.3.2.1).
@@ -43,6 +44,7 @@
 
 pub mod condition;
 mod data;
+mod evaluate;
 mod filter;
 mod matching;
 mod object;
@@ -56,6 +58,7 @@ use crate::webdav::xml::{Name, Namespace};
 
 pub use condition::SupportedFilter;
 pub use data::{AddressDataRequest, PropRequest};
+pub use evaluate::PreparedFilter;
 pub use filter::{
     Filter, InvalidFilter, ParamCondition, ParamFilter, PropCondition, PropFilter, Test,
 };

@@ -217,7 +217,7 @@ impl Component {
         let mut stack: Vec<Self> = Vec::new();
         for (index, bytes) in lines.iter().enumerate() {
             let number = index + 1;
-            let line = parse_line(bytes, number, false, limits)?;
+            let line = parse_line(bytes, number, false, true, limits)?;
             let err = |kind| ParseError::new(kind, number);
             match line.name.as_str() {
                 "BEGIN" | "END" => {
@@ -277,18 +277,39 @@ impl Component {
         // the index of its next subcomponent.
         let mut stack: Vec<(&Self, usize)> = alloc::vec![(self, 0)];
         check(&self.name)?;
-        write_line(None, "BEGIN", &[], &self.name.to_ascii_uppercase(), out);
+        write_line(
+            None,
+            "BEGIN",
+            &[],
+            &self.name.to_ascii_uppercase(),
+            true,
+            out,
+        );
         write_properties(self, out)?;
         while let Some(top) = stack.last_mut() {
             let component = top.0;
             if let Some(child) = component.components.get(top.1) {
                 top.1 += 1;
                 check(&child.name)?;
-                write_line(None, "BEGIN", &[], &child.name.to_ascii_uppercase(), out);
+                write_line(
+                    None,
+                    "BEGIN",
+                    &[],
+                    &child.name.to_ascii_uppercase(),
+                    true,
+                    out,
+                );
                 write_properties(child, out)?;
                 stack.push((child, 0));
             } else {
-                write_line(None, "END", &[], &component.name.to_ascii_uppercase(), out);
+                write_line(
+                    None,
+                    "END",
+                    &[],
+                    &component.name.to_ascii_uppercase(),
+                    true,
+                    out,
+                );
                 stack.pop();
             }
         }
@@ -352,6 +373,7 @@ fn write_properties(component: &Component, out: &mut String) -> Result<(), Inval
             &property.name,
             &property.parameters,
             &property.value,
+            true,
             out,
         );
     }
