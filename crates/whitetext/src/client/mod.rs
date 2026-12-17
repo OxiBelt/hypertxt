@@ -603,6 +603,16 @@ impl Client {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
         let response = self.dispatch(&key, head, body, on_informational).await;
+        // A 419 (Purpose Declined) is not for display: its content, which
+        // should be empty, is discarded (draft-ietf-httpbis-pre-denied-01
+        // §2). Dropping a body the server did send closes the connection.
+        #[cfg(feature = "pre-denied")]
+        let response = response.map(|mut response| {
+            if whitetext_core::pre_denied::discards_content(response.status()) {
+                response.body = Body::empty();
+            }
+            response
+        });
         #[cfg(feature = "alt-svc")]
         if let Ok(response) = &response {
             self.inner

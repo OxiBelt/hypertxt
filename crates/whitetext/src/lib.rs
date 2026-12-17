@@ -111,7 +111,9 @@
 //! requests and responses, and with `h1` `client::Client::send_binary`;
 //! `pre-denied` adds `whitetext::pre_denied`, the 419 (Purpose Declined)
 //! status code and the `Sec-Purpose` field
-//! (draft-ietf-httpbis-pre-denied-01).
+//! (draft-ietf-httpbis-pre-denied-01), and with `h1`
+//! `server::DeclinePurpose`, which declines requests by their purpose,
+//! and a client that discards the content of 419 responses.
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography

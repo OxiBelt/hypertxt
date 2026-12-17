@@ -109,6 +109,8 @@ mod informational;
 mod mutual;
 #[cfg(feature = "negotiation")]
 mod negotiation;
+#[cfg(feature = "pre-denied")]
+mod pre_denied;
 #[cfg(feature = "query")]
 pub mod query;
 #[cfg(feature = "range")]
@@ -160,6 +162,8 @@ pub use informational::Informational;
 pub use mutual::{DEFAULT_MAX_MUTUAL_SESSIONS, RequireMutual};
 #[cfg(feature = "negotiation")]
 pub use negotiation::choose_media_type;
+#[cfg(feature = "pre-denied")]
+pub use pre_denied::DeclinePurpose;
 #[cfg(feature = "range")]
 pub use range::{MAX_RANGES, respond_with_ranges};
 #[cfg(feature = "scram")]
