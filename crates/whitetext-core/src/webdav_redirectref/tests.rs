@@ -67,7 +67,9 @@ fn invalid_bodies() {
 fn fields_and_redirections() {
     assert_eq!(parse_apply_to_redirect_ref(b"T"), Ok(true));
     assert_eq!(parse_apply_to_redirect_ref(b" F "), Ok(false));
-    for bad in [&b"t"[..], b"", b"TRUE"] {
+    assert_eq!(parse_apply_to_redirect_ref(b"t"), Ok(true));
+    assert_eq!(parse_apply_to_redirect_ref(b"f"), Ok(false));
+    for bad in [&b""[..], b"TRUE", b"x"] {
         assert!(parse_apply_to_redirect_ref(bad).is_err());
     }
     assert!(!applies_to_members(&Method::PROPFIND, false));
@@ -90,6 +92,15 @@ fn fields_and_redirections() {
         "http://example.com/a/y/z.html"
     );
     assert_eq!(location_with_remainder("http://e/a", ""), "http://e/a");
+    assert_eq!(location_with_remainder("http://e/a", "b"), "http://e/a/b");
+    assert_eq!(
+        location_with_remainder("http://e/a?x#f", "/b"),
+        "http://e/a/b?x#f"
+    );
+    assert_eq!(
+        location_with_remainder("http://e/a/?x", ""),
+        "http://e/a/?x"
+    );
     let head = redirect_head("http://e/a", "a").unwrap();
     assert_eq!(
         head.get(&HeaderName::LOCATION).unwrap().as_bytes(),
@@ -133,4 +144,9 @@ fn multistatus_response() {
         reftarget(&reftarget_element("http://example.ca/art/inuit/")).as_deref(),
         Ok("http://example.ca/art/inuit/")
     );
+    // A property value may hold any relative reference; only requests
+    // are held to the server's policy.
+    assert_eq!(reftarget(&reftarget_element("#x")).as_deref(), Ok("#x"));
+    assert_eq!(reftarget(&reftarget_element("")).as_deref(), Ok(""));
+    assert!(reftarget(&reftarget_element("a b")).is_err());
 }
