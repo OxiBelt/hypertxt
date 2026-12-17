@@ -26,13 +26,22 @@ pub struct Limits {
     /// overridden instances); past it, the object is refused with
     /// `CALDAV:max-instances`.
     pub max_components: usize,
+    /// The most instances that one change cancels or declines one by one,
+    /// by `RECURRENCE-ID`: past it, an organizer's change sends the
+    /// attendees a `REQUEST` of what they see rather than a `CANCEL` of
+    /// the instances, and an attendee's change is refused with
+    /// `CALDAV:allowed-attendee-scheduling-object-change`. It bounds the
+    /// components of those messages, which repeat the recipients.
+    pub max_instances_per_change: usize,
 }
 
 impl Limits {
-    /// 1000 attendees per component, 1000 components.
+    /// 1000 attendees per component, 1000 components, 100 instances per
+    /// change.
     pub const DEFAULT: Self = Self {
         max_attendees: 1000,
         max_components: 1000,
+        max_instances_per_change: 100,
     };
 
     /// The default limits with at most `max` attendees per component.
@@ -44,6 +53,12 @@ impl Limits {
     /// The default limits with at most `max` components.
     pub const fn with_max_components(mut self, max: usize) -> Self {
         self.max_components = max;
+        self
+    }
+
+    /// The default limits with at most `max` instances per change.
+    pub const fn with_max_instances_per_change(mut self, max: usize) -> Self {
+        self.max_instances_per_change = max;
         self
     }
 }
@@ -228,13 +243,16 @@ pub struct Outcome {
 /// messages, the schedule tags, and the choice of the calendar that
 /// receives a new attendee copy (§4.3).
 ///
-/// The work is bounded: objects within [`Limits`], and the comparisons
-/// and the messages written charged to an [`EvalBudget`] (steps for the
-/// properties compared, output bytes for the messages), past which they
-/// fail with [`SchedulingError::Exhausted`]. Nothing recurses on the
-/// data, and no recurrence is expanded: instances are the components of
-/// an object and the values of `EXDATE`, matched by `RECURRENCE-ID` as
-/// written (zone and value, without conversion).
+/// The work is bounded: objects within [`Limits`], and the comparisons,
+/// the expansions and the messages written charged to an [`EvalBudget`]
+/// (steps for the properties compared and the values read, output bytes
+/// for the messages and copies, each charged before it is made), past
+/// which they fail with [`SchedulingError::Exhausted`]. Nothing recurses
+/// on the data: instances are the components of an object and the values
+/// of `EXDATE`, matched by `RECURRENCE-ID` as written (zone and value,
+/// without conversion); a master is expanded only to check that a
+/// `RECURRENCE-ID` names one of its instances
+/// ([Limits](super#limits)).
 #[derive(Clone, Debug)]
 pub struct Scheduler<'a> {
     /// The calendar user addresses of the owner.
@@ -298,6 +316,14 @@ impl<'a> Scheduler<'a> {
                 if matches!(o.role, Role::Attendee(_)) && matches!(n.role, Role::Attendee(_)) =>
             {
                 attendee::change(self, old_object.as_ref(), Some(new), true, resolver, budget)?
+            }
+            // An attendee does not make themselves the organizer (§3.2.2.1).
+            (Some(o), Some(n))
+                if matches!(o.role, Role::Attendee(_)) && n.role == Role::Organizer =>
+            {
+                return Err(SchedulingError::Precondition(
+                    super::condition::ALLOWED_ATTENDEE_SCHEDULING_OBJECT_CHANGE,
+                ));
             }
             _ => {
                 // Remove the old scheduling object resource, if it was
@@ -364,6 +390,12 @@ impl<'a> Scheduler<'a> {
     /// Inbox, into `copy`, the owner's scheduling object resource with the
     /// same `UID`, if any (RFC 6638 §4); see
     /// [Processing incoming messages](super#processing-incoming-messages).
+    ///
+    /// The message is trusted: it is not checked against its originator
+    /// (that a `REQUEST` or `CANCEL` comes from the `ORGANIZER`, a `REPLY`
+    /// from its `ATTENDEE`). Callers deliver only the messages that a
+    /// [`Scheduler`] of the server made ([`Outcome::messages`]), never
+    /// one that a client posts or that comes from elsewhere.
     pub fn deliver(
         &self,
         copy: Option<&Component>,

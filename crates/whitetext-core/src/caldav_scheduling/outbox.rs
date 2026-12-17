@@ -1,11 +1,12 @@
 //! Busy time requests: a `VFREEBUSY` with `METHOD:REQUEST` posted to a
 //! scheduling Outbox (RFC 6638 §5, RFC 5546 §3.3.2), and its answers.
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::condition::{VALID_ORGANIZER, VALID_SCHEDULING_MESSAGE};
-use super::object::Addresses;
+use super::object::{Addresses, address_key};
 use super::param::{ItipMethod, ItipStatus, strip_schedule_parameters};
 use super::property::ScheduleCalendarTransp;
 use super::response::RecipientResponse;
@@ -22,7 +23,8 @@ pub struct FreeBusyRequest {
     pub uid: String,
     /// The `ORGANIZER`, who asks.
     pub organizer: Property,
-    /// The `ATTENDEE`s, whose busy time is asked for, in order.
+    /// The `ATTENDEE`s, whose busy time is asked for, in order, each
+    /// address once ([`address_key`]): the first of those that repeat it.
     pub attendees: Vec<Property>,
     /// The time range, from `DTSTART` to `DTEND`, in UTC.
     pub range: TimeRange,
@@ -82,7 +84,8 @@ impl FreeBusyRequest {
     /// `DTSTART`, `DTEND`, `DTSTAMP`, `ORGANIZER` or `UID`, times not in
     /// UTC or a `DTEND` not after `DTSTART`, or a `FREEBUSY`, `DURATION`,
     /// `REQUEST-STATUS` or `URL`. More than [`Limits::max_attendees`]
-    /// attendees is `CALDAV:max-attendees-per-instance` (403).
+    /// attendees (each address counted once) is
+    /// `CALDAV:max-attendees-per-instance` (403).
     pub fn from_calendar(calendar: &Component, limits: &Limits) -> Result<Self, SchedulingError> {
         let method = one(calendar, "METHOD")?;
         if calendar.name != "VCALENDAR"
@@ -113,7 +116,11 @@ impl FreeBusyRequest {
             .ok_or_else(invalid)?;
         let dtstamp = utc(one(freebusy, "DTSTAMP")?)?;
         let mut attendees = Vec::new();
+        let mut seen = BTreeSet::new();
         for attendee in freebusy.properties_named("ATTENDEE") {
+            if !seen.insert(address_key(&attendee.value)) {
+                continue;
+            }
             if attendees.len() >= limits.max_attendees {
                 return Err(SchedulingError::Precondition(MAX_ATTENDEES_PER_INSTANCE));
             }

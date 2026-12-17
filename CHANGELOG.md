@@ -23,17 +23,23 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `CANCEL`s of an organizer's create, change or removal per attendee view
   (overrides that list only some attendees, `EXDATE`s as instance
   `CANCEL`s), `PARTSTAT` reset on a reschedule (§3.2.8, rules compared as
-  written), `SEQUENCE` raised as RFC 5546 §2.1.4 wants, `SCHEDULE-STATUS`
-  per delivery; an attendee's `REPLY`s for `PARTSTAT` changes, added
-  `EXDATE`s and removal (`Schedule-Reply: F` honoured); and the
+  written), `SEQUENCE` raised as RFC 5546 §2.1.4 wants and never below
+  the stored one, `SCHEDULE-STATUS` per delivery (a client's dropped); an
+  attendee's `REPLY`s for `PARTSTAT` changes, added `EXDATE`s (only for
+  instances) and removal (`Schedule-Reply: F` honoured), with a change of
+  `ORGANIZER` and new overrides of no instance refused; and the
   processing of `REQUEST`, `CANCEL` and `REPLY` messages into the
-  owner's copy, keeping the attendee's alarms, `TRANSP` and status, and
-  forwarding replies to the other attendees without a new schedule tag.
-  `FreeBusyRequest` validates a busy time `POST` to an Outbox (RFC 5546
-  §3.3.2) and answers each recipient from `caldav::FreeBusy`, leaving out
-  transparent calendars, in a `ScheduleResponse` that is also parsed.
-  Objects are bounded by `Limits` (1000 attendees per component and 1000
-  components by default) and the work and messages by an `EvalBudget`.
+  owner's copy, ordered by `SEQUENCE` and `DTSTAMP` (RFC 5546 §2.1.5),
+  keeping the attendee's alarms, `TRANSP` and status, making overrides
+  from replies only for instances of the master, and forwarding replies
+  to the other attendees without a new schedule tag. `FreeBusyRequest`
+  validates a busy time `POST` to an Outbox (RFC 5546 §3.3.2), each
+  attendee once, and answers each recipient from `caldav::FreeBusy`,
+  leaving out transparent calendars, in a `ScheduleResponse` that is also
+  parsed. Objects are bounded by `Limits` (1000 attendees per component,
+  1000 components and 100 instances cancelled or declined per change by
+  default) and the work and messages by an `EvalBudget`, charged before
+  each component, override or copy is made.
 - `whitetext-core`: CardDAV (RFC 6352) in the `carddav` module and the
   `carddav` feature (passed on by `whitetext`, enables `webdav` and
   `vcard`), its protocol elements without I/O: the `CARDDAV:` names, the

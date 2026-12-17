@@ -7,14 +7,16 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::condition::VALID_SCHEDULING_MESSAGE;
+use super::instance::{Candidate, instances_of};
 use super::itip::{
-    Ignore, charge, charge_message, instance_times, rescheduled, same_content, sequence,
+    Ignore, charge_bytes, charge_message, charged_date_keys, date_change, instance_times, older,
+    same_content, sequence, size,
 };
-use super::object::{Object, Role, address_key, instance_key};
+use super::object::{Object, Role, address_key, instance_key, value_key};
 use super::organizer::request;
 use super::param::{
-    ItipMethod, ItipStatus, SCHEDULE_STATUS, partstat, remove_parameter, set_parameter,
-    set_schedule_status,
+    ItipMethod, ItipStatus, SCHEDULE_STATUS, ScheduleAgent, partstat, remove_parameter,
+    set_parameter, set_schedule_status,
 };
 use super::scheduler::{Outcome, Resolver, Scheduler, SchedulingError, SchedulingMessage, Store};
 use crate::caldav::EvalBudget;
@@ -65,7 +67,7 @@ pub(super) fn deliver(
     }
     match method {
         ItipMethod::Request => request_into(s, copy.as_ref(), &incoming, budget),
-        ItipMethod::Cancel => cancel_into(copy.as_ref(), &incoming),
+        ItipMethod::Cancel => cancel_into(s, copy.as_ref(), &incoming, budget),
         ItipMethod::Reply => reply_into(s, copy.as_ref(), &incoming, resolver, budget),
         _ => Err(invalid()),
     }
@@ -75,7 +77,8 @@ pub(super) fn deliver(
 /// replace the copy's; the copy keeps, per component, its `VALARM`s, its
 /// `TRANSP`, and the owner's `PARTSTAT` when the message has
 /// `NEEDS-ACTION` without a reschedule. A message older than the copy (a
-/// lower `SEQUENCE` for a component) is ignored. The schedule tag changes
+/// component with a lower `SEQUENCE`, or the same and an earlier
+/// `DTSTAMP`, RFC 5546 §2.1.5) is ignored. The schedule tag changes
 /// unless only `PARTSTAT`s changed (§3.2.10).
 fn request_into(
     s: &Scheduler<'_>,
@@ -98,13 +101,13 @@ fn request_into(
             let Some(before) = copy.get(&item.key) else {
                 continue;
             };
-            if sequence(item.component) < sequence(before.component) {
+            if older(item.component, before.component) {
                 return Ok(keep());
             }
             let Some(component) = out.components.get_mut(item.index) else {
                 continue;
             };
-            keep_attendee_state(component, before.component, owner.as_deref());
+            keep_attendee_state(component, before.component, owner.as_deref(), budget)?;
         }
     }
     let consequential = match copy {
@@ -142,8 +145,13 @@ fn request_into(
 
 /// Keeps in `component`, an update of `before`, the state of the
 /// attendee whose key is `owner`.
-fn keep_attendee_state(component: &mut Component, before: &Component, owner: Option<&str>) {
-    let moved = rescheduled(before, component);
+fn keep_attendee_state(
+    component: &mut Component,
+    before: &Component,
+    owner: Option<&str>,
+    budget: &mut EvalBudget,
+) -> Result<(), SchedulingError> {
+    let moved = date_change(before, component, budget)?.rescheduled;
     if let Some(owner) = owner
         && !moved
         && let Some(old) = before
@@ -173,16 +181,28 @@ fn keep_attendee_state(component: &mut Component, before: &Component, owner: Opt
             .filter(|c| c.name == "VALARM")
             .cloned(),
     );
+    Ok(())
 }
 
 /// A `CANCEL` into the attendee's copy (§4.1): without `RECURRENCE-ID`,
 /// the copy is deleted; with one, the instance is: its override removed
 /// and an `EXDATE` added to the master. A copy left without components
-/// is deleted. A `CANCEL` without a copy changes nothing.
+/// is deleted. A `CANCEL` without a copy changes nothing; one that is
+/// older than the copy (RFC 5546 §2.1.5) is ignored, for the instances
+/// whose component (or, without one, the master) it is older than. A
+/// `CANCEL` from the owner as organizer is refused, as a `REQUEST` is.
 fn cancel_into(
+    s: &Scheduler<'_>,
     copy: Option<&Object<'_>>,
     incoming: &Object<'_>,
+    budget: &mut EvalBudget,
 ) -> Result<Outcome, SchedulingError> {
+    if incoming
+        .classify(s.owner)
+        .is_some_and(|i| i.role == Role::Organizer)
+    {
+        return Err(invalid());
+    }
     let Some(copy) = copy else {
         return Ok(keep());
     };
@@ -191,12 +211,18 @@ fn cancel_into(
         schedule_tag_changes: true,
         messages: Vec::new(),
     };
-    if incoming.items.iter().any(|i| i.key.is_none()) {
-        return Ok(delete);
+    let master = copy.master();
+    let current = |item: &super::object::Item<'_>| {
+        copy.get(&item.key)
+            .or(master)
+            .is_none_or(|before| !older(item.component, before.component))
+    };
+    if let Some(whole) = incoming.items.iter().find(|i| i.key.is_none()) {
+        return Ok(if current(whole) { delete } else { keep() });
     }
     let mut removed = BTreeSet::new();
     let mut exdates = Vec::new();
-    for item in &incoming.items {
+    for item in incoming.items.iter().filter(|i| current(i)) {
         let Some(id) = item.component.property("RECURRENCE-ID") else {
             continue;
         };
@@ -210,9 +236,13 @@ fn cancel_into(
             .retain(|p| p.name == "TZID" || p.name == "VALUE");
         exdates.push(exdate);
     }
+    if exdates.is_empty() {
+        return Ok(keep());
+    }
+    charge_bytes(budget, size(copy.calendar))?;
     let mut out = copy.calendar.clone();
-    if let Some(master) = copy.master().and_then(|m| out.components.get_mut(m.index)) {
-        let known = super::object::date_keys(master, "EXDATE");
+    if let Some(master) = master.and_then(|m| out.components.get_mut(m.index)) {
+        let known = charged_date_keys(budget, master, "EXDATE")?;
         for exdate in exdates {
             if !known.contains(&instance_key(&exdate)) {
                 master.properties.push(exdate);
@@ -238,11 +268,21 @@ fn cancel_into(
 /// attendee in each component that the reply names (an override made
 /// from the master when the attendee replies for an instance that has
 /// none), and its `SCHEDULE-STATUS`, the codes of the reply's
-/// `REQUEST-STATUS`es or 2.0. A reply without a copy, or from an attendee
-/// that a component does not list, changes nothing there. The other
-/// attendees of the changed components get a `REQUEST` with the new
-/// status (§4.2), without a change of their `SCHEDULE-STATUS` or of the
-/// schedule tag (§3.2.10).
+/// `REQUEST-STATUS`es or 2.0. The other attendees of the changed
+/// components get a `REQUEST` with the new status (§4.2), without a
+/// change of their `SCHEDULE-STATUS` or of the schedule tag (§3.2.10).
+///
+/// A reply without a copy changes nothing; nor does a component of it:
+///
+/// - for an attendee that the copy's component does not list, or lists
+///   with a `SCHEDULE-AGENT` other than `SERVER`, whose replies the
+///   organizer's client handles (§7.1);
+/// - with a `SEQUENCE` lower than that of the copy's component (or, for
+///   an instance without one, the master): a reply to an earlier
+///   revision (RFC 5546 §2.1.5). Replies with the same `SEQUENCE` apply
+///   in the order delivered, as the copy keeps no `DTSTAMP` of replies;
+/// - for an instance without an override that is not one of the
+///   master's ([`instances_of`]): it would add one.
 fn reply_into(
     s: &Scheduler<'_>,
     copy: Option<&Object<'_>>,
@@ -271,14 +311,39 @@ fn reply_into(
     let Some(replier) = replier else {
         return Err(invalid());
     };
+    let handled = |item: &super::object::Item<'_>| {
+        item.attendees
+            .get(&replier)
+            .is_some_and(|(_, agent)| agent.is_server())
+    };
+    // The instances, without an override, that the master generates.
+    let master = copy.master().filter(|m| handled(m));
+    let fresh: Vec<Candidate<'_>> = incoming
+        .items
+        .iter()
+        .filter(|i| i.key.is_some() && copy.get(&i.key).is_none())
+        .filter_map(|i| i.component.property("RECURRENCE-ID"))
+        .map(|p| (p, p.value.as_str()))
+        .collect();
+    let generated = match master {
+        Some(master) if !fresh.is_empty() => {
+            instances_of(copy.calendar, master.component, &fresh, budget)?
+        }
+        _ => BTreeSet::new(),
+    };
+    charge_bytes(budget, size(copy.calendar))?;
     let mut out = copy.calendar.clone();
     let mut changed: BTreeSet<Option<String>> = BTreeSet::new();
     for item in &incoming.items {
         let target = match copy.get(&item.key) {
-            Some(found) => Some(found.index),
-            None => match (copy.master(), item.component.property("RECURRENCE-ID")) {
-                (Some(master), Some(id)) if master.attendees.contains_key(&replier) => {
-                    charge(budget, master.component.properties.len())?;
+            Some(found) => (handled(found) && !older_reply(item.component, found.component))
+                .then_some(found.index),
+            None => match (master, item.component.property("RECURRENCE-ID")) {
+                (Some(master), Some(id))
+                    if generated.contains(&value_key(id, &id.value))
+                        && !older_reply(item.component, master.component) =>
+                {
+                    charge_bytes(budget, size(master.component))?;
                     out.components.push(instance(master.component, id));
                     Some(out.components.len() - 1)
                 }
@@ -302,11 +367,11 @@ fn reply_into(
         };
         let status = partstat(attendee);
         let mut found = false;
-        for property in component
-            .properties
-            .iter_mut()
-            .filter(|p| p.name == "ATTENDEE" && address_key(&p.value) == replier)
-        {
+        for property in component.properties.iter_mut().filter(|p| {
+            p.name == "ATTENDEE"
+                && address_key(&p.value) == replier
+                && ScheduleAgent::of(p).is_server()
+        }) {
             found = true;
             set_parameter(property, "PARTSTAT", status.as_str());
             set_schedule_status(property, &codes);
@@ -324,6 +389,12 @@ fn reply_into(
         schedule_tag_changes: false,
         messages,
     })
+}
+
+/// Whether a reply's component answers an earlier revision than
+/// `current`: a lower `SEQUENCE` (RFC 5546 §2.1.5).
+fn older_reply(reply: &Component, current: &Component) -> bool {
+    sequence(reply) < sequence(current)
 }
 
 /// An override of the instance `id` of `master`: a copy without its

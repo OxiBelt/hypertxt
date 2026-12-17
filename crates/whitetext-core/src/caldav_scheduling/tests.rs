@@ -12,6 +12,7 @@ use crate::icalendar::{self, Component, LocalDateTime, Property, Timezones};
 use crate::webdav::xml::{self, Element, Limits as XmlLimits};
 use crate::webdav::{ComplianceClass, parse_dav};
 
+mod bounds;
 mod flows;
 
 pub(super) fn parse(text: &str) -> Component {

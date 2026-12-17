@@ -222,6 +222,23 @@ impl EvalBudget {
         }
     }
 
+    /// Charges `instances` instances, such as those that implicit
+    /// scheduling expands to check a `RECURRENCE-ID`; past the budget, the
+    /// instances are spent and the charge fails.
+    #[cfg(feature = "caldav-scheduling")]
+    pub(crate) fn charge_instances(&mut self, instances: usize) -> Result<(), EvalError> {
+        match self.instances.checked_sub(instances) {
+            Some(left) => {
+                self.instances = left;
+                Ok(())
+            }
+            None => {
+                self.instances = 0;
+                Err(EvalError::Exhausted)
+            }
+        }
+    }
+
     /// Gives back `rest`, what is left of a share that
     /// [`take`](Self::take) gave. Giving back more than was taken is a
     /// misuse that grows the budget past what it was given; the sums

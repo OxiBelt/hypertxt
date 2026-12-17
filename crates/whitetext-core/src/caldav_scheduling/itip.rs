@@ -2,6 +2,7 @@
 //! components, the reschedule test of RFC 6638 §3.2.8, and the building
 //! of iTIP messages (RFC 5546).
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -110,28 +111,83 @@ fn texts(component: &Component, name: &str) -> Vec<String> {
     texts
 }
 
-/// Whether a change from `old` to `new` reschedules the component (RFC
-/// 6638 §3.2.8): a change of `DTSTART`, `DTEND`, `DURATION`, `DUE` or
-/// `RRULE` (as written), an `RDATE` value added, or an `EXDATE` value
-/// taken away. A changed rule that only drops instances counts, as
-/// telling that apart takes an expansion.
-pub(super) fn rescheduled(old: &Component, new: &Component) -> bool {
-    TIMES
+/// The properties that [`date_change`] reads.
+const DATED: [&str; 8] = [
+    "DTSTART", "DTEND", "DURATION", "DUE", "RRULE", "RDATE", "EXDATE", "STATUS",
+];
+
+/// How the times of a component changed.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct DateChange {
+    /// The change reschedules the component (RFC 6638 §3.2.8): a change
+    /// of `DTSTART`, `DTEND`, `DURATION`, `DUE` or `RRULE` (as written),
+    /// an `RDATE` value added, or an `EXDATE` value taken away. A changed
+    /// rule that only drops instances counts, as telling that apart takes
+    /// an expansion.
+    pub(super) rescheduled: bool,
+    /// The change raises the `SEQUENCE` (RFC 5546 §2.1.4): one that
+    /// reschedules, any change of `RDATE` or `EXDATE`, or of `STATUS`.
+    pub(super) significant: bool,
+    /// The `EXDATE` values are the same.
+    pub(super) same_exdates: bool,
+    /// The `EXDATE` values of `old` are all kept.
+    pub(super) exdates_kept: bool,
+}
+
+/// How the times of `old` changed in `new`, charged the bytes of the
+/// properties it reads, before it reads them.
+pub(super) fn date_change(
+    old: &Component,
+    new: &Component,
+    budget: &mut EvalBudget,
+) -> Result<DateChange, SchedulingError> {
+    let dated = |c: &Component| -> usize {
+        c.properties
+            .iter()
+            .filter(|p| DATED.contains(&p.name.as_str()))
+            .map(property_size)
+            .fold(0, usize::saturating_add)
+    };
+    // Each is read about twice: keys, then texts or set operations.
+    charge(
+        budget,
+        dated(old).saturating_add(dated(new)).saturating_mul(2),
+    )?;
+    let (old_ex, new_ex) = (date_keys(old, "EXDATE"), date_keys(new, "EXDATE"));
+    let (old_rd, new_rd) = (date_keys(old, "RDATE"), date_keys(new, "RDATE"));
+    let exdates_kept = old_ex.is_subset(&new_ex);
+    let rescheduled = TIMES
         .iter()
         .chain(&["RRULE"])
         .any(|name| texts(old, name) != texts(new, name))
-        || !date_keys(new, "RDATE").is_subset(&date_keys(old, "RDATE"))
-        || !date_keys(old, "EXDATE").is_subset(&date_keys(new, "EXDATE"))
+        || !new_rd.is_subset(&old_rd)
+        || !exdates_kept;
+    let same_exdates = old_ex == new_ex;
+    let significant = rescheduled
+        || old_rd != new_rd
+        || !same_exdates
+        || texts(old, "STATUS") != texts(new, "STATUS");
+    Ok(DateChange {
+        rescheduled,
+        significant,
+        same_exdates,
+        exdates_kept,
+    })
 }
 
-/// Whether a change from `old` to `new` raises the `SEQUENCE` (RFC 5546
-/// §2.1.4): one that reschedules, any change of `RDATE` or `EXDATE`, or
-/// of `STATUS`.
-pub(super) fn significant(old: &Component, new: &Component) -> bool {
-    rescheduled(old, new)
-        || ["RDATE", "EXDATE", "STATUS"]
-            .iter()
-            .any(|name| texts(old, name) != texts(new, name))
+/// The keys of the values of the properties `name` of `component`
+/// ([`date_keys`]), charged their bytes before they are read.
+pub(super) fn charged_date_keys(
+    budget: &mut EvalBudget,
+    component: &Component,
+    name: &str,
+) -> Result<BTreeSet<String>, SchedulingError> {
+    let bytes = component
+        .properties_named(name)
+        .map(property_size)
+        .fold(0, usize::saturating_add);
+    charge(budget, bytes)?;
+    Ok(date_keys(component, name))
 }
 
 /// The `SEQUENCE` of a component, 0 without one or for one that is not a
@@ -219,30 +275,55 @@ pub(super) fn clean(component: &Component, now: LocalDateTime) -> Component {
     out
 }
 
-/// Charges the size of a message to the output bytes of `budget`: the
-/// names, parameters and values of its components, walked without
-/// recursion.
+/// The bytes of `property` as a message writes it, about: its name,
+/// parameters and value.
+pub(super) fn property_size(property: &Property) -> usize {
+    let parameters = property
+        .parameters
+        .iter()
+        .map(|p| {
+            let values = p.values.iter().map(|v| v.len() + 3).sum::<usize>();
+            p.name.len().saturating_add(values)
+        })
+        .fold(0, usize::saturating_add);
+    property
+        .name
+        .len()
+        .saturating_add(parameters)
+        .saturating_add(property.value.len())
+        .saturating_add(3)
+}
+
+/// The bytes of `component` and its subcomponents as a message writes
+/// them, about, walked without recursion.
+pub(super) fn size(component: &Component) -> usize {
+    let mut size: usize = 0;
+    let mut stack = alloc::vec![component];
+    while let Some(component) = stack.pop() {
+        size = size.saturating_add(component.name.len().saturating_mul(2) + 12);
+        for property in &component.properties {
+            size = size.saturating_add(property_size(property));
+        }
+        stack.extend(&component.components);
+    }
+    size
+}
+
+/// Charges `bytes` of data that a message, or the stored object, is to
+/// hold: a step for each 16 bytes and the bytes from the output.
+pub(super) fn charge_bytes(budget: &mut EvalBudget, bytes: usize) -> Result<(), SchedulingError> {
+    budget
+        .charge(bytes / 16, bytes)
+        .map_err(SchedulingError::from)
+}
+
+/// Charges the size of a message to the output bytes of `budget`
+/// ([`size`], [`charge_bytes`]).
 pub(super) fn charge_message(
     budget: &mut EvalBudget,
     calendar: &Component,
 ) -> Result<(), SchedulingError> {
-    let mut size: usize = 0;
-    let mut stack = alloc::vec![calendar];
-    while let Some(component) = stack.pop() {
-        size = size.saturating_add(component.name.len().saturating_mul(2) + 12);
-        for property in &component.properties {
-            let parameters: usize = property
-                .parameters
-                .iter()
-                .map(|p| p.name.len() + p.values.iter().map(|v| v.len() + 3).sum::<usize>())
-                .sum();
-            size = size.saturating_add(property.name.len() + parameters + property.value.len() + 3);
-        }
-        stack.extend(&component.components);
-    }
-    budget
-        .charge(size / 16, size)
-        .map_err(SchedulingError::from)
+    charge_bytes(budget, size(calendar))
 }
 
 /// The `RECURRENCE-ID` of the instance that the value `value` of an
@@ -300,4 +381,21 @@ pub(super) fn instance_times(master: &Component, id: &Property) -> Vec<Property>
     })();
     out.extend(length);
     out
+}
+
+/// Whether `incoming`, a component of a message, is older than `before`,
+/// the stored component that it would change (RFC 5546 §2.1.5): a lower
+/// `SEQUENCE`, or the same and an earlier `DTSTAMP` (both in UTC).
+pub(super) fn older(incoming: &Component, before: &Component) -> bool {
+    let (a, b) = (sequence(incoming), sequence(before));
+    a < b || (a == b && matches!((stamp(incoming), stamp(before)), (Some(x), Some(y)) if x < y))
+}
+
+/// The `DTSTAMP` of `component` in seconds, if it reads as a UTC
+/// date-time.
+fn stamp(component: &Component) -> Option<i64> {
+    match component.property("DTSTAMP")?.date_or_date_time().ok()? {
+        DateOrDateTime::DateTime(at) if at.zone == Zone::Utc => Some(at.local.seconds()),
+        _ => None,
+    }
 }

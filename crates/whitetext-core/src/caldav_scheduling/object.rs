@@ -132,7 +132,10 @@ pub struct SchedulingObject {
 ///   `ORGANIZER`, `UID` or `RECURRENCE-ID` (`CALDAV:valid-calendar-data`);
 /// - a component has no `ORGANIZER` while another has one, the
 ///   `ORGANIZER`s are different addresses, or their `SCHEDULE-AGENT`s
-///   differ (§7.1) (`CALDAV:same-organizer-in-all-components`).
+///   differ (§7.1) (`CALDAV:same-organizer-in-all-components`);
+/// - two `ATTENDEE`s of one address have different `SCHEDULE-AGENT`s
+///   (§7.1, which names no precondition:
+///   `CALDAV:valid-calendar-object-resource`).
 ///
 /// The caller still checks the object with
 /// [`validate_object`](crate::caldav::validate_object), and the `UID`
@@ -188,6 +191,8 @@ impl<'c> Object<'c> {
         };
         let mut uid: Option<&str> = None;
         let mut organizers = 0;
+        // The SCHEDULE-AGENT of each attendee, the same everywhere (§7.1).
+        let mut agents: BTreeMap<String, ScheduleAgent> = BTreeMap::new();
         for (index, component) in components {
             if object.items.len() >= limits.max_components {
                 return refuse(MAX_INSTANCES);
@@ -217,9 +222,11 @@ impl<'c> Object<'c> {
                     return refuse(MAX_ATTENDEES_PER_INSTANCE);
                 }
                 let agent = ScheduleAgent::of(attendee);
-                attendees
-                    .entry(address_key(&attendee.value))
-                    .or_insert((attendee, agent));
+                let key = address_key(&attendee.value);
+                if *agents.entry(key.clone()).or_insert_with(|| agent.clone()) != agent {
+                    return refuse(VALID_CALENDAR_OBJECT_RESOURCE);
+                }
+                attendees.entry(key).or_insert((attendee, agent));
             }
             if object
                 .by_key

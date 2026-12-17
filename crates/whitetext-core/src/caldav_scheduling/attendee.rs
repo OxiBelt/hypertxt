@@ -3,13 +3,15 @@
 //! resource sends, the changes an attendee may make (§3.2.2.1), and the
 //! merge of `If-Schedule-Tag-Match` (§3.2.10.1).
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::condition::ALLOWED_ATTENDEE_SCHEDULING_OBJECT_CHANGE;
+use super::instance::{Candidate, instances_of, values_not_in};
 use super::itip::{
-    Ignore, charge_message, instance_times, message_calendar, recurrence_id, same_content, utc_text,
+    Ignore, charge_bytes, charge_message, charged_date_keys, instance_times, message_calendar,
+    property_size, recurrence_id, same_content, utc_text,
 };
 use super::object::{Addresses, Object, Role, address_key, date_keys, instance_key, value_key};
 use super::organizer::Change;
@@ -57,7 +59,7 @@ pub(super) fn change(
             .as_ref()
             .map(|c| Object::index(c, &s.limits))
             .transpose()?;
-        replies(s, old, new.as_ref(), forced, schedule_reply)?
+        replies(s, old, new.as_ref(), forced, schedule_reply, budget)?
     };
     let Some((organizer, calendar)) = reply else {
         if ignored && let Some(stored) = &mut stored {
@@ -71,7 +73,6 @@ pub(super) fn change(
     }
     let mut messages = Vec::new();
     if delivery.is_sent() {
-        charge_message(budget, &calendar)?;
         let originator = calendar
             .components
             .iter()
@@ -100,13 +101,15 @@ fn set_organizer_status(calendar: &mut Component, status: ItipStatus) {
     }
 }
 
-/// The organizer's address and the `REPLY` to send, if any.
+/// The organizer's address and the `REPLY` to send, if any. Each
+/// component is charged before it is made.
 fn replies(
     s: &Scheduler<'_>,
     old: Option<&Object<'_>>,
     new: Option<&Object<'_>>,
     forced: bool,
     schedule_reply: bool,
+    budget: &mut EvalBudget,
 ) -> Result<Option<(String, Component)>, SchedulingError> {
     let Some(source) = new.or(old) else {
         return Ok(None);
@@ -123,14 +126,14 @@ fn replies(
     if let (Some(old), Some(new)) = (old, new)
         && old.organizer.as_ref().map(|o| &o.1) != new.organizer.as_ref().map(|o| &o.1)
     {
-        return Err(SchedulingError::Precondition(
-            ALLOWED_ATTENDEE_SCHEDULING_OBJECT_CHANGE,
-        ));
+        return Err(refused());
     }
     let owner = address_key(&address);
     let mut calendar = message_calendar(source.calendar, ItipMethod::Reply, s.prodid);
+    charge_message(budget, &calendar)?;
     match new {
         Some(new) => {
+            check_new_overrides(old, new, budget)?;
             for item in &new.items {
                 let Some((attendee, _)) = item.attendees.get(&owner) else {
                     continue;
@@ -145,25 +148,13 @@ fn replies(
                         .map(|(p, _)| partstat(p)),
                 };
                 if forced || before.as_deref() != Some(now.as_str()) {
+                    charge_bytes(budget, reply_size(item.component, attendee, None))?;
                     let component = reply(s, item.component, attendee, &now, None);
                     calendar.components.push(component);
                 }
             }
-            // An EXDATE added declines the instance (§3.2.2.3).
-            if let (Some(master), Some(before)) = (new.master(), old.and_then(Object::master))
-                && let Some((attendee, _)) = master.attendees.get(&owner)
-            {
-                let known = date_keys(before.component, "EXDATE");
-                for exdate in master.component.properties_named("EXDATE") {
-                    for value in exdate.value.split(',') {
-                        if known.contains(&value_key(exdate, value)) {
-                            continue;
-                        }
-                        let id = recurrence_id(exdate, value);
-                        let component = reply(s, master.component, attendee, "DECLINED", Some(id));
-                        calendar.components.push(component);
-                    }
-                }
+            if let Some(old) = old {
+                declines(s, old, new, &owner, &mut calendar, budget)?;
             }
         }
         None if schedule_reply => {
@@ -171,6 +162,7 @@ fn replies(
                 if let Some((attendee, _)) = item.attendees.get(&owner)
                     && partstat(attendee) != "DECLINED"
                 {
+                    charge_bytes(budget, reply_size(item.component, attendee, None))?;
                     let component = reply(s, item.component, attendee, "DECLINED", None);
                     calendar.components.push(component);
                 }
@@ -180,6 +172,119 @@ fn replies(
     }
     let replying = calendar.components.iter().any(|c| c.name != "VTIMEZONE");
     Ok(replying.then_some((info.organizer, calendar)))
+}
+
+fn refused() -> SchedulingError {
+    SchedulingError::Precondition(ALLOWED_ATTENDEE_SCHEDULING_OBJECT_CHANGE)
+}
+
+/// Refuses a new override of `new` whose `RECURRENCE-ID` is not an
+/// instance of the master of `old` (of `new` when there is no `old`):
+/// it would add, rather than override, an instance (§3.2.2.1 item 11),
+/// and its `REPLY` would make the organizer's copy grow one.
+fn check_new_overrides(
+    old: Option<&Object<'_>>,
+    new: &Object<'_>,
+    budget: &mut EvalBudget,
+) -> Result<(), SchedulingError> {
+    let base = old.unwrap_or(new);
+    let Some(master) = base.master() else {
+        return Ok(());
+    };
+    let fresh: Vec<Candidate<'_>> = new
+        .items
+        .iter()
+        .filter(|i| i.key.is_some() && old.is_none_or(|o| o.get(&i.key).is_none()))
+        .filter_map(|i| i.component.property("RECURRENCE-ID"))
+        .map(|p| (p, p.value.as_str()))
+        .collect();
+    let found = instances_of(base.calendar, master.component, &fresh, budget)?;
+    if fresh.iter().any(|(p, v)| !found.contains(&value_key(p, v))) {
+        return Err(refused());
+    }
+    Ok(())
+}
+
+/// Declines, in `calendar`, each instance that an `EXDATE` value added
+/// to the master excludes (§3.2.2.3): as the override of `old` that the
+/// change removes, if any, or from the master. A value that is neither
+/// such an override nor an instance of the master of `old` declines
+/// nothing; more than [`Limits::max_instances_per_change`] values are
+/// refused.
+///
+/// [`Limits::max_instances_per_change`]: super::Limits::max_instances_per_change
+fn declines(
+    s: &Scheduler<'_>,
+    old: &Object<'_>,
+    new: &Object<'_>,
+    owner: &str,
+    calendar: &mut Component,
+    budget: &mut EvalBudget,
+) -> Result<(), SchedulingError> {
+    let (Some(master), Some(before)) = (new.master(), old.master()) else {
+        return Ok(());
+    };
+    let Some((attendee, _)) = master.attendees.get(owner) else {
+        return Ok(());
+    };
+    let known = charged_date_keys(budget, before.component, "EXDATE")?;
+    let added = values_not_in(master.component, "EXDATE", &known, budget)?;
+    if added.len() > s.limits.max_instances_per_change {
+        return Err(refused());
+    }
+    let generated: Vec<Candidate<'_>> = added
+        .iter()
+        .filter(|(p, v)| old.get(&Some(value_key(p, v))).is_none())
+        .copied()
+        .collect();
+    let instances = instances_of(old.calendar, before.component, &generated, budget)?;
+    let mut seen = BTreeSet::new();
+    for (exdate, value) in added {
+        let key = value_key(exdate, value);
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        if let Some(overridden) = old.get(&Some(key.clone())) {
+            if let Some((attendee, _)) = overridden.attendees.get(owner) {
+                let source = overridden.component;
+                charge_bytes(budget, reply_size(source, attendee, None))?;
+                let component = reply(s, source, attendee, "DECLINED", None);
+                calendar.components.push(component);
+            }
+        } else if instances.contains(&key) {
+            let id = recurrence_id(exdate, value);
+            charge_bytes(budget, reply_size(master.component, attendee, Some(&id)))?;
+            let component = reply(s, master.component, attendee, "DECLINED", Some(id));
+            calendar.components.push(component);
+        }
+    }
+    Ok(())
+}
+
+/// About the bytes of the component that [`reply`] makes.
+fn reply_size(source: &Component, attendee: &Property, id: Option<&Property>) -> usize {
+    const OWN: [&str; 9] = [
+        "UID",
+        "SEQUENCE",
+        "RECURRENCE-ID",
+        "DTSTART",
+        "DTEND",
+        "DURATION",
+        "DUE",
+        "SUMMARY",
+        "ORGANIZER",
+    ];
+    let own = OWN
+        .iter()
+        .flat_map(|name| source.properties_named(name))
+        .map(property_size)
+        .fold(0, usize::saturating_add);
+    // An instance's RECURRENCE-ID, DTSTART and DTEND are about the size
+    // of its id; DTSTAMP, REQUEST-STATUS and the lines take the rest.
+    let id = id.map_or(0, |id| property_size(id).saturating_mul(3));
+    own.saturating_add(property_size(attendee))
+        .saturating_add(id)
+        .saturating_add(128)
 }
 
 /// A `REPLY` component (RFC 5546 §3.2.3) from `source` for `attendee` at
@@ -326,12 +431,21 @@ fn allowed_view(component: &Component, owner: &Addresses, times: bool) -> Compon
 }
 
 /// Merges into `new`, the body of a `PUT` whose `If-Schedule-Tag-Match`
-/// matched, the `ATTENDEE`s that the server changed in `stored` since
-/// (RFC 6638 §3.2.10.1): each `ATTENDEE` of `new` other than the owner's
-/// (`owner`) takes the value of the same attendee in the component with
-/// the same `RECURRENCE-ID` of `stored`, if it has one. The participation
-/// status that other attendees sent thus survives a client's stale copy.
+/// matched, the `ATTENDEE` parameters that the server changed in `stored`
+/// since (RFC 6638 §3.2.10.1): each `ATTENDEE` of `new` other than the
+/// owner's (`owner`) takes the `PARTSTAT` and `SCHEDULE-STATUS` (or their
+/// absence) of the same attendee in the component with the same
+/// `RECURRENCE-ID` of `stored`, if it has one; its other parameters and
+/// its value stay as the client wrote them. The participation status
+/// that other attendees sent thus survives a client's stale copy.
+///
+/// Only the attendees of components that both hold are merged: an
+/// override that the server made in `stored` from a `REPLY` for an
+/// instance without one, which the client has not fetched, is not added
+/// back, so that the `PUT` removes it with the replies it held (the
+/// master's then apply to the instance).
 pub fn merge_attendee_changes(stored: &Component, new: &Component, owner: &Addresses) -> Component {
+    const MERGED: [&str; 2] = ["PARTSTAT", super::param::SCHEDULE_STATUS];
     let before: BTreeMap<Option<String>, BTreeMap<String, &Property>> = by_key(stored)
         .into_iter()
         .map(|(key, component)| {
@@ -357,8 +471,14 @@ pub fn merge_attendee_changes(stored: &Component, new: &Component, owner: &Addre
             if owner.contains_key(&address) {
                 continue;
             }
-            if let Some(stored) = attendees.get(&address) {
-                *property = Property::clone(stored);
+            let Some(stored) = attendees.get(&address) else {
+                continue;
+            };
+            for name in MERGED {
+                remove_parameter(property, name);
+                if let Some(parameter) = stored.parameter(name) {
+                    property.parameters.push(parameter.clone());
+                }
             }
         }
     }
