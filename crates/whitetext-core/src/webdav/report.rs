@@ -157,16 +157,18 @@ impl ExpandProperty {
     /// with 404 (Not Found).
     ///
     /// Property values can refer to each other in cycles, so the work is
-    /// bounded: the answer holds at most `max_responses` responses,
-    /// nested ones included, or the expansion fails with
-    /// [`ExpandError::TooLarge`].
+    /// bounded by `budget`: each resource read costs one plus the number
+    /// of properties asked of it, nested ones included, and an expansion
+    /// that would cost more fails with [`ExpandError::TooLarge`]. A
+    /// budget of a few times the properties of one `PROPFIND` answer
+    /// suits most requests.
     pub fn expand<S: PropertySource + ?Sized>(
         &self,
         href: &str,
         source: &mut S,
-        max_responses: usize,
+        budget: usize,
     ) -> Result<Response, ExpandError> {
-        let mut budget = max_responses;
+        let mut budget = budget;
         expand_resource(href, &self.0, source, &mut budget)
     }
 }
@@ -180,8 +182,8 @@ impl ExpandProperty {
 /// may not read. A source resolves it against the request URI,
 /// normalizes it, and applies the same access control as to a `PROPFIND`
 /// of that resource, answering `None` (or 403 propstats) where the
-/// requester may not see it. The `max_responses` of
-/// [`ExpandProperty::expand`] bounds the number of calls.
+/// requester may not see it. The `budget` of [`ExpandProperty::expand`]
+/// bounds the number of calls and of properties asked for.
 pub trait PropertySource {
     /// The properties `names` of the resource at `href`, grouped by
     /// status as in a `PROPFIND` answer, or `None` when there is no such
@@ -193,13 +195,13 @@ pub trait PropertySource {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ExpandError {
-    /// The answer would hold more responses than allowed.
+    /// The answer would cost more than its budget.
     TooLarge,
 }
 
 impl core::fmt::Display for ExpandError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("expand-property answer exceeds its response limit")
+        f.write_str("expand-property answer exceeds its budget")
     }
 }
 
@@ -211,15 +213,16 @@ fn expand_resource<S: PropertySource + ?Sized>(
     source: &mut S,
     budget: &mut usize,
 ) -> Result<Response, ExpandError> {
-    *budget = budget.checked_sub(1).ok_or(ExpandError::TooLarge)?;
+    let cost = items.len().saturating_add(1);
+    *budget = budget.checked_sub(cost).ok_or(ExpandError::TooLarge)?;
     let names: Vec<Name> = items.iter().map(|item| item.name.clone()).collect();
     // A source can report many properties, so they are matched through
     // an index rather than a scan of the items.
-    let nested: BTreeMap<&Name, &[ExpandItem]> = items
-        .iter()
-        .filter(|item| !item.expand.is_empty())
-        .map(|item| (&item.name, item.expand.as_slice()))
-        .collect();
+    // The first item of a name wins, as when parsing.
+    let mut nested: BTreeMap<&Name, &[ExpandItem]> = BTreeMap::new();
+    for item in items.iter().filter(|item| !item.expand.is_empty()) {
+        nested.entry(&item.name).or_insert(item.expand.as_slice());
+    }
     let Some(mut propstats) = source.properties(uri, &names) else {
         return Ok(Response::status(
             alloc::vec![String::from(uri)],

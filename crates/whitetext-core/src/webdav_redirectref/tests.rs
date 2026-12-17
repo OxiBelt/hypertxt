@@ -101,6 +101,15 @@ fn fields_and_redirections() {
         location_with_remainder("http://e/a/?x", ""),
         "http://e/a/?x"
     );
+    assert_eq!(location_with_remainder("http://e/a", "?q"), "http://e/a?q");
+    assert_eq!(
+        location_with_remainder("http://e/a?x", "/b?q"),
+        "http://e/a/b?q"
+    );
+    assert_eq!(
+        location_with_remainder("http://e/a?x", "/b"),
+        "http://e/a/b?x"
+    );
     let head = redirect_head("http://e/a", "a").unwrap();
     assert_eq!(
         head.get(&HeaderName::LOCATION).unwrap().as_bytes(),

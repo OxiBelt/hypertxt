@@ -8,7 +8,11 @@ use core::fmt;
 use super::{OrderPatch, Position, UNORDERED, is_ordered, same_ordering_type};
 
 /// The ordering type and order of the members of one collection (RFC
-/// 3648 §4): each internal member's segment appears once.
+/// 3648 §4): each internal member's segment appears once. Segments compare
+/// byte for byte, so keep them in the form of
+/// [`normalize_segment`](super::normalize_segment). With a segment listed
+/// twice the order is malformed, and what the methods do with it is
+/// unspecified (they never panic).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ordering {
     /// The `DAV:ordering-type` URI.
