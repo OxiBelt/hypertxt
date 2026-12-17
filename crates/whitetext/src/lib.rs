@@ -133,7 +133,8 @@
 //! `PROPPATCH` answers with `webdav-prefer`; extended `MKCOL` with
 //! `webdav-mkcol`; `POST` of new members with `webdav-add-member`; and
 //! quotas with `webdav-quota`; ordering types, `ORDERPATCH` and
-//! positioned `MKCOL`, `COPY` and `MOVE` with `webdav-ordering`.
+//! positioned `MKCOL`, `COPY` and `MOVE` with `webdav-ordering`; and
+//! redirect references with `webdav-redirectref`.
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
