@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use whitetext_core::cookie::{Context, Jar};
-use whitetext_core::{HeaderName, RequestHead, ResponseHead};
+use whitetext_core::{HeaderName, Method, Protocol, RequestHead, ResponseHead};
 
 use super::Client;
 use crate::clock;
@@ -23,8 +23,12 @@ use crate::clock;
 /// and a request without a client is same-site (§5.2). Its connection is
 /// secure if the target's scheme is `https` or `wss` or, unless
 /// [`with_loopback_secure`](Self::with_loopback_secure) turns it off, if
-/// the host is a loopback one (`localhost`, `*.localhost`, `127.0.0.0/8`,
-/// `::1`), which user agents commonly trust.
+/// the host is a loopback one (`localhost`, `127.0.0.0/8`, `::1`), which
+/// user agents commonly trust. Names under `localhost` do not count:
+/// a resolver may send them off the host.
+///
+/// Tunnels (`CONNECT` requests, extended ones too, other than WebSocket
+/// handshakes) neither get nor set cookies.
 ///
 /// ```
 /// use whitetext::client::{Client, CookieJar};
@@ -76,9 +80,9 @@ impl CookieJar {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Adds the jar's cookies for `head`, an absolute request, as a
-    /// `Cookie` field, unless `head` already has one. Returns whether a
-    /// field was added.
+    /// Adds the jar's cookies for `head`, an absolute request other than
+    /// a tunnel, as a `Cookie` field, unless `head` already has one.
+    /// Returns whether a field was added.
     pub fn add_cookie_header(&self, head: &mut RequestHead) -> bool {
         if head.headers.contains(HeaderName::COOKIE) {
             return false;
@@ -92,7 +96,8 @@ impl CookieJar {
     }
 
     /// Stores the cookies that `response` sets for `request`, an absolute
-    /// request. Returns how many were stored or removed.
+    /// request other than a tunnel. Returns how many were stored or
+    /// removed.
     pub fn store_response(&self, request: &RequestHead, response: &ResponseHead) -> usize {
         Target::of(request, self.loopback_secure).map_or(0, |target| target.store(self, response))
     }
@@ -106,10 +111,16 @@ impl Default for CookieJar {
 
 impl fmt::Debug for CookieJar {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CookieJar")
-            .field("jar", &*self.lock())
-            .field("loopback_secure", &self.loopback_secure)
-            .finish()
+        let mut f = f.debug_struct("CookieJar");
+        // Formatting must not wait for (or deadlock on) a held lock.
+        match self.jar.try_lock() {
+            Ok(jar) => f.field("jar", &*jar),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                f.field("jar", &*poisoned.into_inner())
+            }
+            Err(std::sync::TryLockError::WouldBlock) => f.field("jar", &"<locked>"),
+        };
+        f.field("loopback_secure", &self.loopback_secure).finish()
     }
 }
 
@@ -122,7 +133,12 @@ pub(super) struct Target {
 }
 
 impl Target {
+    /// The target of `head`; `None` for a tunnel, a `CONNECT` request
+    /// that is not a WebSocket handshake (RFC 8441).
     fn of(head: &RequestHead, loopback_secure: bool) -> Option<Self> {
+        if head.method == Method::CONNECT && head.protocol != Some(Protocol::WEBSOCKET) {
+            return None;
+        }
         let context = Context::for_request(head)?;
         let secure = context.is_secure() || (loopback_secure && is_loopback(context.host()));
         Some(Self {
@@ -148,12 +164,7 @@ impl Target {
 
 /// Whether `host` (from a URI, IPv6 in brackets) is a loopback host.
 fn is_loopback(host: &str) -> bool {
-    let host = host.trim_end_matches('.');
-    if host.eq_ignore_ascii_case("localhost")
-        || host
-            .rsplit_once('.')
-            .is_some_and(|(_, last)| last.eq_ignore_ascii_case("localhost"))
-    {
+    if host.eq_ignore_ascii_case("localhost") {
         return true;
     }
     let inner = host
@@ -192,14 +203,7 @@ mod tests {
 
     #[test]
     fn loopback_hosts() {
-        for host in [
-            "localhost",
-            "LOCALHOST",
-            "a.localhost",
-            "127.0.0.1",
-            "127.1.2.3",
-            "[::1]",
-        ] {
+        for host in ["localhost", "LOCALHOST", "127.0.0.1", "127.1.2.3", "[::1]"] {
             assert!(is_loopback(host), "{host}");
         }
         for host in [
@@ -208,6 +212,8 @@ mod tests {
             "[::2]",
             "10.0.0.1",
             "localhostx",
+            "a.localhost",
+            "localhost.",
         ] {
             assert!(!is_loopback(host), "{host}");
         }

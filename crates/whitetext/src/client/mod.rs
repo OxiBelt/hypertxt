@@ -399,8 +399,12 @@ impl Builder {
     /// each request that has no `Cookie` field gets one with the jar's
     /// cookies for its target. Each redirect hop and each attempt after a
     /// challenge stores and gets cookies on its own; responses from the
-    /// cache set none. WebSocket handshakes use the jar too; tunnels
-    /// (`open_tunnel`, `connect_udp`) and binary requests do not.
+    /// cache set none. WebSocket handshakes use the jar too, including
+    /// the cookies of a 101 (Switching Protocols) response; tunnels
+    /// (`CONNECT` requests, such as those of `open_tunnel` and
+    /// `connect_udp`) do not. Binary requests (`send_binary`) do, as they
+    /// use the client's other settings: a gateway that relays requests of
+    /// several parties should send them with a client without a jar.
     #[cfg(feature = "cookie")]
     pub fn cookie_jar(mut self, jar: CookieJar) -> Self {
         self.config.cookie_jar = Some(jar);

@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use super::host::{self, CanonicalHost};
-use super::set_cookie::is_ctl_but_tab;
+use super::set_cookie::{is_ctl_but_tab, trim_wsp};
 use super::{Api, Context, MAX_ATTRIBUTE_VALUE, MAX_NAME_VALUE, SameSite, SetCookie, Site};
 use super::{PublicSuffixes, SingleLabel, has_prefix};
 use crate::date::HttpDate;
@@ -26,9 +26,11 @@ pub struct JarConfig {
     /// should not be raised.
     pub max_lifetime_secs: i64,
     /// The most cookies the jar holds (§5.7: "such as 3000"); the least
-    /// recently used go first.
+    /// recently used go first, the cookie just stored last. With 0 the
+    /// jar keeps nothing.
     pub max_cookies: usize,
-    /// The most cookies with one `domain` field (§5.7: "such as 50").
+    /// The most cookies with one `domain` field (§5.7: "such as 50");
+    /// with 0 the jar keeps nothing.
     pub max_cookies_per_domain: usize,
     /// "Lax-allowing-unsafe" enforcement (§5.6.7.2): cookies without a
     /// `SameSite` attribute that are at most this many seconds old go
@@ -130,6 +132,9 @@ impl Cookie {
         self.same_site
     }
 
+    /// Whether the cookie has expired at `now`. A cookie that expires
+    /// exactly at `now` counts as expired, so `Expires` set to the current
+    /// time removes a cookie as `Max-Age=0` does.
     pub(super) fn is_expired(&self, now: HttpDate) -> bool {
         self.expiry.is_some_and(|expiry| expiry <= now)
     }
@@ -143,6 +148,11 @@ pub enum Ignored {
     Empty,
     /// The name or value holds a control character (step 3).
     Control,
+    /// The name or value is one no `Set-Cookie` field yields (§5.6): the
+    /// name holds `;` or `=`, the value holds `;`, or either has
+    /// whitespace at its ends. Only a cookie built with
+    /// [`SetCookie::new`] rather than [`SetCookie::parse`] can be one.
+    Syntax,
     /// The name and value are longer than 4096 bytes together (step 4).
     TooLong,
     /// The request's host cannot be canonicalized (§5.1.2).
@@ -176,6 +186,7 @@ impl fmt::Display for Ignored {
         f.write_str(match self {
             Self::Empty => "cookie has an empty name and value",
             Self::Control => "cookie holds a control character",
+            Self::Syntax => "cookie name or value cannot come from a Set-Cookie field",
             Self::TooLong => "cookie name and value are over 4096 bytes",
             Self::Host => "request host cannot be canonicalized",
             Self::Domain => "cookie domain does not match the request host",
@@ -328,8 +339,10 @@ impl Jar {
     /// Stores the cookies of every `Set-Cookie` field line of a response
     /// to the request `context` describes, ignoring the lines that do not
     /// parse and the cookies the storage model ignores. Interim (1xx)
-    /// responses set no cookies (§5.3). Returns how many cookies were
-    /// stored or removed.
+    /// responses set no cookies (§5.3), but 101 (Switching Protocols) is
+    /// the last HTTP response of its connection and does: a WebSocket
+    /// server's opening handshake may set cookies (RFC 6455 §4.1).
+    /// Returns how many cookies were stored or removed.
     pub fn store_response(
         &mut self,
         status: StatusCode,
@@ -337,7 +350,7 @@ impl Jar {
         context: &Context<'_>,
         now: HttpDate,
     ) -> usize {
-        if status.is_informational() {
+        if status.is_informational() && status != StatusCode::SWITCHING_PROTOCOLS {
             return 0;
         }
         headers
@@ -364,6 +377,16 @@ impl Jar {
         if name.iter().chain(value).any(|&b| is_ctl_but_tab(b)) {
             return Err(Ignored::Control);
         }
+        // `SetCookie::parse` guarantees these (§5.6 steps 2 to 4); a built
+        // cookie could otherwise inject pairs, such as a prefixed name
+        // that skipped steps 20 to 22, into the `Cookie` field.
+        if name.iter().any(|&b| b == b';' || b == b'=')
+            || value.contains(&b';')
+            || trim_wsp(name).len() != name.len()
+            || trim_wsp(value).len() != value.len()
+        {
+            return Err(Ignored::Syntax);
+        }
         if name.len() + value.len() > MAX_NAME_VALUE {
             return Err(Ignored::TooLong);
         }
@@ -382,7 +405,7 @@ impl Jar {
         if cookie.http_only() && context.api() == Api::NonHttp {
             return Err(Ignored::HttpOnly);
         }
-        if !secure && !context.is_secure() && self.overlays_secure(name, &domain, path) {
+        if !secure && !context.is_secure() && self.overlays_secure(name, &domain, path, now) {
             return Err(Ignored::OverlaysSecure);
         }
         let same_site = cookie.same_site();
@@ -444,10 +467,10 @@ impl Jar {
             }
             return Ok(());
         }
-        let domain = new.domain.clone();
+        let (domain, order) = (new.domain.clone(), new.order);
         cookies.push(new);
         self.len += 1;
-        self.evict(&domain, now);
+        self.evict(&domain, order, now);
         Ok(())
     }
 
@@ -495,9 +518,11 @@ impl Jar {
 
     /// Whether a stored `Secure` cookie named `name` would be overlaid by
     /// a new one with `domain` and `path` (§5.7 step 16).
-    fn overlays_secure(&self, name: &[u8], domain: &str, path: &[u8]) -> bool {
+    /// Expired cookies, which the jar may evict at any time, do not count.
+    fn overlays_secure(&self, name: &[u8], domain: &str, path: &[u8], now: HttpDate) -> bool {
         self.iter().any(|c| {
             c.secure
+                && !c.is_expired(now)
                 && c.name == name
                 && (host::domain_match(&c.domain, is_ip(&c.domain), domain)
                     || host::domain_match(domain, is_ip(domain), &c.domain))
@@ -507,17 +532,20 @@ impl Jar {
 
     /// Removes excess cookies (§5.7): first in `domain`, then in the
     /// whole jar, expired cookies first, then those not `Secure` (within
-    /// a domain over its limit), then the least recently used.
-    fn evict(&mut self, domain: &str, now: HttpDate) {
+    /// a domain over its limit), then the least recently used. The cookie
+    /// numbered `keep`, just stored, goes last, so that a `now` earlier
+    /// than other cookies' last access does not evict it first.
+    fn evict(&mut self, domain: &str, keep: u64, now: HttpDate) {
         if let Some(cookies) = self.domains.get_mut(domain)
             && cookies.len() > self.config.max_cookies_per_domain
         {
             let before = cookies.len();
             cookies.retain(|c| !c.is_expired(now));
             while cookies.len() > self.config.max_cookies_per_domain {
-                let victim =
-                    least_recently_used(cookies.iter().enumerate().filter(|(_, c)| !c.secure))
-                        .or_else(|| least_recently_used(cookies.iter().enumerate()));
+                let others = || cookies.iter().enumerate().filter(|(_, c)| c.order != keep);
+                let victim = least_recently_used(others().filter(|(_, c)| !c.secure))
+                    .or_else(|| least_recently_used(others()))
+                    .or_else(|| least_recently_used(cookies.iter().enumerate()));
                 match victim {
                     Some(index) => drop(cookies.remove(index)),
                     None => break,
@@ -538,7 +566,7 @@ impl Jar {
                 .flat_map(|(domain, cookies)| {
                     cookies.iter().enumerate().map(move |(i, c)| (domain, i, c))
                 })
-                .min_by_key(|(_, _, c)| (c.last_access, c.order))
+                .min_by_key(|(_, _, c)| (c.order == keep, c.last_access, c.order))
                 .map(|(domain, i, _)| (domain.clone(), i));
             let Some((domain, index)) = victim else {
                 break;

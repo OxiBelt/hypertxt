@@ -21,7 +21,8 @@ pub(super) struct CanonicalHost {
 /// A host name must already be ASCII: U-labels are refused rather than
 /// converted, since that needs the IDNA tables, and so are percent-
 /// encoded names and labels that are neither NR-LDH labels nor A-labels
-/// (underscores, an empty label for a trailing dot). An A-label must
+/// (underscores, an empty label for a trailing dot), and names whose last
+/// label is all digits. An A-label must
 /// decode as Punycode to some non-ASCII text; the full IDNA2008 check of
 /// that text is not made.
 pub(super) fn canonicalize(host: &str) -> Option<CanonicalHost> {
@@ -45,6 +46,16 @@ pub(super) fn canonicalize(host: &str) -> Option<CanonicalHost> {
     }
     let name = host.to_ascii_lowercase();
     if !name.split('.').all(|label| is_label(label.as_bytes())) {
+        return None;
+    }
+    // A name whose last label is all digits is no DNS name, and URL
+    // parsers read it as an IPv4 address (WHATWG URL "ends in a number"):
+    // as a name it could set a cookie for an IP address.
+    if name
+        .rsplit('.')
+        .next()
+        .is_some_and(|label| label.bytes().all(|b| b.is_ascii_digit()))
+    {
         return None;
     }
     Some(CanonicalHost { name, ip: false })
@@ -81,6 +92,9 @@ fn is_punycode_label(encoded: &[u8]) -> bool {
     const SKEW: u32 = 38;
     const DAMP: u32 = 700;
     let (basic, extended) = match encoded.iter().rposition(|&b| b == b'-') {
+        // With no basic code points, decoding starts at the first byte,
+        // and `-` is no Punycode digit (RFC 3492 §6.2).
+        Some(0) => return false,
         Some(i) => (&encoded[..i], &encoded[i + 1..]),
         None => (&b""[..], encoded),
     };
@@ -219,6 +233,10 @@ mod tests {
             "xn--.example",
             "xn--abc.example",
             "xn--ab-.example",
+            "xn---tda.example",
+            "a.1.2.3.4",
+            "1.2.3",
+            "example.123",
         ] {
             assert_eq!(canon(host), None, "{host}");
         }

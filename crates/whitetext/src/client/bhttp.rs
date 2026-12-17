@@ -19,9 +19,12 @@ impl Client {
     /// needs an `http` scheme and an authority (from the control data or
     /// a single `Host` field), and a `Content-Length` that matches its
     /// content. It is then sent as [`request`](Self::request) sends
-    /// requests, with this client's redirect, authentication and cache
-    /// settings. The response's content is read whole, failing with
-    /// `ErrorKind::BodyTooLarge` beyond `limit` bytes, and its interim
+    /// requests, with this client's redirect, authentication, cache and
+    /// cookie settings, so a gateway that relays the requests of several
+    /// parties should use a client with no authenticator or cookie jar
+    /// (the parties' credentials and cookies would mix). The response's
+    /// content is read whole, failing with `ErrorKind::BodyTooLarge`
+    /// beyond `limit` bytes, and its interim
     /// (1xx) responses are kept up to the first 32, in order (§3.5.1).
     pub async fn send_binary(
         &self,

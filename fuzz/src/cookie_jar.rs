@@ -6,12 +6,14 @@
 //! `Set-Cookie` line, retrieves the cookies of a request, lets time pass
 //! or ends the session, for a host and path chosen from small sets and a
 //! request context chosen by flag bits. After every step the jar must keep
-//! the invariants of the storage model.
+//! the invariants of the storage model, and every retrieval must give
+//! exactly the cookies a separate model of §5.8.3 selects, in order.
 
 use std::collections::HashSet;
+use std::net::Ipv4Addr;
 
 use whitetext_core::Method;
-use whitetext_core::cookie::{Api, Context, Jar, JarConfig, SameSite, SetCookie, Site};
+use whitetext_core::cookie::{Api, Context, Cookie, Jar, JarConfig, SameSite, SetCookie, Site};
 use whitetext_core::date::HttpDate;
 
 use crate::input::Input;
@@ -40,7 +42,8 @@ pub fn cookie_jar(data: &[u8]) {
     config.max_lifetime_secs = MAX_LIFETIME;
     config.max_cookies = MAX_COOKIES;
     config.max_cookies_per_domain = MAX_PER_DOMAIN;
-    config.lax_allowing_unsafe_secs = input.bool().then_some(5);
+    let lax = input.bool().then_some(5);
+    config.lax_allowing_unsafe_secs = lax;
     let mut jar = Jar::with_config(config);
     let mut now = 1_700_000_000_i64;
     for _ in 0..64 {
@@ -54,7 +57,7 @@ pub fn cookie_jar(data: &[u8]) {
         let time = HttpDate::from_unix_secs(now).unwrap();
         match op % 4 {
             0 | 1 => store(&mut jar, input.short_field(), &context, time),
-            2 => retrieve(&mut jar, &context, time),
+            2 => retrieve(&mut jar, &context, lax, time),
             _ if op & 0x80 != 0 => jar.end_session(),
             _ => now += i64::from(input.byte()) * 8,
         }
@@ -92,33 +95,91 @@ fn store(jar: &mut Jar, line: &[u8], context: &Context<'_>, now: HttpDate) {
     }
 }
 
-fn retrieve(jar: &mut Jar, context: &Context<'_>, now: HttpDate) {
+/// The cookies of a request must be exactly those a reference model of
+/// §5.8.3 selects from the jar before the request, in its order.
+fn retrieve(jar: &mut Jar, context: &Context<'_>, lax: Option<i64>, now: HttpDate) {
     let before: Vec<_> = jar.iter().cloned().collect();
-    let Some(string) = jar.cookie_string(context, now) else {
+    let mut expected: Vec<_> = before
+        .iter()
+        .filter(|c| goes_with(c, context, lax, now))
+        .collect();
+    let string = jar.cookie_string(context, now);
+    assert_eq!(string.is_some(), !expected.is_empty(), "{string:?}");
+    let Some(string) = string else {
         return;
     };
-    assert!(!string.is_empty());
-    // Every pair comes from a fresh stored cookie that may go with the
-    // request.
+    let key = |c: &Cookie| (std::cmp::Reverse(c.path().len()), c.creation_time());
+    let mut last = None;
+    // Parsed names and values hold no `;`, so the split is exact. Each
+    // pair takes the matching expected cookie that sorts first, which
+    // finds an order-keeping assignment if there is one.
     for piece in string.split(|&b| b == b';') {
         let piece = piece.strip_prefix(b" ").unwrap_or(piece);
-        let found = before.iter().any(|c| {
-            let expected = if c.name().is_empty() {
-                c.value().to_vec()
-            } else {
-                [c.name(), b"=", c.value()].concat()
-            };
-            expected == piece
-                && c.expiry().is_none_or(|e| e > now)
-                && (!c.is_secure() || context.is_secure())
-                && (!c.is_http_only() || context.api() == Api::Http)
-                && (c.same_site() == SameSite::None
-                    || context.site() == Site::SameSite
-                    || context.is_top_level_navigation())
-        });
-        // Parsed names and values hold no `;`, so the split is exact.
-        assert!(found, "unexpected pair {piece:?}");
+        let found = expected
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| pair(c) == piece)
+            .min_by_key(|(_, c)| key(c))
+            .map(|(i, _)| i);
+        let Some(index) = found else {
+            panic!("unexpected pair {piece:?}");
+        };
+        let cookie = expected.swap_remove(index);
+        assert!(last <= Some(key(cookie)), "out of order: {piece:?}");
+        last = Some(key(cookie));
     }
+    assert!(expected.is_empty(), "missing {} cookies", expected.len());
+}
+
+/// The `cookie-pair` a cookie is sent as.
+fn pair(c: &Cookie) -> Vec<u8> {
+    if c.name().is_empty() {
+        c.value().to_vec()
+    } else {
+        [c.name(), b"=", c.value()].concat()
+    }
+}
+
+/// Whether a stored cookie goes with the request `context` describes
+/// (§5.8.3 step 3), written apart from the jar's own code.
+fn goes_with(c: &Cookie, context: &Context<'_>, lax: Option<i64>, now: HttpDate) -> bool {
+    let host = context.host();
+    let ip = host.starts_with('[') || host.parse::<Ipv4Addr>().is_ok();
+    let domain = c.domain();
+    let domain_ok = if c.is_host_only() {
+        host == domain
+    } else {
+        // The jar's default public suffixes: every single label.
+        let public = !domain.contains('.') && !domain.starts_with('[');
+        let subdomain = !ip
+            && host
+                .strip_suffix(domain)
+                .is_some_and(|rest| rest.ends_with('.'));
+        !public && (host == domain || subdomain)
+    };
+    let path = context.path().as_bytes();
+    let cookie_path = c.path();
+    let path_ok = path == cookie_path
+        || (path.starts_with(cookie_path)
+            && (cookie_path.ends_with(b"/") || path[cookie_path.len()] == b'/'));
+    let fresh = c.expiry().is_none_or(|e| e > now);
+    let secure_ok = !c.is_secure() || context.is_secure();
+    let http_only_ok = !c.is_http_only() || context.api() == Api::Http;
+    let same_site_ok = context.site() == Site::SameSite
+        || match c.same_site() {
+            SameSite::None => true,
+            SameSite::Strict => false,
+            same_site => {
+                let recent = same_site == SameSite::Default
+                    && lax.is_some_and(|limit| {
+                        now.unix_secs() - c.creation_time().unix_secs() <= limit
+                    });
+                context.api() == Api::Http
+                    && context.is_top_level_navigation()
+                    && (context.is_safe_method() || recent)
+            }
+        };
+    domain_ok && path_ok && fresh && secure_ok && http_only_ok && same_site_ok
 }
 
 /// The invariants of the store.

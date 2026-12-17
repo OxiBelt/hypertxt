@@ -8,11 +8,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 - `whitetext`: with `h1` and the `cookie` feature, `client::CookieJar` and
   `client::Builder::cookie_jar`: the client stores the cookies of its
-  responses (interim responses and cache answers excepted) and adds the
-  `Cookie` field to requests that have none, on every redirect hop,
-  attempt after a challenge, `h2c` request and WebSocket handshake.
-  Requests are same-site; `https`, `wss` and loopback hosts count as
-  secure (`CookieJar::with_loopback_secure`).
+  responses (interim responses other than 101 and cache answers
+  excepted) and adds the `Cookie` field to requests that have none, on
+  every redirect hop, attempt after a challenge, `h2c` request and
+  WebSocket handshake; tunnels (`CONNECT`) neither get nor set cookies.
+  Requests are same-site; `https`, `wss`, `localhost` and loopback
+  addresses count as secure (`CookieJar::with_loopback_secure`).
 - `whitetext-core`: `cookie::Jar`, a user agent's cookie store with the
   storage model (draft-ietf-httpbis-rfc6265bis-22 §5.7) and the retrieval
   algorithm (§5.8.3), described by a `cookie::Context` (host, path,

@@ -122,7 +122,7 @@ fn refuses_what_servers_must_not_send() {
             InvalidCookieKind::MaxAge,
         ),
         (
-            SetCookie::new("a", "x").with_domain(".example.com"),
+            SetCookie::new("a", "x").with_domain("..example.com"),
             InvalidCookieKind::Domain,
         ),
         (
@@ -139,6 +139,12 @@ fn refuses_what_servers_must_not_send() {
         ),
         (
             SetCookie::new("a", "x").with_extension("Path=/"),
+            InvalidCookieKind::Extension,
+        ),
+        (
+            SetCookie::new("a", "x")
+                .with_extension("Partitioned")
+                .with_extension("partitioned = 1"),
             InvalidCookieKind::Extension,
         ),
         (

@@ -32,7 +32,12 @@ fn set_cookie(line: &[u8]) {
         .any(|&b| matches!(b, 0x00..=0x08 | 0x0a..=0x1f | 0x7f));
     let Some(cookie) = SetCookie::parse(line) else {
         let pair = line.split(|&b| b == b';').next().unwrap_or(line);
-        assert!(ctl || pair.len() > MAX_NAME_VALUE, "refused a valid line");
+        let (name, value) = match pair.iter().position(|&b| b == b'=') {
+            Some(i) => (&pair[..i], &pair[i + 1..]),
+            None => (&b""[..], pair),
+        };
+        let trimmed = trim(name).len() + trim(value).len();
+        assert!(ctl || trimmed > MAX_NAME_VALUE, "refused a valid line");
         return;
     };
     assert!(!ctl);
@@ -143,4 +148,14 @@ fn server_cookie(input: &mut Input<'_>) {
     let mut headers = HeaderMap::new();
     cookie::append_set_cookie(&mut headers, &cookie).unwrap();
     assert!(cookie::append_set_cookie(&mut headers, &cookie).is_err());
+}
+
+/// `bytes` without leading and trailing spaces and tabs.
+fn trim(bytes: &[u8]) -> &[u8] {
+    let start = bytes.iter().position(|&b| b != b' ' && b != b'\t');
+    let end = bytes.iter().rposition(|&b| b != b' ' && b != b'\t');
+    match (start, end) {
+        (Some(start), Some(end)) => &bytes[start..=end],
+        _ => &[],
+    }
 }
