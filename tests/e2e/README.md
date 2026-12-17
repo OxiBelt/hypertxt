@@ -264,8 +264,10 @@ protocol as `whitetext-drafts-<protocol>` on port 8092.
   value, and curl sees the field.
 - **Through the suites' proxies**: nginx and httpd proxy port 8084 to
   `whitetext-drafts-http1` over HTTP/1.1 (nginx streams request bodies).
-  Neither has to pass the 104 response on; the whitetext client's uploads
-  and curl's must complete either way.
+  httpd passes the 104 response on. nginx forwards no 1xx response but 100
+  and 103 and takes any other one for the final response, so it removes
+  `Upload-Draft-Interop-Version` and the server sends no 104 (Appendix B);
+  the whitetext client's uploads and curl's must complete either way.
 
 The peer's commands are `drafts-server <capability> <port>` and
 `drafts-client <capability> <base> <all | upload>`, which prints `PASS

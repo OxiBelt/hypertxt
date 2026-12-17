@@ -75,6 +75,8 @@ class PeerTest(unittest.TestCase):
         self.assertIn(f"listen {drafts.SUITE_PROXY_PORT};", nginx)
         self.assertIn(f"set $backend {backend};", nginx)
         self.assertIn("proxy_request_buffering off;", nginx)
+        self.assertIn('proxy_set_header Upload-Draft-Interop-Version "";', nginx)
+        self.assertEqual(set(drafts.PROXY_INTERIM), set(e2e.SUITES))
         httpd = (e2e.PEER_DIR / "httpd.conf").read_text()
         self.assertIn(f"Listen {drafts.SUITE_PROXY_PORT}", httpd)
         self.assertIn(f"ProxyPass / http://{backend}/", httpd)

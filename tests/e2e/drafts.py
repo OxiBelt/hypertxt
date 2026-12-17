@@ -15,8 +15,9 @@ has:
   Resumption Supported) response with the upload resource;
 - `whitetext -> <suite> -> whitetext` and `curl -> <suite> -> whitetext`
   (HTTP/1.1): the same uploads through the suite's reverse proxy on
-  `SUITE_PROXY_PORT` (`peer/nginx.conf`, `peer/httpd.conf`), which may or
-  may not pass the 104 response on; the uploads must complete either way.
+  `SUITE_PROXY_PORT` (`peer/nginx.conf`, `peer/httpd.conf`): httpd passes
+  the 104 response on, nginx hides the interop version so that none is
+  sent (`PROXY_INTERIM`); the uploads must complete either way.
 
 `e2e.py run` calls `run()` after the authentication scenarios.
 """
@@ -113,6 +114,13 @@ CURL_CHECKS: tuple[tuple[CurlCheck, tuple[str, ...]], ...] = (
 PROXY_CURL_CHECKS: tuple[CurlCheck, ...] = (
     CurlCheck("upload", "/files", UPLOAD_FIELDS, 201, files_answer(BODY)),
 )
+# The texts each suite's proxy passes on from the 104 response: httpd
+# forwards interim responses; nginx forwards none but 100 and 103, so it
+# hides the interop version and the server sends no 104 (`peer/nginx.conf`).
+PROXY_INTERIM: dict[str, tuple[str, ...]] = {
+    "nginx": (),
+    "httpd": (" 104", "location: /uploads/", "upload-draft-interop-version: 11"),
+}
 
 
 def check_interim(output: str, texts: tuple[str, ...]) -> str | None:
@@ -234,7 +242,7 @@ def run(
         )
         result(next(names), client_failure(client))
         for check in PROXY_CURL_CHECKS:
-            curl_check(spec, proxied, next(names), check, ())
+            curl_check(spec, proxied, next(names), check, PROXY_INTERIM[suite])
     return failures
 
 
