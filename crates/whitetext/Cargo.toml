@@ -146,6 +146,9 @@ webdav-acl = ["webdav", "whitetext-core/webdav-acl"]
 # SEARCH (RFC 5323) with `DAV:basicsearch`: `whitetext::webdav_search`, and
 # with `h1` searches in `webdav::FileSystem` and `webdav::DavClient`.
 webdav-search = ["webdav", "whitetext-core/webdav-search"]
+# Versioning (RFC 3253): `whitetext::webdav_versioning`, and with `h1`
+# versioning in `webdav::FileSystem` and `webdav::DavClient`.
+webdav-versioning = ["webdav", "whitetext-core/webdav-versioning"]
 # PATCH (RFC 5789): `whitetext::patch`.
 patch = ["whitetext-core/patch"]
 # Early data (RFC 8470): `whitetext::early_data` and, with `h1`,
