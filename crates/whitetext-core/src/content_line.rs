@@ -335,8 +335,9 @@ fn write_parameter_value(value: &str, out: &mut String) {
 
 /// Writes a content line, names in upper case, folded so that no
 /// physical line exceeds 75 octets (RFC 5545 §3.1, RFC 6350 §3.2), never
-/// inside a UTF-8 sequence, and ended with CRLF. Control characters of the value other than tab
-/// are left out: values that need line breaks carry them escaped.
+/// inside a UTF-8 sequence, and ended with CRLF. Control characters of
+/// the value other than tab are left out: values that need line breaks
+/// carry them escaped.
 pub(crate) fn write_line(
     group: Option<&str>,
     name: &str,
