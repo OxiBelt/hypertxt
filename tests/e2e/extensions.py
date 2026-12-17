@@ -28,6 +28,7 @@ This module only builds commands and checks outputs; `e2e.py` runs them.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 # The body of the file the WebDAV steps write: the plain scenarios' body.
@@ -140,6 +141,15 @@ class Step:
     body: str | None = None
     # Text the response body must contain.
     contains: tuple[str, ...] = ()
+    # Text the response body must not contain.
+    excludes: tuple[str, ...] = ()
+    # Regular expressions the response body must match.
+    patterns: tuple[str, ...] = ()
+    # How many `DAV:response` elements a multi-status body must have.
+    responses: int | None = None
+    # Response fields (lower-case name, text) whose value must contain the
+    # text; the names must be in `CURL_FIELDS`.
+    fields: tuple[tuple[str, str], ...] = ()
     # Whether only `class2` and `extensions` servers run the step:
     # properties and locks.
     class2: bool = False
@@ -156,6 +166,10 @@ class Step:
             return status in self.basic_statuses
         return status in self.statuses
 
+
+# The response fields curl writes after the status and version of a step,
+# for the checks of `CurlSession.check` and `Step.fields`.
+CURL_FIELDS = ("lock-token", "dav", "dasl", "preference-applied", "location")
 
 # nginx answers `COPY` and `MOVE` of a file with 204 (No Content) also when
 # the destination did not exist, where RFC 4918 §9.8.5 and §9.9.4 ask for
@@ -178,26 +192,32 @@ STEPS: tuple[Step, ...] = (
     Step("propfind-dead", "PROPFIND", "a.txt", (207,),
          headers=("Depth: 0", f"Content-Type: {XML_TYPE}"), body=PROPFIND_COLOR,
          contains=(">blue<",), class2=True),
-    Step("options-ext", "OPTIONS", "", (200, 204), extension=True),
+    Step("options-ext", "OPTIONS", "", (200, 204),
+         fields=(("dav", "extended-mkcol"), ("dasl", "<DAV:basicsearch>")),
+         extension=True),
     Step("mkcol-ext", "MKCOL", "ext/", (201,),
          headers=(f"Content-Type: {XML_TYPE}",), body=MKCOL_EXTENDED, extension=True),
     Step("propfind-quota", "PROPFIND", "ext/", (207,),
          headers=("Depth: 0", f"Content-Type: {XML_TYPE}"), body=PROPFIND_QUOTA,
          contains=(">Ext<", "quota-used-bytes>", "quota-available-bytes>"),
+         patterns=(r"quota-used-bytes>[0-9]+<", r"quota-available-bytes>[0-9]+<"),
          extension=True),
     Step("post", "POST", "", (201,),
          headers=("Content-Type: text/plain", f"Slug: {POST_SLUG}"), body=CONTENT,
-         extension=True),
+         fields=(("location", f"/{POST_SLUG}"),), extension=True),
     Step("get-posted", "GET", POST_SLUG, (200,), content=True, extension=True),
     Step("report", "REPORT", "a.txt", (207,),
          headers=(f"Content-Type: {XML_TYPE}",), body=REPORT_EXPAND,
          contains=(f"getcontentlength>{len(CONTENT)}<",), extension=True),
     Step("search", "SEARCH", "", (207,),
          headers=(f"Content-Type: {XML_TYPE}",), body=SEARCH_LENGTH,
-         contains=("a.txt<", f"{POST_SLUG}<"), extension=True),
+         contains=("a.txt<", f"{POST_SLUG}<"), excludes=("ext/<",),
+         responses=2,
+         extension=True),
     Step("proppatch-minimal", "PROPPATCH", "a.txt", (204,),
          headers=(f"Content-Type: {XML_TYPE}", "Prefer: return=minimal"),
-         body=PROPPATCH_SHADE, extension=True),
+         body=PROPPATCH_SHADE, fields=(("preference-applied", "return=minimal"),),
+         extension=True),
     Step("copy", "COPY", "a.txt", (201,),
          headers=("Destination: {base}b.txt", "Overwrite: F"),
          basic_statuses=NGINX_TRANSFER),
@@ -262,9 +282,10 @@ class CurlSession:
         if step.body is not None:
             arguments += ["--data-binary", step.body]
         # The status and the fields some steps check, after the body.
+        fields = "".join(f"\n%header{{{name}}}" for name in CURL_FIELDS)
         arguments += [
             "--write-out",
-            "\n%{http_code}\n%{http_version}\n%header{lock-token}\n%header{dav}",
+            "\n%{http_code}\n%{http_version}" + fields,
             self.base + step.member,
         ]
         return arguments
@@ -273,7 +294,7 @@ class CurlSession:
         """Check curl's result for `step`; return the failure, or None."""
         if status != 0:
             return f"curl exited with {status}: {errors.strip()}"
-        body, code, version, lock_token, dav = split_curl_output(output)
+        body, code, version, fields = split_curl_output(output)
         if code == 0:
             return f"no status in curl's output {output!r}"
         if version != self.version:
@@ -282,36 +303,49 @@ class CurlSession:
             return f"{step.method} answered {code}: {body!r}"
         if step.content and body != CONTENT:
             return f"body {body!r}, expected {CONTENT!r}"
-        if step.name in ("options", "options-ext"):
-            classes = {part.strip() for part in dav.split(",")}
-            expected = {"1", "2"} if step.name == "options" else {"extended-mkcol"}
-            if not expected <= classes:
-                return f"DAV: {dav!r}, expected classes {sorted(expected)}"
+        if step.name == "options":
+            dav = fields["dav"]
+            if not {"1", "2"} <= {part.strip() for part in dav.split(",")}:
+                return f"DAV: {dav!r}, expected classes ['1', '2']"
         if step.name == "lock":
+            lock_token = fields["lock-token"]
             token = lock_token.strip()
             if not (token.startswith("<") and token.endswith(">") and len(token) > 2):
                 return f"Lock-Token: {lock_token!r}"
             self.token = token[1:-1]
+        for name, text in step.fields:
+            if text not in fields[name]:
+                return f"no {text!r} in {name}: {fields[name]!r}"
         for text in step.contains:
             text = text.replace("{token}", self.token or "")
             if text not in body:
                 return f"no {text!r} in {body!r}"
+        for text in step.excludes:
+            if text in body:
+                return f"{text!r} in {body!r}"
+        for pattern in step.patterns:
+            if not re.search(pattern, body):
+                return f"no match of {pattern!r} in {body!r}"
+        if step.responses is not None:
+            count = len(re.findall(r"<(?:[A-Za-z_][\w.-]*:)?response>", body))
+            if count != step.responses:
+                return f"{count} responses, expected {step.responses}: {body!r}"
         self.passed.append(step.name)
         return None
 
 
-def split_curl_output(output: str) -> tuple[str, int, str, str, str]:
-    """The body, status, HTTP version, `Lock-Token` and `DAV` of a curl
-    step's output; the status is 0 if the output has none."""
-    parts = output.rsplit("\n", 4)
-    if len(parts) != 5:
-        return output, 0, "", "", ""
-    body, code, version, lock_token, dav = parts
+def split_curl_output(output: str) -> tuple[str, int, str, dict[str, str]]:
+    """The body, status, HTTP version and `CURL_FIELDS` of a curl step's
+    output; the status is 0 if the output has none."""
+    parts = output.rsplit("\n", 2 + len(CURL_FIELDS))
+    if len(parts) != 3 + len(CURL_FIELDS):
+        return output, 0, "", dict.fromkeys(CURL_FIELDS, "")
+    body, code, version, *values = parts
     try:
         status = int(code)
     except ValueError:
         status = 0
-    return body, status, version, lock_token, dav
+    return body, status, version, dict(zip(CURL_FIELDS, values))
 
 
 def check_webdav(

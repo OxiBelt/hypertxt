@@ -3,12 +3,13 @@
 //! collections (RFC 5995), the expand-property `REPORT` (RFC 3253 §3.8),
 //! `SEARCH` (RFC 5323) and a minimal `PROPPATCH` (RFC 8144).
 
-use whitetext::Body;
 use whitetext::webdav::report::{ExpandItem, ExpandProperty};
 use whitetext::webdav::xml::{self, Element, Name};
+use whitetext::webdav::{DavError, Depth, PropFind, Resource};
 use whitetext::webdav::{Outcome, PropPatch, property};
 use whitetext::webdav_mkcol::{EXTENDED_MKCOL, ExtendedMkcol};
 use whitetext::webdav_search::{BASICSEARCH_URI, BasicSearch};
+use whitetext::{Body, HeaderName, HeaderValue, Method, Request, RequestHead, StatusCode, Uri};
 
 use super::{CONTENT, Failure, NAMESPACE, Steps, fail};
 
@@ -61,11 +62,7 @@ impl Steps {
         out.push("report");
         self.search().await?;
         out.push("search");
-        let shade = Element::new(Name::new(NAMESPACE, "shade")).with_text("dark");
-        self.dav
-            .proppatch_minimal(&self.url("a.txt"), &[PropPatch::Set(shade)], None)
-            .await
-            .map_err(|error| fail("proppatch-minimal", error))?;
+        self.proppatch_minimal().await?;
         out.push("proppatch-minimal");
         Ok(())
     }
@@ -95,7 +92,9 @@ impl Steps {
         }
     }
 
-    /// The quota of `ext/`: a limit, and the usage within it.
+    /// The quota of `ext/`: a limit, and a usage that counts `a.txt`. The
+    /// whitetext server reports the usage of its whole tree; RFC 4331
+    /// would also let a server count only the collection's.
     async fn quota(&self) -> Result<(), Failure> {
         let step = "propfind-quota";
         let quota = self
@@ -169,5 +168,64 @@ impl Steps {
             return Err(fail(step, format!("found {names:?}")));
         }
         Ok(())
+    }
+
+    /// `PROPPATCH` of `a.txt` with `Prefer: return=minimal` (RFC 8144
+    /// §2.2): 204 (No Content) with `Preference-Applied`, and the property
+    /// set. [`DavClient::proppatch_minimal`] would also accept a full
+    /// multi-status, so the step sends the request itself.
+    ///
+    /// [`DavClient::proppatch_minimal`]: whitetext::webdav::DavClient::proppatch_minimal
+    async fn proppatch_minimal(&self) -> Result<(), Failure> {
+        let step = "proppatch-minimal";
+        let shade = Element::new(Name::new(NAMESPACE, "shade")).with_text("dark");
+        let body = PropPatch::to_element(&[PropPatch::Set(shade.clone())])
+            .to_document()
+            .map_err(|_| fail(step, "invalid property name"))?;
+        let uri =
+            Uri::from_bytes(self.url("a.txt").as_bytes()).map_err(|_| fail(step, "invalid URL"))?;
+        let mut head = RequestHead::from_uri(Method::PROPPATCH, uri);
+        head.headers.insert(
+            HeaderName::CONTENT_TYPE,
+            HeaderValue::from_static("application/xml; charset=utf-8"),
+        );
+        head.headers.insert(
+            HeaderName::PREFER,
+            HeaderValue::from_static("return=minimal"),
+        );
+        let response = self
+            .client
+            .request(Request::new(head, Body::full(body)))
+            .await
+            .map_err(|error| fail(step, DavError::Http(error)))?;
+        let status = response.status();
+        let version = response.head.version;
+        let applied = response
+            .head
+            .headers
+            .get_all(&HeaderName::PREFERENCE_APPLIED)
+            .any(|value| value.as_bytes().eq_ignore_ascii_case(b"return=minimal"));
+        if status != StatusCode::NO_CONTENT {
+            return Err(fail(step, format!("{status}, expected 204")));
+        }
+        if version.as_str() != self.version {
+            return Err(fail(step, format!("{version}, expected {}", self.version)));
+        }
+        if !applied {
+            return Err(fail(step, "no Preference-Applied: return=minimal"));
+        }
+        let request = PropFind::Prop(vec![shade.name.clone()]);
+        let answer = self
+            .dav
+            .propfind(&self.url("a.txt"), Depth::Zero, &request)
+            .await
+            .map_err(|error| fail(step, error))?;
+        let value = Resource::list(&answer)
+            .iter()
+            .find_map(|resource| resource.property(&shade.name).map(Element::text));
+        match value.as_deref() {
+            Some("dark") => Ok(()),
+            other => Err(fail(step, format!("shade {other:?}"))),
+        }
     }
 }
