@@ -17,6 +17,7 @@
 pub mod input;
 pub mod seeds;
 mod seeds_proxy;
+mod seeds_webdav;
 
 mod bhttp_message;
 mod capsule_stream;
@@ -56,6 +57,9 @@ mod sec_precis;
 mod sec_scram;
 mod sec_signatures;
 mod uri_templates;
+mod webdav_ext_eval;
+mod webdav_ext_fields;
+mod webdav_ext_xml;
 mod webdav_fields;
 mod webdav_xml;
 mod ws_conn;
@@ -103,6 +107,9 @@ pub use sec_precis::sec_precis;
 pub use sec_scram::sec_scram;
 pub use sec_signatures::sec_signatures;
 pub use uri_templates::uri_templates;
+pub use webdav_ext_eval::webdav_ext_eval;
+pub use webdav_ext_fields::webdav_ext_fields;
+pub use webdav_ext_xml::webdav_ext_xml;
 pub use webdav_fields::webdav_fields;
 pub use webdav_xml::webdav_xml;
 pub use ws_conn::ws_conn;

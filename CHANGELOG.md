@@ -6,6 +6,16 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- Fuzzing: the targets `webdav_ext_xml` (the bodies and property values of
+  the WebDAV extensions: reports, extended `MKCOL`, Add-Member, quotas,
+  ordered collections, redirect references, `SEARCH`, access control and
+  versioning, read and written back, and minimal answers of RFC 8144),
+  `webdav_ext_fields` (`Prefer`, `Preference-Applied`, `Ordering-Type`,
+  `Position`, `Apply-To-Redirect-Ref`, `DASL`, `Label` and `Slug`) and
+  `webdav_ext_eval` (ACL evaluation, `DAV:basicsearch` evaluation and
+  sorting, collection orders and version histories under fuzzed programs,
+  against independent models), with the fuzz project depending on every
+  WebDAV extension feature of `whitetext-core`.
 - `whitetext` (`webdav-versioning`, with `h1`): `DavClient::mkworkspace`,
   `mkactivity`, `merge`, `baseline_control`, `merge_preview`,
   `compare_baseline` and `latest_activity_version` for the advanced
