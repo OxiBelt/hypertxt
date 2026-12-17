@@ -496,10 +496,9 @@ pub(crate) fn reset_code(
     error: &Error,
     default: whitetext_h2::frame::ErrorCode,
 ) -> whitetext_h2::frame::ErrorCode {
-    use whitetext_h2::frame::ErrorCode;
     match error.kind() {
         #[cfg(feature = "connect-tcp")]
-        ErrorKind::TunnelAborted => ErrorCode::CONNECT_ERROR,
+        ErrorKind::TunnelAborted => whitetext_h2::frame::ErrorCode::CONNECT_ERROR,
         _ => default,
     }
 }
