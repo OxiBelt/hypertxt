@@ -257,6 +257,39 @@ jobs:
             --stage-dir "${RUNNER_TEMP}/package-stage" \
             --target-dir "${RUNNER_TEMP}/package-target"
 
+  # The same packaging check against musl libc in Alpine Linux
+  # (scripts/ci/alpine.sh), like the test-musl job: riscv64 is cross-built on
+  # x86-64. The stage and target directories are inside the container.
+  package-musl:
+    name: Package (Alpine ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+          - arch: riscv64
+            runner: ubuntu-26.04
+            cross_target: riscv64gc-unknown-linux-musl
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Stage, package and verify the released crates in Alpine Linux
+        env:
+          CROSS_TARGET: ${{ matrix.cross_target }}
+        run: |
+          scripts/ci/alpine.sh python3 -B scripts/release/release_contract.py package-check \
+            --stage-dir /tmp/package-stage --target-dir /tmp/package-target
+
   # The fuzz targets need a nightly toolchain to be instrumented, which only
   # the Fuzz workflow (fuzz.yml) installs. This job keeps the cargo-fuzz
   # project (outside the workspace, fuzz/README.md) building on the pinned

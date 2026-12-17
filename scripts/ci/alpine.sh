@@ -7,7 +7,8 @@
 # /src, and run this script again inside it. Inside, install the build
 # packages and the Rust toolchain (scripts/ci/install-rust.sh, which reads
 # RUST_TOOLCHAIN), then run the command in /src. When the command ends, the
-# files under /src are handed back to the host user.
+# files under /src are handed back to the host user. ALPINE_ENV names further
+# environment variables (separated by spaces) to pass into the container.
 #
 # With CROSS_TARGET=riscv64gc-unknown-linux-musl, cargo builds for 64-bit
 # RISC-V instead (CARGO_BUILD_TARGET). There are no RISC-V runners, so the
@@ -26,11 +27,17 @@ fi
 if [[ "${WHITETEXT_ALPINE_CONTAINER:-}" != 1 ]]; then
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   image="$(sed -n 's/^FROM //p' "${root}/scripts/ci/alpine.Dockerfile")"
-  # Alpine has no bash; install it first and run this script with it.
+  passed=()
+  for name in ${ALPINE_ENV:-}; do
+    passed+=(--env "${name}")
+  done
+  # Alpine has no bash; install it first and run this script with it. The
+  # expansion of passed also works with bash before 4.4 when it is empty.
   exec docker run --rm --volume "${root}:/src" --workdir /src \
     --env WHITETEXT_ALPINE_CONTAINER=1 --env HOST_OWNER="$(id -u):$(id -g)" \
     --env RUST_TOOLCHAIN --env CROSS_TARGET \
     --env CARGO_TERM_COLOR --env CARGO_INCREMENTAL --env RUST_BACKTRACE \
+    ${passed[@]+"${passed[@]}"} \
     "${image}" /bin/sh -euc \
     'apk add --no-cache bash; exec bash scripts/ci/alpine.sh "$@"' alpine.sh "$@"
 fi

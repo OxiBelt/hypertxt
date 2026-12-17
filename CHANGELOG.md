@@ -10,6 +10,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   Alpine Linux containers on x86-64, aarch64 and riscv64 (cross-built and
   run under QEMU), with the MSRV and stable (`scripts/ci/alpine.sh`,
   `scripts/ci/test.sh`).
+- Release checks: the Rust workflow's packaging check and the release
+  preflight also stage, package (and, in the preflight, test) the released
+  crates in Alpine Linux on x86-64, aarch64 and riscv64; the preflight
+  requires the same archive digests as on glibc.
 - Docker end-to-end tests: authentication scenarios (`tests/e2e/security.py`)
   for `http1` and `h2c`. curl and `whitetext-e2e auth-client` request
   `/auth/basic` from nginx and httpd (`Basic`, RFC 7617, for a test user of

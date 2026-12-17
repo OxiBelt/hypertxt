@@ -168,8 +168,9 @@ CROSS_TARGET=riscv64gc-unknown-linux-musl scripts/ci/alpine.sh scripts/ci/test.s
 ```
 
 It also stages the released crates as a release would and packages them
-(`release_contract.py package-check`), and runs `cargo deny` (advisories,
-licences, bans, sources) with a checksum-pinned binary.
+(`release_contract.py package-check`), also in Alpine Linux on the same three
+architectures, and runs `cargo deny` (advisories, licences, bans, sources)
+with a checksum-pinned binary.
 
 The fuzz harnesses in `fuzz/` (a cargo-fuzz project outside the workspace,
 with its own lockfile) are checked with the pinned toolchain, and the fuzz
