@@ -189,7 +189,7 @@ idempotence of the methods).
 | Methods and field names | RFC 3253, 3744, 3648, 4437, 5323, 7240 | Done |
 | Reports | RFC 3253 §3.6, §3.8: `REPORT`, `DAV:supported-report-set`, `DAV:expand-property` (`webdav::report`) | Sans-I/O done |
 | Preferences | RFC 7240 and RFC 8144: `prefer`, `webdav_prefer` | Sans-I/O done |
-| Extended `MKCOL` | RFC 5689 | Planned |
+| Extended `MKCOL` | RFC 5689 | Sans-I/O done |
 | `POST` to collections | RFC 5995 | Planned |
 | Quotas | RFC 4331 | Planned |
 | Ordered collections | RFC 3648 | Planned |

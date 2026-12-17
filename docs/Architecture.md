@@ -735,6 +735,7 @@ several extensions use it.
 |---|---|---|---|
 | `prefer` | `prefer` | The `Prefer` and `Preference-Applied` fields (RFC 7240): preferences with optional values and parameters (BWS around `=`, empty values as none), names compared without case, the first of a repeated preference kept, malformed list elements skipped since a server may ignore any preference, at most 64 kept; `return`, `respond-async`, `wait` and `handling` read; values written as tokens or quoted strings | Done (sans-I/O) |
 | `webdav-prefer` | `webdav_prefer` | `Prefer` in WebDAV (RFC 8144): `minimize` leaves 404 properties out of a `PROPFIND` or `REPORT` answer and gives an emptied response a 200 propstat (§2.1), `proppatch_succeeded` tells when a minimal `PROPPATCH` may answer 204 (§2.2), `applies_noroot` for `depth-noroot` with `Depth` 1 or infinity (§4); the `Brief` field is ignored (Appendix A); enables `webdav` and `prefer` | Done (sans-I/O) |
+| `webdav-mkcol` | `webdav_mkcol` | Extended `MKCOL` (RFC 5689): `ExtendedMkcol` (one or more `DAV:set`, properties in document order with their `xml:lang`, the requested `DAV:resourcetype` and whether it includes `DAV:collection`), `MkcolResponse` (`DAV:mkcol-response` propstats), both also under another root for CalDAV's `MKCALENDAR`; the `extended-mkcol` compliance class and the `DAV:valid-resourcetype` precondition; enables `webdav` | Done (sans-I/O) |
 
 ## Caching extensions
 

@@ -90,6 +90,8 @@ webdav = []
 prefer = []
 # The `Prefer` field in WebDAV (RFC 8144): `whitetext_core::webdav_prefer`.
 webdav-prefer = ["webdav", "prefer"]
+# Extended MKCOL (RFC 5689): `whitetext_core::webdav_mkcol`.
+webdav-mkcol = ["webdav"]
 # PATCH (RFC 5789): `patch`, the `Accept-Patch` field.
 patch = []
 # Early data (RFC 8470): `early_data`, the `Early-Data` field and 425.

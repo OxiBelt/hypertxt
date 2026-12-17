@@ -124,6 +124,9 @@ prefer = ["whitetext-core/prefer"]
 # The `Prefer` field in WebDAV (RFC 8144): `whitetext::webdav_prefer`, and
 # with `h1` its use by `webdav::FileSystem` and `webdav::DavClient`.
 webdav-prefer = ["webdav", "prefer", "whitetext-core/webdav-prefer"]
+# Extended MKCOL (RFC 5689): `whitetext::webdav_mkcol`, and with `h1` its
+# use by `webdav::FileSystem` and `webdav::DavClient`.
+webdav-mkcol = ["webdav", "whitetext-core/webdav-mkcol"]
 # PATCH (RFC 5789): `whitetext::patch`.
 patch = ["whitetext-core/patch"]
 # Early data (RFC 8470): `whitetext::early_data` and, with `h1`,
