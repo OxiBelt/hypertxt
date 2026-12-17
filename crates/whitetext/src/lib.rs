@@ -89,7 +89,8 @@
 //! collection synchronization (RFC 6578); `icalendar` adds
 //! `whitetext::icalendar`, the iCalendar format (RFC 5545);
 //! `caldav` adds `whitetext::caldav`, the protocol elements of
-//! CalDAV (RFC 4791), with `webdav` and `icalendar`; `patch` adds
+//! CalDAV (RFC 4791) and the evaluation of its queries, calendar data
+//! and free busy time, with `webdav` and `icalendar`; `patch` adds
 //! `whitetext::patch` (RFC 5789); `early-data` adds
 //! `whitetext::early_data` (RFC 8470) and a
 //! server wrapper that answers 425 (Too Early); `delta` adds

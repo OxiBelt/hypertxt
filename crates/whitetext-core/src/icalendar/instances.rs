@@ -426,9 +426,33 @@ pub fn expand(
     range: Range<i64>,
     budget: Budget,
 ) -> Result<Expansion, InstanceError> {
-    let mut out = Expansion::default();
+    expand_metered(components, zones, range, budget).0
+}
+
+/// As [`expand`], with the steps spent, also on failure, so that a
+/// caller can share one budget among several expansions.
+pub(crate) fn expand_metered(
+    components: &[&Component],
+    zones: &Timezones,
+    range: Range<i64>,
+    budget: Budget,
+) -> (Result<Expansion, InstanceError>, usize) {
     let mut tz = Converter::new(zones, budget.max_steps);
-    match collect(components, &mut tz, &range, budget, &mut out) {
+    let result = expand_with(components, &mut tz, range, budget);
+    (
+        result,
+        budget.max_steps.saturating_sub(tz.meter.remaining()),
+    )
+}
+
+fn expand_with(
+    components: &[&Component],
+    tz: &mut Converter<'_>,
+    range: Range<i64>,
+    budget: Budget,
+) -> Result<Expansion, InstanceError> {
+    let mut out = Expansion::default();
+    match collect(components, tz, &range, budget, &mut out) {
         Ok(()) => {}
         Err(Stop::Exhausted) => out.truncated = true,
         Err(Stop::Error(error)) => return Err(error),
