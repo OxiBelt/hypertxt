@@ -181,7 +181,7 @@ class Suite:
 
 SUITES: dict[str, Suite] = {
     "nginx": Suite(
-        "nginx 1.30",
+        "nginx 1.31",
         "nginx.Dockerfile",
         "/",
         {"http1": 8080, "h2c": 8081, "http1-tls": 8443, "h2": 8443, "ws": 8082},
