@@ -592,6 +592,13 @@ mod mkcol {
             )
             .await;
         assert_eq!(code, StatusCode::BAD_REQUEST);
+        let (code, _, _) = fx.send(Method::MKCOL, "/other/", &[], "plain text").await;
+        assert_eq!(code, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        let xml_type = [("content-type", "application/xml")];
+        let (code, _, _) = fx
+            .send(Method::MKCOL, "/other/", &xml_type, "<D:mkcol")
+            .await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
         let (code, _, _) = fx.send(Method::PUT, "/other/a", &[], "a").await;
         assert_eq!(code, StatusCode::CONFLICT);
     }
