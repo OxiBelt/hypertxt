@@ -36,8 +36,9 @@
 //!   responses first ([`hints`]);
 //! - `dav-server <protocol> <port> <root>` and
 //!   `dav-client <protocol> <url> <profile>`: WebDAV ([`webdav`]);
-//! - `proxy-server <protocol> <port>` and
-//!   `udp-client <protocol> <template> <target>`: the proxy and tunnel
+//! - `proxy-server <protocol> <port>`,
+//!   `udp-client <protocol> <template> <target>` and
+//!   `tcp-client <protocol> <template> <target>`: the proxy and tunnel
 //!   scenarios ([`proxy`]);
 //! - `semantics-client <protocol> <base>` and
 //!   `semantics-server <protocol> <port>`: conditional requests, ranges,
@@ -178,6 +179,10 @@ fn main() -> ExitCode {
         }
         ["udp-client", protocol, template, target] => match check_proxy_protocol(protocol) {
             Ok(()) => runtime(proxy::udp_client(*protocol == H2C, template, target)),
+            Err(code) => code,
+        },
+        ["tcp-client", protocol, template, target] => match check_proxy_protocol(protocol) {
+            Ok(()) => runtime(proxy::tcp_client(*protocol == H2C, template, target)),
             Err(code) => code,
         },
         ["semantics-client", protocol, base] => match check_protocol(protocol) {

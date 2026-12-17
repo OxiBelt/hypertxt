@@ -13,6 +13,11 @@
 //!   to the echo peer of the container, `127.0.0.1:`[`UDP_ECHO_PORT`],
 //!   which sends every datagram back prefixed with `echo:`; other
 //!   destinations are prohibited;
+//! - `server::TcpProxy` (draft-ietf-httpbis-connect-tcp-18) with the
+//!   default template: TCP tunnels to the echo peer of the container,
+//!   `127.0.0.1:`[`TCP_ECHO_PORT`], which sends `echo:` and then every
+//!   byte back, and closes its side once the client closed its own; other
+//!   destinations are prohibited (403);
 //! - the routes of [`answer`]: `GET /forwarded` answers with the
 //!   `Forwarded` field it got (RFC 7239), parsed and written back, one
 //!   element per line; `GET /unreachable` forwards the request to a host
@@ -24,20 +29,30 @@
 //! `udp-client <protocol> <template> <target>` opens a UDP tunnel through
 //! the proxy of `template` to `target`, sends [`crate::BODY`] and prints
 //! the echo, a newline and the HTTP version of the tunnel (`1.1` or `2`).
+//!
+//! `tcp-client <protocol> <template> <target>` opens a TCP tunnel through
+//! the proxy of `template` to `target`, sends [`crate::BODY`] and
+//! `FINAL_DATA`, and reads until the peer's `FINAL_DATA`; then it asks the
+//! same proxy for a prohibited destination, [`PROHIBITED`]. It prints the
+//! echo, a line with the refusal's status and `Proxy-Status` error, and
+//! the HTTP version.
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tokio::net::UdpSocket;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use whitetext::bhttp::{self, BinaryMessage, Framing};
 use whitetext::cdn_loop::CdnInfo;
 use whitetext::client::Client;
+use whitetext::connect_tcp;
 use whitetext::connect_udp::{Target, Template};
 use whitetext::forwarded::Forwarded;
-use whitetext::server::{DetectCdnLoop, Server, Service, UdpProxy, WellKnownRoutes};
+use whitetext::proxy_status::ProxyStatus;
+use whitetext::server::{DetectCdnLoop, Server, Service, TcpProxy, UdpProxy, WellKnownRoutes};
 use whitetext::{
-    Body, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode,
+    Body, ErrorKind, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode,
     proxy_status,
 };
 
@@ -50,11 +65,15 @@ pub(crate) const WELL_KNOWN: &str = "whitetext-e2e";
 pub(crate) const WELL_KNOWN_BODY: &str = "whitetext-e2e well-known\n";
 /// The port of the UDP echo peer on the proxy's loopback.
 pub(crate) const UDP_ECHO_PORT: u16 = 9000;
+/// The port of the TCP echo peer on the proxy's loopback.
+pub(crate) const TCP_ECHO_PORT: u16 = 9001;
+/// A destination the TCP proxy refuses.
+const PROHIBITED: &str = "127.0.0.1:9";
 /// A host that never resolves (RFC 6761 §6.4).
 const UNREACHABLE: &str = "http://unreachable.invalid/";
 /// The largest binary message the gateway takes or returns.
 const MAX_MESSAGE: usize = 64 * 1024;
-/// How long the UDP client waits for its echo.
+/// How long the UDP and TCP clients wait for their echo.
 const UDP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Runs the proxy server of `protocol` on `port` until it fails.
@@ -67,6 +86,14 @@ pub(crate) async fn server(h2c: bool, port: u16) -> ExitCode {
         }
     };
     tokio::spawn(udp_echo(echo));
+    let tcp_echo_listener = match TcpListener::bind(("127.0.0.1", TCP_ECHO_PORT)).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("cannot bind the TCP echo peer: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    tokio::spawn(tcp_echo(tcp_echo_listener));
     let service = match service(port) {
         Ok(service) => service,
         Err(error) => {
@@ -103,7 +130,14 @@ fn service(port: u16) -> Result<impl Service, String> {
         "http://whitetext-proxy:{port}/.well-known/masque/udp/{{target_host}}/{{target_port}}/"
     ))
     .map_err(|error| error.to_string())?;
-    let udp = UdpProxy::new(template, answer)
+    let tcp_template = connect_tcp::Template::parse(&format!(
+        "http://whitetext-proxy:{port}/.well-known/masque/tcp/{{target_host}}/{{target_port}}/"
+    ))
+    .map_err(|error| error.to_string())?;
+    let tcp = TcpProxy::new(tcp_template, answer)
+        .name(ID)
+        .allow(|addr: SocketAddr| addr.ip().is_loopback() && addr.port() == TCP_ECHO_PORT);
+    let udp = UdpProxy::new(template, tcp)
         .name(ID)
         .allow(|addr: SocketAddr| addr.ip().is_loopback() && addr.port() == UDP_ECHO_PORT);
     let routes = WellKnownRoutes::new(udp)
@@ -123,6 +157,38 @@ async fn udp_echo(socket: UdpSocket) {
         let mut reply = b"echo:".to_vec();
         reply.extend_from_slice(&buf[..n]);
         let _ = socket.send_to(&reply, from).await;
+    }
+}
+
+/// Serves each TCP connection: `echo:`, then every byte back, and a FIN
+/// once the client sent its own.
+async fn tcp_echo(listener: TcpListener) {
+    loop {
+        let Ok((tcp, _)) = listener.accept().await else {
+            return;
+        };
+        tokio::spawn(echo_connection(tcp));
+    }
+}
+
+async fn echo_connection(mut tcp: TcpStream) {
+    if tcp.write_all(b"echo:").await.is_err() {
+        return;
+    }
+    let mut buf = vec![0; 16 * 1024];
+    loop {
+        match tcp.read(&mut buf).await {
+            Ok(0) => {
+                let _ = tcp.shutdown().await;
+                return;
+            }
+            Ok(n) => {
+                if tcp.write_all(&buf[..n]).await.is_err() {
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
     }
 }
 
@@ -251,6 +317,72 @@ pub(crate) async fn udp_client(h2c: bool, template: &str, target: &str) -> ExitC
         Ok(Ok(echo)) => {
             let version = if h2c { "2" } else { "1.1" };
             print!("{}\n{version}", String::from_utf8_lossy(&echo));
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+/// Opens a TCP tunnel, sends [`crate::BODY`] and `FINAL_DATA`, reads until
+/// the peer's `FINAL_DATA`, then asks for [`PROHIBITED`]; prints the echo,
+/// the refusal and the HTTP version.
+pub(crate) async fn tcp_client(h2c: bool, template: &str, target: &str) -> ExitCode {
+    let parsed = (
+        connect_tcp::Template::parse(template),
+        target.parse::<Target>(),
+        PROHIBITED.parse::<Target>(),
+    );
+    let (Ok(template), Ok(target), Ok(prohibited)) = parsed else {
+        eprintln!("invalid template or target");
+        return ExitCode::FAILURE;
+    };
+    let client = Client::builder().http2_prior_knowledge(h2c).build();
+    let exchange = async {
+        let mut tunnel = client
+            .connect_tcp(&template, &target)
+            .await
+            .map_err(|error| format!("tunnel refused: {error}"))?;
+        tunnel
+            .send(crate::BODY.as_bytes())
+            .await
+            .map_err(|error| format!("cannot send: {error}"))?;
+        tunnel
+            .finish()
+            .await
+            .map_err(|error| format!("cannot finish: {error}"))?;
+        let mut echo = Vec::new();
+        while let Some(payload) = tunnel.recv().await {
+            let payload = payload.map_err(|error| format!("cannot receive: {error}"))?;
+            echo.extend_from_slice(&payload);
+        }
+        let refusal = match client.connect_tcp(&template, &prohibited).await {
+            Ok(_) => return Err(format!("{PROHIBITED} was not refused")),
+            Err(error) => match error.into_kind() {
+                ErrorKind::TunnelRefused(head) => head,
+                other => return Err(format!("{PROHIBITED}: {other:?}")),
+            },
+        };
+        let error = ProxyStatus::from_headers(&refusal.headers)
+            .ok()
+            .and_then(|status| status.members().first().and_then(|m| m.error()))
+            .map_or_else(|| "none".to_owned(), |e| e.as_str().to_owned());
+        Ok::<_, String>((echo, refusal.status, error))
+    };
+    match tokio::time::timeout(UDP_TIMEOUT, exchange).await {
+        Err(_) => {
+            eprintln!("no echo within {UDP_TIMEOUT:?}");
+            ExitCode::FAILURE
+        }
+        Ok(Err(error)) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+        Ok(Ok((echo, status, error))) => {
+            let version = if h2c { "2" } else { "1.1" };
+            print!(
+                "{}\n{} {error}\n{version}",
+                String::from_utf8_lossy(&echo),
+                status.as_u16()
+            );
             ExitCode::SUCCESS
         }
     }
