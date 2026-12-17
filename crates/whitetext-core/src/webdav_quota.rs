@@ -5,7 +5,8 @@
 //! the resource, and `DAV:quota-used-bytes`, the octets counted against
 //! that quota, members included ([`Quota`]). Both are protected: a
 //! `PROPPATCH` that writes them should get 403 (Forbidden) with
-//! [`CANNOT_MODIFY_PROTECTED_PROPERTY`](crate::webdav::condition::CANNOT_MODIFY_PROTECTED_PROPERTY). `PROPFIND` with
+//! `DAV:cannot-modify-protected-property`
+//! ([`condition::CANNOT_MODIFY_PROTECTED_PROPERTY`]). `PROPFIND` with
 //! `DAV:allprop` should not return them, but `DAV:propname` lists them
 //! (§2). A server without a quota on a resource may leave
 //! `quota-available-bytes` out (404 in the answer); RFC 4331 recommends
@@ -14,6 +15,9 @@
 //! A request that would exceed a quota or the disk fails with 507
 //! (Insufficient Storage) and [`QUOTA_NOT_EXCEEDED`] or
 //! [`SUFFICIENT_DISK_SPACE`] in a `DAV:error` body (§6).
+//!
+//! [`condition::CANNOT_MODIFY_PROTECTED_PROPERTY`]:
+//!     crate::webdav::condition::CANNOT_MODIFY_PROTECTED_PROPERTY
 
 use alloc::string::ToString;
 
