@@ -236,6 +236,16 @@ mod prefer {
         assert_eq!(seen.method, Method::PROPPATCH);
         assert_eq!(seen.field("prefer"), Some("return=minimal"));
 
+        // RFC 8144 §2.2 allows 200 (OK) too, with any body.
+        script.answer(200, &[], "");
+        dav.proppatch_minimal(&format!("{base}/f"), &set, None)
+            .await
+            .unwrap();
+        script.answer(200, &[("content-type", "text/plain")], "done");
+        dav.proppatch_minimal(&format!("{base}/f"), &set, None)
+            .await
+            .unwrap();
+
         script.answer(
             207,
             &[],
@@ -503,6 +513,18 @@ mod add_member {
             Err(DavError::Status { status, .. }) if status == StatusCode::CONFLICT
         ));
         assert_eq!(script.last().field("slug"), Some("%C3%BC"));
+
+        let sent = script.count();
+        for bad in ["", "text", "text/plain; charset"] {
+            let error = dav
+                .post_member(&format!("{base}/c/;add-member"), bad, Body::empty(), None)
+                .await;
+            assert!(
+                matches!(error, Err(DavError::Invalid("media type"))),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(script.count(), sent);
     }
 }
 
