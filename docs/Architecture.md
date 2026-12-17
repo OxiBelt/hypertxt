@@ -752,7 +752,7 @@ and share the client's request and response handling:
 |---|---|
 | `webdav` | `report` (207 answers), `report_document` (200 answers with a body of their own), `expand_property`, `supported_reports`, `properties` (the found properties of one resource) |
 | `webdav-prefer` | `propfind_minimal` (with `depth-noroot` on request), `report_minimal`, `proppatch_minimal` (204, 200 or an all-success 207); answers are minimized by the client too, so they do not depend on the server applying the preference |
-| `webdav-mkcol` | `mkcol_extended`; a refusal with a `DAV:mkcol-response` body becomes `DavError::Properties` (status and propstats), and the shared request path also serves CalDAV's `MKCALENDAR` |
+| `webdav-mkcol` | `mkcol_extended`; a refusal with a `DAV:mkcol-response` body becomes `DavError::Properties` (status and propstats), and its request path takes another method and roots so that CalDAV's `MKCALENDAR` can share it |
 | `webdav-add-member` | `add_member_uri` (`DAV:add-member`, resolved), `post_member` (`Slug` encoded, `Location` resolved), `add_member` (both) |
 | `webdav-quota` | `quota`: `Quota` from the two properties, `None` without `DAV:quota-used-bytes` |
 

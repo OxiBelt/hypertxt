@@ -513,5 +513,17 @@ mod add_member {
             Err(DavError::Status { status, .. }) if status == StatusCode::CONFLICT
         ));
         assert_eq!(script.last().field("slug"), Some("%C3%BC"));
+
+        let sent = script.count();
+        for bad in ["", "text", "text/plain; charset"] {
+            let error = dav
+                .post_member(&format!("{base}/c/;add-member"), bad, Body::empty(), None)
+                .await;
+            assert!(
+                matches!(error, Err(DavError::Invalid("media type"))),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(script.count(), sent);
     }
 }
