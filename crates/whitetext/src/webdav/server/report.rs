@@ -1,0 +1,158 @@
+//! `REPORT` (RFC 3253 §3.6) with the expand-property report (§3.8).
+
+use std::fs::Metadata;
+use std::sync::Arc;
+
+use whitetext_core::uri::Reference;
+use whitetext_core::webdav::report::{
+    EXPAND_PROPERTY, ExpandProperty, PropertySource, SUPPORTED_REPORT, parse_request,
+};
+use whitetext_core::webdav::xml::Name;
+use whitetext_core::webdav::{
+    Condition, Depth, MultiStatus, Outcome, PropFind, PropStat, SimpleRef,
+};
+
+use super::path::{self, DavPath};
+use super::{Exchange, Found, Inner, error, status, xml};
+use crate::{Body, HeaderName, Response, StatusCode};
+
+/// How many properties an expand-property answer may read in all, nested
+/// ones included, plus one for each resource read: shared out evenly
+/// among the resources of a `Depth: 1` request.
+const EXPAND_BUDGET: usize = 100_000;
+
+impl Inner {
+    /// `REPORT`: the expand-property report of the request's resource and,
+    /// with `Depth: 1`, of the members of its collection. Other reports
+    /// get 403 (Forbidden) with `DAV:supported-report`; `Depth: infinity`
+    /// gets 403 too.
+    pub(super) async fn report(
+        self: Arc<Self>,
+        exchange: Exchange,
+    ) -> Result<Response<Body>, Response<Body>> {
+        let depth = match exchange.single(HeaderName::DEPTH)? {
+            Some(value) => {
+                Depth::parse(value.as_bytes()).map_err(|_| status(StatusCode::BAD_REQUEST))?
+            }
+            None => Depth::Zero,
+        };
+        if depth == Depth::Infinity {
+            return Err(status(StatusCode::FORBIDDEN));
+        }
+        let found = self.find(&exchange.path).await?;
+        if !found.exists() {
+            return Err(status(StatusCode::NOT_FOUND));
+        }
+        self.check_if(&exchange).await?;
+        let authority = exchange.authority();
+        let path = exchange.path.clone();
+        let body = self.xml_body(exchange.body).await?;
+        let root =
+            parse_request(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
+        if root.name != EXPAND_PROPERTY {
+            let condition = Condition::new(SUPPORTED_REPORT);
+            return Err(error(StatusCode::FORBIDDEN, &[condition]));
+        }
+        let request = ExpandProperty::from_element(&root, &self.limits)
+            .map_err(|_| status(StatusCode::BAD_REQUEST))?;
+        let mut hrefs = vec![path.href(matches!(found, Found::Collection(_)))];
+        if depth == Depth::One && matches!(found, Found::Collection(_)) {
+            for member in self.members(&path, true).await?.members {
+                hrefs.push(path.join(&member.name).href(member.metadata.is_dir()));
+            }
+        }
+        // Property values can name any resource, so the expansion reads
+        // the tree as it goes, off the runtime's threads.
+        let inner = self.clone();
+        let answer = tokio::task::spawn_blocking(move || {
+            let mut source = Source::new(&inner, authority.as_deref(), &hrefs[0]);
+            let share = (EXPAND_BUDGET / hrefs.len()).max(1);
+            hrefs
+                .iter()
+                .map(|href| request.expand(href, &mut source, share))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .await;
+        let responses = match answer {
+            Ok(Ok(responses)) => responses,
+            // Too much to build in memory.
+            Ok(Err(_)) => return Err(status(StatusCode::INSUFFICIENT_STORAGE)),
+            Err(_) => return Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
+        };
+        let answer = MultiStatus {
+            responses,
+            description: None,
+        };
+        match answer.to_element() {
+            Ok(element) => Ok(xml(StatusCode::MULTI_STATUS, &element)),
+            Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
+        }
+    }
+
+    /// The metadata of the file or collection `path` names, read without
+    /// the runtime, or `None` when there is none or a symbolic link is on
+    /// the way, as with [`Inner::find`].
+    fn metadata_blocking(&self, path: &DavPath) -> Option<Metadata> {
+        let mut file = self.root.clone();
+        let mut metadata = std::fs::metadata(&file).ok()?;
+        for segment in path.segments() {
+            if !metadata.is_dir() {
+                return None;
+            }
+            file.push(segment);
+            metadata = std::fs::symlink_metadata(&file).ok()?;
+            if metadata.file_type().is_symlink() {
+                return None;
+            }
+        }
+        (metadata.is_dir() || metadata.is_file()).then_some(metadata)
+    }
+}
+
+/// The properties of the server's resources, for an expand-property
+/// answer.
+struct Source<'a> {
+    inner: &'a Inner,
+    /// The request URI, against which references resolve.
+    base: Option<Reference>,
+    /// The request's authority, or a stand-in that matches nothing a
+    /// client can name when it sent none.
+    authority: String,
+}
+
+impl<'a> Source<'a> {
+    fn new(inner: &'a Inner, authority: Option<&str>, href: &str) -> Self {
+        let authority = authority.unwrap_or("authority.invalid").to_owned();
+        let base = Reference::parse(format!("http://{authority}{href}").as_bytes()).ok();
+        Self {
+            inner,
+            base,
+            authority,
+        }
+    }
+
+    /// The path of a `DAV:href` of this server, resolved against the
+    /// request URI and with dot segments removed; `None` for another
+    /// server's resource or a path the server refuses.
+    fn resolve(&self, href: &str) -> Option<DavPath> {
+        let reference = Reference::parse(href.trim().as_bytes()).ok()?;
+        let target = reference.resolve(self.base.as_ref()?).ok()?.to_string();
+        let target = target.split('#').next()?;
+        let simple = SimpleRef::parse(target.as_bytes()).ok()?;
+        path::local(&simple, Some(&self.authority))
+    }
+}
+
+impl PropertySource for Source<'_> {
+    fn properties(&mut self, href: &str, names: &[Name]) -> Option<Vec<PropStat>> {
+        let path = self.resolve(href)?;
+        let metadata = self.inner.metadata_blocking(&path)?;
+        let response = self
+            .inner
+            .describe(&path, &metadata, &PropFind::Prop(names.to_vec()));
+        match response.outcome {
+            Outcome::PropStat(propstats) => Some(propstats),
+            Outcome::Status(_) => None,
+        }
+    }
+}

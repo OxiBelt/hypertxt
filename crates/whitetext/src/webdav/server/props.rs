@@ -3,6 +3,7 @@
 use std::fs::Metadata;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use whitetext_core::webdav::report::{EXPAND_PROPERTY, SUPPORTED_REPORT_SET, SupportedReportSet};
 use whitetext_core::webdav::xml::{Element, Name};
 use whitetext_core::webdav::{
     Condition, Depth, MultiStatus, PropFind, PropPatch, PropStat, Response as DavResponse, Write,
@@ -13,7 +14,8 @@ use super::path::DavPath;
 use super::{Exchange, Found, Inner, error, etag, status, xml};
 use crate::{Body, HeaderName, Response, StatusCode};
 
-/// The live properties the server computes and clients cannot change.
+/// The live properties the server computes and clients cannot change,
+/// besides those of [`on_request`].
 const PROTECTED: [Name; 9] = [
     property::RESOURCETYPE,
     property::GETCONTENTLENGTH,
@@ -72,7 +74,12 @@ impl Inner {
     }
 
     /// The response for one resource.
-    fn describe(&self, path: &DavPath, metadata: &Metadata, request: &PropFind) -> DavResponse {
+    pub(super) fn describe(
+        &self,
+        path: &DavPath,
+        metadata: &Metadata,
+        request: &PropFind,
+    ) -> DavResponse {
         let mut live = live(metadata);
         live.extend(self.lock_properties(path));
         let dead = self.dead();
@@ -82,18 +89,22 @@ impl Inner {
         match request {
             PropFind::PropName => {
                 found.extend(live.iter().map(|p| Element::new(p.name.clone())));
+                found.extend(on_request(path, metadata).map(|p| Element::new(p.name.clone())));
                 found.extend(dead.get(path).map(|p| Element::new(p.name.clone())));
             }
-            PropFind::AllProp { .. } => {
-                // `DAV:include` names only live properties left out of
-                // allprop; the server has none.
+            PropFind::AllProp { include } => {
                 found.extend(live);
+                found.extend(on_request(path, metadata).filter(|p| include.contains(&p.name)));
                 found.extend(dead.get(path).cloned());
             }
             PropFind::Prop(names) => {
+                let asked: Vec<Element> = on_request(path, metadata)
+                    .filter(|p| names.contains(&p.name))
+                    .collect();
                 for name in names {
                     let value = live
                         .iter()
+                        .chain(&asked)
                         .find(|p| p.name == *name)
                         .or_else(|| dead.find(path, name));
                     match value {
@@ -143,7 +154,10 @@ impl Inner {
             }
             changes.push((name, value));
         }
-        let protected: Vec<&Name> = names.iter().filter(|n| PROTECTED.contains(n)).collect();
+        let protected: Vec<&Name> = names
+            .iter()
+            .filter(|n| PROTECTED.contains(n) || is_on_request(n))
+            .collect();
         let (failed, code, conditions) = if !protected.is_empty() {
             let condition = Condition::new(condition::CANNOT_MODIFY_PROTECTED_PROPERTY);
             (protected, StatusCode::FORBIDDEN, vec![condition])
@@ -186,6 +200,24 @@ impl Inner {
             Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
         }
     }
+}
+
+/// The names of the live properties of [`on_request`].
+const ON_REQUEST: [Name; 1] = [SUPPORTED_REPORT_SET];
+
+/// Whether `name` is a live property of [`on_request`], which clients
+/// cannot change.
+fn is_on_request(name: &Name) -> bool {
+    ON_REQUEST.contains(name)
+}
+
+/// The live properties of a file or collection that `DAV:allprop` leaves
+/// out, as the RFCs that define them ask (RFC 3253 §3.1): they are
+/// reported when named, in `DAV:include` too, and by `DAV:propname`.
+fn on_request(path: &DavPath, metadata: &Metadata) -> impl Iterator<Item = Element> {
+    let _ = (path, metadata);
+    let reports = SupportedReportSet(vec![EXPAND_PROPERTY]);
+    [reports.to_element()].into_iter()
 }
 
 /// The live properties of a file or collection.

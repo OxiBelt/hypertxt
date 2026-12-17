@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`webdav`): `webdav::FileSystem` answers `REPORT` with the
+  expand-property report (RFC 3253 §3.8) at `Depth` 0 or 1, expanding the
+  `DAV:href`s of its own resources in property values within a budget,
+  and reports `DAV:supported-report-set` (RFC 3253 §3.1.5).
 - Fuzzing: the targets `webdav_ext_xml` (the bodies and property values of
   the WebDAV extensions: reports, extended `MKCOL`, Add-Member, quotas,
   ordered collections, redirect references, `SEARCH`, access control and

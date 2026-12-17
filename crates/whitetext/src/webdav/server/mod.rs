@@ -5,6 +5,7 @@ mod files;
 mod locks;
 mod path;
 mod props;
+mod report;
 mod transfer;
 
 use std::fs::Metadata;
@@ -34,7 +35,8 @@ const CONTENT_RANGE: HeaderName = HeaderName::from_static("content-range");
 
 /// The methods the server answers, for `Allow`.
 const ALLOW: HeaderValue = HeaderValue::from_static(
-    "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK",
+    "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK, \
+     REPORT",
 );
 
 /// A WebDAV server of a directory tree (RFC 4918 classes 1 and 2): a
@@ -82,6 +84,13 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// A `MOVE` across file systems that fails for some members answers 207
 /// and leaves the source and a partial copy, which replaced the
 /// destination (RFC 4918 §9.9.4).
+///
+/// `REPORT` answers the expand-property report (RFC 3253 §3.8) at depth 0
+/// or 1, and every resource lists it in `DAV:supported-report-set`. The
+/// `DAV:href`s in property values that the report expands are resolved
+/// against the request URI; those of other servers, and paths the server
+/// refuses, are reported as not found, and an expansion that would read
+/// more than 100 000 properties in all gets 507 (Insufficient Storage).
 ///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
@@ -276,6 +285,7 @@ impl Inner {
             m if m == Method::PROPPATCH => self.proppatch(exchange).await,
             m if m == Method::LOCK => self.lock(exchange).await,
             m if m == Method::UNLOCK => self.unlock(exchange).await,
+            m if m == Method::REPORT => self.clone().report(exchange).await,
             _ => {
                 let mut response = status(StatusCode::METHOD_NOT_ALLOWED);
                 response.headers_mut().insert(ALLOW_FIELD, ALLOW);
