@@ -155,7 +155,7 @@ fn expansion_replaces_hrefs_with_responses() {
         ),
         ExpandItem::new(Name::dav("other")),
     ]);
-    let response = request.expand("/a", &mut graph, 10).unwrap();
+    let response = request.expand("/a", &mut graph, 20).unwrap();
     let body = MultiStatus {
         responses: vec![response],
         description: None,
@@ -193,11 +193,12 @@ fn cycles_are_bounded() {
         item = ExpandItem::expanding(Name::dav("link"), vec![item]);
     }
     let request = ExpandProperty(vec![item]);
+    // Each of the 41 resources costs one plus its one property.
     assert_eq!(
-        request.expand("/a", &mut graph, 20),
+        request.expand("/a", &mut graph, 81),
         Err(ExpandError::TooLarge)
     );
-    assert!(request.expand("/a", &mut graph, 41).is_ok());
+    assert!(request.expand("/a", &mut graph, 82).is_ok());
     assert_eq!(
         ExpandProperty::default().expand("/a", &mut graph, 0),
         Err(ExpandError::TooLarge)
@@ -241,7 +242,7 @@ fn many_properties_are_matched_quickly() {
     body.push_str("</expand-property>");
     let request = ExpandProperty::parse(body.as_bytes(), &LIMITS).unwrap();
     assert_eq!(request.0.len(), N + 1);
-    let response = request.expand("/a", &mut Echo { extra: N }, 10).unwrap();
+    let response = request.expand("/a", &mut Echo { extra: N }, N + 2).unwrap();
     let Outcome::PropStat(propstats) = response.outcome else {
         panic!("no propstat");
     };
