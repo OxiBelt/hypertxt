@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`webdav-versioning`, with `h1`): `DavClient::labeled`,
+  `version_control`, `checkout`, `checkin`, `uncheckout`, `update`,
+  `label`, `version_tree`, `locate_by_history` and `versioning_options`
+  for the basic versioning packages of RFC 3253.
 - `whitetext` (`webdav-acl`, with `h1`): `DavClient::read_acl`, `set_acl`,
   `supported_privileges`, `current_user_privileges`,
   `principal_collections` and the principal reports
