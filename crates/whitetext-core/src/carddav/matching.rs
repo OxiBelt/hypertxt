@@ -213,10 +213,16 @@ impl TextMatch {
 }
 
 /// Folds `text` as `i;unicode-casemap` compares it here (see
-/// [`Collation::UnicodeCasemap`]).
-pub(crate) fn fold_unicode(text: &str) -> String {
+/// [`Collation::UnicodeCasemap`]), borrowed when folding leaves it as it
+/// is.
+pub(crate) fn fold_unicode(text: &str) -> Cow<'_, str> {
+    let Some((at, _)) = text.char_indices().find(|&(_, c)| !folds_to_itself(c)) else {
+        return Cow::Borrowed(text);
+    };
+    let (kept, rest) = text.split_at(at);
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
+    out.push_str(kept);
+    for c in rest.chars() {
         if c.is_ascii() {
             out.push(c.to_ascii_lowercase());
         } else if c == '\u{1e9e}' {
@@ -226,7 +232,19 @@ pub(crate) fn fold_unicode(text: &str) -> String {
             out.extend(c.to_uppercase().flat_map(char::to_lowercase));
         }
     }
-    out
+    Cow::Owned(out)
+}
+
+/// Whether [`fold_unicode`] leaves `c` as it is.
+fn folds_to_itself(c: char) -> bool {
+    if c.is_ascii() {
+        !c.is_ascii_uppercase()
+    } else if c == '\u{1e9e}' {
+        false
+    } else {
+        let mut folded = c.to_uppercase().flat_map(char::to_lowercase);
+        folded.next() == Some(c) && folded.next().is_none()
+    }
 }
 
 /// The form of a value that a [`Needle`] searches.
@@ -259,7 +277,7 @@ impl<'a> Needle<'a> {
     pub(crate) fn new(text_match: &'a TextMatch) -> Self {
         let raw = text_match.text.as_str();
         let text = match text_match.collation {
-            Collation::UnicodeCasemap => Cow::Owned(fold_unicode(raw)),
+            Collation::UnicodeCasemap => fold_unicode(raw),
             Collation::AsciiCasemap if raw.bytes().any(|b| b.is_ascii_uppercase()) => {
                 Cow::Owned(raw.to_ascii_lowercase())
             }

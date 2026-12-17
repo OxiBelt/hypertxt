@@ -221,3 +221,57 @@ fn prepared_filters_match_as_filters() {
         assert_eq!(prepared.matches(&found), expected, "{text}");
     }
 }
+
+#[test]
+fn folds_named_parameters_on_demand() {
+    use super::super::matching::fold_unicode;
+    use alloc::borrow::Cow;
+    // Folding borrows what it leaves as it is.
+    for kept in ["", "abc", "été,à"] {
+        assert!(matches!(fold_unicode(kept), Cow::Borrowed(_)), "{kept}");
+    }
+    for (text, folded) in [
+        ("aBc", "abc"),
+        ("été É", "été é"),
+        ("\u{1e9e}x", "ssx"),
+        ("ß", "ss"),
+    ] {
+        assert!(matches!(fold_unicode(text), Cow::Owned(ref f) if f == folded));
+    }
+    // Several parameter filters, of names in any case, on parameters
+    // among others; each named parameter tested, the first or a later.
+    let tel = Property::new("TEL", "1")
+        .with_parameter(Parameter::new("A", ""))
+        .with_parameter(Parameter::new("TYPE", "Home"))
+        .with_parameter(Parameter::new("A", "x"))
+        .with_parameter(Parameter::new("TYPE", "WORK,Ünit"));
+    let vcard = VCard::new(vcard::Version::V4).with_property(tel);
+    let param = |name: &str, text: &str, negate: bool| {
+        let mut text_match = with(text, Collation::UnicodeCasemap, MatchType::Equals);
+        text_match.negate = negate;
+        ParamFilter::new(name, ParamCondition::Defined(Some(text_match)))
+    };
+    for (params, test, expected) in [
+        (vec![param("type", "home", false)], Test::AnyOf, true),
+        (vec![param("TYPE", "ünit", false)], Test::AnyOf, true),
+        (vec![param("TYPE", "work", false)], Test::AnyOf, true),
+        (vec![param("TYPE", "office", false)], Test::AnyOf, false),
+        (vec![param("TYPE", "office", true)], Test::AnyOf, true),
+        (
+            vec![param("a", "X", false), param("TYPE", "HOME", false)],
+            Test::AllOf,
+            true,
+        ),
+        (
+            vec![param("A", "y", false), param("TYPE", "unit", false)],
+            Test::AnyOf,
+            false,
+        ),
+        (vec![param("B", "", false)], Test::AnyOf, false),
+    ] {
+        let mut filter = one("TEL", Vec::new(), params);
+        filter.prop_filters[0].test = test;
+        assert_eq!(filter.matches(&vcard), expected, "{filter:?}");
+        assert_eq!(filter.prepare().matches(&vcard), expected);
+    }
+}

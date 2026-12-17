@@ -15,7 +15,7 @@ published crate of the workspace (docs/Maintenance.md#releases).
   request asks for and the shaping of a vCard into it, query `Filter`s
   (`anyof` and `allof`, property and parameter filters, the four match
   types, the `i;octet`, `i;ascii-casemap` and `i;unicode-casemap`
-  collations, the last without NFKD, at most 256 tests and texts of at
+  collations, the last without NFKD, at most 64 tests and texts of at
   most 1024 bytes) and their evaluation against a vCard, in time linear
   in the tests times the vCard (`PreparedFilter` for many vCards), the
   address data of responses, and `validate_object` for the rules of §5.1

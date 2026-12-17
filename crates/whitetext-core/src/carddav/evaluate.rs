@@ -57,11 +57,14 @@ enum ParamTest<'a> {
 struct Forms<'c> {
     /// The value, unescaped as text.
     text: Option<Cow<'c, str>>,
-    /// The unescaped value, folded for `i;unicode-casemap`.
-    folded: Option<String>,
-    /// The parameter values, folded for `i;unicode-casemap`, in the
-    /// order of the property's parameters and their values.
-    params: Option<Vec<Vec<String>>>,
+    /// The unescaped value, folded for `i;unicode-casemap`; `None`
+    /// inside when folding leaves the text as it is.
+    folded: Option<Option<String>>,
+    /// The values of each parameter of the property, by parameter
+    /// index, folded for `i;unicode-casemap` when a test has needed
+    /// them: only the parameters that tests name are folded, and values
+    /// that folding leaves as they are stay borrowed.
+    params: Vec<Option<Vec<Cow<'c, str>>>>,
 }
 
 /// The values of one vCard under evaluation, in the forms computed so
@@ -220,7 +223,15 @@ fn text_matches<'c>(needle: &Needle<'_>, property: &'c Property, forms: &mut For
     let text = forms.text.get_or_insert_with(|| unescape(&property.value));
     let found = match needle.form() {
         Form::AsWritten => needle.found(text),
-        Form::Folded => needle.found(forms.folded.get_or_insert_with(|| fold_unicode(text))),
+        Form::Folded => {
+            let folded = forms
+                .folded
+                .get_or_insert_with(|| match fold_unicode(text) {
+                    Cow::Owned(folded) => Some(folded),
+                    Cow::Borrowed(_) => None,
+                });
+            needle.found(folded.as_deref().unwrap_or(text))
+        }
         Form::Unsupported => return false,
     };
     found != needle.negate()
@@ -239,7 +250,7 @@ impl<'a> PreparedParam<'a> {
         }
     }
 
-    fn matches(&self, property: &Property, forms: &mut Forms<'_>) -> bool {
+    fn matches<'c>(&self, property: &'c Property, forms: &mut Forms<'c>) -> bool {
         let named = |p: &&crate::vcard::Parameter| p.name.eq_ignore_ascii_case(self.name);
         let defined = property.parameters.iter().any(|p| named(&p));
         let needle = match &self.condition {
@@ -256,19 +267,20 @@ impl<'a> PreparedParam<'a> {
                 .flat_map(|p| &p.values)
                 .any(|value| found_in_value(needle, value)),
             Form::Folded => {
-                let folded = forms.params.get_or_insert_with(|| {
-                    let fold = |p: &crate::vcard::Parameter| {
-                        p.values.iter().map(|v| fold_unicode(v)).collect()
-                    };
-                    property.parameters.iter().map(fold).collect()
-                });
+                if forms.params.is_empty() {
+                    let len = property.parameters.len();
+                    forms.params.resize_with(len, || None);
+                }
                 property
                     .parameters
                     .iter()
-                    .zip(folded.iter())
+                    .zip(forms.params.iter_mut())
                     .filter(|(p, _)| named(p))
-                    .flat_map(|(_, values)| values)
-                    .any(|value| found_in_value(needle, value))
+                    .any(|(p, folded)| {
+                        let fold = || p.values.iter().map(|v| fold_unicode(v)).collect();
+                        let values = folded.get_or_insert_with(fold);
+                        values.iter().any(|value| found_in_value(needle, value))
+                    })
             }
             Form::Unsupported => return false,
         };

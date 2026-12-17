@@ -206,6 +206,9 @@ impl Filter {
     /// The most tests of a parsed filter: property filters, text matches
     /// and parameter filters together.
     ///
+    /// Clients send a few tests, rarely more than 20; 64 leaves room for
+    /// them while bounding the work of a hostile filter.
+    ///
     /// Evaluating a filter against a vCard ([`Filter::matches`],
     /// [`PreparedFilter::matches`]) takes time linear in the number of
     /// tests times the size of the vCard: a property filter looks at each
@@ -214,14 +217,15 @@ impl Filter {
     /// parameter and its comma-separated parts) in time linear in the
     /// length of that value alone, whatever the length of its text. Each
     /// value is unescaped and case-folded at most once per vCard, however
-    /// many tests read it. Preparing the filter ([`Filter::prepare`], or
-    /// each call of [`Filter::matches`]) takes time linear in the length
-    /// of its texts, each at most [`MAX_TEXT_LEN`](Self::MAX_TEXT_LEN)
-    /// bytes in a parsed filter. Memory beyond the filter and the vCard
-    /// is linear in their sizes.
+    /// many tests read it, and only the parameters that tests name are
+    /// folded. Preparing the filter ([`Filter::prepare`], or each call of
+    /// [`Filter::matches`]) takes time linear in the length of its texts,
+    /// each at most [`MAX_TEXT_LEN`](Self::MAX_TEXT_LEN) bytes in a parsed
+    /// filter. Memory beyond the filter and the vCard is linear in their
+    /// sizes.
     ///
     /// [`PreparedFilter::matches`]: super::PreparedFilter::matches
-    pub const MAX_TESTS: usize = 256;
+    pub const MAX_TESTS: usize = 64;
 
     /// The longest text of a `CARDDAV:text-match` in a parsed filter, in
     /// bytes of UTF-8. A longer one is refused as a filter over the limit

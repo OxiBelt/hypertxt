@@ -40,6 +40,12 @@
 //! The parser treats its input as untrusted: it does not recurse, and
 //! [`Limits`] bound the lines and the parameters (vCard parsing does not
 //! use [`Limits::max_depth`]). The caller bounds the input length.
+//! [`Limits`] count lines, parameters and values, not bytes: a line may
+//! hold up to [`Limits::max_parameters`] times
+//! [`Limits::max_parameter_values`] values, and a value of a few bytes
+//! of input, even an empty one, takes tens of bytes once parsed. A
+//! server bounds the body it parses, as the `CARDDAV:max-resource-size`
+//! of an address book does (RFC 6352 §6.2.3).
 
 use alloc::borrow::Cow;
 use alloc::string::String;
