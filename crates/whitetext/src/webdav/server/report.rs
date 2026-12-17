@@ -13,7 +13,9 @@ use whitetext_core::webdav::{
 };
 
 use super::path::{self, DavPath};
-use super::{Exchange, Found, Inner, error, status, xml};
+use super::prefer::{self, Wanted};
+use super::props::multistatus;
+use super::{Exchange, Found, Inner, error, status};
 use crate::{Body, HeaderName, Response, StatusCode};
 
 /// How many properties an expand-property answer may read in all, nested
@@ -44,6 +46,7 @@ impl Inner {
             return Err(status(StatusCode::NOT_FOUND));
         }
         self.check_if(&exchange).await?;
+        let wanted = Wanted::of(&exchange.head, Some(depth));
         let authority = exchange.authority();
         let path = exchange.path.clone();
         let body = self.xml_body(exchange.body).await?;
@@ -55,7 +58,11 @@ impl Inner {
         }
         let request = ExpandProperty::from_element(&root, &self.limits)
             .map_err(|_| status(StatusCode::BAD_REQUEST))?;
-        let mut hrefs = vec![path.href(matches!(found, Found::Collection(_)))];
+        let base = path.href(matches!(found, Found::Collection(_)));
+        let mut hrefs = Vec::new();
+        if !wanted.noroot {
+            hrefs.push(base.clone());
+        }
         if depth == Depth::One && matches!(found, Found::Collection(_)) {
             for member in self.members(&path, true).await?.members {
                 hrefs.push(path.join(&member.name).href(member.metadata.is_dir()));
@@ -65,8 +72,8 @@ impl Inner {
         // the tree as it goes, off the runtime's threads.
         let inner = self.clone();
         let answer = tokio::task::spawn_blocking(move || {
-            let mut source = Source::new(&inner, authority.as_deref(), &hrefs[0]);
-            let share = (EXPAND_BUDGET / hrefs.len()).max(1);
+            let mut source = Source::new(&inner, authority.as_deref(), &base);
+            let share = (EXPAND_BUDGET / hrefs.len().max(1)).max(1);
             hrefs
                 .iter()
                 .map(|href| request.expand(href, &mut source, share))
@@ -79,14 +86,14 @@ impl Inner {
             Ok(Err(_)) => return Err(status(StatusCode::INSUFFICIENT_STORAGE)),
             Err(_) => return Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
         };
-        let answer = MultiStatus {
+        let mut answer = MultiStatus {
             responses,
             description: None,
         };
-        match answer.to_element() {
-            Ok(element) => Ok(xml(StatusCode::MULTI_STATUS, &element)),
-            Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
-        }
+        wanted.minimize(&mut answer);
+        let mut response = multistatus(&answer)?;
+        prefer::applied(&mut response, &prefer::applied_to_multistatus(wanted));
+        Ok(response)
     }
 
     /// The metadata of the file or collection `path` names, read without

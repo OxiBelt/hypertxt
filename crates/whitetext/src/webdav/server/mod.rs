@@ -4,6 +4,7 @@ mod dead;
 mod files;
 mod locks;
 mod path;
+mod prefer;
 mod props;
 mod report;
 mod transfer;
@@ -91,6 +92,13 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// against the request URI; those of other servers, and paths the server
 /// refuses, are reported as not found, and an expansion that would read
 /// more than 100 000 properties in all gets 507 (Insufficient Storage).
+///
+/// With the `webdav-prefer` feature the server applies the preferences of
+/// RFC 8144: `return=minimal` leaves the 404 propstats out of `PROPFIND`
+/// and `REPORT` answers and answers a `PROPPATCH` that fully succeeded
+/// with 204 (No Content), `depth-noroot` leaves the request's collection
+/// out of a `Depth: 1` answer, and `return=representation` answers a
+/// `PUT` with the stored file; `Preference-Applied` names what it applied.
 ///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {

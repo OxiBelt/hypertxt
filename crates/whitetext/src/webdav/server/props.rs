@@ -11,6 +11,7 @@ use whitetext_core::webdav::{
 };
 
 use super::path::DavPath;
+use super::prefer::{self, Wanted};
 use super::{Exchange, Found, Inner, error, etag, status, xml};
 use crate::{Body, HeaderName, Response, StatusCode};
 
@@ -45,6 +46,7 @@ impl Inner {
             let condition = Condition::new(condition::PROPFIND_FINITE_DEPTH);
             return Err(error(StatusCode::FORBIDDEN, &[condition]));
         }
+        let wanted = Wanted::of(&exchange.head, Some(depth));
         let found = self.find(&exchange.path).await?;
         if !found.exists() {
             return Err(status(StatusCode::NOT_FOUND));
@@ -54,7 +56,9 @@ impl Inner {
         let request =
             PropFind::parse(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
         let mut responses = Vec::new();
-        if let Some(metadata) = found.metadata() {
+        if let Some(metadata) = found.metadata()
+            && !wanted.noroot
+        {
             responses.push(self.describe(&exchange.path, metadata, &request));
         }
         if depth == Depth::One && matches!(found, Found::Collection(_)) {
@@ -63,14 +67,14 @@ impl Inner {
                 responses.push(self.describe(&path, &member.metadata, &request));
             }
         }
-        let answer = MultiStatus {
+        let mut answer = MultiStatus {
             responses,
             description: None,
         };
-        match answer.to_element() {
-            Ok(element) => Ok(xml(StatusCode::MULTI_STATUS, &element)),
-            Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
-        }
+        wanted.minimize(&mut answer);
+        let mut response = multistatus(&answer)?;
+        prefer::applied(&mut response, &prefer::applied_to_multistatus(wanted));
+        Ok(response)
     }
 
     /// The response for one resource.
@@ -135,6 +139,7 @@ impl Inner {
             return Err(status(StatusCode::NOT_FOUND));
         };
         let collection = metadata.is_dir();
+        let wanted = Wanted::of(&exchange.head, None);
         let submitted = self.check_if(&exchange).await?;
         self.check_locks(submitted.as_ref(), &[(&exchange.path, Write::Content)])?;
         let path = exchange.path.clone();
@@ -195,10 +200,20 @@ impl Inner {
             responses: vec![DavResponse::propstat(path.href(collection), propstats)],
             description: None,
         };
-        match answer.to_element() {
-            Ok(element) => Ok(xml(StatusCode::MULTI_STATUS, &element)),
-            Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
+        if wanted.minimal_proppatch(&answer) {
+            let mut response = status(StatusCode::NO_CONTENT);
+            prefer::applied(&mut response, &[("return", Some("minimal"))]);
+            return Ok(response);
         }
+        multistatus(&answer)
+    }
+}
+
+/// A 207 (Multi-Status) response with `answer`.
+pub(super) fn multistatus(answer: &MultiStatus) -> Result<Response<Body>, Response<Body>> {
+    match answer.to_element() {
+        Ok(element) => Ok(xml(StatusCode::MULTI_STATUS, &element)),
+        Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
     }
 }
 

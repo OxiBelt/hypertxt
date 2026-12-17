@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`webdav-prefer`): `webdav::FileSystem` applies the
+  preferences of RFC 8144: `return=minimal` for `PROPFIND`, `REPORT` and
+  `PROPPATCH`, `depth-noroot` at `Depth: 1` and `return=representation`
+  for `PUT`, and names them in `Preference-Applied`.
 - `whitetext` (`webdav`): `webdav::FileSystem` answers `REPORT` with the
   expand-property report (RFC 3253 §3.8) at `Depth` 0 or 1, expanding the
   `DAV:href`s of its own resources in property values within a budget,

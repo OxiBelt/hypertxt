@@ -17,7 +17,7 @@ use whitetext::webdav::xml::{Element, Name};
 use whitetext::webdav::{
     DavClient, DavError, Depth, FileSystem, MultiStatus, Outcome, PropFind, PropPatch, property,
 };
-use whitetext::{Body, Method, Request, RequestHead, StatusCode, Uri};
+use whitetext::{Body, HeaderName, HeaderValue, Method, Request, RequestHead, StatusCode, Uri};
 
 /// A directory that is removed when dropped.
 struct Scratch(PathBuf);
@@ -272,4 +272,153 @@ async fn refuses_other_reports_and_infinite_depth() {
         .await
         .unwrap_err();
     assert_eq!(status_of(missing), 404);
+}
+
+impl Fixture {
+    /// Sends `method` to `path` with `fields` and `body`; returns the
+    /// status, the `Preference-Applied` value and the body.
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        fields: &[(&'static str, &str)],
+        body: &str,
+    ) -> (StatusCode, Option<String>, String) {
+        let uri = Uri::from_bytes(self.url(path).as_bytes()).unwrap();
+        let mut request = Request::new(
+            RequestHead::from_uri(method, uri),
+            Body::full(body.as_bytes().to_vec()),
+        );
+        for (name, value) in fields {
+            request.headers_mut().append(
+                HeaderName::from_static(name),
+                HeaderValue::from_vec(value.as_bytes().to_vec()).unwrap(),
+            );
+        }
+        let response = self.client.request(request).await.unwrap();
+        let status = response.status();
+        let applied = response
+            .headers()
+            .get(HeaderName::from_static("preference-applied"))
+            .map(|v| v.to_str().unwrap().to_owned());
+        let body = response.body.collect().await.unwrap();
+        (status, applied, String::from_utf8(body).unwrap())
+    }
+}
+
+#[cfg(feature = "webdav-prefer")]
+mod prefer {
+    use whitetext::webdav::xml::Limits;
+
+    use super::*;
+
+    /// The first `href` of each response of a 207 body.
+    fn hrefs(body: &str) -> Vec<String> {
+        let answer = MultiStatus::parse(body.as_bytes(), &Limits::DEFAULT).unwrap();
+        answer
+            .responses
+            .into_iter()
+            .map(|r| r.hrefs[0].clone())
+            .collect()
+    }
+
+    const PROPFIND: &str = r#"<D:propfind xmlns:D="DAV:"><D:prop>
+        <D:getcontentlength/><D:displayname/></D:prop></D:propfind>"#;
+
+    #[tokio::test]
+    async fn propfind_minimal_and_noroot() {
+        let fx = start().await;
+        fx.dav.mkcol(&fx.url("/docs/"), None).await.unwrap();
+        assert_eq!(fx.put("/docs/a.txt", b"a").await, StatusCode::CREATED);
+
+        let (code, applied, body) = fx
+            .send(Method::PROPFIND, "/docs/", &[("depth", "1")], PROPFIND)
+            .await;
+        assert_eq!(code, StatusCode::MULTI_STATUS);
+        assert_eq!(applied, None);
+        assert!(body.contains("404"));
+
+        let fields = [("depth", "1"), ("prefer", "return=minimal, depth-noroot")];
+        let (code, applied, body) = fx.send(Method::PROPFIND, "/docs/", &fields, PROPFIND).await;
+        assert_eq!(code, StatusCode::MULTI_STATUS);
+        assert_eq!(applied.as_deref(), Some("return=minimal, depth-noroot"));
+        assert!(!body.contains("404"), "{body}");
+        assert_eq!(hrefs(&body), ["/docs/a.txt"]);
+
+        // depth-noroot does not apply at depth 0; an emptied response
+        // keeps an empty 200 propstat.
+        let fields = [
+            ("depth", "0"),
+            ("prefer", "return=minimal; x=1, depth-noroot"),
+        ];
+        let only_missing =
+            r#"<D:propfind xmlns:D="DAV:"><D:prop><D:displayname/></D:prop></D:propfind>"#;
+        let (_, applied, body) = fx
+            .send(Method::PROPFIND, "/docs/", &fields, only_missing)
+            .await;
+        assert_eq!(applied.as_deref(), Some("return=minimal"));
+        assert!(body.contains("/docs/") && body.contains("200 OK"), "{body}");
+        assert!(!body.contains("404"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn report_minimal_and_noroot() {
+        let fx = start().await;
+        fx.dav.mkcol(&fx.url("/docs/"), None).await.unwrap();
+        assert_eq!(fx.put("/docs/a.txt", b"a").await, StatusCode::CREATED);
+        let request = r#"<D:expand-property xmlns:D="DAV:">
+            <D:property name="getcontentlength"/></D:expand-property>"#;
+        let fields = [("depth", "1"), ("prefer", "return=minimal, depth-noroot")];
+        let (code, applied, body) = fx.send(Method::REPORT, "/docs/", &fields, request).await;
+        assert_eq!(code, StatusCode::MULTI_STATUS);
+        assert_eq!(applied.as_deref(), Some("return=minimal, depth-noroot"));
+        assert!(
+            !body.contains("404") && body.contains("/docs/a.txt"),
+            "{body}"
+        );
+        assert!(!body.contains("<D:href>/docs/</D:href>"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn proppatch_minimal() {
+        let fx = start().await;
+        assert_eq!(fx.put("/a.txt", b"a").await, StatusCode::CREATED);
+        let set = r#"<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop>
+            <D:displayname>A</D:displayname></D:prop></D:set></D:propertyupdate>"#;
+        let minimal = [("prefer", "return=minimal")];
+        let (code, applied, body) = fx.send(Method::PROPPATCH, "/a.txt", &minimal, set).await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        assert_eq!(applied.as_deref(), Some("return=minimal"));
+        assert!(body.is_empty());
+        // A failure still answers 207.
+        let protected = r#"<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop>
+            <D:getetag>x</D:getetag></D:prop></D:set></D:propertyupdate>"#;
+        let (code, applied, _) = fx
+            .send(Method::PROPPATCH, "/a.txt", &minimal, protected)
+            .await;
+        assert_eq!(code, StatusCode::MULTI_STATUS);
+        assert_eq!(applied, None);
+        // The client accepts both.
+        let name = Element::new(property::DISPLAYNAME).with_text("B");
+        fx.dav
+            .proppatch_minimal(&fx.url("/a.txt"), &[PropPatch::Set(name)], None)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn put_returns_the_representation() {
+        let fx = start().await;
+        let fields = [("prefer", "return=representation")];
+        let (code, applied, body) = fx.send(Method::PUT, "/a.txt", &fields, "first").await;
+        assert_eq!(code, StatusCode::CREATED);
+        assert_eq!(applied.as_deref(), Some("return=representation"));
+        assert_eq!(body, "first");
+        let (code, _, body) = fx.send(Method::PUT, "/a.txt", &fields, "second").await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body, "second");
+        let (code, applied, body) = fx.send(Method::PUT, "/a.txt", &[], "third").await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        assert_eq!((applied, body.as_str()), (None, ""));
+    }
 }
