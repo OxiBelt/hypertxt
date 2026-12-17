@@ -1,8 +1,8 @@
 //! Property value types of iCalendar (RFC 5545 §3.3): dates, times, date
-//! times, durations, periods, UTC offsets and text.
+//! times, durations, periods and UTC offsets. The escapes of text, which
+//! vCard shares, are in `content_line`.
 
 use alloc::string::String;
-use alloc::vec::Vec;
 use core::fmt;
 
 /// A value that does not follow its type's grammar.
@@ -579,70 +579,4 @@ impl fmt::Display for UtcOffset {
         }
         Ok(())
     }
-}
-
-/// Decodes a `TEXT` value (RFC 5545 §3.3.11): `\\`, `\;`, `\,` and `\n`
-/// or `\N`. A backslash before anything else is kept, as is a lone one at
-/// the end.
-pub fn unescape_text(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut chars = value.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.peek() {
-                Some('n' | 'N') => {
-                    out.push('\n');
-                    chars.next();
-                    continue;
-                }
-                Some(&e @ ('\\' | ';' | ',')) => {
-                    out.push(e);
-                    chars.next();
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// Encodes a `TEXT` value: backslashes, semicolons, commas and line
-/// breaks escaped; carriage returns before line breaks dropped.
-pub fn escape_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            ';' => out.push_str("\\;"),
-            ',' => out.push_str("\\,"),
-            '\n' => out.push_str("\\n"),
-            '\r' if chars.peek() == Some(&'\n') => {}
-            '\r' => out.push_str("\\n"),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// Splits a list value at the commas that are not escaped (RFC 5545
-/// §3.1.1), without decoding the parts.
-pub fn split_list(value: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut escaped = false;
-    for (i, c) in value.char_indices() {
-        match c {
-            '\\' if !escaped => escaped = true,
-            ',' if !escaped => {
-                parts.push(&value[start..i]);
-                start = i + 1;
-            }
-            _ => escaped = false,
-        }
-    }
-    parts.push(&value[start..]);
-    parts
 }

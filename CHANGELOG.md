@@ -6,6 +6,24 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: CardDAV (RFC 6352) in the `carddav` module and the
+  `carddav` feature (passed on by `whitetext`, enables `webdav` and
+  `vcard`), its protocol elements without I/O: the `CARDDAV:` names, the
+  collection and principal properties with typed values, the
+  preconditions (with `SupportedFilter`), the `addressbook-query` (with
+  `limit`) and `addressbook-multiget` bodies with the `address-data` a
+  request asks for and the shaping of a vCard into it, query `Filter`s
+  (`anyof` and `allof`, property and parameter filters, the four match
+  types, the `i;octet`, `i;ascii-casemap` and `i;unicode-casemap`
+  collations, the last without NFKD) and their evaluation against a
+  vCard, the address data of responses, and `validate_object` for the
+  rules of §5.1 and the preconditions of §6.3.2.1.
+- `whitetext-core`: the vCard data format, 4.0 (RFC 6350) and 3.0 (RFC
+  2426), in the `vcard` module and the `vcard` feature (passed on by
+  `whitetext`): vCards of grouped properties parsed from the content lines
+  that `icalendar` also reads, with one `VERSION` each and within
+  `Limits`, written with CRLF and 75-octet folding; text, list and
+  compound values. The text helpers of `icalendar` are now shared with it.
 - `whitetext-core`: CalDAV (RFC 4791) in the `caldav` module and the
   `caldav` feature (passed on by `whitetext`, enables `webdav` and
   `icalendar`), its protocol elements without I/O: `Method::MKCALENDAR`,

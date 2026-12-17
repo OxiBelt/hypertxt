@@ -62,6 +62,8 @@
 //! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
 //! | `webdav-sync` | [`webdav_sync`] | Collection synchronization for WebDAV (RFC 6578); enables `webdav` |
 //! | `caldav` | [`caldav`] | Calendaring extensions to WebDAV, CalDAV (RFC 4791); enables `webdav` and `icalendar` |
+//! | `vcard` | [`vcard`] | The vCard data format (RFC 6350, and RFC 2426 for vCard 3.0) |
+//! | `carddav` | [`carddav`] | vCard extensions to WebDAV, CardDAV (RFC 6352); enables `webdav` and `vcard` |
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
@@ -137,6 +139,8 @@ pub mod cache_status;
 pub mod caldav;
 #[cfg(feature = "capsule")]
 pub mod capsule;
+#[cfg(feature = "carddav")]
+pub mod carddav;
 #[cfg(feature = "cdn-loop")]
 pub mod cdn_loop;
 #[cfg(feature = "client-hints")]
@@ -149,7 +153,7 @@ pub mod connect_ip;
 pub mod connect_udp;
 #[cfg(feature = "content-disposition")]
 pub mod content_disposition;
-#[cfg(feature = "icalendar")]
+#[cfg(any(feature = "icalendar", feature = "vcard"))]
 mod content_line;
 pub mod date;
 #[cfg(feature = "delta")]
@@ -218,6 +222,8 @@ mod token;
 pub mod uri;
 #[cfg(feature = "uri-template")]
 pub mod uri_template;
+#[cfg(feature = "vcard")]
+pub mod vcard;
 mod version;
 #[cfg(feature = "webdav")]
 pub mod webdav;

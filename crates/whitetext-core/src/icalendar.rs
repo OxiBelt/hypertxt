@@ -44,14 +44,16 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-pub use crate::content_line::{Limits, Parameter, ParseError, ParseErrorKind};
+pub use crate::content_line::{
+    Limits, Parameter, ParseError, ParseErrorKind, escape_text, split_list, unescape_text,
+};
 use crate::content_line::{is_name, parse_line, unfold, write_line};
 pub use instances::{Expansion, Instance, InstanceError, Source, expand as expand_instances};
 pub use recur::{Budget, Frequency, Occurrences, Recur, Weekday, WeekdayNum};
 pub use tz::{Observance, ObservanceKind, TimeZone, Timezones, TzError};
 pub use value::{
     Date, DateOrDateTime, DateTime, Duration, InvalidValue, LocalDateTime, Period, PeriodEnd, Time,
-    UtcOffset, Zone, escape_text, split_list, unescape_text,
+    UtcOffset, Zone,
 };
 
 /// The media type of iCalendar objects (RFC 5545 §8.1).

@@ -1,6 +1,7 @@
 //! The content lines that iCalendar (RFC 5545 §3.1) and vCard (RFC 6350
-//! §3.3) share: unfolding, names, parameters with RFC 6868 escapes, and
-//! the writing of lines folded at 75 octets. vCard is to use it too.
+//! §3.3, RFC 2426 §4) share: unfolding, names, groups (vCard only),
+//! parameters with RFC 6868 escapes, the writing of lines folded at 75
+//! octets, and the escapes of text values.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -51,8 +52,8 @@ pub(crate) struct Line {
 pub struct Limits {
     /// The most content lines.
     pub max_lines: usize,
-    /// The deepest nesting of components (iCalendar) or of objects; the
-    /// outermost is at depth 1.
+    /// The deepest nesting of iCalendar components; the outermost is at
+    /// depth 1. vCards do not nest, so vCard parsing does not use it.
     pub max_depth: usize,
     /// The most parameters on one line.
     pub max_parameters: usize,
@@ -385,4 +386,77 @@ fn fold(line: &str, out: &mut String) {
 /// Whether `name` is a valid property, parameter or component name.
 pub(crate) fn is_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(is_name_char)
+}
+
+/// Decodes a `TEXT` value (RFC 5545 §3.3.11, RFC 6350 §3.4): `\\`, `\;`,
+/// `\,` and `\n` or `\N`. A backslash before anything else is kept, as is
+/// a lone one at the end.
+pub fn unescape_text(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.peek() {
+                Some('n' | 'N') => {
+                    out.push('\n');
+                    chars.next();
+                    continue;
+                }
+                Some(&e @ ('\\' | ';' | ',')) => {
+                    out.push(e);
+                    chars.next();
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Encodes a `TEXT` value (RFC 5545 §3.3.11, RFC 6350 §3.4): backslashes,
+/// semicolons, commas and line breaks escaped; carriage returns before
+/// line breaks dropped.
+pub fn escape_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            ';' => out.push_str("\\;"),
+            ',' => out.push_str("\\,"),
+            '\n' => out.push_str("\\n"),
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\r' => out.push_str("\\n"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Splits a list value at the commas that are not escaped (RFC 5545
+/// §3.1.1, RFC 6350 §3.4), without decoding the parts.
+pub fn split_list(value: &str) -> Vec<&str> {
+    split_unescaped(value, ',')
+}
+
+/// Splits `value` at the `separator`s that a backslash does not escape,
+/// without decoding the parts.
+pub(crate) fn split_unescaped(value: &str, separator: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut escaped = false;
+    for (i, c) in value.char_indices() {
+        match c {
+            '\\' if !escaped => escaped = true,
+            c if c == separator && !escaped => {
+                parts.push(&value[start..i]);
+                start = i + c.len_utf8();
+            }
+            _ => escaped = false,
+        }
+    }
+    parts.push(&value[start..]);
+    parts
 }
