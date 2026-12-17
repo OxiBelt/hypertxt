@@ -22,7 +22,8 @@ Structured Field Values (RFC 9651), `ext-value`, extended parameter values (RFC
 8586); `well-known`, well-known URIs (RFC 8615); `capsule`, the Capsule Protocol
 and HTTP Datagrams (RFC 9297); `connect-udp`, proxying UDP in HTTP (RFC 9298);
 `connect-ip`, proxying IP in HTTP (RFC 9484); `bhttp`, binary HTTP messages (RFC
-9292).
+9292); `pre-denied`, the 419 (Purpose Declined) status code and the
+`Sec-Purpose` field (draft-ietf-httpbis-pre-denied-01).
 Extensions of the `cache` module (RFC 9111) come by feature as well:
 `immutable` (RFC 8246), `stale-content` (RFC 5861), and so does the
 `Cache-Status` field, `cache-status` (RFC 9211).

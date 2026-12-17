@@ -112,6 +112,9 @@ status_codes! {
     (416, RANGE_NOT_SATISFIABLE, "Range Not Satisfiable");
     /// 417 Expectation Failed (RFC 9110 §15.5.18).
     (417, EXPECTATION_FAILED, "Expectation Failed");
+    /// 419 Purpose Declined (draft-ietf-httpbis-pre-denied-01 §2),
+    /// provisional until the draft is published.
+    (419, PURPOSE_DECLINED, "Purpose Declined");
     /// 421 Misdirected Request (RFC 9110 §15.5.20).
     (421, MISDIRECTED_REQUEST, "Misdirected Request");
     /// 422 Unprocessable Content (RFC 9110 §15.5.21).
@@ -318,6 +321,7 @@ mod tests {
             (StatusCode::IM_USED, 226, "IM Used"),
             (StatusCode::LOCKED, 423, "Locked"),
             (StatusCode::FAILED_DEPENDENCY, 424, "Failed Dependency"),
+            (StatusCode::PURPOSE_DECLINED, 419, "Purpose Declined"),
             (StatusCode::TOO_EARLY, 425, "Too Early"),
             (
                 StatusCode::PRECONDITION_REQUIRED,

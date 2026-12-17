@@ -240,6 +240,14 @@ header_names! {
     CAPSULE_PROTOCOL = "capsule-protocol";
 }
 
+// The 419 status code of draft-ietf-httpbis-pre-denied-01 and the
+// request field it answers, which WHATWG Fetch defines.
+header_names! {
+    /// `sec-purpose` (WHATWG Fetch, "`Sec-Purpose` header"): the purpose of
+    /// a request, such as `prefetch`.
+    SEC_PURPOSE = "sec-purpose";
+}
+
 impl HeaderName {
     /// A name from a static string, for constants.
     ///

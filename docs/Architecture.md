@@ -755,6 +755,19 @@ the `whitetext` crate re-exports:
 `Method::QUERY` is not behind `query`: a registered method's safety and
 idempotence (RFC 9110 §16.1) do not depend on the features of a build, so
 the client retries a QUERY request like any idempotent one in every build.
+## Internet-Drafts
+
+Some HTTP extensions are implemented from Internet-Drafts of the HTTP
+working group, each pinned to one revision: when a newer revision or the
+RFC changes the protocol, the module follows it in a change of its own.
+They follow the same split as the RFCs: a sans-I/O module behind a Cargo
+feature of the same name, off by default and passed through by
+`whitetext`, then what the client and the server do with it.
+
+| Feature | Draft | Sans-I/O | Tokio (`whitetext`) | Status |
+|---|---|---|---|---|
+| `pre-denied` | draft-ietf-httpbis-pre-denied-01 | `pre_denied` in `whitetext-core`: `StatusCode::PURPOSE_DECLINED` (419, always available), the `Sec-Purpose` field of WHATWG Fetch (an Item whose value is a Token, with parameters such as `prerender`), the 419 head with `Cache-Control: no-store`, which parties may send it | Planned | Sans-I/O done |
+
 ## Security (`whitetext-security`)
 
 `whitetext-security` holds the HTTP security mechanisms without I/O: it

@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the 419 (Purpose Declined) status code of
+  draft-ietf-httpbis-pre-denied-01 (`StatusCode::PURPOSE_DECLINED`) and, with
+  the new `pre-denied` feature, `pre_denied`: the `Sec-Purpose` request field
+  of WHATWG Fetch (`Purpose`, `mark_prefetch`), the 419 response head with
+  `Cache-Control: no-store` (`declined`), and `discards_content` for
+  recipients. `whitetext` passes the feature through.
 - CI: the unit tests, with every feature set, also run against musl libc in
   Alpine Linux containers on x86-64, aarch64 and riscv64 (cross-built and
   run under QEMU), with the MSRV and stable (`scripts/ci/alpine.sh`,
