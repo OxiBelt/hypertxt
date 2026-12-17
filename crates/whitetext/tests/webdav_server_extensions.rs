@@ -17,7 +17,9 @@ use whitetext::webdav::xml::{Element, Name};
 use whitetext::webdav::{
     DavClient, DavError, Depth, FileSystem, MultiStatus, Outcome, PropFind, PropPatch, property,
 };
-use whitetext::{Body, HeaderName, HeaderValue, Method, Request, RequestHead, StatusCode, Uri};
+use whitetext::{
+    Body, HeaderMap, HeaderName, HeaderValue, Method, Request, RequestHead, StatusCode, Uri,
+};
 
 /// A directory that is removed when dropped.
 struct Scratch(PathBuf);
@@ -276,14 +278,14 @@ async fn refuses_other_reports_and_infinite_depth() {
 
 impl Fixture {
     /// Sends `method` to `path` with `fields` and `body`; returns the
-    /// status, the `Preference-Applied` value and the body.
+    /// status, the response's fields and the body.
     async fn send(
         &self,
         method: Method,
         path: &str,
         fields: &[(&'static str, &str)],
         body: &str,
-    ) -> (StatusCode, Option<String>, String) {
+    ) -> (StatusCode, HeaderMap, String) {
         let uri = Uri::from_bytes(self.url(path).as_bytes()).unwrap();
         let mut request = Request::new(
             RequestHead::from_uri(method, uri),
@@ -297,13 +299,25 @@ impl Fixture {
         }
         let response = self.client.request(request).await.unwrap();
         let status = response.status();
-        let applied = response
-            .headers()
-            .get(HeaderName::from_static("preference-applied"))
-            .map(|v| v.to_str().unwrap().to_owned());
+        let headers = response.headers().clone();
         let body = response.body.collect().await.unwrap();
-        (status, applied, String::from_utf8(body).unwrap())
+        (status, headers, String::from_utf8(body).unwrap())
     }
+}
+
+/// The value of the field `name`, if any.
+fn field(headers: &HeaderMap, name: &'static str) -> Option<String> {
+    headers
+        .get(HeaderName::from_static(name))
+        .map(|v| v.to_str().unwrap().to_owned())
+}
+
+#[tokio::test]
+async fn options_lists_report() {
+    let fx = start().await;
+    let (code, headers, _) = fx.send(Method::OPTIONS, "/", &[], "").await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(field(&headers, "allow").unwrap().contains("REPORT"));
 }
 
 #[cfg(feature = "webdav-prefer")]
@@ -331,15 +345,18 @@ mod prefer {
         fx.dav.mkcol(&fx.url("/docs/"), None).await.unwrap();
         assert_eq!(fx.put("/docs/a.txt", b"a").await, StatusCode::CREATED);
 
-        let (code, applied, body) = fx
+        let (code, headers, body) = fx
             .send(Method::PROPFIND, "/docs/", &[("depth", "1")], PROPFIND)
             .await;
+
+        let applied = field(&headers, "preference-applied");
         assert_eq!(code, StatusCode::MULTI_STATUS);
         assert_eq!(applied, None);
         assert!(body.contains("404"));
 
         let fields = [("depth", "1"), ("prefer", "return=minimal, depth-noroot")];
-        let (code, applied, body) = fx.send(Method::PROPFIND, "/docs/", &fields, PROPFIND).await;
+        let (code, headers, body) = fx.send(Method::PROPFIND, "/docs/", &fields, PROPFIND).await;
+        let applied = field(&headers, "preference-applied");
         assert_eq!(code, StatusCode::MULTI_STATUS);
         assert_eq!(applied.as_deref(), Some("return=minimal, depth-noroot"));
         assert!(!body.contains("404"), "{body}");
@@ -353,9 +370,10 @@ mod prefer {
         ];
         let only_missing =
             r#"<D:propfind xmlns:D="DAV:"><D:prop><D:displayname/></D:prop></D:propfind>"#;
-        let (_, applied, body) = fx
+        let (_, headers, body) = fx
             .send(Method::PROPFIND, "/docs/", &fields, only_missing)
             .await;
+        let applied = field(&headers, "preference-applied");
         assert_eq!(applied.as_deref(), Some("return=minimal"));
         assert!(body.contains("/docs/") && body.contains("200 OK"), "{body}");
         assert!(!body.contains("404"), "{body}");
@@ -369,7 +387,8 @@ mod prefer {
         let request = r#"<D:expand-property xmlns:D="DAV:">
             <D:property name="getcontentlength"/></D:expand-property>"#;
         let fields = [("depth", "1"), ("prefer", "return=minimal, depth-noroot")];
-        let (code, applied, body) = fx.send(Method::REPORT, "/docs/", &fields, request).await;
+        let (code, headers, body) = fx.send(Method::REPORT, "/docs/", &fields, request).await;
+        let applied = field(&headers, "preference-applied");
         assert_eq!(code, StatusCode::MULTI_STATUS);
         assert_eq!(applied.as_deref(), Some("return=minimal, depth-noroot"));
         assert!(
@@ -386,16 +405,18 @@ mod prefer {
         let set = r#"<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop>
             <D:displayname>A</D:displayname></D:prop></D:set></D:propertyupdate>"#;
         let minimal = [("prefer", "return=minimal")];
-        let (code, applied, body) = fx.send(Method::PROPPATCH, "/a.txt", &minimal, set).await;
+        let (code, headers, body) = fx.send(Method::PROPPATCH, "/a.txt", &minimal, set).await;
+        let applied = field(&headers, "preference-applied");
         assert_eq!(code, StatusCode::NO_CONTENT);
         assert_eq!(applied.as_deref(), Some("return=minimal"));
         assert!(body.is_empty());
         // A failure still answers 207.
         let protected = r#"<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop>
             <D:getetag>x</D:getetag></D:prop></D:set></D:propertyupdate>"#;
-        let (code, applied, _) = fx
+        let (code, headers, _) = fx
             .send(Method::PROPPATCH, "/a.txt", &minimal, protected)
             .await;
+        let applied = field(&headers, "preference-applied");
         assert_eq!(code, StatusCode::MULTI_STATUS);
         assert_eq!(applied, None);
         // The client accepts both.
@@ -410,14 +431,16 @@ mod prefer {
     async fn put_returns_the_representation() {
         let fx = start().await;
         let fields = [("prefer", "return=representation")];
-        let (code, applied, body) = fx.send(Method::PUT, "/a.txt", &fields, "first").await;
+        let (code, headers, body) = fx.send(Method::PUT, "/a.txt", &fields, "first").await;
+        let applied = field(&headers, "preference-applied");
         assert_eq!(code, StatusCode::CREATED);
         assert_eq!(applied.as_deref(), Some("return=representation"));
         assert_eq!(body, "first");
         let (code, _, body) = fx.send(Method::PUT, "/a.txt", &fields, "second").await;
         assert_eq!(code, StatusCode::OK);
         assert_eq!(body, "second");
-        let (code, applied, body) = fx.send(Method::PUT, "/a.txt", &[], "third").await;
+        let (code, headers, body) = fx.send(Method::PUT, "/a.txt", &[], "third").await;
+        let applied = field(&headers, "preference-applied");
         assert_eq!(code, StatusCode::NO_CONTENT);
         assert_eq!((applied, body.as_str()), (None, ""));
     }
