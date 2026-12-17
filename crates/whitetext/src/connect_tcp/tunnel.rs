@@ -2,11 +2,11 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
-use whitetext_core::connect_tcp::{Decoder, Encoder, Event};
+use whitetext_core::connect_tcp::{Decoder, Encoder, Event, StreamError};
 
 use crate::error::{Error, ErrorKind};
 use crate::tunnel::{Reader, Transport, Writer};
@@ -66,6 +66,12 @@ pub struct TcpTunnel {
 
 /// The sending side of the data stream, shared by the two halves so that
 /// whichever sees the second `FINAL_DATA` closes it.
+///
+/// [`Shared::fins`] decides which: each half sets its bit once, and the
+/// half that sets the second one closes the stream. The sender sets
+/// [`SENT`] while it holds the lock, after its `FINAL_DATA` is written;
+/// the receiver sets [`RECEIVED`] and then waits for the lock, which the
+/// sender holds only briefly once its direction is over.
 struct Out {
     writer: Writer,
     encoder: Encoder,
@@ -73,10 +79,15 @@ struct Out {
     closed: bool,
 }
 
+/// [`Shared::fins`]: our `FINAL_DATA` is written.
+const SENT: u8 = 1;
+/// [`Shared::fins`]: the peer's `FINAL_DATA` arrived whole.
+const RECEIVED: u8 = 2;
+
 impl Out {
-    /// Closes the send stream cleanly once `FINAL_DATA` went both ways.
-    async fn close_if_done(&mut self, fin_received: bool) -> Result<(), Error> {
-        if self.closed || !fin_received || !self.encoder.is_finished() {
+    /// Closes the send stream cleanly: `FINAL_DATA` went both ways.
+    async fn close(&mut self) -> Result<(), Error> {
+        if self.closed {
             return Ok(());
         }
         self.closed = true;
@@ -102,8 +113,8 @@ impl Drop for Out {
 
 struct Shared {
     out: Mutex<Out>,
-    /// Whether the peer's `FINAL_DATA` arrived whole.
-    fin_received: AtomicBool,
+    /// Which `FINAL_DATA`s went: [`SENT`] and [`RECEIVED`].
+    fins: AtomicU8,
 }
 
 impl TcpTunnel {
@@ -116,7 +127,7 @@ impl TcpTunnel {
                 encoder: Encoder::new(),
                 closed: false,
             }),
-            fin_received: AtomicBool::new(false),
+            fins: AtomicU8::new(0),
         });
         Self {
             sender: TcpSender {
@@ -129,7 +140,7 @@ impl TcpTunnel {
                 pending: input,
                 pos: 0,
                 buf: Vec::new(),
-                done: false,
+                state: State::Open,
                 shared,
             },
         }
@@ -148,6 +159,12 @@ impl TcpTunnel {
     /// The next TCP payload: see [`TcpReceiver::recv`].
     pub async fn recv(&mut self) -> Option<Result<Vec<u8>, Error>> {
         self.receiver.recv().await
+    }
+
+    /// Waits until the data stream ends after the peer's `FINAL_DATA`:
+    /// see [`TcpReceiver::closed`].
+    pub async fn closed(&mut self) -> Result<(), Error> {
+        self.receiver.closed().await
     }
 
     /// Closes the tunnel abruptly, as a TCP RST does: see
@@ -218,14 +235,18 @@ impl TcpSender {
         if out.closed {
             return Err(ErrorKind::ConnectionClosed.into());
         }
-        if !out.encoder.is_finished() {
-            let mut buf = Vec::with_capacity(2);
-            out.encoder.encode_final_data(b"", &mut buf)?;
-            out.writer.write_all(&buf).await?;
-            out.writer.flush().await?;
+        if out.encoder.is_finished() {
+            return Ok(());
         }
-        let fin_received = self.shared.fin_received.load(Ordering::Acquire);
-        out.close_if_done(fin_received).await
+        let mut buf = Vec::with_capacity(2);
+        out.encoder.encode_final_data(b"", &mut buf)?;
+        out.writer.write_all(&buf).await?;
+        out.writer.flush().await?;
+        // The receiver closes the stream if its `FINAL_DATA` comes later.
+        if self.shared.fins.fetch_or(SENT, Ordering::AcqRel) & RECEIVED != 0 {
+            out.close().await?;
+        }
+        Ok(())
     }
 
     /// Closes the data stream abruptly, as a TCP RST does (§3.5): over
@@ -250,15 +271,30 @@ pub struct TcpReceiver {
     pending: Vec<u8>,
     pos: usize,
     buf: Vec<u8>,
-    done: bool,
+    state: State,
     shared: Arc<Shared>,
+}
+
+/// How far a [`TcpReceiver`] got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// Payload arrives.
+    Open,
+    /// The peer's `FINAL_DATA` arrived, and this half owes the clean
+    /// close of the stream: our `FINAL_DATA` went before it.
+    Closing,
+    /// The peer's `FINAL_DATA` arrived; the data stream may still carry
+    /// capsules of other types until it ends.
+    Finished,
+    /// The data stream ended or failed: nothing more is read.
+    Ended,
 }
 
 impl fmt::Debug for TcpReceiver {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TcpReceiver")
             .field("decoder", &self.decoder)
-            .field("done", &self.done)
+            .field("state", &self.state)
             .finish_non_exhaustive()
     }
 }
@@ -267,38 +303,87 @@ impl TcpReceiver {
     /// The next TCP payload, as it arrives, or `None` once the peer's
     /// `FINAL_DATA` arrived: it closed its direction, as with a TCP FIN.
     ///
-    /// A data stream that ends without `FINAL_DATA` or inside a capsule,
-    /// or carries payload after `FINAL_DATA`, fails with
-    /// [`ErrorKind::TcpStream`]; a reset HTTP/2 stream or TCP connection
-    /// with its error. Either means the payload may be cut short, as after
-    /// a TCP RST (§3.5, §3.5.1). After an error or the end, it returns
-    /// `None`.
+    /// A data stream that ends without `FINAL_DATA` or inside a capsule
+    /// fails with [`ErrorKind::TcpStream`]; a reset HTTP/2 stream or TCP
+    /// connection with its error. Either means the payload may be cut
+    /// short, as after a TCP RST (§3.5, §3.5.1). After an error, or once
+    /// `FINAL_DATA` arrived, it returns `None`: [`closed`](Self::closed)
+    /// then watches the rest of the data stream.
     ///
     /// It is cancel safe: in `tokio::select!`, no payload is lost when
     /// another branch completes first.
     pub async fn recv(&mut self) -> Option<Result<Vec<u8>, Error>> {
+        if self.state != State::Open {
+            return match self.state {
+                State::Closing => self.close().await.err().map(Err),
+                _ => None,
+            };
+        }
+        match self.next().await {
+            Ok(Some(payload)) => Some(Ok(payload)),
+            Ok(None) => self.close().await.err().map(Err),
+            Err(error) => Some(Err(error)),
+        }
+    }
+
+    /// Waits, after the peer's `FINAL_DATA`, until the data stream ends
+    /// (§3.5): `Ok` when it ends cleanly, once `FINAL_DATA` went both
+    /// ways, and the error when it is reset or carries TCP payload after
+    /// `FINAL_DATA` (§3.5.1), which an endpoint passes on as a TCP RST.
+    /// Before the peer's `FINAL_DATA` it fails with
+    /// [`ErrorKind::ConnectionClosed`] without reading; after an error or
+    /// the end of the data stream it returns `Ok`.
+    ///
+    /// It is cancel safe.
+    pub async fn closed(&mut self) -> Result<(), Error> {
+        match self.state {
+            State::Open => return Err(ErrorKind::ConnectionClosed.into()),
+            State::Closing => self.close().await?,
+            State::Finished | State::Ended => {}
+        }
+        if self.state == State::Ended {
+            return Ok(());
+        }
+        match self.next().await {
+            // The decoder refuses payload after `FINAL_DATA` already.
+            Ok(Some(_)) => Err(StreamError::DataAfterFin.into()),
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Closes the stream cleanly when this half owes it.
+    async fn close(&mut self) -> Result<(), Error> {
+        if self.state == State::Closing {
+            // The sender holds the lock only briefly once its
+            // `FINAL_DATA` is written.
+            let result = self.shared.out.lock().await.close().await;
+            self.state = State::Finished;
+            result?;
+        }
+        Ok(())
+    }
+
+    /// The next TCP payload, or `None` at the peer's `FINAL_DATA` and at
+    /// the clean end of the data stream after it.
+    async fn next(&mut self) -> Result<Option<Vec<u8>>, Error> {
         loop {
-            if self.done {
-                return None;
-            }
             match self.decoder.decode(&self.pending[self.pos..]) {
                 Ok((n, Some(Event::Data(payload)))) => {
                     let payload = payload.to_vec();
                     self.pos += n;
-                    return Some(Ok(payload));
+                    return Ok(Some(payload));
                 }
                 Ok((n, Some(Event::Fin))) => {
                     self.pos += n;
-                    self.done = true;
-                    self.shared.fin_received.store(true, Ordering::Release);
-                    // The sending half closes the stream when it finishes,
-                    // if it holds it now.
-                    if let Ok(mut out) = self.shared.out.try_lock()
-                        && let Err(error) = out.close_if_done(true).await
-                    {
-                        return Some(Err(error));
-                    }
-                    return None;
+                    // Whichever half sets the second bit closes the stream.
+                    let fins = self.shared.fins.fetch_or(RECEIVED, Ordering::AcqRel);
+                    self.state = if fins & SENT != 0 {
+                        State::Closing
+                    } else {
+                        State::Finished
+                    };
+                    return Ok(None);
                 }
                 // Capsules of other types are dropped (RFC 9297 §3.2).
                 Ok((n, Some(_))) => {
@@ -312,8 +397,8 @@ impl TcpReceiver {
                 // More bytes are needed.
                 Ok((_, None)) => {}
                 Err(error) => {
-                    self.done = true;
-                    return Some(Err(error.into()));
+                    self.state = State::Ended;
+                    return Err(error.into());
                 }
             }
             if self.pos > 0 {
@@ -323,18 +408,108 @@ impl TcpReceiver {
             match self.reader.read(&mut self.buf).await {
                 Ok(true) => self.pending.extend_from_slice(&self.buf),
                 Ok(false) => {
-                    self.done = true;
-                    return self
-                        .decoder
-                        .finish(self.pending.len())
-                        .err()
-                        .map(|e| Err(e.into()));
+                    self.state = State::Ended;
+                    return match self.decoder.finish(self.pending.len()) {
+                        Ok(()) => Ok(None),
+                        Err(error) => Err(error.into()),
+                    };
                 }
                 Err(error) => {
-                    self.done = true;
-                    return Some(Err(error));
+                    self.state = State::Ended;
+                    return Err(error);
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    use super::*;
+
+    /// A tunnel over a TCP connection, and the peer's end of it.
+    async fn pair() -> (TcpTunnel, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ours = TcpStream::connect(listener.local_addr().unwrap());
+        let (ours, theirs) = tokio::join!(ours, listener.accept());
+        let tunnel = TcpTunnel::new(Transport::Io(Box::new(ours.unwrap()), Vec::new()));
+        (tunnel, theirs.unwrap().0)
+    }
+
+    /// What the peer reads until the end, and whether it ended in a reset.
+    async fn read_all(peer: &mut TcpStream) -> (Vec<u8>, bool) {
+        let mut all = Vec::new();
+        let mut buf = [0; 64];
+        loop {
+            match peer.read(&mut buf).await {
+                Ok(0) => return (all, false),
+                Ok(n) => all.extend_from_slice(&buf[..n]),
+                Err(error) => {
+                    assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+                    return (all, true);
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn halves_in_separate_tasks_close_cleanly() {
+        for _ in 0..300 {
+            let (tunnel, mut peer) = pair().await;
+            peer.write_all(&[0x09, 0x00]).await.unwrap();
+            let (mut sender, mut receiver) = tunnel.split();
+            let finished = tokio::spawn(async move {
+                sender.finish().await.unwrap();
+                sender
+            });
+            let received = tokio::spawn(async move {
+                assert!(receiver.recv().await.is_none());
+                receiver
+            });
+            let (sender, receiver) = (finished.await.unwrap(), received.await.unwrap());
+            drop((sender, receiver));
+            assert_eq!(read_all(&mut peer).await, (vec![0x09, 0x00], false));
+        }
+    }
+
+    #[tokio::test]
+    async fn closed_reports_how_the_stream_ends() {
+        // Payload after `FINAL_DATA`.
+        let (mut tunnel, mut peer) = pair().await;
+        peer.write_all(&[0x09, 0x00, 0x08, 0x01, b'x'])
+            .await
+            .unwrap();
+        assert!(tunnel.closed().await.is_err(), "before FINAL_DATA");
+        assert!(tunnel.recv().await.is_none());
+        let error = tunnel.closed().await.unwrap_err();
+        assert!(
+            matches!(
+                error.kind(),
+                ErrorKind::TcpStream(StreamError::DataAfterFin)
+            ),
+            "{error:?}"
+        );
+
+        // A reset after `FINAL_DATA`.
+        let (mut tunnel, peer) = pair().await;
+        let mut peer = peer;
+        peer.write_all(&[0x09, 0x00]).await.unwrap();
+        assert!(tunnel.recv().await.is_none());
+        peer.set_zero_linger().unwrap();
+        drop(peer);
+        assert!(tunnel.closed().await.is_err());
+
+        // A clean end once `FINAL_DATA` went both ways.
+        let (mut tunnel, mut peer) = pair().await;
+        peer.write_all(&[0x09, 0x00]).await.unwrap();
+        assert!(tunnel.recv().await.is_none());
+        tunnel.finish().await.unwrap();
+        assert_eq!(read_all(&mut peer).await, (vec![0x09, 0x00], false));
+        drop(peer);
+        tunnel.closed().await.unwrap();
     }
 }

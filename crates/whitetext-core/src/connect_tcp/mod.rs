@@ -107,8 +107,9 @@ impl Token {
     }
 
     /// The token that `head` asks for, valid or not: the `:protocol` of an
-    /// extended `CONNECT`, or the first of the two that an HTTP/1.1
-    /// request lists in `Upgrade`.
+    /// extended `CONNECT`, or for an HTTP/1.1 request `connect-tcp` when
+    /// `Upgrade` lists it and otherwise `connect-tcp-12` when it lists
+    /// that. A request that lists both is malformed either way.
     pub fn of_request(head: &RequestHead) -> Option<Self> {
         Self::ALL
             .into_iter()
@@ -212,22 +213,37 @@ pub fn check_response(head: &ResponseHead, version: Version, token: Token) -> bo
 }
 
 /// Prepares a proxy's response to a CONNECT-TCP request over HTTP/1.x,
-/// where its method is the cacheable `GET` (§3.4.3): a heuristically
-/// cacheable status, such as 404 (Not Found) or 501 (Not Implemented),
-/// gets `Cache-Control: no-store` in place of any `Cache-Control` field.
-/// Leaves HTTP/2 responses, which answer `CONNECT`, alone. A proxy should
-/// attach no other caching fields.
+/// where its method is the cacheable `GET` (§3.4.3): it removes the
+/// caching fields (`Cache-Control`, `Expires`, `Pragma`, `Age`, `ETag`
+/// and `Last-Modified`), and a heuristically cacheable status, such as
+/// 404 (Not Found) or 501 (Not Implemented), gets `Cache-Control:
+/// no-store`. Leaves HTTP/2 responses, which answer `CONNECT`, alone.
 pub fn prepare_response(head: &mut ResponseHead, version: Version) {
-    if matches!(version, Version::Http10 | Version::Http11)
-        && HEURISTICALLY_CACHEABLE.contains(&head.status.as_u16())
-    {
-        head.headers.remove(HeaderName::CACHE_CONTROL);
+    if !matches!(version, Version::Http10 | Version::Http11) {
+        return;
+    }
+    for name in CACHING_FIELDS {
+        head.headers.remove(name);
+    }
+    if HEURISTICALLY_CACHEABLE.contains(&head.status.as_u16()) {
         head.headers.append(
             HeaderName::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),
         );
     }
 }
+
+/// The fields that a CONNECT-TCP response over HTTP/1.x does without
+/// (§3.4.3): those of caching (RFC 9111 §5) and of validation (RFC 9110
+/// §8.8).
+const CACHING_FIELDS: [HeaderName; 6] = [
+    HeaderName::CACHE_CONTROL,
+    HeaderName::EXPIRES,
+    HeaderName::PRAGMA,
+    HeaderName::AGE,
+    HeaderName::ETAG,
+    HeaderName::LAST_MODIFIED,
+];
 
 /// The response with which a server that offers only CONNECT-TCP refuses
 /// a classic `CONNECT` request, so that the client retries with the

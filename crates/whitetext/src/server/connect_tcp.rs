@@ -71,8 +71,11 @@ type Allow = Arc<dyn Fn(SocketAddr) -> bool + Send + Sync>;
 /// [`idle_timeout`](Self::idle_timeout) resets the other side (§3.5).
 ///
 /// An open TCP proxy lets anyone reach whatever the server reaches. By
-/// default it refuses the server's own loopback and link-local addresses
-/// (which include cloud metadata services), but not private networks:
+/// default it refuses loopback and link-local addresses (such as the
+/// metadata service at `169.254.169.254`), but not private networks, the
+/// server's other addresses, unique local IPv6 addresses (such as
+/// `fd00:ec2::254`) or the shared address space (such as
+/// `100.100.100.200`), where some clouds put their metadata services:
 /// restrict the destinations with [`allow`](Self::allow), the clients with
 /// authentication in front of it (§3.4.2, §6.2), and the number of tunnels
 /// per client where they could exhaust ports or memory (§6.1).

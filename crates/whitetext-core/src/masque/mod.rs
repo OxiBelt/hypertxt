@@ -309,7 +309,9 @@ pub(crate) fn is_success(head: &ResponseHead, version: Version, token: &str) -> 
                 && only_token(&head.headers, token)
                 && lists_upgrade(&head.headers)
         }
-        _ => head.status.is_success(),
+        Version::Http2 | Version::Http3 => head.status.is_success(),
+        // HTTP/1.0 has no upgrades, and a 2xx there opens no tunnel.
+        _ => false,
     };
     status && capsule::check_response(head).is_ok()
 }

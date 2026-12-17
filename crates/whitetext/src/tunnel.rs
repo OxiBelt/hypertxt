@@ -225,11 +225,9 @@ impl Writer {
             }
             Self::Tunnel(sender) => {
                 if let Some(sender) = sender.take() {
-                    #[cfg(feature = "h2")]
-                    sender.fail(crate::http2::reset_error(
-                        whitetext_h2::frame::ErrorCode::CONNECT_ERROR,
-                    ));
-                    #[cfg(not(feature = "h2"))]
+                    #[cfg(feature = "connect-tcp")]
+                    sender.fail(ErrorKind::TunnelAborted.into());
+                    #[cfg(not(feature = "connect-tcp"))]
                     drop(sender);
                 }
             }

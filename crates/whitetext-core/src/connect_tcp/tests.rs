@@ -243,6 +243,9 @@ fn responses() {
     let ok = ResponseHead::new(StatusCode::OK);
     assert!(!check_response(&ok, Version::Http11, Token::ConnectTcp));
     assert!(check_response(&ok, Version::Http2, Token::ConnectTcp));
+    // HTTP/1.0 has no upgrades: neither a 101 nor a 2xx opens a tunnel.
+    assert!(!check_response(&ok, Version::Http10, Token::ConnectTcp));
+    assert!(!check_response(&h1, Version::Http10, Token::ConnectTcp));
     for status in [StatusCode::NO_CONTENT, StatusCode::BAD_GATEWAY] {
         let head = ResponseHead::new(status);
         assert!(!check_response(&head, Version::Http2, Token::ConnectTcp));
@@ -261,7 +264,15 @@ fn http1_refusals_are_not_stored() {
         HeaderName::CACHE_CONTROL,
         HeaderValue::from_static("max-age=60"),
     );
+    not_found
+        .headers
+        .append(HeaderName::EXPIRES, HeaderValue::from_static("0"));
+    not_found
+        .headers
+        .append(HeaderName::ETAG, HeaderValue::from_static("\"a\""));
     prepare_response(&mut not_found, Version::Http11);
+    assert!(!not_found.headers.contains(HeaderName::EXPIRES));
+    assert!(!not_found.headers.contains(HeaderName::ETAG));
     let values: Vec<_> = not_found
         .headers
         .get_all(HeaderName::CACHE_CONTROL)
@@ -447,11 +458,15 @@ fn invalid_streams() {
     assert_eq!(decoder.decode(b"\x08\x00"), Err(StreamError::DataAfterFin));
     assert_eq!(decoder.decode(b""), Err(StreamError::DataAfterFin));
     assert_eq!(decoder.finish(0), Err(StreamError::DataAfterFin));
-    // A caller that stops before taking the Fin did not see the end.
+    // All of FINAL_DATA arrived: the end is clean even before the Fin
+    // event is taken, which comes from a call that consumes nothing.
     let mut decoder = Decoder::new(16);
     assert_eq!(decoder.decode(b"\x09\x01a"), Ok((2, None)));
     assert_eq!(decoder.decode(b"a"), Ok((1, Some(Event::Data(b"a")))));
-    assert_eq!(decoder.finish(0), Err(StreamError::Unfinished));
+    assert_eq!(decoder.finish(0), Ok(()));
+    assert_eq!(decoder.finish(1), Err(StreamError::Truncated));
+    assert_eq!(decoder.decode(b""), Ok((0, Some(Event::Fin))));
+    assert_eq!(decoder.finish(0), Ok(()));
 }
 
 #[test]

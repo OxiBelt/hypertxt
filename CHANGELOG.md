@@ -16,10 +16,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
   requests as a TCP proxy with destination filtering, address racing, a
   connect timeout, 100 (Continue) (`send_continue` turns it off for
   gateways that take it for the final response) and `Proxy-Status`;
-  `ErrorKind::TcpStream`. The HTTP/2 client and server now reset a stream
-  with `CONNECT_ERROR` when a tunnel body fails that way, and tunnels over
-  an HTTP/1.1 TCP connection keep access to the socket so that they can
-  reset it.
+  `ErrorKind::TcpStream` and `ErrorKind::TunnelAborted`. After a side
+  closed its direction, `TcpReceiver::closed` and the relay keep watching
+  it, so that a reset after a FIN or `FINAL_DATA`, or payload after
+  `FINAL_DATA`, is passed on at once. The HTTP/2 client and server now
+  reset a stream with `CONNECT_ERROR` when this side aborted a tunnel
+  (only then: a peer's `CONNECT_ERROR` does not cross hops), and tunnels
+  over an HTTP/1.1 TCP connection keep access to the socket so that they
+  can reset it.
 - `whitetext-core`: template-driven TCP proxying (CONNECT-TCP,
   draft-ietf-httpbis-connect-tcp-18) in the `connect_tcp` module and the
   `connect-tcp` feature (needs `capsule` and `uri-template`; off by
@@ -28,10 +32,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
   upgrade tokens (`Token`, `Protocol::CONNECT_TCP`), `check_request` and
   `check_response` for HTTP/1.1 and HTTP/2, the `DATA` and `FINAL_DATA`
   capsules with a streaming `Decoder` and an `Encoder`, `prepare_response`
-  (no caching of HTTP/1.1 refusals), `classic_connect_refusal` and
-  `suggests_connect_tcp`. `Target`, `TargetHost` and `TargetError` moved
-  to the crate-private module shared with `connect_udp`, which re-exports
-  them unchanged.
+  (no caching fields over HTTP/1.1, and `no-store` on refusals),
+  `classic_connect_refusal` and `suggests_connect_tcp`. `Target`,
+  `TargetHost` and `TargetError` moved to the crate-private module shared
+  with `connect_udp`, which re-exports them unchanged.
+  `connect_udp::check_response` and `connect_ip::check_response` no longer
+  accept a 2xx response over HTTP/1.0, which has no upgrades.
 - Docker end-to-end tests: CONNECT-TCP scenarios (`tests/e2e/proxy.py`)
   for `http1` and `h2c`. `whitetext-e2e tcp-client` opens a TCP tunnel
   through `whitetext-e2e proxy-server` (`server::TcpProxy`) to a TCP echo,
