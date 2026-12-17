@@ -6,7 +6,6 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
-<<<<<<< HEAD
 - `whitetext-core`: CardDAV (RFC 6352) in the `carddav` module and the
   `carddav` feature (passed on by `whitetext`, enables `webdav` and
   `vcard`), its protocol elements without I/O: the `CARDDAV:` names, the
@@ -29,28 +28,6 @@ published crate of the workspace (docs/Maintenance.md#releases).
   with CRLF and 75-octet folding (line breaks of values escaped); text,
   list and compound values. The text helpers of `icalendar` are now
   shared with it.
-- `whitetext-core`: CalDAV (RFC 4791) in the `caldav` module and the
-  `caldav` feature (passed on by `whitetext`, enables `webdav` and
-  `icalendar`), its protocol elements without I/O: `Method::MKCALENDAR`,
-  the `CALDAV:` names, the collection and principal properties with typed
-  values, the preconditions (with `SupportedFilter`), the `MKCALENDAR`,
-  `calendar-query`, `calendar-multiget` and `free-busy-query` bodies with
-  the `calendar-data` a request asks for, query `Filter`s whose invalid
-  forms are reported as `valid-filter` apart from malformed XML, the
-  calendar data of responses, and `validate_object` for the rules of
-  §4.1. On calendar data: `Filter::matches` evaluates filters (§9.7, the
-  time ranges of §9.9 on every recurrence instance, `VTODO` without dates,
-  `VFREEBUSY` periods, `VALARM` triggers with repetitions, substring text
-  matches with `i;ascii-casemap` and `i;octet`, and
-  `Filter::unsupported_collation` for the `supported-collation`
-  precondition), `CalendarDataRequest::shape` returns the parts a request
-  asks for (`comp` selection with `novalue`, `expand` into UTC instances,
-  `limit-recurrence-set`, `limit-freebusy-set`) and `FreeBusy` computes the
-  `VFREEBUSY` of a `free-busy-query` (busy types from `TRANSP` and
-  `STATUS`, stored `FREEBUSY` periods, coalesced and clipped), all within
-  one `EvalBudget` of steps and instances that charges the bytes read,
-  compared and written, output included (`EvalError::Exhausted` past it).
-=======
 - `whitetext-core`: CalDAV (RFC 4791) in the `caldav` module and the `caldav`
   feature (passed on by `whitetext`, enables `webdav` and `icalendar`), its
   protocol elements without I/O: `Method::MKCALENDAR`, the `CALDAV:` names, the
@@ -69,13 +46,16 @@ published crate of the workspace (docs/Maintenance.md#releases).
   instances, `limit-recurrence-set`, `limit-freebusy-set`) and `FreeBusy`
   computes the `VFREEBUSY` of a `free-busy-query` (busy types from `TRANSP` and
   `STATUS`, stored `FREEBUSY` periods, coalesced and clipped, at most 100 000
-  kept by default), all within one `EvalBudget` per report of steps, instances
-  and output bytes (16 MiB by default; `take` and `restore` cap each calendar
-  object within it) that charges the bytes read and compared and the output
-  written (`EvalError::Exhausted` past it). Time ranges without an end are
-  tested over growing windows that stop at the first instances that pass, and
-  the alarms of a recurrence set share one expansion.
->>>>>>> claude/project-thread-vsw92g-caldav-eval
+  kept by default), all within an `EvalBudget` of steps, instances and output
+  bytes that charges the bytes read and compared and the output written
+  (`EvalError::Exhausted` past it): `EvalBudget::for_report` for a report
+  (`PER_OBJECT` for each calendar object, at most `REPORT_MAX`), of which
+  each object takes a share capped at `EvalBudget::DEFAULT` with `take` and
+  gives back the rest with `restore`. Time ranges without an end test the
+  recurrence sets whose rules have no end, and their alarms, over
+  consecutive growing windows, each expanded once, that stop when every
+  component has a passing instance or all its instances; other sets are
+  expanded once, and the alarms of a recurrence set share one expansion.
 - `whitetext-core`: the iCalendar data format (RFC 5545) in the `icalendar`
   module and the `icalendar` feature (passed on by `whitetext`): components
   and properties parsed from content lines (unfolding, also inside UTF-8

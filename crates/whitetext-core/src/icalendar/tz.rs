@@ -844,6 +844,12 @@ impl<'a> Converter<'a> {
         )))
     }
 
+    /// The [`TimeZone::spread`] of `zone`, 0 for UTC, its `TZID` looked
+    /// up as for a conversion.
+    pub(crate) fn spread(&mut self, zone: &Zone) -> Result<i64, TzError> {
+        Ok(self.zone(zone)?.map_or(0, |(tz, _, _)| tz.spread()))
+    }
+
     /// The offset of `zone` at the instant `utc`.
     pub(crate) fn offset_at(&mut self, zone: &Zone, utc: i64) -> Result<UtcOffset, TzError> {
         match self.zone(zone)? {
