@@ -194,10 +194,10 @@ idempotence of the methods).
 | Quotas | RFC 4331 | Done (sans-I/O, client, server) |
 | Ordered collections | RFC 3648 | Done (sans-I/O, client) |
 | Redirect references | RFC 4437 | Done (sans-I/O, client) |
-| `SEARCH` | RFC 5323 | Done (sans-I/O, client) |
+| `SEARCH` | RFC 5323 | Done (sans-I/O, client, server) |
 | Access control | RFC 3744 | Done (sans-I/O, client) |
 | Versioning | RFC 3253 | Done (sans-I/O, client) |
-| Client and server | `webdav::DavClient` and `webdav::FileSystem` for the extensions | Client done; server in progress |
+| Client and server | `webdav::DavClient` and `webdav::FileSystem` for the extensions | Client done; server done for reports, preferences, extended `MKCOL`, quotas, `POST` and `SEARCH` (ordering, redirect references, access control and versioning need state the file system server does not keep) |
 | Fuzzing and end-to-end tests | Fuzz targets for the new bodies and fields, Docker scenarios | Planned |
 
 ## HTTP/3

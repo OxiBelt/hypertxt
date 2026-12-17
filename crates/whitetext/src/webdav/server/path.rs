@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
+use whitetext_core::uri::Reference;
 use whitetext_core::webdav::SimpleRef;
 
 /// The prefix of the server's temporary files, which requests cannot
@@ -152,6 +153,35 @@ pub(super) fn local(reference: &SimpleRef, authority: Option<&str>) -> Option<Da
         return None;
     }
     DavPath::parse(uri.path_and_query().as_str())
+}
+
+/// A request URI, against which the `DAV:href`s of a request body
+/// resolve.
+pub(super) struct Base {
+    base: Option<Reference>,
+    /// The request's authority, or a stand-in that matches nothing a
+    /// client can name when it sent none.
+    authority: String,
+}
+
+impl Base {
+    /// The request URI of a request for `href` with `authority`.
+    pub(super) fn new(authority: Option<&str>, href: &str) -> Self {
+        let authority = authority.unwrap_or("authority.invalid").to_owned();
+        let base = Reference::parse(format!("http://{authority}{href}").as_bytes()).ok();
+        Self { base, authority }
+    }
+
+    /// The path of a reference to this server, resolved against the
+    /// request URI and with dot segments removed; `None` for another
+    /// server's resource or a path the server refuses.
+    pub(super) fn resolve(&self, href: &str) -> Option<DavPath> {
+        let reference = Reference::parse(href.trim().as_bytes()).ok()?;
+        let target = reference.resolve(self.base.as_ref()?).ok()?.to_string();
+        let target = target.split('#').next()?;
+        let simple = SimpleRef::parse(target.as_bytes()).ok()?;
+        local(&simple, Some(&self.authority))
+    }
 }
 
 /// Decodes percent-encodings; `None` for a bad encoding or text that is

@@ -3,16 +3,13 @@
 use std::fs::Metadata;
 use std::sync::Arc;
 
-use whitetext_core::uri::Reference;
 use whitetext_core::webdav::report::{
     EXPAND_PROPERTY, ExpandProperty, PropertySource, SUPPORTED_REPORT, parse_request,
 };
 use whitetext_core::webdav::xml::Name;
-use whitetext_core::webdav::{
-    Condition, Depth, MultiStatus, Outcome, PropFind, PropStat, SimpleRef,
-};
+use whitetext_core::webdav::{Condition, Depth, MultiStatus, Outcome, PropFind, PropStat};
 
-use super::path::{self, DavPath};
+use super::path::{Base, DavPath};
 use super::prefer::{self, Wanted};
 use super::props::{Costly, multistatus};
 use super::{Exchange, Found, Inner, error, status};
@@ -121,41 +118,24 @@ impl Inner {
 struct Source<'a> {
     inner: &'a Inner,
     /// The request URI, against which references resolve.
-    base: Option<Reference>,
-    /// The request's authority, or a stand-in that matches nothing a
-    /// client can name when it sent none.
-    authority: String,
+    base: Base,
     /// Computed when first needed, on this blocking thread.
     costly: Costly,
 }
 
 impl<'a> Source<'a> {
     fn new(inner: &'a Inner, authority: Option<&str>, href: &str) -> Self {
-        let authority = authority.unwrap_or("authority.invalid").to_owned();
-        let base = Reference::parse(format!("http://{authority}{href}").as_bytes()).ok();
         Self {
             inner,
-            base,
-            authority,
+            base: Base::new(authority, href),
             costly: Costly::default(),
         }
-    }
-
-    /// The path of a `DAV:href` of this server, resolved against the
-    /// request URI and with dot segments removed; `None` for another
-    /// server's resource or a path the server refuses.
-    fn resolve(&self, href: &str) -> Option<DavPath> {
-        let reference = Reference::parse(href.trim().as_bytes()).ok()?;
-        let target = reference.resolve(self.base.as_ref()?).ok()?.to_string();
-        let target = target.split('#').next()?;
-        let simple = SimpleRef::parse(target.as_bytes()).ok()?;
-        path::local(&simple, Some(&self.authority))
     }
 }
 
 impl PropertySource for Source<'_> {
     fn properties(&mut self, href: &str, names: &[Name]) -> Option<Vec<PropStat>> {
-        let path = self.resolve(href)?;
+        let path = self.base.resolve(href)?;
         let metadata = self.inner.metadata_blocking(&path)?;
         let request = PropFind::Prop(names.to_vec());
         let response = self

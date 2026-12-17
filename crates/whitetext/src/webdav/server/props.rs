@@ -243,6 +243,10 @@ fn is_on_request(name: &Name) -> bool {
     if super::add_member::is_add_member_property(name) {
         return true;
     }
+    #[cfg(feature = "webdav-search")]
+    if *name == whitetext_core::webdav_search::SUPPORTED_QUERY_GRAMMAR_SET {
+        return true;
+    }
     *name == SUPPORTED_REPORT_SET
 }
 
@@ -294,7 +298,15 @@ impl Inner {
             }
             names.push(SUPPORTED_LIVE_PROPERTY_SET);
         }
-        #[cfg(not(any(feature = "webdav-quota", feature = "webdav-add-member")))]
+        #[cfg(feature = "webdav-search")]
+        if metadata.is_dir() {
+            names.push(whitetext_core::webdav_search::SUPPORTED_QUERY_GRAMMAR_SET);
+        }
+        #[cfg(not(any(
+            feature = "webdav-quota",
+            feature = "webdav-add-member",
+            feature = "webdav-search"
+        )))]
         let _ = metadata;
         names
     }
@@ -332,8 +344,19 @@ impl Inner {
                 values.push(supported_live_property_set(&names));
             }
         }
+        #[cfg(feature = "webdav-search")]
+        {
+            use whitetext_core::webdav_search::{
+                BASICSEARCH, SUPPORTED_QUERY_GRAMMAR_SET, SupportedQueryGrammarSet,
+            };
+            if metadata.is_dir() && wanted.contains(&SUPPORTED_QUERY_GRAMMAR_SET) {
+                values.push(SupportedQueryGrammarSet(vec![BASICSEARCH]).to_element());
+            }
+        }
         #[cfg(not(feature = "webdav-add-member"))]
-        let _ = (path, metadata);
+        let _ = path;
+        #[cfg(not(any(feature = "webdav-add-member", feature = "webdav-search")))]
+        let _ = metadata;
         values
     }
 }

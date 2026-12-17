@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`webdav-search`): `webdav::FileSystem` answers `SEARCH`
+  with `DAV:basicsearch` over its tree and the query schema of the
+  grammar (RFC 5323), and advertises it in `DASL` and
+  `DAV:supported-query-grammar-set`.
 - `whitetext` (`webdav-add-member`): `webdav::FileSystem` answers `POST`
   to a collection by storing a new member named after the `Slug` field
   (RFC 5995), and reports `DAV:add-member` and

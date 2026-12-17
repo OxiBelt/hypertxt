@@ -13,6 +13,8 @@ mod props;
 #[cfg(feature = "webdav-quota")]
 mod quota;
 mod report;
+#[cfg(feature = "webdav-search")]
+mod search;
 mod transfer;
 
 use std::fs::Metadata;
@@ -49,6 +51,8 @@ fn allow() -> HeaderValue {
     );
     #[cfg(feature = "webdav-add-member")]
     methods.push_str(", POST");
+    #[cfg(feature = "webdav-search")]
+    methods.push_str(", SEARCH");
     HeaderValue::from_vec(methods.into_bytes()).unwrap_or(HeaderValue::from_static("OPTIONS"))
 }
 
@@ -125,6 +129,10 @@ fn allow() -> HeaderValue {
 /// new member (RFC 5995), named after the `Slug` field when that makes a
 /// usable, free name and by the server otherwise, and answers 201
 /// (Created) with its `Location`.
+///
+/// With the `webdav-search` feature `SEARCH` evaluates `DAV:basicsearch`
+/// queries (RFC 5323) over the properties `DAV:allprop` reports of the
+/// resources in their scopes, reading at most 100 000 resources.
 ///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
@@ -345,6 +353,8 @@ impl Inner {
             m if m == Method::REPORT => self.clone().report(exchange).await,
             #[cfg(feature = "webdav-add-member")]
             m if m == Method::POST => self.post(exchange).await,
+            #[cfg(feature = "webdav-search")]
+            m if m == Method::SEARCH => self.search(exchange).await,
             _ => Err(status(StatusCode::METHOD_NOT_ALLOWED)),
         };
         let mut response = result.unwrap_or_else(|response| response);
@@ -359,6 +369,11 @@ impl Inner {
         let mut response = status(StatusCode::OK);
         let headers = response.headers_mut();
         headers.insert(HeaderName::DAV, compliance());
+        #[cfg(feature = "webdav-search")]
+        headers.insert(
+            HeaderName::DASL,
+            HeaderValue::from_static("<DAV:basicsearch>"),
+        );
         headers.insert(ALLOW_FIELD, allow());
         response
     }

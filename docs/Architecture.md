@@ -771,6 +771,13 @@ an extension sits in a module of its own behind the extension's feature:
 | `webdav-mkcol` | Extended `MKCOL` with a `DAV:mkcol` body (other XML roots and bodies declared as something else 415): dead properties set on the new collection all or none, the collection removed again when they do not fit (507); a resource type other than a plain collection (403 `DAV:valid-resourcetype`) or a live property (403 `DAV:cannot-modify-protected-property`) refused before anything is created, with a `DAV:mkcol-response` body; `extended-mkcol` in the `DAV` field |
 | `webdav-quota` | `FileSystem::with_quota`, a limit on the total size of the tree's files; every collection reports the usage of the whole tree in `DAV:quota-used-bytes` and, with a quota, the space left in `DAV:quota-available-bytes` (both left out of `DAV:allprop`, protected); `PUT` (declared and streamed lengths, a replaced file counted as freed) and `COPY` beyond the quota get 507 with `DAV:quota-not-exceeded`; the usage is counted anew, off the runtime's threads, for each request that needs it, over at most a million entries (507 beyond); concurrent writes are each checked against the usage before them |
 | `webdav-add-member` | `POST` to a collection, whose own URI is its `DAV:add-member` (left out of `DAV:allprop`): the body is stored as a new member named after the `Slug` field when it makes a usable name (numbered `-2`, `-3` before the extension when taken), else a name the server makes up, with 201 and `Location`; the name is taken with an empty file first, so concurrent `POST`s never share one, and the stored body replaces it, within the `PUT` size limit and the quota; `POST` to a file 405; `DAV:supported-live-property-set` on every resource (RFC 5995 §3.2.1) |
+| `webdav-search` | `SEARCH` with `DAV:basicsearch` over one or more scopes of the server (relative ones resolved against the request URI; others, missing ones and `DAV:include-versions` 409 with `DAV:search-scope-valid`), depth 0, 1 or infinity, each resource once; queries see the properties of `DAV:allprop`, are sorted and limited as asked, and stop after 100 000 resources with 507 for the search arbiter (RFC 5323 §2.3.1); `DAV:contains` and other grammars 422; the query schema (`DAV:query-schema-discovery`) types the length and dates; `DASL` in `OPTIONS` and `DAV:supported-query-grammar-set` on collections |
+
+`FileSystem` does not serve ordered collections, redirect references,
+access control or versioning: they need state beside the files (member
+orders, reference resources, ACLs and principals, version histories)
+that a server of a plain directory tree does not keep. Applications that
+need them build their server on the sans-I/O modules.
 
 ## Caching extensions
 
