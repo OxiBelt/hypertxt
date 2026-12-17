@@ -1,5 +1,7 @@
 //! A WebDAV server of a directory tree.
 
+#[cfg(feature = "webdav-add-member")]
+mod add_member;
 mod dead;
 mod files;
 mod locks;
@@ -39,10 +41,16 @@ const LAST_MODIFIED: HeaderName = HeaderName::from_static("last-modified");
 const CONTENT_RANGE: HeaderName = HeaderName::from_static("content-range");
 
 /// The methods the server answers, for `Allow`.
-const ALLOW: HeaderValue = HeaderValue::from_static(
-    "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK, \
-     REPORT",
-);
+fn allow() -> HeaderValue {
+    #[allow(unused_mut)]
+    let mut methods = String::from(
+        "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK, \
+         REPORT",
+    );
+    #[cfg(feature = "webdav-add-member")]
+    methods.push_str(", POST");
+    HeaderValue::from_vec(methods.into_bytes()).unwrap_or(HeaderValue::from_static("OPTIONS"))
+}
 
 /// A WebDAV server of a directory tree (RFC 4918 classes 1 and 2): a
 /// [`Service`] that maps request paths to files under a root directory.
@@ -112,6 +120,11 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// With the `webdav-quota` feature collections report the size of the
 /// tree's files in `DAV:quota-used-bytes` (RFC 4331), and a quota set
 /// with [`FileSystem::with_quota`] limits it.
+///
+/// With the `webdav-add-member` feature a `POST` to a collection stores a
+/// new member (RFC 5995), named after the `Slug` field when that makes a
+/// usable, free name and by the server otherwise, and answers 201
+/// (Created) with its `Location`.
 ///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
@@ -330,20 +343,23 @@ impl Inner {
             m if m == Method::LOCK => self.lock(exchange).await,
             m if m == Method::UNLOCK => self.unlock(exchange).await,
             m if m == Method::REPORT => self.clone().report(exchange).await,
-            _ => {
-                let mut response = status(StatusCode::METHOD_NOT_ALLOWED);
-                response.headers_mut().insert(ALLOW_FIELD, ALLOW);
-                Ok(response)
-            }
+            #[cfg(feature = "webdav-add-member")]
+            m if m == Method::POST => self.post(exchange).await,
+            _ => Err(status(StatusCode::METHOD_NOT_ALLOWED)),
         };
-        result.unwrap_or_else(|response| response)
+        let mut response = result.unwrap_or_else(|response| response);
+        // Every 405 says what the server answers (RFC 9110 §15.5.6).
+        if response.status() == StatusCode::METHOD_NOT_ALLOWED {
+            response.headers_mut().insert(ALLOW_FIELD, allow());
+        }
+        response
     }
 
     fn options(&self) -> Response<Body> {
         let mut response = status(StatusCode::OK);
         let headers = response.headers_mut();
         headers.insert(HeaderName::DAV, compliance());
-        headers.insert(ALLOW_FIELD, ALLOW);
+        headers.insert(ALLOW_FIELD, allow());
         response
     }
 

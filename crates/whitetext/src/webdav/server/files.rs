@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use whitetext_core::webdav::Write;
+use whitetext_core::webdav::{IfHeader, Write};
 
 use super::path::{self, DavPath, TEMPORARY};
 use super::prefer::{self, Wanted};
@@ -115,6 +115,59 @@ impl Inner {
             Write::Content
         };
         self.check_locks(conditions.as_ref(), &[(&exchange.path, write)])?;
+        let allowance = self.allowance_for(replaced, declared).await?;
+        self.store(
+            &exchange.path,
+            exchange.body,
+            conditions.as_ref(),
+            write,
+            allowance,
+        )
+        .await?;
+        if created {
+            // A new resource has no dead properties of an old one.
+            self.dead().remove_tree(&exchange.path);
+        }
+        Ok(self.stored(&exchange.path, created, wanted).await)
+    }
+
+    /// The answer to a write that stored the file of `path`: 201
+    /// (Created) or 204 (No Content) with its entity tag, or the file
+    /// itself if the request prefers `return=representation`.
+    pub(super) async fn stored(
+        &self,
+        path: &DavPath,
+        created: bool,
+        wanted: Wanted,
+    ) -> Response<Body> {
+        let target = path.file(&self.root);
+        if wanted.representation
+            && let Some(response) = representation(&target, path, created).await
+        {
+            return response;
+        }
+        let code = if created {
+            StatusCode::CREATED
+        } else {
+            StatusCode::NO_CONTENT
+        };
+        let mut response = status(code);
+        if let Ok(metadata) = tokio::fs::metadata(&target).await {
+            response
+                .headers_mut()
+                .insert(ETAG_FIELD, header(etag(&metadata)));
+        }
+        response
+    }
+
+    /// How many bytes a write that replaces `replaced` bytes may store
+    /// under the quota, `None` without one; 507 (Insufficient Storage)
+    /// with `DAV:quota-not-exceeded` if the `declared` length is more.
+    pub(super) async fn allowance_for(
+        &self,
+        replaced: u64,
+        declared: Option<u64>,
+    ) -> Result<Option<u64>, Response<Body>> {
         #[cfg(feature = "webdav-quota")]
         let allowance = self.allowance(replaced).await?;
         #[cfg(not(feature = "webdav-quota"))]
@@ -128,7 +181,21 @@ impl Inner {
         {
             return Err(quota_exceeded());
         }
-        let target = exchange.path.file(&self.root);
+        Ok(allowance)
+    }
+
+    /// Writes `body` to a temporary file next to the file of `path` and
+    /// renames it to that file, checking the locks of `write` again
+    /// first, since a lock may have come while the body arrived.
+    pub(super) async fn store(
+        &self,
+        path: &DavPath,
+        body: Body,
+        conditions: Option<&IfHeader>,
+        write: Write,
+        allowance: Option<u64>,
+    ) -> Result<(), Response<Body>> {
+        let target = path.file(&self.root);
         let file = temporary_name(&target);
         // A new file only, so that nothing planted at the name is followed.
         let out = tokio::fs::OpenOptions::new()
@@ -139,41 +206,18 @@ impl Inner {
             .map_err(io_error)?;
         // Removed if the request fails or is dropped before the rename.
         let mut temporary = Temporary(Some(file.clone()));
-        let written = match self.write(out, exchange.body, allowance).await {
-            // Checked again, since a lock may have come while the body
-            // arrived.
-            Ok(()) => match self.check_locks(conditions.as_ref(), &[(&exchange.path, write)]) {
+        let written = match self.write(out, body, allowance).await {
+            Ok(()) => match self.check_locks(conditions, &[(path, write)]) {
                 Ok(()) => tokio::fs::rename(&file, &target).await.map_err(io_error),
                 Err(response) => Err(response),
             },
             Err(response) => Err(response),
         };
         temporary.0 = None;
-        if let Err(response) = written {
+        if written.is_err() {
             let _ = tokio::fs::remove_file(&file).await;
-            return Err(response);
         }
-        if created {
-            // A new resource has no dead properties of an old one.
-            self.dead().remove_tree(&exchange.path);
-        }
-        if wanted.representation
-            && let Some(response) = representation(&target, &exchange.path, created).await
-        {
-            return Ok(response);
-        }
-        let code = if created {
-            StatusCode::CREATED
-        } else {
-            StatusCode::NO_CONTENT
-        };
-        let mut response = status(code);
-        if let Ok(metadata) = tokio::fs::metadata(&target).await {
-            response
-                .headers_mut()
-                .insert(ETAG_FIELD, header(etag(&metadata)));
-        }
-        Ok(response)
+        written
     }
 
     /// Writes `body` to `out`: 413 (Content Too Large) beyond the largest
@@ -321,7 +365,7 @@ pub(super) struct Member {
 }
 
 /// A temporary file, removed when dropped unless taken.
-struct Temporary(Option<PathBuf>);
+pub(super) struct Temporary(pub(super) Option<PathBuf>);
 
 impl Drop for Temporary {
     fn drop(&mut self) {

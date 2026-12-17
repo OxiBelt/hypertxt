@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`webdav-add-member`): `webdav::FileSystem` answers `POST`
+  to a collection by storing a new member named after the `Slug` field
+  (RFC 5995), and reports `DAV:add-member` and
+  `DAV:supported-live-property-set`. Every 405 answer of the server now
+  carries `Allow`.
 - `whitetext` (`webdav-quota`): `webdav::FileSystem::with_quota` limits the
   total size of the tree's files, refusing `PUT` and `COPY` beyond it with
   507 and `DAV:quota-not-exceeded`, and collections report

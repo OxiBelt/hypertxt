@@ -239,6 +239,10 @@ fn is_on_request(name: &Name) -> bool {
     if super::quota::is_quota_property(name) {
         return true;
     }
+    #[cfg(feature = "webdav-add-member")]
+    if super::add_member::is_add_member_property(name) {
+        return true;
+    }
     *name == SUPPORTED_REPORT_SET
 }
 
@@ -281,7 +285,16 @@ impl Inner {
         let mut names = vec![SUPPORTED_REPORT_SET];
         #[cfg(feature = "webdav-quota")]
         names.extend(self.quota_names(metadata));
-        #[cfg(not(feature = "webdav-quota"))]
+        #[cfg(feature = "webdav-add-member")]
+        {
+            use super::add_member::SUPPORTED_LIVE_PROPERTY_SET;
+            use whitetext_core::webdav_add_member::ADD_MEMBER;
+            if metadata.is_dir() {
+                names.push(ADD_MEMBER);
+            }
+            names.push(SUPPORTED_LIVE_PROPERTY_SET);
+        }
+        #[cfg(not(any(feature = "webdav-quota", feature = "webdav-add-member")))]
         let _ = metadata;
         names
     }
@@ -295,7 +308,6 @@ impl Inner {
         wanted: &[Name],
         costly: &Costly,
     ) -> Vec<Element> {
-        let _ = path;
         let mut values = Vec::new();
         if wanted.contains(&SUPPORTED_REPORT_SET) {
             values.push(SupportedReportSet(vec![EXPAND_PROPERTY]).to_element());
@@ -303,7 +315,25 @@ impl Inner {
         #[cfg(feature = "webdav-quota")]
         values.extend(self.quota_properties(metadata, wanted, costly));
         #[cfg(not(feature = "webdav-quota"))]
-        let _ = (metadata, costly);
+        let _ = costly;
+        #[cfg(feature = "webdav-add-member")]
+        {
+            use super::add_member::{
+                SUPPORTED_LIVE_PROPERTY_SET, add_member_property, supported_live_property_set,
+            };
+            use whitetext_core::webdav_add_member::ADD_MEMBER;
+            if metadata.is_dir() && wanted.contains(&ADD_MEMBER) {
+                values.push(add_member_property(path));
+            }
+            if wanted.contains(&SUPPORTED_LIVE_PROPERTY_SET) {
+                let mut names: Vec<Name> = live(metadata).iter().map(|p| p.name.clone()).collect();
+                names.extend([property::LOCKDISCOVERY, property::SUPPORTEDLOCK]);
+                names.extend(self.on_request_names(metadata));
+                values.push(supported_live_property_set(&names));
+            }
+        }
+        #[cfg(not(feature = "webdav-add-member"))]
+        let _ = (path, metadata);
         values
     }
 }

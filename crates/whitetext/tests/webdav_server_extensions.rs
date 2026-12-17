@@ -671,3 +671,125 @@ mod quota {
         assert!(matches!(refused, DavError::Partial(_)));
     }
 }
+
+#[cfg(feature = "webdav-add-member")]
+mod add_member {
+    use whitetext::webdav_add_member::ADD_MEMBER;
+
+    use super::*;
+
+    async fn content(fx: &Fixture, uri: &str) -> String {
+        let response = fx.client.get(uri).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        String::from_utf8(response.body.collect().await.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn adds_members_by_post() {
+        let fx = start().await;
+        fx.dav.mkcol(&fx.url("/inbox/"), None).await.unwrap();
+        let target = fx.dav.add_member_uri(&fx.url("/inbox/")).await.unwrap();
+        assert_eq!(target.as_deref(), Some(fx.url("/inbox/").as_str()));
+
+        // Named after the slug, then numbered, then made up.
+        let first = fx
+            .dav
+            .add_member(
+                &fx.url("/inbox/"),
+                "text/plain",
+                Body::full("one"),
+                Some("Note 1.txt"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(first, fx.url("/inbox/Note%201.txt"));
+        assert_eq!(content(&fx, &first).await, "one");
+        let second = fx
+            .dav
+            .add_member(
+                &fx.url("/inbox/"),
+                "text/plain",
+                Body::full("two"),
+                Some("Note 1.txt"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(second, fx.url("/inbox/Note%201-2.txt"));
+        let third = fx
+            .dav
+            .add_member(
+                &fx.url("/inbox/"),
+                "text/plain",
+                Body::full("three"),
+                Some("../x"),
+            )
+            .await
+            .unwrap();
+        assert!(third.starts_with(&fx.url("/inbox/")) && !third.contains(".."));
+        assert_eq!(content(&fx, &third).await, "three");
+        let fourth = fx
+            .dav
+            .post_member(&fx.url("/inbox/"), "text/plain", Body::full("4"), None)
+            .await
+            .unwrap();
+        assert_ne!(fourth, third);
+
+        // POST to a file, or to nothing.
+        let (code, headers, _) = fx.send(Method::POST, "/inbox/Note%201.txt", &[], "x").await;
+        assert_eq!(code, StatusCode::METHOD_NOT_ALLOWED);
+        assert!(field(&headers, "allow").unwrap().contains("POST"));
+        let (code, _, _) = fx.send(Method::POST, "/none/", &[], "x").await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn reports_the_live_properties() {
+        let fx = start().await;
+        assert_eq!(fx.put("/a.txt", b"a").await, StatusCode::CREATED);
+        let set = Name::dav("supported-live-property-set");
+        let found = fx
+            .dav
+            .properties(&fx.url("/"), &[ADD_MEMBER, set.clone()])
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 2);
+        let listed = |name: &'static str| find_text(&found[1], &Name::dav(name)).is_some();
+        assert!(listed("add-member") && listed("getetag") && listed("lockdiscovery"));
+        // Files have no Add-Member URI.
+        let found = fx
+            .dav
+            .properties(&fx.url("/a.txt"), &[ADD_MEMBER, set])
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        let all = fx
+            .dav
+            .propfind(
+                &fx.url("/"),
+                Depth::Zero,
+                &PropFind::AllProp { include: vec![] },
+            )
+            .await
+            .unwrap();
+        assert!(
+            properties(&all, "/", 200)
+                .iter()
+                .all(|p| p.name != ADD_MEMBER)
+        );
+    }
+
+    #[cfg(feature = "webdav-quota")]
+    #[tokio::test]
+    async fn keeps_to_the_quota() {
+        let fx = start_with(|fs| fs.with_quota(4)).await;
+        let refused = fx
+            .dav
+            .post_member(&fx.url("/"), "text/plain", Body::full("12345"), Some("a"))
+            .await
+            .unwrap_err();
+        assert_eq!(status_of(refused), 507);
+        // Nothing stays behind.
+        let resources = fx.dav.resources(&fx.url("/"), Depth::One).await.unwrap();
+        assert_eq!(resources.len(), 1);
+    }
+}
