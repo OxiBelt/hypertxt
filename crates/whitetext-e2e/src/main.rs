@@ -44,7 +44,9 @@
 //!   redirects, negotiation and caching ([`semantics`]);
 //! - `auth-client <protocol> <scheme> <url> <secret>` and
 //!   `auth-server <protocol> <port> <host>`: HTTP authentication
-//!   ([`auth`]).
+//!   ([`auth`]);
+//! - `cookie-client <protocol> <base>` and
+//!   `cookie-server <protocol> <port>`: cookies ([`cookies`]).
 //!
 //! The WebSocket capabilities are `ws` (RFC 6455 over HTTP/1.1) and
 //! `ws-h2c` (RFC 8441 over `h2c` with prior knowledge). Their client takes
@@ -54,6 +56,7 @@
 //! other requests like the `http/1.1` or `h2c` server.
 
 mod auth;
+mod cookies;
 mod fields;
 mod hints;
 mod proxy;
@@ -109,7 +112,9 @@ const USAGE: &str = "usage: whitetext-e2e <capabilities | version | \
                      semantics-client <protocol> <base> | \
                      semantics-server <protocol> <port> | \
                      auth-client <protocol> <scheme> <url> <secret> | \
-                     auth-server <protocol> <port> <host>>";
+                     auth-server <protocol> <port> <host> | \
+                     cookie-client <protocol> <base> | \
+                     cookie-server <protocol> <port>>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -221,6 +226,16 @@ fn main() -> ExitCode {
                 Err(code) => code,
             }
         }
+        ["cookie-client", protocol, base] => match check_proxy_protocol(protocol) {
+            Ok(()) => runtime(report(cookies::client(protocol, base))),
+            Err(code) => code,
+        },
+        ["cookie-server", protocol, port] => {
+            match check_proxy_protocol(protocol).and_then(|()| parse_port(port)) {
+                Ok(port) => runtime(report(cookies::server(protocol, port))),
+                Err(code) => code,
+            }
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -249,7 +264,7 @@ fn check_protocol(protocol: &str) -> Result<(), ExitCode> {
     }
 }
 
-/// The proxy scenarios run over `http/1.1` and `h2c` only.
+/// The proxy and cookie scenarios run over `http/1.1` and `h2c` only.
 fn check_proxy_protocol(protocol: &str) -> Result<(), ExitCode> {
     check_protocol(protocol)?;
     if protocol == WS || protocol == WS_H2C {

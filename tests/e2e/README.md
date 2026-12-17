@@ -64,6 +64,19 @@ by digest in `tests/e2e/peer/` and updated by Dependabot.
   `If-Range` with a tag and a date, 416, a redirect, content negotiation
   with 406, and an HTTP/1.0 request. The suites' servers serve `/e2e.txt`
   as a static file and redirect `/redirect` to it.
+- **Cookies** (`cookies.py`, draft-ietf-httpbis-rfc6265bis-22): for the
+  cleartext protocols whitetext has. The suites' servers
+  (`peer/nginx-cookies.conf`, `peer/httpd.conf`) and the whitetext cookie
+  server (`cookie-server`, reachable as `cookies-<protocol>` on port 8091)
+  set `a`, `b` (`HttpOnly`), `s` (`Secure`) and `__Host-h` on
+  `/cookies/set`, remove `a` on `/cookies/clear`, and echo the request's
+  `Cookie` value in `x-echo-cookie` on `/cookies/echo`. curl's cookie
+  engine gets `/cookies/set` then `/cookies/echo` from both servers and
+  must send `a` and `b` only, since the connection is not secure;
+  `whitetext-e2e cookie-client` does the same with a `client::CookieJar`
+  and checks the removal. curl's own `Cookie` field with a `$Version`
+  item, a quoted value and a nameless cookie must come back parsed by the
+  whitetext server (`x-cookie-names`).
 - **WebSocket**: neither nginx nor httpd is a WebSocket server, so the
   suite's server is a proxy on port 8082 to the `whitetext-e2e` server of
   `ws`, reachable as `whitetext-ws`: nginx and httpd over HTTP/1.1, and

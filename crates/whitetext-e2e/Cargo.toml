@@ -53,6 +53,8 @@ whitetext = { path = "../whitetext", default-features = false, features = [
     "forwarded",
     "proxy-status",
     "well-known",
+    # The cookie scenarios (src/cookies.rs).
+    "cookie",
 ] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 
