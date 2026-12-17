@@ -22,7 +22,7 @@ Structured Field Values (RFC 9651), `ext-value`, extended parameter values (RFC
 8586); `well-known`, well-known URIs (RFC 8615); `capsule`, the Capsule Protocol
 and HTTP Datagrams (RFC 9297); `connect-udp`, proxying UDP in HTTP (RFC 9298);
 `connect-ip`, proxying IP in HTTP (RFC 9484); `bhttp`, binary HTTP messages (RFC
-9292); `cookie`, HTTP cookies (RFC 6265bis, which obsoletes
+9292); `cookie`, HTTP cookies and a cookie store (RFC 6265bis, which obsoletes
 RFC 6265, RFC 2965 and RFC 2109).
 Extensions of the `cache` module (RFC 9111) come by feature as well:
 `immutable` (RFC 8246), `stale-content` (RFC 5861), and so does the

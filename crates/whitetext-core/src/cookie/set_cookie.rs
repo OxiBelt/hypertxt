@@ -49,7 +49,9 @@ impl SameSite {
 /// A server builds one with [`new`](Self::new) and the `with_*` methods,
 /// and [`to_header_value`](Self::to_header_value) checks it against the
 /// grammar servers must follow (§4.1.1) before writing it. A user agent
-/// reads one with [`parse`](Self::parse), the lenient algorithm of §5.6.
+/// reads one with [`parse`](Self::parse), the lenient algorithm of §5.6,
+/// and hands it to a [`Jar`](super::Jar), which applies the storage model
+/// of §5.7.
 ///
 /// ```
 /// use whitetext_core::cookie::{SameSite, SetCookie};
