@@ -189,45 +189,48 @@ jobs:
           RUST_TOOLCHAIN: ${{ matrix.toolchain }}
         run: scripts/ci/install-rust.sh
 
-      - name: Test
-        run: cargo test --workspace --all-features --locked
+      - name: Test the workspace and the feature sets
+        run: scripts/ci/test.sh
 
-      - name: Test the feature sets
-        run: |
-          cargo test -p whitetext-h2 --no-default-features --locked
-          cargo test -p whitetext --no-default-features --locked
-          cargo test -p whitetext --no-default-features --features h1 --locked
-          cargo test -p whitetext --no-default-features --features h2 --locked
-          cargo test -p whitetext --no-default-features --features h1,ws --locked
-          cargo test -p whitetext --features ws --locked
-          cargo test -p whitetext --no-default-features --features h1,query --locked
-          cargo test -p whitetext --no-default-features --features h1,incremental --locked
-          cargo test -p whitetext --no-default-features --features h1,immutable --locked
-          cargo test -p whitetext --no-default-features --features h1,stale-content --locked
-          cargo test -p whitetext --no-default-features --features h1,forwarded --locked
-          cargo test -p whitetext --no-default-features --features h1,proxy-status --locked
-          cargo test -p whitetext --no-default-features --features h1,cdn-loop --locked
-          cargo test -p whitetext --no-default-features --features h1,well-known --locked
-          cargo test -p whitetext --no-default-features --features h1,capsule --locked
-          cargo test -p whitetext --no-default-features --features h1,connect-udp --locked
-          cargo test -p whitetext --no-default-features --features h1,connect-ip --locked
-          cargo test -p whitetext --no-default-features --features h1,bhttp --locked
-          cargo test -p whitetext --no-default-features --features h1,basic --locked
-          cargo test -p whitetext --no-default-features --features h1,bearer --locked
-          cargo test -p whitetext --no-default-features --features h1,digest-auth,rustcrypto --locked
-          cargo test -p whitetext --no-default-features --features h1,scram,rustcrypto --locked
-          cargo test -p whitetext --no-default-features --features h1,mutual,rustcrypto --locked
-          cargo test -p whitetext-security --no-default-features --locked
-          cargo test -p whitetext-security --no-default-features --features basic --locked
-          cargo test -p whitetext-security --no-default-features --features bearer --locked
-          cargo test -p whitetext-security --no-default-features --features digest-auth --locked
-          cargo test -p whitetext-security --no-default-features --features digest-fields --locked
-          cargo test -p whitetext-security --no-default-features --features ece --locked
-          cargo test -p whitetext-security --no-default-features --features precis --locked
-          cargo test -p whitetext-security --no-default-features --features signatures --locked
-          cargo test -p whitetext-security --no-default-features --features scram --locked
-          cargo test -p whitetext-security --no-default-features --features hoba --locked
-          cargo test -p whitetext-security --no-default-features --features mutual --locked
+  # Linux with musl libc: the same tests with the MSRV and stable in an
+  # Alpine Linux container (scripts/ci/alpine.sh), since the Linux runners
+  # above all use glibc. x86-64 and aarch64 build and run natively; riscv64
+  # has no runner, so it is cross-built on x86-64 and run under QEMU.
+  test-musl:
+    name: Test (${{ matrix.toolchain }}, Alpine ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - x86_64
+          - aarch64
+          - riscv64
+        toolchain:
+          - msrv
+          - stable
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+          - arch: riscv64
+            runner: ubuntu-26.04
+            cross_target: riscv64gc-unknown-linux-musl
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the workspace and the feature sets in Alpine Linux
+        env:
+          RUST_TOOLCHAIN: ${{ matrix.toolchain }}
+          CROSS_TARGET: ${{ matrix.cross_target }}
+        run: scripts/ci/alpine.sh scripts/ci/test.sh
 
   # The released crates must package and build from their package contents
   # alone, as crates.io will build them. The development tree publishes
