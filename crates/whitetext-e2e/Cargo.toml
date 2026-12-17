@@ -26,8 +26,13 @@ whitetext = { path = "../whitetext", default-features = false, features = [
     "redirect",
     "extended-connect",
     "ws",
-    # The WebDAV scenarios (src/webdav.rs).
+    # The WebDAV scenarios (src/webdav.rs, src/webdav/ext.rs).
     "webdav",
+    "webdav-add-member",
+    "webdav-mkcol",
+    "webdav-prefer",
+    "webdav-quota",
+    "webdav-search",
     # The header-field scenarios (src/fields.rs).
     "client-hints",
     "content-disposition",

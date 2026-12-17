@@ -104,7 +104,7 @@ const USAGE: &str = "usage: whitetext-e2e <capabilities | version | \
                      incremental <protocol> <url> | \
                      fields <protocol> <url> | \
                      server <protocol> <port> | hints <protocol> <url> | \
-                     dav-client <protocol> <url> <basic | class2> | \
+                     dav-client <protocol> <url> <basic | class2 | extensions> | \
                      dav-server <protocol> <port> <root> | \
                      semantics-client <protocol> <base> | \
                      semantics-server <protocol> <port> | \

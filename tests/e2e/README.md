@@ -190,7 +190,15 @@ configuration:
   RFC 4918 allows for a method (200 or 204 for `UNLOCK`, for example).
   The servers are the suite's (`curl -> nginx`, `whitetext -> nginx`)
   and `whitetext-e2e dav-server`, the whitetext file system server
-  (`curl -> whitetext`, `whitetext -> whitetext`). nginx's
+  (`curl -> whitetext`, `whitetext -> whitetext`). The whitetext server
+  also runs the `extensions` profile after the dead property: `OPTIONS`
+  with the `extended-mkcol` class (and `DASL`), an extended `MKCOL`
+  (RFC 5689) that sets a display name, the quota properties of the new
+  collection (RFC 4331), `POST` to the collection with a `Slug` (RFC 5995)
+  and a `GET` of the member it made, a `DAV:expand-property` `REPORT`
+  (RFC 3253), a `DAV:basicsearch` `SEARCH` for files of the test content's
+  length (RFC 5323) and a `PROPPATCH` with `Prefer: return=minimal`
+  (RFC 8144), answered with 204. nginx's
   WebDAV module has no properties or locks, so the nginx suite runs the
   `basic` profile without them, and accepts its 204 (No Content) for a new
   `COPY` or `MOVE` destination where RFC 4918 asks for 201 (Created). The
@@ -247,8 +255,8 @@ newline and the HTTP version.
 
 The peer's extension commands are `dav-server <capability> <port> <root>`
 (the harness starts one per protocol, as `whitetext-dav-<protocol>`, on an
-empty tmpfs), `dav-client <capability> <url> <basic | class2>`, which
-prints the name of each step that passed, and `hints <capability> <url>`,
+empty tmpfs), `dav-client <capability> <url> <basic | class2 | extensions>`,
+which prints the name of each step that passed, and `hints <capability> <url>`,
 which prints each interim response as `<status> <Link fields>` before the
 output of `client`.
 

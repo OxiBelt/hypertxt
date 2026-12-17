@@ -27,9 +27,15 @@ def curl_output(body: str, status: int, version: str = "1.1",
 
 class StepsTest(unittest.TestCase):
     def test_profiles(self) -> None:
-        names = [step.name for step in extensions.steps("class2")]
+        names = [step.name for step in extensions.steps("extensions")]
         self.assertEqual(names, [step.name for step in extensions.STEPS])
         self.assertEqual(len(names), len(set(names)))
+        class2 = [step.name for step in extensions.steps("class2")]
+        self.assertEqual(
+            class2, [step.name for step in extensions.STEPS if not step.extension]
+        )
+        self.assertIn("lock", class2)
+        self.assertNotIn("post", class2)
         basic = [step.name for step in extensions.steps("basic")]
         self.assertEqual(basic, [
             "mkcol", "put", "get", "copy", "move", "get-moved", "get-source",
@@ -48,11 +54,16 @@ class StepsTest(unittest.TestCase):
         source = (PEER_SRC / "webdav.rs").read_text()
         run = source[source.index("async fn run("):source.index("async fn properties(")]
         locks = source[source.index("async fn locks("):source.index("async fn expect(")]
+        ext = (PEER_SRC / "webdav" / "ext.rs").read_text()
+        ext = ext[ext.index("async fn extensions("):ext.index("async fn mkcol_extended(")]
         push = r'out\.push\("([a-z-]+)"\)'
-        # `run` calls `locks` where it writes `self.locks(out)`.
-        before, after = run.split("self.locks(out)")
+        # `run` calls `extensions` and `locks` where it writes `self.extensions(out)`
+        # and `self.locks(out)`.
+        before, rest = run.split("self.extensions(out)")
+        middle, after = rest.split("self.locks(out)")
         pushed = [
-            *re.findall(push, before), *re.findall(push, locks), *re.findall(push, after)
+            *re.findall(push, before), *re.findall(push, ext), *re.findall(push, middle),
+            *re.findall(push, locks), *re.findall(push, after),
         ]
         self.assertEqual(pushed, [step.name for step in extensions.STEPS])
 
@@ -179,7 +190,12 @@ class FakeRun:
         self.calls.append(("curl", protocol, method, url))
         if url.endswith(extensions.HINTS_PATH):
             return 0, "", ""
-        if method == "MKCOL":
+        # A scenario starts with the `MKCOL` of its collection; `mkcol-ext`
+        # makes a member of it.
+        if method == "MKCOL" and not any(
+            step.method == method and step.member and url.endswith("/" + step.member)
+            for step in self.pending
+        ):
             self.pending = list(extensions.STEPS)
         while True:
             step = self.pending.pop(0)
@@ -191,7 +207,9 @@ class FakeRun:
             text.replace("{token}", "urn:uuid:1") for text in step.contains
         )
         version = e2e.PROTOCOLS[protocol].version
-        output = curl_output(body, step.statuses[0], version, token, dav="1, 2")
+        output = curl_output(
+            body, step.statuses[0], version, token, dav="1, 2, extended-mkcol"
+        )
         return 0, output, ""
 
     def start_whitetext_server(self, protocol: str) -> str:
@@ -242,7 +260,7 @@ class ScenarioTest(unittest.TestCase):
             ("client", image, "dav-client", "h2c", "http://server:8080/dav/whitetext-h2c/",
              "class2"),
             ("client", image, "dav-client", "h2c",
-             "http://whitetext-dav-h2c:8080/whitetext-h2c/", "class2"),
+             "http://whitetext-dav-h2c:8080/whitetext-h2c/", "extensions"),
             ("client", image, "hints", "h2c", "http://server:8080/hints"),
             ("client", image, "hints", "h2c", "http://whitetext-h2c:8080/hints"),
         ])
