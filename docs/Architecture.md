@@ -722,6 +722,20 @@ separately; the 102 (Processing) status it defined was removed by RFC
 | `whitetext::webdav::DavClient` (Tokio) | The WebDAV and binding methods on `Client`, with `If` conditions, `DAV:error` conditions and 207 answers reported as errors, XML limits and a response body size limit | Done |
 | `whitetext::webdav::FileSystem` (Tokio) | A class 1 and 2 WebDAV `Service` over a directory: `GET`, `HEAD`, `PUT` (written to a temporary file and renamed), `DELETE`, `MKCOL`, `COPY`, `MOVE`, `PROPFIND` (depth 0 and 1), `PROPPATCH` with dead properties kept in memory, `If` entity tags and lock tokens; `LOCK` (new, refresh, unmapped paths) and `UNLOCK` on a `LockTable` in memory, with 423 and `DAV:lock-token-submitted` for writes without the tokens, `DAV:lockdiscovery` and `DAV:supportedlock`, lock count and timeout limits; paths are decoded once and checked segment by segment, symbolic links below the root and names Windows cannot hold (device names, on Windows) are refused, and request, upload, listing and property sizes are bounded | Done |
 
+## WebDAV extensions
+
+The extensions of WebDAV each have a feature of their own in
+`whitetext-core` that enables `webdav`, with a module named after it at the
+crate root, and the `whitetext` crate passes each feature through and adds
+what its `webdav::DavClient` and `webdav::FileSystem` do with it. The
+generic `REPORT` method sits in the base feature (`webdav::report`), since
+several extensions use it.
+
+| Feature | Module | Contents | Status |
+|---|---|---|---|
+| `prefer` | `prefer` | The `Prefer` and `Preference-Applied` fields (RFC 7240): preferences with optional values and parameters (BWS around `=`, empty values as none), names compared without case, the first of a repeated preference kept, malformed list elements skipped since a server may ignore any preference, at most 64 kept; `return`, `respond-async`, `wait` and `handling` read; values written as tokens or quoted strings | Done (sans-I/O) |
+| `webdav-prefer` | `webdav_prefer` | `Prefer` in WebDAV (RFC 8144): `minimize` leaves 404 properties out of a `PROPFIND` or `REPORT` answer and gives an emptied response a 200 propstat (§2.1), `proppatch_succeeded` tells when a minimal `PROPPATCH` may answer 204 (§2.2), `applies_noroot` for `depth-noroot` with `Depth` 1 or infinity (§4); the `Brief` field is ignored (Appendix A); enables `webdav` and `prefer` | Done (sans-I/O) |
+
 ## Caching extensions
 
 Extensions of HTTP caching (RFC 9111) extend the `cache` module of

@@ -59,6 +59,8 @@
 //! | `priority` | [`priority`] | The `Priority` field (RFC 9218); enables `sf` |
 //! | `alt-svc` | [`alt_svc`] | The `Alt-Svc` field and a cache of alternative services (RFC 7838) |
 //! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
+//! | `prefer` | [`prefer`] | The `Prefer` and `Preference-Applied` fields (RFC 7240) |
+//! | `webdav-prefer` | [`webdav_prefer`] | `Prefer` in WebDAV (RFC 8144); enables `webdav` and `prefer` |
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
@@ -183,6 +185,8 @@ pub mod negotiation;
 pub mod origin;
 #[cfg(feature = "patch")]
 pub mod patch;
+#[cfg(feature = "prefer")]
+pub mod prefer;
 #[cfg(feature = "priority")]
 pub mod priority;
 #[cfg(feature = "problem-details")]
@@ -212,6 +216,8 @@ pub mod uri_template;
 mod version;
 #[cfg(feature = "webdav")]
 pub mod webdav;
+#[cfg(feature = "webdav-prefer")]
+pub mod webdav_prefer;
 #[cfg(feature = "well-known")]
 pub mod well_known;
 

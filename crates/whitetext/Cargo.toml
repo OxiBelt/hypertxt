@@ -119,6 +119,11 @@ alt-svc = ["whitetext-core/alt-svc", "whitetext-h2?/alt-svc"]
 # Extensions, passed on to `whitetext-core`; see its manifest.
 # WebDAV (RFC 4918) and bindings (RFC 5842): `whitetext::webdav`.
 webdav = ["whitetext-core/webdav", "tokio/fs"]
+# Preferences (RFC 7240): `whitetext::prefer`.
+prefer = ["whitetext-core/prefer"]
+# The `Prefer` field in WebDAV (RFC 8144): `whitetext::webdav_prefer`, and
+# with `h1` its use by `webdav::FileSystem` and `webdav::DavClient`.
+webdav-prefer = ["webdav", "prefer", "whitetext-core/webdav-prefer"]
 # PATCH (RFC 5789): `whitetext::patch`.
 patch = ["whitetext-core/patch"]
 # Early data (RFC 8470): `whitetext::early_data` and, with `h1`,
