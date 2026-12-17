@@ -1,9 +1,11 @@
 //! ACL evaluation (RFC 3744 §6) and the `ACL` method (§8.1).
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
+use super::ALL;
 use super::ace::{Ace, AceKind, Acl, AclRestrictions, Principal};
-use super::privilege::SupportedPrivilegeSet;
+use super::privilege::{PrivilegeIndex, SupportedPrivilegeSet};
 use crate::webdav::Condition;
 use crate::webdav::xml::Name;
 
@@ -23,6 +25,13 @@ pub trait AclTarget {
     /// The principal URL in the property `name` of the resource, for a
     /// `DAV:property` principal: the only `DAV:href` of the value
     /// ([`single_href`](super::single_href)), or `None`.
+    ///
+    /// Whoever can write the property decides whom such an ACE applies
+    /// to, so answer only for properties the server controls, such as
+    /// `DAV:owner` and `DAV:group`, and `None` for dead properties that
+    /// clients write with `PROPPATCH`. The `principal` callback of
+    /// [`AclPolicy::apply`] sees `DAV:property` principals too and can
+    /// refuse those that name other properties.
     fn principal_property(&self, name: &Name) -> Option<alloc::string::String>;
 
     /// The principal URL of the resource when it is a principal, for
@@ -67,12 +76,61 @@ impl Ace {
     }
 }
 
+/// One privilege an evaluation looks for: a supported leaf, or a
+/// privilege the set does not list, which stands for itself.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Key<'n> {
+    Leaf(usize),
+    Other(&'n Name),
+}
+
+/// The keys a privilege stands for.
+enum Keys<'x> {
+    Leaves(&'x [usize]),
+    One(Key<'x>),
+}
+
+impl<'x> Keys<'x> {
+    fn of(index: &'x PrivilegeIndex<'_>, privilege: &'x Name) -> Self {
+        match index.leaf_ids(privilege) {
+            Some(ids) => Self::Leaves(ids),
+            None => Self::One(Key::Other(privilege)),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Leaves(ids) => ids.len(),
+            Self::One(_) => 1,
+        }
+    }
+
+    fn contains(&self, key: &Key<'_>) -> bool {
+        match (self, key) {
+            (Self::Leaves(ids), Key::Leaf(id)) => ids.binary_search(id).is_ok(),
+            (Self::One(Key::Other(a)), Key::Other(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    fn for_each(&self, mut f: impl FnMut(Key<'x>)) {
+        match self {
+            Self::Leaves(ids) => ids.iter().for_each(|&id| f(Key::Leaf(id))),
+            Self::One(key) => f(*key),
+        }
+    }
+}
+
 impl Acl {
     /// Evaluates the ACL for `user` and the `required` privileges, in the
     /// manner of §6: the ACEs that apply to the user are read in order;
     /// grants accumulate, and a deny of a privilege not yet granted ends
     /// the evaluation with a refusal, as does the end of the list.
-    /// Aggregate privileges stand for what they contain in `supported`.
+    /// Aggregate privileges stand for what they contain in `supported`,
+    /// and a privilege it does not list stands for itself. A deny of
+    /// `DAV:all` denies every privilege, listed or not, while a grant of
+    /// `DAV:all` grants only the supported ones (§3.11), so the check
+    /// fails closed. An empty `required` is granted.
     pub fn check<U: User + ?Sized, T: AclTarget + ?Sized>(
         &self,
         required: &[Name],
@@ -80,51 +138,81 @@ impl Acl {
         user: &U,
         target: &T,
     ) -> Access {
-        let mut wanted: Vec<Name> = Vec::new();
+        self.check_indexed(required, &supported.index(), user, target)
+    }
+
+    /// [`check`](Self::check) with a prepared [`PrivilegeIndex`], for
+    /// many checks against the same set. The work grows with the ACEs
+    /// that apply times the privileges they name, each costing a lookup.
+    pub fn check_indexed<U: User + ?Sized, T: AclTarget + ?Sized>(
+        &self,
+        required: &[Name],
+        index: &PrivilegeIndex<'_>,
+        user: &U,
+        target: &T,
+    ) -> Access {
+        let mut wanted: BTreeMap<Key<'_>, usize> = BTreeMap::new();
         for privilege in required {
-            for leaf in supported.leaves(privilege) {
-                if !wanted.contains(&leaf) {
-                    wanted.push(leaf);
-                }
-            }
+            Keys::of(index, privilege).for_each(|key| {
+                let next = wanted.len();
+                wanted.entry(key).or_insert(next);
+            });
+        }
+        if wanted.is_empty() {
+            return Access::Granted;
         }
         let mut granted = alloc::vec![false; wanted.len()];
+        let mut missing = wanted.len();
         let denied = |granted: &[bool]| {
+            let open = |key: Key<'_>| wanted.get(&key).is_some_and(|&i| !granted[i]);
             Access::Denied(
                 required
                     .iter()
                     .filter(|privilege| {
-                        supported.leaves(privilege).iter().any(|leaf| {
-                            wanted
-                                .iter()
-                                .position(|w| w == leaf)
-                                .is_some_and(|i| !granted[i])
-                        })
+                        let mut any = false;
+                        Keys::of(index, privilege).for_each(|key| any |= open(key));
+                        any
                     })
                     .cloned()
                     .collect(),
             )
         };
-        if wanted.is_empty() {
-            return Access::Granted;
-        }
-        for ace in &self.0 {
-            if !ace.applies(user, target) {
-                continue;
-            }
+        for ace in self.0.iter().filter(|ace| ace.applies(user, target)) {
             for privilege in &ace.privileges {
-                for leaf in supported.leaves(privilege) {
-                    let Some(i) = wanted.iter().position(|w| *w == leaf) else {
-                        continue;
-                    };
-                    match ace.kind {
-                        AceKind::Grant => granted[i] = true,
-                        AceKind::Deny if !granted[i] => return denied(&granted),
-                        AceKind::Deny => {}
+                if ace.kind == AceKind::Deny && *privilege == ALL {
+                    return denied(&granted);
+                }
+                let keys = Keys::of(index, privilege);
+                let mut matched = |i: usize| match ace.kind {
+                    AceKind::Grant => {
+                        if !granted[i] {
+                            granted[i] = true;
+                            missing -= 1;
+                        }
+                        true
                     }
+                    AceKind::Deny => granted[i],
+                };
+                // Walk whichever side is smaller.
+                let ok = if keys.len() > wanted.len() {
+                    wanted
+                        .iter()
+                        .filter(|(key, _)| keys.contains(key))
+                        .fold(true, |ok, (_, &i)| matched(i) && ok)
+                } else {
+                    let mut ok = true;
+                    keys.for_each(|key| {
+                        if let Some(&i) = wanted.get(&key) {
+                            ok &= matched(i);
+                        }
+                    });
+                    ok
+                };
+                if !ok {
+                    return denied(&granted);
                 }
             }
-            if granted.iter().all(|g| *g) {
+            if missing == 0 {
                 return Access::Granted;
             }
         }
@@ -132,21 +220,27 @@ impl Acl {
     }
 
     /// The value of `DAV:current-user-privilege-set` (§5.4): every
-    /// privilege of `supported` that is not abstract and that the ACL
-    /// grants to `user`, aggregates and what they contain alike.
+    /// privilege of `supported` that is not abstract and that this ACL
+    /// grants to `user`, aggregates and what they contain alike. The
+    /// server combines it with the ACLs of `DAV:inherited-acl-set`
+    /// (§5.7), which this ACL does not hold.
     pub fn current_user_privileges<U: User + ?Sized, T: AclTarget + ?Sized>(
         &self,
         supported: &SupportedPrivilegeSet,
         user: &U,
         target: &T,
     ) -> Vec<Name> {
+        let index = supported.index();
+        let mut seen = BTreeSet::new();
         let mut privileges: Vec<Name> = Vec::new();
         for privilege in supported.privileges() {
-            if privilege.is_abstract || privileges.contains(&privilege.privilege) {
+            if !seen.insert(&privilege.privilege)
+                || index.is_abstract(&privilege.privilege) == Some(true)
+            {
                 continue;
             }
             let required = core::slice::from_ref(&privilege.privilege);
-            if self.check(required, supported, user, target) == Access::Granted {
+            if self.check_indexed(required, &index, user, target) == Access::Granted {
                 privileges.push(privilege.privilege.clone());
             }
         }
@@ -156,8 +250,10 @@ impl Acl {
     /// The principals of the ACL for the `DAV:acl-principal-prop-set`
     /// report (§9.2): the URLs of `DAV:href` principals that are not of
     /// another scheme than http(s), and those `DAV:property` principals
-    /// name on `target`, each once, in order.
+    /// name on `target`, each once, in order. URLs compare as strings,
+    /// without normalization.
     pub fn principal_urls<T: AclTarget + ?Sized>(&self, target: &T) -> Vec<alloc::string::String> {
+        let mut seen = BTreeSet::new();
         let mut urls: Vec<alloc::string::String> = Vec::new();
         for ace in &self.0 {
             let url = match &ace.principal {
@@ -166,7 +262,7 @@ impl Acl {
                 _ => None,
             };
             if let Some(url) = url
-                && !urls.contains(&url)
+                && seen.insert(url.clone())
             {
                 urls.push(url);
             }
@@ -207,11 +303,22 @@ impl AclPolicy<'_> {
     /// `DAV:href` principal goes through `principal`, which answers with
     /// `DAV:recognized-principal` or `DAV:allowed-principal` to refuse
     /// it; other principals go through it too, for
-    /// `DAV:allowed-principal`. Deny ACEs that conflict with protected
-    /// ACEs are refused; conflicts with inherited ACEs are allowed and
-    /// left to evaluation (§8.1.1 lets a server choose). `deny-before-
-    /// grant` is enforced when the restrictions list it. A refusal is a
-    /// precondition for a 403 (Forbidden) answer.
+    /// `DAV:allowed-principal` (such as `DAV:property` principals naming
+    /// properties clients can write). A submitted ACE that grants what a
+    /// protected ACE of the same principal denies, or denies what it
+    /// grants, is refused; conflicts with inherited ACEs are allowed and
+    /// left to evaluation (§8.1.1 lets a server choose). Principals
+    /// compare by structure: hrefs as strings, and a `DAV:property`
+    /// principal never equals an href.
+    ///
+    /// Privileges must be listed in the supported set, `DAV:all`
+    /// included, although [`Acl::check`] gives an unlisted `DAV:all` a
+    /// meaning. `deny-before-grant` is enforced, when the restrictions
+    /// list it, on the resulting ACL: every non-inherited deny ACE,
+    /// protected ones included, must come before every non-inherited
+    /// grant ACE (§8.1.1). RFC 3744 §6 shows a deny after a grant
+    /// without that restriction, so it is not enforced otherwise. A
+    /// refusal is a precondition for a 403 (Forbidden) answer.
     pub fn apply(
         &self,
         current: &Acl,
@@ -236,33 +343,28 @@ impl AclPolicy<'_> {
         if self.max_aces.is_some_and(|max| submitted.len() > max) {
             return refuse(super::LIMITED_NUMBER_OF_ACES);
         }
-        let mut seen_grant = false;
+        let index = self.supported.index();
+        let protected: Vec<&Ace> = current
+            .0
+            .iter()
+            .filter(|other| other.protected && other.inherited.is_none())
+            .collect();
         for ace in &submitted {
             if ace.invert && self.restrictions.no_invert {
                 return refuse(super::NO_INVERT);
             }
-            match ace.kind {
-                AceKind::Deny if self.restrictions.grant_only => return refuse(super::GRANT_ONLY),
-                AceKind::Deny if seen_grant && self.restrictions.deny_before_grant => {
-                    return refuse(super::DENY_BEFORE_GRANT);
-                }
-                AceKind::Deny => {}
-                AceKind::Grant => seen_grant = true,
+            if ace.kind == AceKind::Deny && self.restrictions.grant_only {
+                return refuse(super::GRANT_ONLY);
             }
             for privilege in &ace.privileges {
-                match self.supported.find(privilege) {
+                match index.is_abstract(privilege) {
                     None => return refuse(super::NOT_SUPPORTED_PRIVILEGE),
-                    Some(found) if found.is_abstract => return refuse(super::NO_ABSTRACT),
-                    Some(_) => {}
+                    Some(true) => return refuse(super::NO_ABSTRACT),
+                    Some(false) => {}
                 }
             }
             principal(&ace.principal)?;
-            if current
-                .0
-                .iter()
-                .filter(|other| other.protected && other.inherited.is_none())
-                .any(|other| self.conflicts(ace, other))
-            {
+            if protected.iter().any(|other| conflicts(&index, ace, other)) {
                 return refuse(super::NO_PROTECTED_ACE_CONFLICT);
             }
         }
@@ -283,6 +385,16 @@ impl AclPolicy<'_> {
         if !placed {
             result.extend(submitted.iter().map(|ace| (*ace).clone()));
         }
+        if self.restrictions.deny_before_grant {
+            let mut seen_grant = false;
+            for ace in result.iter().filter(|ace| ace.inherited.is_none()) {
+                match ace.kind {
+                    AceKind::Grant => seen_grant = true,
+                    AceKind::Deny if seen_grant => return refuse(super::DENY_BEFORE_GRANT),
+                    AceKind::Deny => {}
+                }
+            }
+        }
         for required in &self.restrictions.required_principals {
             if !result
                 .iter()
@@ -293,20 +405,28 @@ impl AclPolicy<'_> {
         }
         Ok(Acl(result))
     }
+}
 
-    /// Whether two ACEs of the same principal grant and deny a common
-    /// privilege.
-    fn conflicts(&self, a: &Ace, b: &Ace) -> bool {
-        if a.kind == b.kind || a.principal != b.principal || a.invert != b.invert {
-            return false;
-        }
-        let leaves = |ace: &Ace| -> Vec<Name> {
-            ace.privileges
-                .iter()
-                .flat_map(|privilege| self.supported.leaves(privilege))
-                .collect()
-        };
-        let b = leaves(b);
-        leaves(a).iter().any(|leaf| b.contains(leaf))
+/// Whether two ACEs of the same principal grant and deny a common
+/// privilege.
+fn conflicts(index: &PrivilegeIndex<'_>, a: &Ace, b: &Ace) -> bool {
+    if a.kind == b.kind || a.principal != b.principal || a.invert != b.invert {
+        return false;
     }
+    // A deny of DAV:all conflicts with any grant (§3.11).
+    let deny = if a.kind == AceKind::Deny { a } else { b };
+    if deny.privileges.contains(&ALL) && !a.privileges.is_empty() && !b.privileges.is_empty() {
+        return true;
+    }
+    let mut keys = BTreeSet::new();
+    for privilege in &a.privileges {
+        Keys::of(index, privilege).for_each(|key| {
+            keys.insert(key);
+        });
+    }
+    let mut common = false;
+    for privilege in &b.privileges {
+        Keys::of(index, privilege).for_each(|key| common |= keys.contains(&key));
+    }
+    common
 }

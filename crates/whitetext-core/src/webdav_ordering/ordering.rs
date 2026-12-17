@@ -1,10 +1,11 @@
 //! The order of one collection, as a server keeps it.
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use super::{OrderPatch, Position, UNORDERED, is_ordered};
+use super::{OrderPatch, Position, UNORDERED, is_ordered, same_ordering_type};
 
 /// The ordering type and order of the members of one collection (RFC
 /// 3648 §4): each internal member's segment appears once.
@@ -93,67 +94,104 @@ impl Ordering {
     /// removed, and new ones appended in the order of `actual`. For a
     /// server whose storage can change without it.
     pub fn sync<S: AsRef<str>>(&mut self, actual: &[S]) {
-        self.members
-            .retain(|m| actual.iter().any(|a| a.as_ref() == m.as_str()));
-        for segment in actual {
-            let segment = segment.as_ref();
-            if !self.members.iter().any(|m| m == segment) {
-                self.members.push(String::from(segment));
-            }
-        }
+        let wanted: BTreeSet<&str> = actual.iter().map(AsRef::as_ref).collect();
+        self.members.retain(|m| wanted.contains(m.as_str()));
+        let mut seen: BTreeSet<&str> = self.members.iter().map(String::as_str).collect();
+        let added: Vec<String> = actual
+            .iter()
+            .map(AsRef::as_ref)
+            .filter(|segment| seen.insert(segment))
+            .map(String::from)
+            .collect();
+        self.members.extend(added);
     }
 
     /// Applies an `ORDERPATCH` request (RFC 3648 §7): the ordering type,
     /// then the moves in document order, all or none. When the ordering
-    /// type changes, the members the request moved come first, in the
-    /// resulting order, and the others follow in their previous order.
+    /// type changes, the members whose position the request specified
+    /// come first, in the resulting order, and the others follow in their
+    /// previous order (§7). A member counts as specified when the request
+    /// moves it or places another member before or after it, so a
+    /// relative move keeps its meaning.
     ///
     /// On failure the ordering is unchanged and the error lists each
     /// instruction that failed: `None` for the collection itself (a
     /// move in a collection that ends up unordered), or the segment of
     /// the member that could not be moved.
+    ///
+    /// The work grows as `(n + m) log n` for `n` members and `m` moves.
     pub fn apply(
         &mut self,
         patch: &OrderPatch,
     ) -> Result<(), Vec<(Option<String>, PositionError)>> {
-        let mut next = self.clone();
+        let ordering_type = patch.ordering_type.as_ref().unwrap_or(&self.ordering_type);
+        let type_changed = !same_ordering_type(ordering_type, &self.ordering_type);
+        if !is_ordered(ordering_type) && !patch.members.is_empty() {
+            return Err(alloc::vec![(None, PositionError::CollectionMustBeOrdered)]);
+        }
+        let mut chain = Chain::new(&self.members);
         let mut errors = Vec::new();
-        let type_changed = patch
-            .ordering_type
-            .as_ref()
-            .is_some_and(|t| *t != self.ordering_type);
-        if let Some(uri) = &patch.ordering_type {
-            next.ordering_type.clone_from(uri);
-        }
-        if !next.is_ordered() && !patch.members.is_empty() {
-            errors.push((None, PositionError::CollectionMustBeOrdered));
-            return Err(errors);
-        }
         for member in &patch.members {
-            if !next.members.contains(&member.segment) {
+            let Some(&moved) = chain.index.get(member.segment.as_str()) else {
                 errors.push((Some(member.segment.clone()), PositionError::NotAMember));
                 continue;
-            }
-            match next.target(&member.segment, &member.position) {
-                Ok(index) => next.place(&member.segment, index),
-                Err(error) => errors.push((Some(member.segment.clone()), error)),
-            }
+            };
+            let anchor = match &member.position {
+                Position::Before(other) | Position::After(other) => {
+                    match chain.index.get(other.as_str()).copied() {
+                        Some(anchor) if anchor != moved => Some(anchor),
+                        _ => {
+                            errors.push((
+                                Some(member.segment.clone()),
+                                PositionError::SegmentMustIdentifyMember,
+                            ));
+                            continue;
+                        }
+                    }
+                }
+                Position::First | Position::Last => None,
+            };
+            chain.unlink(moved);
+            let before = match (&member.position, anchor) {
+                (Position::First, _) => chain.head,
+                (Position::Before(_), Some(anchor)) => Some(anchor),
+                (Position::After(_), Some(anchor)) => chain.next[anchor],
+                _ => None,
+            };
+            chain.insert_before(moved, before);
         }
         if !errors.is_empty() {
             return Err(errors);
         }
-        if type_changed && next.is_ordered() {
-            let moved = |m: &String| patch.members.iter().any(|o| o.segment == *m);
-            let (mut first, rest): (Vec<String>, Vec<String>) =
-                next.members.into_iter().partition(moved);
+        let mut order: Vec<usize> = chain.iter().collect();
+        if type_changed && is_ordered(ordering_type) {
+            let mut specified = BTreeSet::new();
+            for member in &patch.members {
+                specified.insert(member.segment.as_str());
+                if let Position::Before(other) | Position::After(other) = &member.position {
+                    specified.insert(other.as_str());
+                }
+            }
+            let (mut first, rest): (Vec<usize>, Vec<usize>) = order
+                .into_iter()
+                .partition(|&i| specified.contains(self.members[i].as_str()));
             first.extend(rest);
-            next.members = first;
+            order = first;
         }
-        *self = next;
+        let mut members: Vec<Option<String>> = self.members.drain(..).map(Some).collect();
+        self.members = order
+            .into_iter()
+            .filter_map(|i| members[i].take())
+            .collect();
+        if let Some(uri) = &patch.ordering_type {
+            self.ordering_type.clone_from(uri);
+        }
         Ok(())
     }
 
-    /// The index of `segment` in the order, if it is a member.
+    /// The index of `segment` in the order, if it is a member. This scans
+    /// the members; [`sort_by_order`](Self::sort_by_order) sorts without
+    /// a scan per item.
     pub fn index(&self, segment: &str) -> Option<usize> {
         self.members.iter().position(|m| m == segment)
     }
@@ -161,9 +199,16 @@ impl Ordering {
     /// Sorts `items`, such as the responses of a `PROPFIND` listing, in
     /// the order of the collection by the segment `key` returns. Items
     /// whose segment is not a member keep their relative order after the
-    /// members.
+    /// members: when sorting a whole `Depth: 1` listing, the collection's
+    /// own response goes last, which RFC 3648 §8 allows (it orders
+    /// members only). The work grows as `k log k + n log n` for `k` items
+    /// and `n` members.
     pub fn sort_by_order<T>(&self, items: &mut [T], key: impl Fn(&T) -> &str) {
-        items.sort_by_key(|item| self.index(key(item)).unwrap_or(usize::MAX));
+        let mut index = BTreeMap::new();
+        for (i, member) in self.members.iter().enumerate() {
+            index.entry(member.as_str()).or_insert(i);
+        }
+        items.sort_by_cached_key(|item| index.get(key(item)).copied().unwrap_or(usize::MAX));
     }
 
     /// Where `segment` goes for `position`, counted in the order without
@@ -191,5 +236,69 @@ impl Ordering {
         self.remove(segment);
         let index = index.min(self.members.len());
         self.members.insert(index, String::from(segment));
+    }
+}
+
+/// The members as a doubly linked list over their indices, so that a
+/// move costs `log n` (the lookup) instead of `n`.
+struct Chain<'a> {
+    /// Each segment's index; the first one counts if a segment repeats.
+    index: BTreeMap<&'a str, usize>,
+    prev: Vec<Option<usize>>,
+    next: Vec<Option<usize>>,
+    head: Option<usize>,
+    tail: Option<usize>,
+}
+
+impl<'a> Chain<'a> {
+    fn new(members: &'a [String]) -> Self {
+        let len = members.len();
+        let mut index = BTreeMap::new();
+        for (i, member) in members.iter().enumerate() {
+            index.entry(member.as_str()).or_insert(i);
+        }
+        Self {
+            index,
+            prev: (0..len).map(|i| i.checked_sub(1)).collect(),
+            next: (0..len).map(|i| Some(i + 1).filter(|&n| n < len)).collect(),
+            head: (len > 0).then_some(0),
+            tail: len.checked_sub(1),
+        }
+    }
+
+    fn unlink(&mut self, i: usize) {
+        let (prev, next) = (self.prev[i], self.next[i]);
+        match prev {
+            Some(p) => self.next[p] = next,
+            None => self.head = next,
+        }
+        match next {
+            Some(n) => self.prev[n] = prev,
+            None => self.tail = prev,
+        }
+        self.prev[i] = None;
+        self.next[i] = None;
+    }
+
+    /// Links the unlinked `i` before `before`, or at the end for `None`.
+    fn insert_before(&mut self, i: usize, before: Option<usize>) {
+        let prev = match before {
+            Some(b) => self.prev[b],
+            None => self.tail,
+        };
+        self.prev[i] = prev;
+        self.next[i] = before;
+        match prev {
+            Some(p) => self.next[p] = Some(i),
+            None => self.head = Some(i),
+        }
+        match before {
+            Some(b) => self.prev[b] = Some(i),
+            None => self.tail = Some(i),
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        core::iter::successors(self.head, |&i| self.next[i])
     }
 }

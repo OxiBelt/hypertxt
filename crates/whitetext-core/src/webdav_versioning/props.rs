@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::method::Method;
-use crate::webdav::body::{BodyError, expect, hrefs};
+use crate::webdav::body::{BodyError, expect, hrefs, single};
 use crate::webdav::xml::{Element, Name, Node};
 
 /// `DAV:auto-version` (RFC 3253 §3.2.2): how a modification of a
@@ -118,8 +118,9 @@ impl Fork {
         if element.name != super::CHECKOUT_FORK && element.name != super::CHECKIN_FORK {
             return Err(BodyError::Invalid("checkout-fork"));
         }
-        let discouraged = element.dav_child("discouraged").is_some();
-        let forbidden = element.dav_child("forbidden").is_some();
+        // At most one of each, and not both (§4.1.1).
+        let discouraged = single(element, "discouraged")?.is_some();
+        let forbidden = single(element, "forbidden")?.is_some();
         match (discouraged, forbidden) {
             (false, false) => Ok(Self::Ok),
             (true, false) => Ok(Self::Discouraged),

@@ -426,14 +426,23 @@ fn acl_method() {
         Ace::deny(Principal::Unauthenticated, [WRITE]),
         Ace::grant(Principal::All, [READ]),
     ];
+    // The order holds over the result: the protected grant comes first,
+    // so no submitted deny may follow it.
+    assert_eq!(
+        refused(deny_then_grant.clone(), &ordered_policy),
+        Err(DENY_BEFORE_GRANT)
+    );
+    let unprotected = Acl(alloc::vec![inherited.clone()]);
     assert!(
         ordered_policy
-            .apply(&current, &Acl(deny_then_grant.clone()), any)
+            .apply(&unprotected, &Acl(deny_then_grant.clone()), any)
             .is_ok()
     );
     let grant_then_deny: Vec<Ace> = deny_then_grant.into_iter().rev().collect();
     assert_eq!(
-        refused(grant_then_deny, &ordered_policy),
+        ordered_policy
+            .apply(&unprotected, &Acl(grant_then_deny), any)
+            .map_err(|c| c.name),
         Err(DENY_BEFORE_GRANT)
     );
     // The caller's principal check.
@@ -495,6 +504,13 @@ fn need_privileges() {
         Ok(None)
     );
     assert!(NeedPrivileges::from_error(&element("<D:multistatus xmlns:D=\"DAV:\"/>")).is_err());
+    assert!(
+        NeedPrivileges::from_error(&element(
+            "<D:error xmlns:D=\"DAV:\"><D:need-privileges><D:resource><D:href>/a</D:href>\
+             </D:resource></D:need-privileges></D:error>"
+        ))
+        .is_err()
+    );
     // Property helpers.
     let set = href_set(GROUP_MEMBER_SET, &["/u/a", "/u/b"]);
     assert_eq!(parse_href_set(&set), ["/u/a", "/u/b"]);
@@ -698,4 +714,110 @@ fn principal_property_search() {
         PrincipalSearchPropertySet::from_element(&element(&xml)),
         Ok(set)
     );
+}
+
+#[test]
+fn deny_all_fails_closed() {
+    let user = Someone(Some(&["/u"]));
+    let custom = Name::new("urn:x", "custom");
+    let unknown = Name::new("urn:x", "unknown");
+    // A deny of DAV:all denies what the set does not list too, while a
+    // later grant cannot reach past it.
+    let deny_all_then = |granted: Name| {
+        Acl(alloc::vec![
+            Ace::deny(Principal::All, [ALL]),
+            Ace::grant(Principal::All, [granted]),
+        ])
+    };
+    let empty = SupportedPrivilegeSet::default();
+    assert_eq!(
+        deny_all_then(READ).check(&[READ], &empty, &user, &NOBODY),
+        Access::Denied(alloc::vec![READ])
+    );
+    let mut with_custom = SupportedPrivilegeSet::standard();
+    with_custom.0.push(SupportedPrivilege::new(
+        custom.clone(),
+        "Custom",
+        Vec::new(),
+    ));
+    assert_eq!(
+        deny_all_then(custom.clone()).check(
+            core::slice::from_ref(&custom),
+            &with_custom,
+            &user,
+            &NOBODY
+        ),
+        Access::Denied(alloc::vec![custom.clone()])
+    );
+    let standard = SupportedPrivilegeSet::standard();
+    assert_eq!(
+        deny_all_then(unknown.clone()).check(
+            core::slice::from_ref(&unknown),
+            &standard,
+            &user,
+            &NOBODY
+        ),
+        Access::Denied(alloc::vec![unknown.clone()])
+    );
+    // A grant of DAV:all reaches only supported privileges.
+    let grant_all = Acl(alloc::vec![Ace::grant(Principal::All, [ALL])]);
+    assert_eq!(
+        grant_all.check(&[READ], &standard, &user, &NOBODY),
+        Access::Granted
+    );
+    assert_eq!(
+        grant_all.check(core::slice::from_ref(&unknown), &standard, &user, &NOBODY),
+        Access::Denied(alloc::vec![unknown])
+    );
+    // A privilege listed twice stands for the leaves of both nodes.
+    let mut twice = SupportedPrivilegeSet::standard();
+    twice
+        .0
+        .insert(0, SupportedPrivilege::new(WRITE, "Write", Vec::new()));
+    let deny_write = Acl(alloc::vec![
+        Ace::deny(Principal::All, [WRITE]),
+        Ace::grant(Principal::All, [ALL]),
+    ]);
+    assert_eq!(
+        deny_write.check(&[WRITE_CONTENT], &twice, &user, &NOBODY),
+        Access::Denied(alloc::vec![WRITE_CONTENT])
+    );
+    assert_eq!(
+        twice.leaves(&WRITE),
+        [WRITE, WRITE_PROPERTIES, WRITE_CONTENT, BIND, UNBIND]
+    );
+}
+
+#[test]
+fn large_acls_stay_fast() {
+    // Scans per ACE or per URL would make these quadratic.
+    const N: usize = 16_000;
+    let hrefs: Vec<String> = (0..N)
+        .map(|i| alloc::format!("/principals/{i:0200}"))
+        .collect();
+    let acl = Acl(hrefs
+        .iter()
+        .map(|href| Ace::grant(Principal::Href(href.clone()), [READ]))
+        .collect());
+    assert_eq!(acl.principal_urls(&NOBODY).len(), N);
+    // A wide privilege tree and many ACEs that name DAV:all.
+    let wide = SupportedPrivilegeSet(alloc::vec![SupportedPrivilege::new(
+        ALL,
+        "All",
+        (0..25_000)
+            .map(|i| SupportedPrivilege::new(
+                Name::new("urn:x", alloc::format!("p{i}")),
+                "",
+                Vec::new()
+            ))
+            .collect(),
+    )]);
+    let user = Someone(Some(&["/u"]));
+    let mut aces: Vec<Ace> = (0..200)
+        .map(|i| Ace::grant(Principal::Href(alloc::format!("/other{i}")), [ALL]))
+        .collect();
+    aces.push(Ace::grant(Principal::All, [ALL]));
+    let acl = Acl(aces);
+    assert_eq!(acl.check(&[ALL], &wide, &user, &NOBODY), Access::Granted);
+    assert_eq!(wide.leaves(&ALL).len(), 25_000);
 }

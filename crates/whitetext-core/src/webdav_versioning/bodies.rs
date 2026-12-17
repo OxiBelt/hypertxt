@@ -88,10 +88,14 @@ pub enum ActivitySet {
 
 impl ActivitySet {
     fn from_element(element: &Element) -> Result<Self, BodyError> {
+        let activities = hrefs(element);
         if flag(element, "new")? {
+            // `(href+ | new)`: not both (§13.10).
+            if !activities.is_empty() {
+                return Err(BodyError::Invalid("activity-set"));
+            }
             return Ok(Self::New);
         }
-        let activities = hrefs(element);
         if activities.is_empty() || activities.iter().any(String::is_empty) {
             return Err(BodyError::Invalid("activity-set"));
         }
@@ -263,7 +267,7 @@ impl Update {
         expect(element, "update")?;
         let source = match (single(element, "version")?, single(element, "label-name")?) {
             (Some(version), None) => Some(UpdateSource::Version(one_href(version, "version")?)),
-            (None, Some(label)) => Some(UpdateSource::Label(label.text())),
+            (None, Some(label)) => Some(UpdateSource::Label(label_name(label)?)),
             (None, None) => None,
             (Some(_), Some(_)) => return Err(BodyError::Invalid("update")),
         };
@@ -309,7 +313,7 @@ pub enum LabelOp {
 pub struct LabelRequest {
     /// The operation.
     pub op: LabelOp,
-    /// `DAV:label-name`, case preserved.
+    /// `DAV:label-name`, case preserved, without surrounding whitespace.
     pub label: String,
 }
 
@@ -332,13 +336,10 @@ impl LabelRequest {
                 if found.is_some() {
                     return Err(BodyError::Invalid("label"));
                 }
-                found = Some((op, required(child, "label-name")?.text()));
+                found = Some((op, label_name(required(child, "label-name")?)?));
             }
         }
         let (op, label) = found.ok_or(BodyError::Invalid("label"))?;
-        if label.is_empty() {
-            return Err(BodyError::Invalid("label-name"));
-        }
         Ok(Self { op, label })
     }
 
@@ -513,4 +514,16 @@ impl LocateByHistory {
             .with_child(set)
             .with_child(prop(&self.properties))
     }
+}
+
+/// The text of a `DAV:label-name`: without surrounding XML whitespace, as
+/// the `Label` field reads it ([`parse_label`](super::parse_label)), and
+/// neither empty nor holding control characters.
+fn label_name(element: &Element) -> Result<String, BodyError> {
+    let text = element.text();
+    let label = text.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r'));
+    if label.is_empty() || label.chars().any(char::is_control) {
+        return Err(BodyError::Invalid("label-name"));
+    }
+    Ok(String::from(label))
 }
