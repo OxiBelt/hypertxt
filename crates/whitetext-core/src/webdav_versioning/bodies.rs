@@ -73,8 +73,43 @@ pub struct Checkout {
     pub apply_to_version: bool,
     /// `DAV:unreserved` (§13.10).
     pub unreserved: bool,
-    /// `DAV:activity-set` (§13.10): the activities, if given.
-    pub activity_set: Option<Vec<String>>,
+    /// `DAV:activity-set` (§13.10), if given.
+    pub activity_set: Option<ActivitySet>,
+}
+
+/// The `DAV:activity-set` of a `CHECKOUT` request (RFC 3253 §13.10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActivitySet {
+    /// One or more activities.
+    Activities(Vec<String>),
+    /// `DAV:new`: an activity the server creates.
+    New,
+}
+
+impl ActivitySet {
+    fn from_element(element: &Element) -> Result<Self, BodyError> {
+        if flag(element, "new")? {
+            return Ok(Self::New);
+        }
+        let activities = hrefs(element);
+        if activities.is_empty() || activities.iter().any(String::is_empty) {
+            return Err(BodyError::Invalid("activity-set"));
+        }
+        Ok(Self::Activities(activities))
+    }
+
+    fn to_element(&self) -> Element {
+        let mut set = Element::new(Name::dav("activity-set"));
+        match self {
+            Self::Activities(activities) => {
+                for uri in activities {
+                    set.children.push(Node::Element(href(uri)));
+                }
+            }
+            Self::New => set = set.with_child(Element::new(Name::dav("new"))),
+        }
+        set
+    }
 }
 
 impl Checkout {
@@ -93,7 +128,10 @@ impl Checkout {
             fork_ok: flag(element, "fork-ok")?,
             apply_to_version: flag(element, "apply-to-version")?,
             unreserved: flag(element, "unreserved")?,
-            activity_set: single(element, "activity-set")?.map(hrefs),
+            activity_set: match single(element, "activity-set")? {
+                Some(set) => Some(ActivitySet::from_element(set)?),
+                None => None,
+            },
         })
     }
 
@@ -109,12 +147,8 @@ impl Checkout {
                 element = element.with_child(Element::new(Name::dav(local)));
             }
         }
-        if let Some(activities) = &self.activity_set {
-            let mut set = Element::new(Name::dav("activity-set"));
-            for uri in activities {
-                set.children.push(Node::Element(href(uri)));
-            }
-            element = element.with_child(set);
+        if let Some(set) = &self.activity_set {
+            element = element.with_child(set.to_element());
         }
         element
     }

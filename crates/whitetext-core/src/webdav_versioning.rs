@@ -34,8 +34,8 @@ mod history;
 mod props;
 
 pub use bodies::{
-    Checkin, Checkout, LabelOp, LabelRequest, LocateByHistory, OptionsRequest, OptionsResponse,
-    Update, UpdateSource, VersionControl, VersionTree,
+    ActivitySet, Checkin, Checkout, LabelOp, LabelRequest, LocateByHistory, OptionsRequest,
+    OptionsResponse, Update, UpdateSource, VersionControl, VersionTree,
 };
 pub use history::{CheckState, Forks, VersionEntry, VersionHistory};
 pub use props::{

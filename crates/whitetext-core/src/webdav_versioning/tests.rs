@@ -37,9 +37,30 @@ fn bodies() {
     )
     .unwrap();
     assert!(checkout.fork_ok && checkout.apply_to_version && !checkout.unreserved);
-    assert_eq!(checkout.activity_set, Some(alloc::vec![s("/act/1")]));
+    assert_eq!(
+        checkout.activity_set,
+        Some(ActivitySet::Activities(alloc::vec![s("/act/1")]))
+    );
     let xml = checkout.to_element().to_document().unwrap();
     assert_eq!(Checkout::parse(xml.as_bytes(), &LIMITS), Ok(checkout));
+    // RFC 3253 §13.10.
+    let checkout = Checkout::parse(
+        b"<D:checkout xmlns:D=\"DAV:\"><D:activity-set><D:new/></D:activity-set>\
+          <D:unreserved/></D:checkout>",
+        &LIMITS,
+    )
+    .unwrap();
+    assert_eq!(checkout.activity_set, Some(ActivitySet::New));
+    assert!(checkout.unreserved);
+    let xml = checkout.to_element().to_document().unwrap();
+    assert_eq!(Checkout::parse(xml.as_bytes(), &LIMITS), Ok(checkout));
+    assert!(
+        Checkout::parse(
+            b"<D:checkout xmlns:D=\"DAV:\"><D:activity-set/></D:checkout>",
+            &LIMITS
+        )
+        .is_err()
+    );
     let checkin = Checkin::parse(
         b"<D:checkin xmlns:D=\"DAV:\"><D:keep-checked-out/></D:checkin>",
         &LIMITS,
