@@ -6,6 +6,19 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with `h1` and the `connect-tcp` feature (which enables
+  `capsule` and `proxy-status`), TCP tunnels (CONNECT-TCP,
+  draft-ietf-httpbis-connect-tcp-18): `Client::connect_tcp` (and
+  `connect_tcp_with` for the `connect-tcp-12` token) opens one through a
+  proxy's URI template, `connect_tcp::TcpTunnel` carries TCP payload with
+  clean (`FINAL_DATA`) and abrupt (TCP RST, `CONNECT_ERROR`) closures and
+  `relay`s to a TCP connection, and `server::TcpProxy` serves CONNECT-TCP
+  requests as a TCP proxy with destination filtering, address racing, a
+  connect timeout, 100 (Continue) and `Proxy-Status`;
+  `ErrorKind::TcpStream`. The HTTP/2 client and server now reset a stream
+  with `CONNECT_ERROR` when a tunnel body fails that way, and tunnels over
+  an HTTP/1.1 TCP connection keep access to the socket so that they can
+  reset it.
 - `whitetext-core`: template-driven TCP proxying (CONNECT-TCP,
   draft-ietf-httpbis-connect-tcp-18) in the `connect_tcp` module and the
   `connect-tcp` feature (needs `capsule` and `uri-template`; off by

@@ -106,9 +106,13 @@
 //! `whitetext::connect_udp`, proxying UDP in HTTP (RFC 9298), and with
 //! `h1` `client::Client::connect_udp` and `server::UdpProxy`; `connect-ip`
 //! adds `whitetext::connect_ip`, proxying IP in HTTP (RFC 9484) without
-//! I/O, since IP proxying requires TLS; `bhttp` adds `whitetext::bhttp`,
-//! binary HTTP messages (RFC 9292) and their conversions from and to
-//! requests and responses, and with `h1` `client::Client::send_binary`.
+//! I/O, since IP proxying requires TLS; `connect-tcp` adds
+//! `whitetext::connect_tcp`, template-driven TCP proxying
+//! (draft-ietf-httpbis-connect-tcp-18), and with `h1`
+//! `client::Client::connect_tcp` and `server::TcpProxy`; `bhttp` adds
+//! `whitetext::bhttp`, binary HTTP messages (RFC 9292) and their
+//! conversions from and to requests and responses, and with `h1`
+//! `client::Client::send_binary`.
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
@@ -154,6 +158,8 @@ pub mod capsule;
 #[cfg(feature = "h1")]
 pub mod client;
 pub mod clock;
+#[cfg(feature = "connect-tcp")]
+pub mod connect_tcp;
 #[cfg(feature = "connect-udp")]
 pub mod connect_udp;
 mod error;

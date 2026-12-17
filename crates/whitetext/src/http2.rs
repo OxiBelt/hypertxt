@@ -485,6 +485,22 @@ pub(crate) fn reset_error(code: whitetext_h2::frame::ErrorCode) -> Error {
     Error::new(ErrorKind::Http2Stream(code))
 }
 
+/// The code to reset a stream with when its outgoing body failed with
+/// `error`: `CONNECT_ERROR` when a tunnel aborted it that way, such as a
+/// CONNECT-TCP tunnel whose TCP connection was reset (RFC 9113 §8.5,
+/// draft-ietf-httpbis-connect-tcp-18 §3.5), and `default` for any other
+/// failure.
+pub(crate) fn reset_code(
+    error: &Error,
+    default: whitetext_h2::frame::ErrorCode,
+) -> whitetext_h2::frame::ErrorCode {
+    use whitetext_h2::frame::ErrorCode;
+    match error.kind() {
+        ErrorKind::Http2Stream(code) if *code == ErrorCode::CONNECT_ERROR => *code,
+        _ => default,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

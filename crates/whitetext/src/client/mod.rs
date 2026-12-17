@@ -90,6 +90,8 @@ mod bhttp;
 mod cache;
 #[cfg(feature = "capsule")]
 mod capsule;
+#[cfg(feature = "connect-tcp")]
+mod connect_tcp;
 #[cfg(feature = "connect-udp")]
 mod connect_udp;
 #[cfg(feature = "digest-auth")]

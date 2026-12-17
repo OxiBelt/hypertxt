@@ -157,6 +157,12 @@ connect-udp = ["capsule", "proxy-status", "whitetext-core/connect-udp"]
 # client and server wait for TLS, which IP proxying requires (§4); enables
 # `capsule`.
 connect-ip = ["capsule", "whitetext-core/connect-ip"]
+# Template-driven TCP proxying (CONNECT-TCP,
+# draft-ietf-httpbis-connect-tcp-18): `whitetext::connect_tcp`, and with
+# `h1` TCP tunnels: `Client::connect_tcp` and the `server::TcpProxy`
+# service, which reports outcomes in `Proxy-Status`; enables `capsule` and
+# `proxy-status`.
+connect-tcp = ["capsule", "proxy-status", "whitetext-core/connect-tcp"]
 # Binary Representation of HTTP Messages (RFC 9292): `whitetext::bhttp`,
 # with conversions from and to requests and responses, and with `h1`
 # `Client::send_binary`.
