@@ -115,11 +115,11 @@ pub enum ParamCondition {
 /// way: a missing or repeated element where the grammar of §9.7 has one,
 /// a missing or malformed `name`, a `CALDAV:is-not-defined` beside other
 /// tests, a time range that is not in UTC, has neither `start` nor `end`
-/// or does not end after it starts (§9.9), a top-level filter not named `VCALENDAR`, components
-/// that RFC 5545 does not nest that way (such as a `VEVENT` in a
-/// `VTODO`), a time range on a component or a property of RFC 5545 that
-/// has no time (such as `SUMMARY`), or nesting deeper than
-/// [`Filter::MAX_DEPTH`].
+/// or does not end after it starts (§9.9), a top-level filter not named
+/// `VCALENDAR`, components that RFC 5545 does not nest that way (such as
+/// a `VEVENT` in a `VTODO`), a time range on a component or a property
+/// of RFC 5545 that has no time (such as `SUMMARY`), or nesting deeper
+/// than [`Filter::MAX_DEPTH`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidFilter {
     what: &'static str,
