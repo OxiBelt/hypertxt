@@ -10,7 +10,7 @@ use super::super::*;
 use super::{parse, utc};
 use crate::caldav::EvalBudget;
 use crate::caldav::condition::VALID_CALENDAR_OBJECT_RESOURCE;
-use crate::icalendar::Component;
+use crate::icalendar::{Budget, Component};
 use crate::webdav::xml::Name;
 
 const ORGANIZER: &str = "mailto:org@x.com";
@@ -58,6 +58,22 @@ fn exdates(first: usize, n: usize) -> String {
     }
     text.push_str("\r\n");
     text
+}
+
+/// The start of the `i`th hourly instance, in UTC.
+fn hour(i: usize) -> String {
+    alloc::format!("203001{:02}T{:02}0000Z", 1 + i / 24, i % 24)
+}
+
+/// An override of the instance `id` that starts at `start`, with
+/// `SEQUENCE` `seq`, listing `attendee` at `partstat`.
+fn override_of(id: &str, start: &str, seq: u32, attendee: &str, partstat: &str) -> String {
+    alloc::format!(
+        "BEGIN:VEVENT\r\nUID:u1\r\nSEQUENCE:{seq}\r\nDTSTAMP:20250101T000000Z\r\n\
+         RECURRENCE-ID:{id}\r\nDTSTART:{start}\r\nDURATION:PT30M\r\n\
+         ORGANIZER:mailto:org@x.com\r\nATTENDEE;PARTSTAT={partstat}:{attendee}\r\n\
+         END:VEVENT\r\n"
+    )
 }
 
 fn scheduler(owner: &Addresses) -> Scheduler<'_> {
@@ -324,6 +340,10 @@ fn attendees_override_and_decline_instances_only() {
     assert!(declined.iter().all(|c| {
         c.property("ATTENDEE").unwrap().parameter_value("PARTSTAT") == Some("DECLINED")
     }));
+    // Values written twice count once: 100 instances, declined once each.
+    let twice = alloc::format!("{}{}", exdates(0, 100), exdates(0, 100));
+    let outcome = put(u1, &old, &object(&hourly(3, &twice)), &mut fresh()).unwrap();
+    assert_eq!(outcome.messages[0].calendar.components.len(), 100);
     // Past the limit of instances per change: refused.
     let new = object(&hourly(3, &exdates(0, 101)));
     assert_eq!(
@@ -415,6 +435,188 @@ fn attendees_do_not_take_over() {
         object(&hourly(3, "").replace("ORGANIZER:mailto:org@x.com", "ORGANIZER:mailto:u1@x.com"));
     assert_eq!(
         refused(put(u1, &old, &taken, &mut fresh())),
+        ALLOWED_ATTENDEE_SCHEDULING_OBJECT_CHANGE
+    );
+    // Nor do they hand the object to another organizer whose client
+    // schedules.
+    let handed = object(&hourly(3, "").replace(
+        "ORGANIZER:mailto:org@x.com",
+        "ORGANIZER;SCHEDULE-AGENT=CLIENT:mailto:other@x.com",
+    ));
+    assert_eq!(
+        refused(put(u1, &old, &handed, &mut fresh())),
+        ALLOWED_ATTENDEE_SCHEDULING_OBJECT_CHANGE
+    );
+}
+
+#[test]
+fn memory_follows_the_budget() {
+    // A tiny property takes many times its text in memory. A master of
+    // 2000 `X-A:1` lines (14 KB of text, about 290 KB in memory) and 20
+    // attendees, each in an override of their own as well: 20 views, 20
+    // REQUESTs that copy the master.
+    let mut text = hourly(20, &"X-A:1\r\n".repeat(2000));
+    for i in 0..20 {
+        let id = hour(i + 1);
+        let attendee = alloc::format!("mailto:u{i}@x.com");
+        text.push_str(&override_of(&id, &id, 0, &attendee, "NEEDS-ACTION"));
+    }
+    let new = object(&text);
+    let owner = Addresses::new([ORGANIZER]);
+    // Their text would fit in 1 MiB many times; their memory does not,
+    // and the budget runs out before the copies are made.
+    let mut small = EvalBudget::DEFAULT.with_output(1 << 20);
+    assert_eq!(
+        scheduler(&owner).put(None, &new, &mut delivered, &mut small),
+        Err(SchedulingError::Exhausted)
+    );
+    assert_eq!(small.remaining_output(), 0);
+    let outcome = scheduler(&owner)
+        .put(None, &new, &mut delivered, &mut fresh())
+        .unwrap();
+    assert_eq!(outcome.messages.len(), 20);
+    // The same for the overrides that a REPLY makes, each a copy of the
+    // master, and the REQUEST that forwards them.
+    let copy = object(&hourly(2, &"X-A:1\r\n".repeat(1000)));
+    let ids: Vec<String> = (1..31).map(hour).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let message = reply(&ids, "ACCEPTED", 0);
+    let mut small = EvalBudget::DEFAULT.with_output(1 << 20);
+    assert_eq!(
+        scheduler(&owner).deliver(Some(&copy), &message, &mut delivered, &mut small),
+        Err(SchedulingError::Exhausted)
+    );
+    let outcome = deliver(ORGANIZER, &copy, &message);
+    assert_eq!(written(&outcome).components.len(), 31);
+}
+
+#[test]
+fn attendees_keep_the_organizer_stamps() {
+    let u1 = "mailto:u1@x.com";
+    let old = object(&hourly(3, "SEQUENCE:3\r\n"));
+    // The attendee's client raises the SEQUENCE and stamps from a clock
+    // far ahead, and declines an instance in an override of its own.
+    let mut text = hourly(3, "SEQUENCE:9\r\n")
+        .replace("DTSTAMP:20250101T000000Z", "DTSTAMP:20301231T000000Z")
+        .replace(
+            "ATTENDEE:mailto:u1@x.com",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:u1@x.com",
+        );
+    text.push_str(
+        &override_of(&hour(5), &hour(5), 7, u1, "DECLINED")
+            .replace("DTSTAMP:20250101T000000Z", "DTSTAMP:20301231T000000Z"),
+    );
+    let outcome = put(u1, &old, &object(&text), &mut fresh()).unwrap();
+    // The server keeps the organizer's, in the copy and the REPLY.
+    let stored = written(&outcome);
+    assert_eq!(stored.components.len(), 2);
+    for component in &stored.components {
+        assert_eq!(component.property("SEQUENCE").unwrap().value, "3");
+        assert_eq!(
+            component.property("DTSTAMP").unwrap().value,
+            "20250101T000000Z"
+        );
+    }
+    for component in &outcome.messages[0].calendar.components {
+        assert_eq!(component.property("SEQUENCE").unwrap().value, "3");
+    }
+    // So the organizer's next REQUEST, of the same SEQUENCE and stamped
+    // later than the last, applies.
+    let request = hourly(3, "SEQUENCE:3\r\nSUMMARY:new\r\n")
+        .replace("DTSTAMP:20250101T000000Z", "DTSTAMP:20250103T000000Z");
+    let request = object(&alloc::format!("METHOD:REQUEST\r\n{request}"));
+    assert!(matches!(
+        deliver(u1, stored, &request).store,
+        Store::Write(_)
+    ));
+}
+
+#[test]
+fn new_overrides_start_from_the_master_sequence() {
+    let bob = "mailto:u0@x.com";
+    let master = hourly(1, "SEQUENCE:2\r\n");
+    let old = object(&master);
+    // Bob declined the instance at 05:00: his copy holds an override of
+    // it at the master's SEQUENCE, 2.
+    let declined = override_of(&hour(5), &hour(5), 2, bob, "DECLINED");
+    let bob_copy = object(&alloc::format!("{master}{declined}"));
+    // The organizer's client moves that instance, writing SEQUENCE 0: the
+    // server makes it 3, and Bob's copy takes it.
+    let moved = override_of(&hour(5), "20300101T053000Z", 0, bob, "NEEDS-ACTION");
+    let new = object(&alloc::format!("{master}{moved}"));
+    let outcome = put(ORGANIZER, &old, &new, &mut fresh()).unwrap();
+    let stored = written(&outcome);
+    assert_eq!(
+        stored.components[1].property("SEQUENCE").unwrap().value,
+        "3"
+    );
+    let applied = deliver(bob, &bob_copy, &outcome.messages[0].calendar);
+    let copy = written(&applied);
+    let instance = copy
+        .components
+        .iter()
+        .find(|c| c.property("RECURRENCE-ID").is_some())
+        .unwrap();
+    assert_eq!(
+        instance.property("DTSTART").unwrap().value,
+        "20300101T053000Z"
+    );
+    // Not moved, it is the master's SEQUENCE, and the later DTSTAMP of
+    // the REQUEST orders it after Bob's override.
+    let same = override_of(&hour(5), &hour(5), 0, bob, "NEEDS-ACTION")
+        .replace("DURATION:PT30M", "DURATION:PT30M\r\nSUMMARY:new");
+    let new = object(&alloc::format!("{master}{same}"));
+    let outcome = put(ORGANIZER, &old, &new, &mut fresh()).unwrap();
+    let stored = written(&outcome);
+    assert_eq!(
+        stored.components[1].property("SEQUENCE").unwrap().value,
+        "2"
+    );
+    let applied = deliver(bob, &bob_copy, &outcome.messages[0].calendar);
+    assert!(matches!(applied.store, Store::Write(_)));
+}
+
+#[test]
+fn instances_far_apart_are_expanded_apart() {
+    // Two overrides twelve years apart on an hourly rule: two small
+    // expansions, not one of 100 000 instances.
+    let u1 = "mailto:u1@x.com";
+    let old = object(&hourly(3, ""));
+    let far = "20420101T000000Z";
+    let new = object(&alloc::format!(
+        "{}{}{}",
+        hourly(3, ""),
+        override_of(&hour(1), &hour(1), 0, u1, "ACCEPTED"),
+        override_of(far, far, 0, u1, "ACCEPTED"),
+    ));
+    let mut budget = fresh();
+    let outcome = put(u1, &old, &new, &mut budget).unwrap();
+    assert_eq!(outcome.messages[0].method, ItipMethod::Reply);
+    let spent = EvalBudget::DEFAULT.remaining().max_steps - budget.remaining().max_steps;
+    assert!(spent < 200_000, "{spent}");
+    // An expansion that the budget cuts short is 507, not a refusal.
+    let mut few = EvalBudget::new(Budget {
+        max_instances: 0,
+        ..Budget::DEFAULT
+    });
+    let result = put(u1, &old, &new, &mut few);
+    assert_eq!(result, Err(SchedulingError::Exhausted));
+    assert_eq!(
+        result.unwrap_err().status(),
+        crate::StatusCode::INSUFFICIENT_STORAGE
+    );
+    // A master that cannot be expanded (an unknown zone) has no
+    // instances to override: refused.
+    let unknown = hourly(3, "").replace(
+        "DTSTART:20300101T000000Z",
+        "DTSTART;TZID=Nowhere/Zone:20300101T000000",
+    );
+    let new = object(&alloc::format!(
+        "{unknown}{}",
+        override_of(&hour(1), &hour(1), 0, u1, "ACCEPTED")
+    ));
+    assert_eq!(
+        refused(put(u1, &object(&unknown), &new, &mut fresh())),
         ALLOWED_ATTENDEE_SCHEDULING_OBJECT_CHANGE
     );
 }

@@ -59,15 +59,19 @@
 //!   `RDATE` added or an `EXDATE` taken away reschedules a component
 //!   (§3.2.8): the `PARTSTAT` of its `SERVER` attendees other than the
 //!   organizer goes back to `NEEDS-ACTION`. A new override reschedules
-//!   when its `DTSTART` is not its `RECURRENCE-ID`. Rules are compared as
-//!   written, not expanded, so a rule changed only to drop instances
-//!   counts as a reschedule;
+//!   when its `DTSTART` names another instant than its `RECURRENCE-ID`
+//!   (as [instances match](#limits)). Rules are compared as written, not
+//!   expanded, so a rule changed only to drop instances counts as a
+//!   reschedule;
 //! - the `SEQUENCE` of a component goes up, if the client did not raise
 //!   it, when it is rescheduled, when its `RDATE`, `EXDATE` or `STATUS`
 //!   changes (RFC 5546 §2.1.4), or when it carries a `CANCEL` (§2.1.4:
 //!   "MUST be incremented each time the Organizer uses ... CANCEL"); it
 //!   never goes below the stored one, which a stale client copy would
-//!   bring back and attendees would then ignore (§2.1.5);
+//!   bring back and attendees would then ignore (§2.1.5). A new override
+//!   starts from the old master's (above it when it moves its instance
+//!   or changes its `STATUS`): an attendee may hold an override of that
+//!   instance of their own, at the master's `SEQUENCE`;
 //! - the attendees sent a message get the `SCHEDULE-STATUS` of their
 //!   [`Delivery`], those with an unknown `SCHEDULE-FORCE-SEND` 2.3; the
 //!   others keep the server's value, or none, not the client's (§7.3);
@@ -92,11 +96,19 @@
 //! that names no instance) declines nothing. The `ORGANIZER`s of the
 //! stored object get the `SCHEDULE-STATUS` of the delivery.
 //!
+//! The stored object keeps the `SEQUENCE` and `DTSTAMP` of the stored
+//! copy's components (the master's for a new override), not the
+//! client's: they are the organizer's (RFC 5546 §2.1.4), and incoming
+//! messages are ordered against them, so a client's raised `SEQUENCE` or
+//! a clock ahead would have the organizer's updates ignored.
+//!
 //! Refused with `CALDAV:allowed-attendee-scheduling-object-change` are a
-//! change of `ORGANIZER` (to the owner too), a new override whose
-//! `RECURRENCE-ID` is not an instance of the stored master (§3.2.2.1
-//! item 11 allows overrides of instances, not new instances), and more
-//! than [`Limits::max_instances_per_change`] `EXDATE` values added;
+//! change of `ORGANIZER` (to the owner too, and whatever its
+//! `SCHEDULE-AGENT`), a new override whose `RECURRENCE-ID` is not an
+//! instance of the stored master (§3.2.2.1 item 11 allows overrides of
+//! instances, not new instances) or that overrides, in another form, an
+//! instance that another override of the object holds, and more than
+//! [`Limits::max_instances_per_change`] distinct `EXDATE` values added;
 //! [`attendee_change_allowed`] checks the rest of §3.2.2.1 for a server
 //! that restricts attendees.
 //!
@@ -112,9 +124,10 @@
 //! - a `CANCEL` deletes the copy, or the cancelled instances (override
 //!   removed, `EXDATE` added);
 //! - a `REPLY` sets the replying attendee's `PARTSTAT` and
-//!   `SCHEDULE-STATUS` in the organizer's copy (making an override for
-//!   an instance of the master without one; a `RECURRENCE-ID` that names
-//!   no instance is ignored) and forwards the change to the other
+//!   `SCHEDULE-STATUS` in the organizer's copy (making an override, with
+//!   the `RECURRENCE-ID` as the master generates it, for an instance of
+//!   the master without one; a `RECURRENCE-ID` that names no instance is
+//!   ignored) and forwards the change to the other
 //!   attendees (§4.2), without changing the schedule tag. An attendee
 //!   whose `SCHEDULE-AGENT` in the copy is not `SERVER` is left to the
 //!   organizer's client (§7.1).
@@ -131,23 +144,65 @@
 //!
 //! # Limits
 //!
-//! Nothing recurses on the data. Instances are the components of an
-//! object and the values of `EXDATE`, matched by their `RECURRENCE-ID` as
-//! written (zone and value, without conversion), and
-//! `RANGE=THISANDFUTURE` is not followed. Recurrences are expanded only
-//! to check that the `RECURRENCE-ID` of a new override or of a `REPLY`,
-//! or an `EXDATE` value that an attendee adds, names an instance of the
-//! master (once per change or message, over the span of the values), and
-//! for busy time.
+//! Nothing recurses on the data, and `RANGE=THISANDFUTURE` is not
+//! followed. Within an object, and between the copies of one, instances
+//! are the components and the values of `EXDATE`, keyed by their
+//! `RECURRENCE-ID` as written (zone and value). Against the master they
+//! match as RFC 5545 §3.8.4.4 has it: a `DATE` by its day, a floating
+//! `DATE-TIME` by its reading, and one in UTC or with a `TZID` by its
+//! instant, in either form (`RECURRENCE-ID:20090602T190000Z` names the
+//! instance `RECURRENCE-ID;TZID=America/Montreal:20090602T150000`). So
+//! do the `RECURRENCE-ID` of a new override or of a `REPLY`, and an
+//! `EXDATE` value that an attendee adds, which must name an instance of
+//! the master; one in another form than the master's reaches the
+//! override of that instance, if any, and the override that the server
+//! makes takes the master's form, so that the organizer's object keys
+//! each instance once. An organizer's client that writes its own
+//! `EXDATE`s and overrides in two forms is not reconciled.
+//!
+//! Recurrences are expanded only for those checks, and for busy time: the
+//! master's `DTSTART`, `RRULE`s and `RDATE`s alone, over a window around
+//! each value (values within a day of each other share one), so that
+//! values years apart on a frequent rule cost two small expansions. An
+//! expansion that the budget cuts short is
+//! [`SchedulingError::Exhausted`] (507); a master that cannot be
+//! expanded (an invalid value, an unknown `TZID`) names no instance, so
+//! the change is refused (403) or the reply ignored.
 //!
 //! Objects are bounded by [`Limits`] (1000 attendees per component, 1000
 //! components and 100 instances cancelled or declined per change by
 //! default), and the work by an [`EvalBudget`](crate::caldav::EvalBudget),
 //! which busy time requests use as [`FreeBusy`](crate::caldav::FreeBusy)
 //! does: the comparisons, the `EXDATE` values read (once for all
-//! attendees), the expansions, and the bytes of each component of a
-//! message, and of each override and copy made, before it is made. Time
-//! and memory follow the budget: past it, [`SchedulingError::Exhausted`].
+//! attendees), the expansions, and each component of a message, and each
+//! override and copy made, before it is made. What is made is charged
+//! as the memory it takes, not the bytes of its text: about 136 bytes
+//! for each property, 112 for each parameter, 56 for each parameter
+//! value and 168 for each component besides their text (on 64-bit
+//! targets), a step for each 32 bytes, from the output bytes. A
+//! property `X-A:1` is charged about 143 bytes. Time and memory follow
+//! the budget: past it, [`SchedulingError::Exhausted`].
+//!
+//! [`EvalBudget::DEFAULT`](crate::caldav::EvalBudget::DEFAULT) (1 000 000
+//! steps, 16 MiB) is enough for usual objects, not for those near the
+//! limits: a change of an object with 1000 attendees and 10 000 `EXDATE`
+//! values takes about 1 400 000 to 2 000 000 steps, and one that
+//! cancels 100 instances for them up to about 5 700 000 steps and 113 MB (each
+//! component of the `CANCEL` holds the 1000 `ATTENDEE`s). A server that
+//! accepts such objects gives each scheduling operation more, such as
+//! 10 000 000 steps and 128 MiB:
+//!
+//! ```
+//! use whitetext_core::caldav::EvalBudget;
+//! use whitetext_core::icalendar::Budget;
+//!
+//! let large = EvalBudget::new(Budget {
+//!     max_steps: 10_000_000,
+//!     ..Budget::DEFAULT
+//! })
+//! .with_output(128 << 20);
+//! # let _ = large;
+//! ```
 //!
 //! # Privileges
 //!

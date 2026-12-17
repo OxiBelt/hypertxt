@@ -14,6 +14,7 @@ use crate::webdav::{ComplianceClass, parse_dav};
 
 mod bounds;
 mod flows;
+mod zones;
 
 pub(super) fn parse(text: &str) -> Component {
     Component::parse(text.as_bytes(), &icalendar::Limits::DEFAULT).unwrap()

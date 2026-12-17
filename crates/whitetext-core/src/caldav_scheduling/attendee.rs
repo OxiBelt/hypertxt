@@ -8,10 +8,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::condition::ALLOWED_ATTENDEE_SCHEDULING_OBJECT_CHANGE;
-use super::instance::{Candidate, instances_of, values_not_in};
+use super::instance::{Candidate, id_property, instances_of, key_of, values_not_in};
 use super::itip::{
-    Ignore, charge_bytes, charge_message, charged_date_keys, instance_times, message_calendar,
-    property_size, recurrence_id, same_content, utc_text,
+    COMPONENT_OVERHEAD, Ignore, PROPERTY_OVERHEAD, charge, charge_bytes, charged_date_keys,
+    instance_times, message_calendar, message_calendar_size, property_memory, same_content,
+    set_property, size, utc_text,
 };
 use super::object::{Addresses, Object, Role, address_key, date_keys, instance_key, value_key};
 use super::organizer::Change;
@@ -34,9 +35,15 @@ pub(super) fn change(
     budget: &mut EvalBudget,
 ) -> Result<Change, SchedulingError> {
     // The server keeps no SCHEDULE-FORCE-SEND (§7.2).
+    if let Some(new) = new {
+        charge_bytes(budget, size(new))?;
+    }
     let mut stored = new.cloned();
     let mut forced = false;
     let mut ignored = false;
+    if let (Some(stored), Some(old)) = (&mut stored, old) {
+        keep_stamps(stored, old, budget)?;
+    }
     if let Some(stored) = &mut stored {
         for component in &mut stored.components {
             for property in &mut component.properties {
@@ -88,6 +95,46 @@ pub(super) fn change(
     Ok((stored, messages))
 }
 
+/// Keeps in `calendar`, an attendee's change of `old`, the `SEQUENCE`
+/// and `DTSTAMP` of `old`: of the component with the same
+/// `RECURRENCE-ID`, or of the master for a new override. The organizer's
+/// messages set them (RFC 5546 §2.1.4, §2.1.5), and an incoming message
+/// is ordered against them ([`older`](super::itip::older)): those that
+/// the attendee's client writes (a later `DTSTAMP` from a fast clock, a
+/// raised `SEQUENCE`) would have the organizer's next updates ignored.
+/// The change is not refused for them (§3.2.2.1 lets attendees change
+/// `DTSTAMP`); the server stores its own, as it may (§3.2.10).
+fn keep_stamps(
+    calendar: &mut Component,
+    old: &Object<'_>,
+    budget: &mut EvalBudget,
+) -> Result<(), SchedulingError> {
+    charge(budget, calendar.components.len())?;
+    for component in &mut calendar.components {
+        if component.name == "VTIMEZONE" {
+            continue;
+        }
+        let key = component.property("RECURRENCE-ID").map(instance_key);
+        let base = match old.get(&key) {
+            Some(base) => base,
+            None if key.is_some() => match old.master() {
+                Some(master) => master,
+                None => continue,
+            },
+            None => continue,
+        };
+        charge(budget, component.properties.len())?;
+        for name in ["SEQUENCE", "DTSTAMP"] {
+            match base.component.property(name) {
+                Some(kept) => set_property(component, name, kept.value.clone()),
+                None if name == "SEQUENCE" => component.properties.retain(|p| p.name != name),
+                None => {}
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Sets the `SCHEDULE-STATUS` of every `ORGANIZER` of `calendar`.
 fn set_organizer_status(calendar: &mut Component, status: ItipStatus) {
     for component in &mut calendar.components {
@@ -114,6 +161,13 @@ fn replies(
     let Some(source) = new.or(old) else {
         return Ok(None);
     };
+    // An attendee does not change the ORGANIZER (§3.2.2.1), whatever its
+    // SCHEDULE-AGENT.
+    if let (Some(old), Some(new)) = (old, new)
+        && old.organizer.as_ref().map(|o| &o.1) != new.organizer.as_ref().map(|o| &o.1)
+    {
+        return Err(refused());
+    }
     let Some(info) = source.classify(s.owner) else {
         return Ok(None);
     };
@@ -123,14 +177,9 @@ fn replies(
     if !info.organizer_agent.is_server() {
         return Ok(None);
     }
-    if let (Some(old), Some(new)) = (old, new)
-        && old.organizer.as_ref().map(|o| &o.1) != new.organizer.as_ref().map(|o| &o.1)
-    {
-        return Err(refused());
-    }
     let owner = address_key(&address);
+    charge_bytes(budget, message_calendar_size(source.calendar, s.prodid))?;
     let mut calendar = message_calendar(source.calendar, ItipMethod::Reply, s.prodid);
-    charge_message(budget, &calendar)?;
     match new {
         Some(new) => {
             check_new_overrides(old, new, budget)?;
@@ -181,7 +230,11 @@ fn refused() -> SchedulingError {
 /// Refuses a new override of `new` whose `RECURRENCE-ID` is not an
 /// instance of the master of `old` (of `new` when there is no `old`):
 /// it would add, rather than override, an instance (§3.2.2.1 item 11),
-/// and its `REPLY` would make the organizer's copy grow one.
+/// and its `REPLY` would make the organizer's copy grow one. Instances
+/// match as [`instances_of`] has it: a `RECURRENCE-ID` in UTC overrides
+/// the instance of a `DTSTART` with a `TZID` at the same instant. One
+/// that names the instance of another override of `new`, written in
+/// another form, is refused too: the instance would have two.
 fn check_new_overrides(
     old: Option<&Object<'_>>,
     new: &Object<'_>,
@@ -199,18 +252,24 @@ fn check_new_overrides(
         .map(|p| (p, p.value.as_str()))
         .collect();
     let found = instances_of(base.calendar, master.component, &fresh, budget)?;
-    if fresh.iter().any(|(p, v)| !found.contains(&value_key(p, v))) {
-        return Err(refused());
+    for (property, value) in &fresh {
+        let key = value_key(property, value);
+        match found.get(&key) {
+            Some(id) if key_of(id) == key || new.get(&Some(key_of(id))).is_none() => {}
+            _ => return Err(refused()),
+        }
     }
     Ok(())
 }
 
 /// Declines, in `calendar`, each instance that an `EXDATE` value added
 /// to the master excludes (§3.2.2.3): as the override of `old` that the
-/// change removes, if any, or from the master. A value that is neither
-/// such an override nor an instance of the master of `old` declines
-/// nothing; more than [`Limits::max_instances_per_change`] values are
-/// refused.
+/// change removes, if any (with the value's key as written, or the
+/// instance's as the master generates it), or from the master, with
+/// the instance's `RECURRENCE-ID` as the master generates it. A value
+/// that is neither such an override nor an instance of the master of
+/// `old` declines nothing; more than
+/// [`Limits::max_instances_per_change`] distinct values are refused.
 ///
 /// [`Limits::max_instances_per_change`]: super::Limits::max_instances_per_change
 fn declines(
@@ -238,21 +297,27 @@ fn declines(
         .copied()
         .collect();
     let instances = instances_of(old.calendar, before.component, &generated, budget)?;
+    // Each instance once, whatever the forms that name it.
     let mut seen = BTreeSet::new();
     for (exdate, value) in added {
         let key = value_key(exdate, value);
-        if !seen.insert(key.clone()) {
+        let canonical = instances.get(&key);
+        let instance = canonical.map_or_else(|| key.clone(), key_of);
+        if !seen.insert(instance.clone()) {
             continue;
         }
-        if let Some(overridden) = old.get(&Some(key.clone())) {
+        let overridden = old
+            .get(&Some(key))
+            .or_else(|| canonical.and_then(|_| old.get(&Some(instance))));
+        if let Some(overridden) = overridden {
             if let Some((attendee, _)) = overridden.attendees.get(owner) {
                 let source = overridden.component;
                 charge_bytes(budget, reply_size(source, attendee, None))?;
                 let component = reply(s, source, attendee, "DECLINED", None);
                 calendar.components.push(component);
             }
-        } else if instances.contains(&key) {
-            let id = recurrence_id(exdate, value);
+        } else if let Some(canonical) = canonical {
+            let id = id_property(canonical);
             charge_bytes(budget, reply_size(master.component, attendee, Some(&id)))?;
             let component = reply(s, master.component, attendee, "DECLINED", Some(id));
             calendar.components.push(component);
@@ -277,14 +342,18 @@ fn reply_size(source: &Component, attendee: &Property, id: Option<&Property>) ->
     let own = OWN
         .iter()
         .flat_map(|name| source.properties_named(name))
-        .map(property_size)
+        .map(property_memory)
         .fold(0, usize::saturating_add);
     // An instance's RECURRENCE-ID, DTSTART and DTEND are about the size
-    // of its id; DTSTAMP, REQUEST-STATUS and the lines take the rest.
-    let id = id.map_or(0, |id| property_size(id).saturating_mul(3));
-    own.saturating_add(property_size(attendee))
+    // of its id; DTSTAMP, REQUEST-STATUS and the component take the rest.
+    let id = id.map_or(0, |id| property_memory(id).saturating_mul(3));
+    let rest = PROPERTY_OVERHEAD
+        .saturating_add(48)
+        .saturating_mul(2)
+        .saturating_add(COMPONENT_OVERHEAD);
+    own.saturating_add(property_memory(attendee))
         .saturating_add(id)
-        .saturating_add(128)
+        .saturating_add(rest)
 }
 
 /// A `REPLY` component (RFC 5546 §3.2.3) from `source` for `attendee` at
@@ -344,7 +413,8 @@ pub(super) fn reply(
 /// `EXDATE` values added and overrides removed; new overrides that differ
 /// from the master only so (and in their times). `X-` properties may
 /// change too, as clients keep their own state in them, and so may
-/// `SEQUENCE`, which the organizer's next message sets again. Fails with
+/// `SEQUENCE`, which [`Scheduler::put`] does not store (it keeps the
+/// stored copy's, as it does `DTSTAMP`). Fails with
 /// `CALDAV:allowed-attendee-scheduling-object-change` (§3.2.4.4), which
 /// a server MAY report; [`Scheduler::put`] does not call it.
 pub fn attendee_change_allowed(

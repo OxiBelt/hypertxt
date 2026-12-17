@@ -276,7 +276,7 @@ pub(super) fn clean(component: &Component, now: LocalDateTime) -> Component {
 }
 
 /// The bytes of `property` as a message writes it, about: its name,
-/// parameters and value.
+/// parameters and value. Reading a property is charged a step for each.
 pub(super) fn property_size(property: &Property) -> usize {
     let parameters = property
         .parameters
@@ -294,9 +294,69 @@ pub(super) fn property_size(property: &Property) -> usize {
         .saturating_add(3)
 }
 
-/// The bytes of `component` and its subcomponents as a message writes
-/// them, about, walked without recursion.
+/// The least that one allocation takes, its header included, with the
+/// usual allocators: 32 bytes on 64-bit targets.
+const ALLOCATION: usize = 4 * size_of::<usize>();
+
+/// About the memory that a [`Property`] takes besides its text: itself
+/// (72 bytes on 64-bit targets) and the allocations of its name and
+/// value, 136 bytes. A tiny property such as `X-A:1` takes about this,
+/// many times its text.
+pub(super) const PROPERTY_OVERHEAD: usize = size_of::<Property>() + 2 * ALLOCATION;
+
+/// About the memory that a [`Parameter`] takes besides its text: itself
+/// (48 bytes), its name and the buffer of its values, 112 bytes.
+pub(super) const PARAMETER_OVERHEAD: usize = size_of::<Parameter>() + 2 * ALLOCATION;
+
+/// About the memory of each value of a parameter besides its text: its
+/// `String` and allocation, 56 bytes.
+pub(super) const VALUE_OVERHEAD: usize = size_of::<String>() + ALLOCATION;
+
+/// About the memory that a [`Component`] takes besides its properties
+/// and subcomponents: itself (72 bytes) and the allocations of its name
+/// and of the buffers of its properties and subcomponents, 168 bytes.
+pub(super) const COMPONENT_OVERHEAD: usize = size_of::<Component>() + 3 * ALLOCATION;
+
+/// About the bytes in memory of a copy of `property`: its text
+/// ([`property_size`]) and the overheads of the property, its
+/// parameters and their values.
+pub(super) fn property_memory(property: &Property) -> usize {
+    let parameters = property
+        .parameters
+        .iter()
+        .map(|p| {
+            VALUE_OVERHEAD
+                .saturating_mul(p.values.len())
+                .saturating_add(PARAMETER_OVERHEAD)
+        })
+        .fold(0, usize::saturating_add);
+    property_size(property)
+        .saturating_add(PROPERTY_OVERHEAD)
+        .saturating_add(parameters)
+}
+
+/// About the bytes in memory of a copy of `component` and its
+/// subcomponents ([`property_memory`], [`COMPONENT_OVERHEAD`]), walked
+/// without recursion. It is more than the bytes that a message writes:
+/// what a copy or a message costs is the memory it takes.
 pub(super) fn size(component: &Component) -> usize {
+    let mut size: usize = 0;
+    let mut stack = alloc::vec![component];
+    while let Some(component) = stack.pop() {
+        size = size
+            .saturating_add(component.name.len())
+            .saturating_add(COMPONENT_OVERHEAD);
+        for property in &component.properties {
+            size = size.saturating_add(property_memory(property));
+        }
+        stack.extend(&component.components);
+    }
+    size
+}
+
+/// About the bytes of the text of `component` and its subcomponents
+/// ([`property_size`]), walked without recursion: what reading it costs.
+pub(super) fn text_size(component: &Component) -> usize {
     let mut size: usize = 0;
     let mut stack = alloc::vec![component];
     while let Some(component) = stack.pop() {
@@ -309,21 +369,35 @@ pub(super) fn size(component: &Component) -> usize {
     size
 }
 
-/// Charges `bytes` of data that a message, or the stored object, is to
-/// hold: a step for each 16 bytes and the bytes from the output.
-pub(super) fn charge_bytes(budget: &mut EvalBudget, bytes: usize) -> Result<(), SchedulingError> {
-    budget
-        .charge(bytes / 16, bytes)
-        .map_err(SchedulingError::from)
+/// About the bytes of the `VCALENDAR` that [`message_calendar`] makes of
+/// `source`: its own properties and the `VTIMEZONE`s of `source`.
+pub(super) fn message_calendar_size(source: &Component, prodid: &str) -> usize {
+    let zones = source
+        .components
+        .iter()
+        .filter(|c| c.name == "VTIMEZONE")
+        .map(size)
+        .fold(0, usize::saturating_add);
+    let scale = source.property("CALSCALE").map_or(0, property_memory);
+    // VERSION, PRODID and METHOD, with the PRODID escaped at most twice.
+    let own = PROPERTY_OVERHEAD
+        .saturating_mul(3)
+        .saturating_add(prodid.len().saturating_mul(2))
+        .saturating_add(48);
+    zones
+        .saturating_add(scale)
+        .saturating_add(own)
+        .saturating_add(COMPONENT_OVERHEAD)
 }
 
-/// Charges the size of a message to the output bytes of `budget`
-/// ([`size`], [`charge_bytes`]).
-pub(super) fn charge_message(
-    budget: &mut EvalBudget,
-    calendar: &Component,
-) -> Result<(), SchedulingError> {
-    charge_bytes(budget, size(calendar))
+/// Charges `bytes` of data that a message, or the stored object, is to
+/// hold, as [`size`] counts them: a step for each 32 bytes (at least 4
+/// for each property, about the time of its allocations) and the bytes
+/// from the output.
+pub(super) fn charge_bytes(budget: &mut EvalBudget, bytes: usize) -> Result<(), SchedulingError> {
+    budget
+        .charge(bytes / 32, bytes)
+        .map_err(SchedulingError::from)
 }
 
 /// The `RECURRENCE-ID` of the instance that the value `value` of an

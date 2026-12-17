@@ -7,13 +7,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::condition::VALID_SCHEDULING_MESSAGE;
-use super::instance::{Candidate, instances_of};
+use super::instance::{Candidate, id_property, instances_of, key_of};
 use super::itip::{
-    Ignore, charge_bytes, charge_message, charged_date_keys, date_change, instance_times, older,
-    same_content, sequence, size,
+    Ignore, charge, charge_bytes, charged_date_keys, date_change, instance_times, older,
+    property_memory, same_content, sequence, size,
 };
 use super::object::{Object, Role, address_key, instance_key, value_key};
-use super::organizer::request;
+use super::organizer::RequestCost;
 use super::param::{
     ItipMethod, ItipStatus, SCHEDULE_STATUS, ScheduleAgent, partstat, remove_parameter,
     set_parameter, set_schedule_status,
@@ -94,6 +94,7 @@ fn request_into(
         Some(Role::Attendee(address)) => Some(address_key(&address)),
         _ => None,
     };
+    charge_bytes(budget, size(incoming.calendar))?;
     let mut out = incoming.calendar.clone();
     out.properties.retain(|p| p.name != "METHOD");
     if let Some(copy) = copy {
@@ -135,7 +136,6 @@ fn request_into(
             differ
         }
     };
-    charge_message(budget, &out)?;
     Ok(Outcome {
         store: Store::Write(out),
         schedule_tag_changes: consequential,
@@ -169,6 +169,19 @@ fn keep_attendee_state(
             }
         }
     }
+    // What the copy keeps is charged before it is copied.
+    let kept = before
+        .properties_named("TRANSP")
+        .map(property_memory)
+        .chain(
+            before
+                .components
+                .iter()
+                .filter(|c| c.name == "VALARM")
+                .map(size),
+        )
+        .fold(0, usize::saturating_add);
+    charge_bytes(budget, kept)?;
     component.properties.retain(|p| p.name != "TRANSP");
     component
         .properties
@@ -329,26 +342,47 @@ fn reply_into(
         Some(master) if !fresh.is_empty() => {
             instances_of(copy.calendar, master.component, &fresh, budget)?
         }
-        _ => BTreeSet::new(),
+        _ => BTreeMap::new(),
     };
     charge_bytes(budget, size(copy.calendar))?;
     let mut out = copy.calendar.clone();
     let mut changed: BTreeSet<Option<String>> = BTreeSet::new();
+    // The overrides made, by key: a reply may name an instance twice, in
+    // two forms.
+    let mut made: BTreeMap<String, usize> = BTreeMap::new();
     for item in &incoming.items {
-        let target = match copy.get(&item.key) {
-            Some(found) => (handled(found) && !older_reply(item.component, found.component))
-                .then_some(found.index),
-            None => match (master, item.component.property("RECURRENCE-ID")) {
-                (Some(master), Some(id))
-                    if generated.contains(&value_key(id, &id.value))
-                        && !older_reply(item.component, master.component) =>
-                {
-                    charge_bytes(budget, size(master.component))?;
-                    out.components.push(instance(master.component, id));
-                    Some(out.components.len() - 1)
+        // The instance as the master generates it, if it has no override
+        // with the key as written.
+        let canonical = match copy.get(&item.key) {
+            Some(_) => None,
+            None => item
+                .component
+                .property("RECURRENCE-ID")
+                .and_then(|id| generated.get(&value_key(id, &id.value))),
+        };
+        let existing = match canonical {
+            None => copy.get(&item.key),
+            Some(canonical) => copy.get(&Some(key_of(canonical))),
+        };
+        let target = match (existing, canonical, master) {
+            (Some(existing), _, _) => (handled(existing)
+                && !older_reply(item.component, existing.component))
+            .then_some(existing.index),
+            (None, Some(canonical), Some(master))
+                if !older_reply(item.component, master.component) =>
+            {
+                match made.get(&key_of(canonical)) {
+                    Some(&at) => Some(at),
+                    None => {
+                        charge_bytes(budget, size(master.component))?;
+                        out.components
+                            .push(instance(master.component, id_property(canonical)));
+                        made.insert(key_of(canonical), out.components.len() - 1);
+                        Some(out.components.len() - 1)
+                    }
                 }
-                _ => None,
-            },
+            }
+            _ => None,
         };
         let Some(component) = target.and_then(|i| out.components.get_mut(i)) else {
             continue;
@@ -377,7 +411,11 @@ fn reply_into(
             set_schedule_status(property, &codes);
         }
         if found {
-            changed.insert(item.key.clone());
+            let key = match canonical {
+                Some(canonical) => Some(key_of(canonical)),
+                None => item.key.clone(),
+            };
+            changed.insert(key);
         }
     }
     if changed.is_empty() {
@@ -399,7 +437,7 @@ fn older_reply(reply: &Component, current: &Component) -> bool {
 
 /// An override of the instance `id` of `master`: a copy without its
 /// recurrence, at the instance's times.
-fn instance(master: &Component, id: &Property) -> Component {
+fn instance(master: &Component, id: Property) -> Component {
     let mut out = master.clone();
     out.properties.retain(|p| {
         !matches!(
@@ -414,9 +452,6 @@ fn instance(master: &Component, id: &Property) -> Component {
                 | "DUE"
         )
     });
-    let mut id = id.clone();
-    id.parameters
-        .retain(|p| p.name == "TZID" || p.name == "VALUE");
     out.properties.extend(instance_times(master, &id));
     out.properties.push(id);
     for property in out.properties.iter_mut().filter(|p| p.name == "ATTENDEE") {
@@ -465,9 +500,10 @@ fn forward(
         }
     }
     let mut messages = Vec::new();
+    let requests = RequestCost::of(s, &object, budget)?;
     for (keys, recipients) in groups {
-        let calendar = request(s, &object, &keys);
-        charge_message(budget, &calendar)?;
+        charge(budget, recipients.len())?;
+        let calendar = requests.request(s, &object, &keys, budget)?;
         messages.push(SchedulingMessage {
             method: ItipMethod::Request,
             originator: organizer.value.clone(),

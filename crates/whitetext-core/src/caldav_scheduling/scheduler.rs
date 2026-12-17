@@ -246,13 +246,14 @@ pub struct Outcome {
 /// The work is bounded: objects within [`Limits`], and the comparisons,
 /// the expansions and the messages written charged to an [`EvalBudget`]
 /// (steps for the properties compared and the values read, output bytes
-/// for the messages and copies, each charged before it is made), past
-/// which they fail with [`SchedulingError::Exhausted`]. Nothing recurses
-/// on the data: instances are the components of an object and the values
-/// of `EXDATE`, matched by `RECURRENCE-ID` as written (zone and value,
-/// without conversion); a master is expanded only to check that a
-/// `RECURRENCE-ID` names one of its instances
-/// ([Limits](super#limits)).
+/// for the memory of the messages and copies, each charged before it is
+/// made), past which they fail with [`SchedulingError::Exhausted`].
+/// Objects near the limits need more than [`EvalBudget::DEFAULT`]
+/// ([Limits](super#limits)). Nothing recurses on the data: instances
+/// are the components of an object and the values of `EXDATE`, keyed by
+/// `RECURRENCE-ID` as written, and checked against the master by date,
+/// reading or instant (RFC 5545 §3.8.4.4); a master is expanded only to
+/// check that a `RECURRENCE-ID` names one of its instances.
 #[derive(Clone, Debug)]
 pub struct Scheduler<'a> {
     /// The calendar user addresses of the owner.
