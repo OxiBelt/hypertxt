@@ -310,7 +310,7 @@ mod tests {
             assert!(!method.is_safe() && method.is_idempotent(), "{method}");
         }
         // The IANA HTTP Method Registry: MKCALENDAR, safe no, idempotent
-        // yes (RFC 4791 §5.3.1, registered by RFC 7231 §8.1.3).
+        // yes (RFC 4791 §5.3.1, registered by RFC 7237 §3).
         assert!(!Method::MKCALENDAR.is_safe() && Method::MKCALENDAR.is_idempotent());
         assert_ne!(Method::from_bytes(b"mkcalendar"), Ok(Method::MKCALENDAR));
         // RFC 10008 §5.1.

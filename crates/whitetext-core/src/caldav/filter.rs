@@ -77,7 +77,11 @@ pub enum PropCondition {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PropTest {
     /// `CALDAV:time-range`: the value, a date, date-time or period,
-    /// overlaps the range.
+    /// overlaps the range. RFC 4791 §9.9 defines it for `COMPLETED`,
+    /// `CREATED`, `DTEND`, `DTSTAMP`, `DTSTART`, `DUE` and
+    /// `LAST-MODIFIED`; it is also accepted on the other properties that
+    /// can hold a time (such as `RDATE`, `TRIGGER` or `X-` properties),
+    /// an extension that the evaluation gives a meaning.
     TimeRange(TimeRange),
     /// `CALDAV:text-match`: the value matches the text.
     TextMatch(TextMatch),
@@ -110,8 +114,8 @@ pub enum ParamCondition {
 /// Everything wrong inside the `CALDAV:filter` element is reported this
 /// way: a missing or repeated element where the grammar of §9.7 has one,
 /// a missing or malformed `name`, a `CALDAV:is-not-defined` beside other
-/// tests, a time range that is not in UTC, has no end or ends before it
-/// starts (§9.9), a top-level filter not named `VCALENDAR`, components
+/// tests, a time range that is not in UTC, has neither `start` nor `end`
+/// or does not end after it starts (§9.9), a top-level filter not named `VCALENDAR`, components
 /// that RFC 5545 does not nest that way (such as a `VEVENT` in a
 /// `VTODO`), a time range on a component or a property of RFC 5545 that
 /// has no time (such as `SUMMARY`), or nesting deeper than

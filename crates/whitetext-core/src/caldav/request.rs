@@ -241,7 +241,9 @@ pub struct CalendarQuery {
     /// request names none.
     pub properties: Option<PropFind>,
     /// The `CALDAV:calendar-data` among the properties of `DAV:prop`, if
-    /// any: which calendar data to return.
+    /// any: which calendar data to return. It is written only inside a
+    /// `DAV:prop` ([`PropFind::Prop`], or a new one when `properties` is
+    /// `None`), so other combinations do not read back the same.
     pub calendar_data: Option<CalendarDataRequest>,
     /// `CALDAV:filter`.
     pub filter: Filter,

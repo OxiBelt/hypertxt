@@ -9,7 +9,7 @@ use super::condition::{
     SUPPORTED_CALENDAR_COMPONENT, VALID_CALENDAR_DATA, VALID_CALENDAR_OBJECT_RESOURCE,
 };
 use super::property::SupportedCalendarComponentSet;
-use crate::icalendar::{Component, DateOrDateTime, LocalDateTime, Zone};
+use crate::icalendar::{Component, DateOrDateTime, LocalDateTime, Zone, unescape_text};
 use crate::webdav::xml::Name;
 
 /// What [`validate_object`] found out about a calendar object resource.
@@ -65,12 +65,14 @@ pub fn validate_object(
         return Err(VALID_CALENDAR_DATA);
     }
     // 1. Valid data.
-    let mut tzids = BTreeSet::new();
+    // `TZID` is TEXT (RFC 5545 §3.8.3.1): decoded, it compares with the
+    // `TZID` parameter values, which parsing already unquoted.
+    let mut tzids: BTreeSet<String> = BTreeSet::new();
     let mut components = Vec::new();
     for component in &calendar.components {
         if component.name == "VTIMEZONE" {
             let tzid = only(component, "TZID")?.ok_or(VALID_CALENDAR_DATA)?;
-            if !tzids.insert(tzid.value.as_str()) {
+            if !tzids.insert(unescape_text(&tzid.value)) {
                 return Err(VALID_CALENDAR_DATA);
             }
             continue;
@@ -147,7 +149,7 @@ fn only<'c>(
 
 /// Whether every `TZID` parameter value in `calendar`, at any depth, is
 /// one of `tzids`. Walks the tree without recursion.
-fn tzids_defined(calendar: &Component, tzids: &BTreeSet<&str>) -> bool {
+fn tzids_defined(calendar: &Component, tzids: &BTreeSet<String>) -> bool {
     let mut stack = alloc::vec![calendar];
     while let Some(component) = stack.pop() {
         for property in &component.properties {
@@ -207,6 +209,17 @@ mod tests {
             "BEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20060206T001102Z\n\
              DTSTART:20060102T100000Z\n{extra}END:VEVENT\n"
         )
+    }
+
+    #[test]
+    fn decodes_tzid_escapes() {
+        let zone = ZONE.replace("US/Eastern", "(UTC-05:00) Eastern\\, US");
+        let master = event(
+            "3@example.com",
+            "DTEND;TZID=\"(UTC-05:00) Eastern, US\":20060102T110000\n",
+        );
+        let object = calendar(&alloc::format!("{zone}{master}"));
+        assert!(check(&object, None).is_ok());
     }
 
     #[test]
