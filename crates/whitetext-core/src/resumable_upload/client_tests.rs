@@ -351,7 +351,10 @@ fn offset_retrieval_outcomes() {
             (HeaderName::UPLOAD_LENGTH, "5"),
         ],
     );
-    assert_eq!(upload.on_offset(&short), Next::Failed(Failure::Inconsistent));
+    assert_eq!(
+        upload.on_offset(&short),
+        Next::Failed(Failure::Inconsistent)
+    );
     assert_eq!(upload.length(), None);
     let complete = response(
         204,
