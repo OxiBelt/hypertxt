@@ -10,6 +10,12 @@ use whitetext::proxy_status::{self, ErrorType, Member, ProxyStatus};
 use whitetext::server::Server;
 use whitetext::{Body, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri};
 
+/// Runs the tests of this file one at a time:
+/// `a_refused_connection_is_reported` frees a port and expects it to stay
+/// closed, which a server of a test running in parallel could bind. Every
+/// test that binds a port holds this lock.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// A gateway that forwards every request to `backend` and reports how it
 /// went in `Proxy-Status`.
 async fn gateway(backend: SocketAddr) -> SocketAddr {
@@ -52,12 +58,12 @@ async fn get(addr: SocketAddr) -> Response<Body> {
 
 #[tokio::test]
 async fn a_refused_connection_is_reported() {
-    // A port that is bound but not listening, so connecting to it is
-    // refused. The socket stays bound for the whole test: a port freed
-    // here could be taken by a server of a test running in parallel.
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let closed = socket.local_addr().unwrap();
+    let _serial = SERIAL.lock().await;
+    // A port that nothing listens on.
+    let closed = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap()
+    };
     let response = get(gateway(closed).await).await;
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
     let field = ProxyStatus::from_headers(response.headers()).unwrap();
@@ -67,11 +73,11 @@ async fn a_refused_connection_is_reported() {
         field.members()[0].error(),
         Some(ErrorType::ConnectionRefused)
     );
-    drop(socket);
 }
 
 #[tokio::test]
 async fn a_forwarded_response_gets_a_member() {
+    let _serial = SERIAL.lock().await;
     let backend = Server::bind("127.0.0.1:0").await.unwrap();
     let backend_addr = backend.local_addr().unwrap();
     tokio::spawn(backend.serve(|_request: Request<Body>| async {
