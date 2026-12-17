@@ -121,6 +121,7 @@
 //! | `webdav-add-member` | `whitetext::webdav_add_member` | `POST` to add collection members (RFC 5995) |
 //! | `webdav-quota` | `whitetext::webdav_quota` | Quota and size properties (RFC 4331) |
 //! | `webdav-ordering` | `whitetext::webdav_ordering` | Ordered collections (RFC 3648) |
+//! | `webdav-redirectref` | `whitetext::webdav_redirectref` | Redirect reference resources (RFC 4437) |
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography

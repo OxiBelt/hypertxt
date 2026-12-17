@@ -79,7 +79,10 @@ impl Lifetime {
         }
     }
 
-    /// Reads a `DAV:redirect-lifetime` element.
+    /// Reads a `DAV:redirect-lifetime` element. A value other than
+    /// `DAV:permanent` or `DAV:temporary` (§13.1 allows future ones)
+    /// fails with `BodyError::Invalid("redirect-lifetime")`, which a
+    /// server reports as [`REDIRECT_LIFETIME_SUPPORTED`].
     pub fn from_element(element: &Element) -> Result<Self, BodyError> {
         expect(element, "redirect-lifetime")?;
         let permanent = element.dav_child("permanent").is_some();
@@ -101,9 +104,11 @@ impl Lifetime {
     }
 }
 
-/// Whether `target` may be a `DAV:reftarget`: a URI or a relative
-/// reference (RFC 4437 §6), not empty and without a fragment-only
-/// reference to the reference itself.
+/// Whether a server accepts `target` as a new `DAV:reftarget`: a URI or a
+/// relative reference (RFC 4437 §6), but not the empty or fragment-only
+/// reference, which would make the reference redirect to itself. That
+/// refusal is this crate's policy; RFC 4437 allows any relative
+/// reference, so [`reftarget`] reads one.
 pub fn is_legal_target(target: &str) -> bool {
     !target.is_empty() && !target.starts_with('#') && Reference::parse(target.as_bytes()).is_ok()
 }
@@ -113,10 +118,21 @@ pub fn reftarget_element(target: &str) -> Element {
     Element::new(REFTARGET).with_child(href(target))
 }
 
-/// Reads a `DAV:reftarget` element: the target, as written.
+/// Reads a `DAV:reftarget` element, such as a property value: the
+/// target, as written, which must be a URI or a relative reference.
 pub fn reftarget(element: &Element) -> Result<String, BodyError> {
     expect(element, "reftarget")?;
     let target = value_text(required(element, "href")?);
+    if Reference::parse(target.as_bytes()).is_err() {
+        return Err(BodyError::Invalid("reftarget"));
+    }
+    Ok(target)
+}
+
+/// Reads the `DAV:reftarget` of a request, which must be legal for a new
+/// target ([`is_legal_target`]).
+fn requested_target(element: &Element) -> Result<String, BodyError> {
+    let target = reftarget(element)?;
     if !is_legal_target(&target) {
         return Err(BodyError::Invalid("reftarget"));
     }
@@ -140,7 +156,7 @@ impl MkRedirectRef {
     pub fn parse(body: &[u8], limits: &Limits) -> Result<Self, BodyError> {
         let element = parse_root(body, limits, "mkredirectref")?;
         Ok(Self {
-            target: reftarget(required(&element, "reftarget")?)?,
+            target: requested_target(required(&element, "reftarget")?)?,
             lifetime: single(&element, "redirect-lifetime")?
                 .map(Lifetime::from_element)
                 .transpose()?,
@@ -177,7 +193,9 @@ impl UpdateRedirectRef {
     pub fn parse(body: &[u8], limits: &Limits) -> Result<Self, BodyError> {
         let element = parse_root(body, limits, "updateredirectref")?;
         Ok(Self {
-            target: single(&element, "reftarget")?.map(reftarget).transpose()?,
+            target: single(&element, "reftarget")?
+                .map(requested_target)
+                .transpose()?,
             lifetime: single(&element, "redirect-lifetime")?
                 .map(Lifetime::from_element)
                 .transpose()?,
@@ -198,11 +216,13 @@ impl UpdateRedirectRef {
 }
 
 /// Parses an `Apply-To-Redirect-Ref` field value (RFC 4437 §12.2): `T`
-/// (apply the request to the reference itself) or `F`.
+/// (apply the request to the reference itself) or `F`, without regard
+/// to case as in the ABNF of RFC 2616 that RFC 4437 uses (and as
+/// `Overwrite` is read).
 pub fn parse_apply_to_redirect_ref(value: &[u8]) -> Result<bool, InvalidValue> {
     match value.trim_ascii() {
-        b"T" => Ok(true),
-        b"F" => Ok(false),
+        b"T" | b"t" => Ok(true),
+        b"F" | b"f" => Ok(false),
         _ => Err(InvalidValue),
     }
 }
@@ -233,15 +253,24 @@ pub fn resolve_target(target: &str, base: &str) -> Option<String> {
 
 /// The location for a request URI whose leading part, up to and including
 /// a redirect reference, is replaced by `target` (an absolute URI), with
-/// `remainder`, the rest of the request path (empty, or starting with
-/// `/`), appended. A `/` that ends `target` is dropped before a
-/// non-empty remainder (RFC 4437 §11).
+/// `remainder`, the rest of the request path, appended to the target's
+/// path: before any query or fragment of `target`, with one `/` between
+/// them (RFC 4437 §11 drops a `/` that ends `target`).
 pub fn location_with_remainder(target: &str, remainder: &str) -> String {
-    let mut location = String::from(target);
-    if !remainder.is_empty() && location.ends_with('/') && remainder.starts_with('/') {
-        location.pop();
+    let split = target.find(['?', '#']).unwrap_or(target.len());
+    let (path, tail) = target.split_at(split);
+    let mut location = String::from(path);
+    if !remainder.is_empty() {
+        match (location.ends_with('/'), remainder.starts_with('/')) {
+            (true, true) => {
+                location.pop();
+            }
+            (false, false) => location.push('/'),
+            _ => {}
+        }
     }
     location.push_str(remainder);
+    location.push_str(tail);
     location
 }
 

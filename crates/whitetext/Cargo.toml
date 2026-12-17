@@ -131,9 +131,7 @@ webdav-add-member = ["webdav", "whitetext-core/webdav-add-member"]
 webdav-quota = ["webdav", "whitetext-core/webdav-quota"]
 # Ordered collections (RFC 3648): `whitetext::webdav_ordering`.
 webdav-ordering = ["webdav", "whitetext-core/webdav-ordering"]
-# Redirect reference resources (RFC 4437): `whitetext::webdav_redirectref`,
-# and with `h1` redirect references in `webdav::FileSystem` and
-# `webdav::DavClient`.
+# Redirect reference resources (RFC 4437): `whitetext::webdav_redirectref`.
 webdav-redirectref = ["webdav", "whitetext-core/webdav-redirectref"]
 # PATCH (RFC 5789): `whitetext::patch`.
 patch = ["whitetext-core/patch"]
