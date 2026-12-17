@@ -30,7 +30,14 @@
 //! - the media type [`PARTIAL_UPLOAD`] of appended data (§13), and the
 //!   status code [`StatusCode::UPLOAD_RESUMPTION_SUPPORTED`] (always
 //!   available);
-//! - the problem types of §14 ([`problem`]).
+//! - the problem types of §14 ([`problem`]);
+//! - the upload resource of a server ([`server::Upload`]): creation,
+//!   offset retrieval, append and cancellation with the checks of §6.2 to
+//!   §9.2, the concurrency rule of §10 (a new request supersedes the
+//!   transfer in progress) and the responses to send;
+//! - the client's view of an upload ([`client::ClientUpload`]): the
+//!   fields of its requests, the checks of interim and final responses,
+//!   and the next step after each (§6.1 to §9.1, the heuristics of §11).
 //!
 //! The draft registers 104 as a suggested value and is not final: this
 //! module implements revision 16 (interop version 11) and changes with the
@@ -38,9 +45,15 @@
 //!
 //! [`StatusCode::UPLOAD_RESUMPTION_SUPPORTED`]: crate::StatusCode::UPLOAD_RESUMPTION_SUPPORTED
 
+pub mod client;
+#[cfg(test)]
+mod client_tests;
 mod fields;
 mod limits;
 pub mod problem;
+pub mod server;
+#[cfg(test)]
+mod server_tests;
 #[cfg(test)]
 mod tests;
 

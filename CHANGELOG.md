@@ -12,6 +12,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `Upload-Offset`, `Upload-Complete`, `Upload-Length` and
   `Upload-Draft-Interop-Version` fields, the limits of `Upload-Limit`, the
   `application/partial-upload` media type and the problem types of the draft.
+  `resumable_upload::server::Upload` keeps the state of an upload resource
+  (creation, offset retrieval, append and cancellation with the draft's
+  checks and responses; a new request supersedes the transfer in progress)
+  and `resumable_upload::client::ClientUpload` the client's (request
+  fields, checks of interim and final responses, and the next step after
+  each, with the draft's retry heuristics).
 - `whitetext-core`: the new `no-vary-search` feature (passed through by
   `whitetext`) adds `no_vary_search`, the `No-Vary-Search` response field
   (draft-ietf-httpbis-no-vary-search-11): `VariationConfig` read from a
