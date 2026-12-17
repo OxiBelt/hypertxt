@@ -154,6 +154,11 @@ struct Inner {
     /// The most bytes the files of the tree may hold together.
     #[cfg(feature = "webdav-quota")]
     quota: Option<u64>,
+    #[cfg(feature = "webdav-quota")]
+    walks: quota::Walks,
+    /// How many requests that may change the tree the server answered.
+    #[cfg(feature = "webdav-quota")]
+    writes: AtomicU64,
     /// The start of the lock clock, which only moves forward.
     epoch: Instant,
 }
@@ -173,6 +178,10 @@ impl FileSystem {
                 locks: Mutex::new(LockTable::new(10_000)),
                 #[cfg(feature = "webdav-quota")]
                 quota: None,
+                #[cfg(feature = "webdav-quota")]
+                walks: quota::Walks::default(),
+                #[cfg(feature = "webdav-quota")]
+                writes: AtomicU64::new(0),
                 epoch: Instant::now(),
             }),
         }
@@ -231,12 +240,13 @@ impl FileSystem {
     /// `DAV:quota-not-exceeded`, and collections report the space left in
     /// `DAV:quota-available-bytes`.
     ///
-    /// The usage is the size of the files under the root, counted anew
-    /// for each request that needs it, so it includes changes made
-    /// outside the server; a tree of more than a million entries cannot
-    /// be counted, and writes to it get 507. Writes that run at the same
-    /// time are each checked against the usage before them, so together
-    /// they can go beyond the quota by their sizes.
+    /// The usage is the size of the files under the root, so it includes
+    /// changes made outside the server. Each write counts it anew; the
+    /// properties report a count up to a second old. Counts run one at a
+    /// time. A tree of more than a million entries cannot be counted, and
+    /// writes to it get 507. Writes that run at the same time are each
+    /// checked against the usage before them, so together they can go
+    /// beyond the quota by their sizes.
     #[cfg(feature = "webdav-quota")]
     pub fn with_quota(mut self, max: u64) -> Self {
         self.inner_mut().quota = Some(max);
@@ -331,6 +341,8 @@ impl Inner {
             body,
         };
         let method = exchange.method.clone();
+        #[cfg(feature = "webdav-quota")]
+        let safe = method.is_safe();
         let result = match method {
             m if m == Method::OPTIONS => Ok(self.options()),
             m if m == Method::GET => self.get(exchange, true).await,
@@ -348,6 +360,10 @@ impl Inner {
             m if m == Method::POST => self.post(exchange).await,
             _ => Err(status(StatusCode::METHOD_NOT_ALLOWED)),
         };
+        #[cfg(feature = "webdav-quota")]
+        if !safe {
+            self.changed();
+        }
         let mut response = result.unwrap_or_else(|response| response);
         // Every 405 says what the server answers (RFC 9110 §15.5.6).
         if response.status() == StatusCode::METHOD_NOT_ALLOWED {
