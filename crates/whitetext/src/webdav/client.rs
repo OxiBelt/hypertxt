@@ -17,6 +17,8 @@ mod prefer;
 mod quota;
 #[cfg(feature = "webdav-redirectref")]
 mod redirectref;
+#[cfg(feature = "webdav-redirectref")]
+pub use redirectref::RedirectTarget;
 mod report;
 #[cfg(feature = "webdav-search")]
 mod search;

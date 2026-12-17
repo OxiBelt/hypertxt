@@ -1,13 +1,15 @@
 //! `POST` to add collection members (RFC 5995) on [`DavClient`].
 
+use whitetext_core::media_type::MediaType;
 use whitetext_core::webdav_add_member::{ADD_MEMBER, add_member, encode_slug};
 
 use super::{DavClient, DavError, header_value, location, resolve};
 use crate::{Body, HeaderMap, HeaderName, Method};
 
 impl DavClient {
-    /// The Add-Member URI of the collection at `uri` (RFC 5995 §3.2.1):
-    /// its `DAV:add-member` property, resolved against `uri`. `None` if
+    /// The Add-Member URI of the collection at `collection` (RFC 5995
+    /// §3.2.1): its `DAV:add-member` property, resolved against
+    /// `collection`. `None` if
     /// the server does not report one, as servers without RFC 5995 do.
     pub async fn add_member_uri(&self, collection: &str) -> Result<Option<String>, DavError> {
         let properties = self.properties(collection, &[ADD_MEMBER]).await?;
@@ -20,7 +22,8 @@ impl DavClient {
 
     /// `POST` of a new member to the Add-Member URI `add_member_uri`
     /// (RFC 5995 §3.2): the server creates a member of the collection
-    /// with `body`, of the media type `content_type`, and answers 201
+    /// with `body`, of the media type `content_type` (a valid media type
+    /// such as `text/plain`, checked before sending), and answers 201
     /// (Created) with its URI in `Location`, which is returned, resolved
     /// against `add_member_uri`. `slug` suggests the name of the member
     /// (the `Slug` field, RFC 5023 §9.7); the server may take another.
@@ -39,6 +42,9 @@ impl DavClient {
         body: Body,
         slug: Option<&str>,
     ) -> Result<String, DavError> {
+        if MediaType::parse(content_type.as_bytes()).is_err() {
+            return Err(DavError::Invalid("media type"));
+        }
         let mut headers = HeaderMap::new();
         headers.insert(
             HeaderName::CONTENT_TYPE,
