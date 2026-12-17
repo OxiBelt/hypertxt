@@ -13,16 +13,21 @@ published crate of the workspace (docs/Maintenance.md#releases).
   and `END` matched without recursion, within `Limits`) and written with
   CRLF and 75-octet folding; the value types `Date`, `DateTime` (floating,
   UTC, `TZID`), `Duration`, `Period`, `UtcOffset`, text escapes and lists.
-  Recurrence rules (`recur`): `RRULE` values parsed strictly and written
-  back, and their expansion on the wall clock of `DTSTART` with every
-  `BYxxx` part, `BYSETPOS` and `WKST`, within a `Budget` of instances and
-  steps. Time zones (`tz`): `VTIMEZONE` observances with `RRULE` and
-  `RDATE` onsets, UTC offsets at an instant, local times in daylight saving
-  gaps and overlaps resolved as RFC 5545 §3.3.5 says, and `Timezones` for
-  `TZID` and floating values. Instances (`instances`): the instances of a
+  Recurrence rules (`recur`): `RRULE` values parsed strictly (one
+  trailing `;` accepted) and written back, and their expansion on the wall
+  clock of `DTSTART` with every `BYxxx` part, `BYSETPOS` and `WKST`, within
+  a `Budget` of instances and steps. Time zones (`tz`): `VTIMEZONE`
+  observances with `RRULE` and `RDATE` onsets, within limits that bound the
+  work for any input (observances, one `RRULE` of `DAILY` or slower each,
+  listed onsets, steps), UTC offsets at an instant, local times in daylight
+  saving gaps and overlaps resolved as RFC 5545 §3.3.5 says, and
+  `Timezones` for `TZID` and floating values; a conversion whose step
+  budget runs out fails. Instances (`instances`): the instances of a
   recurring component and its overrides in a UTC range, with `RDATE`,
-  `EXDATE`, `RECURRENCE-ID` (and `RANGE=THISANDFUTURE` moves) and the
-  default durations, as CalDAV time-range queries need them.
+  `EXDATE`, `RECURRENCE-ID` (and `RANGE=THISANDFUTURE` moves), the default
+  durations and whether an end was explicit, as CalDAV time-range queries
+  need them, within one step budget shared by the rules and the time zone
+  work.
 - `whitetext-core`: collection synchronization for WebDAV (RFC 6578) in the
   `webdav_sync` module and the `webdav-sync` feature (passed on by
   `whitetext`, enables `webdav`): the `DAV:sync-collection` report body

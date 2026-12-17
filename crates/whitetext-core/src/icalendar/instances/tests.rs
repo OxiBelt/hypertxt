@@ -3,7 +3,8 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use super::*;
-use crate::icalendar::fixtures::{NEW_YORK, component, new_york, utc};
+use crate::icalendar::fixtures::{NEW_YORK, component, never_matching, new_york, utc};
+use crate::icalendar::tz::TimeZone;
 use crate::icalendar::value::Date;
 
 fn calendar(body: &str) -> Component {
@@ -352,7 +353,8 @@ fn infinite_rules_are_bounded() {
         "DURATION:P3D",
         "RRULE:FREQ=WEEKLY",
     ]);
-    // Decades later: only the weeks near the range are visited; the
+    // Decades later: only the weeks near the range are visited (2 800
+    // weeks from 1970), with the zone's onsets of 2023 and 2024; the
     // instance that started three days before the range overlaps it.
     let found = try_run(
         &body,
@@ -360,7 +362,7 @@ fn infinite_rules_are_bounded() {
         ("20240103T000000", "20240104T000000"),
         Budget {
             max_instances: 10,
-            max_steps: 200,
+            max_steps: 1_000,
         },
     )
     .unwrap();
@@ -563,4 +565,97 @@ fn generated_starts_in_gaps_and_overlaps() {
             "20071104T090000"
         ]
     );
+}
+
+/// A daily event of 20 instances in the zone `H` of `zone`.
+fn in_hostile_zone(zone: &str) -> String {
+    let event = event(&[
+        "DTSTART;TZID=H:20240101T090000",
+        "RRULE:FREQ=DAILY;COUNT=20",
+    ]);
+    format!("{zone}{event}")
+}
+
+fn steps(max_steps: usize) -> Budget {
+    Budget {
+        max_instances: 100,
+        max_steps,
+    }
+}
+
+#[test]
+fn time_zone_work_counts_against_the_budget() {
+    // Every lookup goes back to year 1, but each year of the zone is
+    // computed once per expansion.
+    let one = in_hostile_zone(&never_matching(1));
+    let found = try_run(&one, None, YEAR_2024, steps(100_000)).unwrap();
+    assert_eq!(found.instances.len(), 20);
+    assert!(!found.truncated);
+    assert_eq!(spans(&found)[0], span("20240101T200000", "20240101T200000"));
+    // The same work does not fit in 10 000 steps: the expansion stops
+    // and says so, rather than use offsets found with part of the onsets.
+    let found = try_run(&one, None, YEAR_2024, steps(10_000)).unwrap();
+    assert!(found.instances.is_empty());
+    assert!(found.truncated);
+    // The largest zone accepted: truncated within the default budget.
+    let most = in_hostile_zone(&never_matching(TimeZone::MAX_OBSERVANCES));
+    let found = try_run(&most, None, YEAR_2024, Budget::DEFAULT).unwrap();
+    assert!(found.truncated);
+    // Sub-daily observance rules are refused with the zone.
+    let secondly = never_matching(1).replace("FREQ=YEARLY", "FREQ=SECONDLY");
+    let calendar = calendar(&secondly);
+    assert_eq!(Timezones::from_calendar(&calendar), Err(InvalidValue));
+}
+
+#[test]
+fn rules_share_one_budget() {
+    // The first rule, which matches nothing (each minute has one
+    // candidate, not two), spends the steps; the second, which matches
+    // every day, gets none of its own.
+    let body = event(&[
+        "DTSTART:20240101T000000Z",
+        "RRULE:FREQ=MINUTELY;BYSECOND=1;BYSETPOS=2",
+        "RRULE:FREQ=DAILY",
+    ]);
+    let found = try_run(&body, None, YEAR_2024, steps(10_000)).unwrap();
+    assert!(found.truncated);
+    assert!(found.instances.len() <= 1, "{}", found.instances.len());
+    let found = try_run(&body, None, YEAR_2024, steps(10_000_000)).unwrap();
+    assert!(found.truncated);
+    assert_eq!(found.instances.len(), 100);
+    // A trailing semicolon is accepted in a rule.
+    let body = event(&["DTSTART:20240101T000000Z", "RRULE:FREQ=DAILY;COUNT=3;"]);
+    assert_eq!(run(&body, YEAR_2024).instances.len(), 3);
+}
+
+#[test]
+fn explicit_ends_are_tested_strictly() {
+    // RFC 4791 §9.9: with DTEND, start < DTEND and end > DTSTART, even
+    // when DTEND equals DTSTART; without DTEND, a zero length matches at
+    // the start of the range.
+    let at_start = ("20240101T140000", "20240102T000000");
+    for (lines, explicit, matched) in [
+        (&["DTEND:20240101T140000Z"][..], true, false),
+        (&["DURATION:PT0S"][..], false, true),
+        (&[][..], false, true),
+        (&["DTEND:20240101T150000Z"][..], true, true),
+    ] {
+        let mut all = alloc::vec!["DTSTART:20240101T140000Z"];
+        all.extend_from_slice(lines);
+        let found = run(&event(&all), at_start);
+        assert_eq!(found.instances.len(), usize::from(matched), "{lines:?}");
+        let found = run(&event(&all), YEAR_2024);
+        assert_eq!(found.instances[0].explicit_end, explicit, "{lines:?}");
+    }
+    // An RDATE period with an end is explicit, one with a duration not.
+    let periods = event(&[
+        "DTSTART:20240101T140000Z",
+        "RDATE;VALUE=PERIOD:20240102T140000Z/20240102T140000Z,\
+         20240103T140000Z/PT0S",
+    ]);
+    let found = run(&periods, YEAR_2024);
+    let explicit: Vec<bool> = found.instances.iter().map(|i| i.explicit_end).collect();
+    assert_eq!(explicit, [false, true, false]);
+    let found = run(&periods, ("20240102T140000", "20240104T000000"));
+    assert_eq!(spans(&found), [span("20240103T140000", "20240103T140000")]);
 }

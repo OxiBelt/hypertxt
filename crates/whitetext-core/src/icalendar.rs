@@ -30,7 +30,10 @@
 //! The parser treats its input as untrusted: it does not recurse, and
 //! [`Limits`] bound the lines, the nesting and the parameters. The caller
 //! bounds the input length. Expansions take a [`Budget`] that bounds their
-//! work, so that rules matching nothing or matching very often end.
+//! work, time zone lookups included, so that rules matching nothing or
+//! matching very often end; reading a `VTIMEZONE` refuses the shapes that
+//! would make its lookups costly, and a conversion outside an expansion
+//! has its own fixed budget ([`TimeZone::LOOKUP_STEPS`]).
 
 pub mod instances;
 pub mod recur;

@@ -9,12 +9,17 @@
 //! numbered `BYDAY` outside `MONTHLY` and `YEARLY` or with `BYWEEKNO`,
 //! `BYSETPOS` without another `BYxxx` part). Names and enumerated values
 //! are case-insensitive (§2). Unknown rule parts are refused, among them
-//! `RSCALE` and `SKIP` of RFC 7529, which are not supported. Writing
+//! `RSCALE` and `SKIP` of RFC 7529, which are not supported. One trailing
+//! `;` after the last part (`FREQ=DAILY;`), common in real data, is
+//! accepted; an empty part elsewhere is not. Writing
 //! ([`Display`](fmt::Display)) puts `FREQ` first and the other parts in a
-//! fixed order; parsing what it writes gives the same rule.
+//! fixed order, without a trailing `;`; parsing what it writes gives the
+//! same rule.
 //!
 //! [`Recur::occurrences`] expands a rule on the wall clock of `DTSTART`
-//! (see [`Occurrences`]).
+//! (see [`Occurrences`]). A `YEARLY` rule with `BYWEEKNO` takes the
+//! calendar year as its period, and `BYSECOND=60` generates nothing (see
+//! [`Occurrences`]).
 
 mod expand;
 
@@ -162,7 +167,8 @@ pub struct Recur {
     pub count: Option<u32>,
     /// `INTERVAL`, if written; see [`interval`](Self::interval).
     pub interval: Option<u32>,
-    /// `BYSECOND`, 0 to 60.
+    /// `BYSECOND`, 0 to 60; 60 is read and written but generates no
+    /// occurrence.
     pub by_second: Vec<u8>,
     /// `BYMINUTE`, 0 to 59.
     pub by_minute: Vec<u8>,
@@ -294,6 +300,7 @@ impl Recur {
         let mut frequency = None;
         let mut rule = Self::new(Frequency::Yearly);
         let mut seen = 0u16;
+        let text = text.strip_suffix(';').unwrap_or(text);
         for part in text.split(';') {
             let (name, value) = part.split_once('=').ok_or(InvalidValue)?;
             let index = PARTS

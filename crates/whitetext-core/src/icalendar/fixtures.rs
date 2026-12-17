@@ -1,5 +1,7 @@
 //! Test fixtures shared by the recurrence, time zone and instance tests.
 
+use alloc::string::String;
+
 use super::{Component, DateTime, Limits, LocalDateTime, TimeZone};
 
 /// America/New_York since 1967, the example of RFC 5545 §3.6.5: `RRULE`
@@ -100,4 +102,19 @@ pub(crate) fn local(text: &str) -> LocalDateTime {
 /// The instant written `YYYYMMDDTHHMMSS` (in UTC, without the `Z`).
 pub(crate) fn utc(text: &str) -> i64 {
     local(text).seconds()
+}
+
+/// A zone of `n` observances from year 1 whose rule never matches (there
+/// is no 30th of February), the shape of a hostile `VTIMEZONE`.
+pub(crate) fn never_matching(n: usize) -> String {
+    let mut text = String::from("BEGIN:VTIMEZONE\r\nTZID:H\r\n");
+    for _ in 0..n {
+        text.push_str(
+            "BEGIN:STANDARD\r\nDTSTART:00010101T000000\r\n\
+             RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30\r\n\
+             TZOFFSETFROM:-1200\r\nTZOFFSETTO:-1100\r\nEND:STANDARD\r\n",
+        );
+    }
+    text.push_str("END:VTIMEZONE\r\n");
+    text
 }

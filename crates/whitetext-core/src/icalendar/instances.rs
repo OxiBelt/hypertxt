@@ -44,8 +44,14 @@
 //! the override so that the caller can apply them.
 //!
 //! The work is bounded by a [`Budget`]: at most `max_instances` instances
-//! are returned, and each rule is expanded within `max_steps`;
-//! [`Expansion::truncated`] tells when either cut the result short.
+//! are returned, and `max_steps` bounds the whole expansion: the steps of
+//! every `RRULE` of the master together (one budget, shared in turn) and
+//! the time zone work, where each year of a zone's rule onsets is
+//! computed at most once per expansion and each offset lookup costs a
+//! step (see [`tz`](super::tz)). [`Expansion::truncated`] tells when the
+//! budget cut the result short; when the steps run out, the expansion
+//! stops there and keeps the instances found, and an error in what it did
+//! not read is not reported.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
@@ -53,7 +59,7 @@ use core::fmt;
 use core::ops::Range;
 
 use super::recur::{Budget, Recur};
-use super::tz::{Timezones, clamp_local};
+use super::tz::{Converter, Exhausted, Fail, Timezones, clamp_local};
 use super::value::{
     DAY, DateOrDateTime, DateTime, Duration, InvalidValue, LocalDateTime, PeriodEnd, Zone,
 };
@@ -79,6 +85,11 @@ pub struct Instance {
     pub start: i64,
     /// The end, at or after the start.
     pub end: i64,
+    /// Whether the end was given as a date or date-time (`DTEND`, `DUE`,
+    /// the end of an `RDATE` period), rather than computed from a
+    /// `DURATION` or a default: RFC 4791 §9.9 tests such an end strictly
+    /// even when it equals the start.
+    pub explicit_end: bool,
     /// The recurrence identifier: the original start, as a
     /// `RECURRENCE-ID` names it.
     pub recurrence_id: DateOrDateTime,
@@ -87,13 +98,14 @@ pub struct Instance {
 }
 
 impl Instance {
-    /// Whether the instance overlaps the range: it starts before the end
-    /// and ends after the start, or takes no time and starts within the
-    /// range (the `VEVENT` test of RFC 4791 §9.9). The `VTODO` tests
-    /// differ at the edges of the range; callers can apply them to the
-    /// instances.
+    /// Whether the instance overlaps the range, as the `VEVENT` test of
+    /// RFC 4791 §9.9 has it: it starts before the end of the range and
+    /// ends after its start; or, when it takes no time and its end is
+    /// not [explicit](Self::explicit_end) (a zero `DURATION`, or no end),
+    /// it starts within the range. The `VTODO` tests differ at the edges
+    /// of the range; callers can apply them to the instances.
     pub fn overlaps(&self, range: &Range<i64>) -> bool {
-        if self.end > self.start {
+        if self.end > self.start || self.explicit_end {
             self.start < range.end && self.end > range.start
         } else {
             self.start >= range.start && self.start < range.end
@@ -170,6 +182,43 @@ impl Length {
 struct Timing {
     start: DateOrDateTime,
     length: Length,
+    /// Whether the end was given as a value.
+    explicit: bool,
+}
+
+/// Why an expansion stopped.
+enum Stop {
+    /// An error, returned.
+    Error(InstanceError),
+    /// The step budget ran out: the expansion is truncated.
+    Exhausted,
+}
+
+impl From<InstanceError> for Stop {
+    fn from(error: InstanceError) -> Self {
+        Self::Error(error)
+    }
+}
+
+impl From<InvalidValue> for Stop {
+    fn from(_: InvalidValue) -> Self {
+        Self::Error(InstanceError::InvalidValue)
+    }
+}
+
+impl From<Fail> for Stop {
+    fn from(fail: Fail) -> Self {
+        match fail {
+            Fail::Unknown => Self::Error(InstanceError::UnknownTimeZone),
+            Fail::Exhausted => Self::Exhausted,
+        }
+    }
+}
+
+impl From<Exhausted> for Stop {
+    fn from(_: Exhausted) -> Self {
+        Self::Exhausted
+    }
 }
 
 fn value_of(component: &Component, name: &str) -> Result<Option<DateOrDateTime>, InvalidValue> {
@@ -179,8 +228,8 @@ fn value_of(component: &Component, name: &str) -> Result<Option<DateOrDateTime>,
         .transpose()
 }
 
-fn utc(zones: &Timezones, value: &DateOrDateTime) -> Result<i64, InstanceError> {
-    zones.to_utc(value).ok_or(InstanceError::UnknownTimeZone)
+fn utc(tz: &mut Converter<'_>, value: &DateOrDateTime) -> Result<i64, Stop> {
+    Ok(tz.instant(value)?)
 }
 
 /// The wall clock reading and zone of a value; dates are floating.
@@ -195,9 +244,9 @@ fn clock_of(value: &DateOrDateTime) -> (LocalDateTime, Zone) {
 /// has no `DTSTART` (an override's `RECURRENCE-ID`).
 fn timing(
     component: &Component,
-    zones: &Timezones,
+    tz: &mut Converter<'_>,
     fallback: Option<&DateOrDateTime>,
-) -> Result<Option<Timing>, InstanceError> {
+) -> Result<Option<Timing>, Stop> {
     let todo = component.name == "VTODO";
     let end = value_of(component, if todo { "DUE" } else { "DTEND" })?;
     let start = match (value_of(component, "DTSTART")?, end.clone(), fallback) {
@@ -206,22 +255,24 @@ fn timing(
             return Ok(Some(Timing {
                 start: due,
                 length: Length::Exact(0),
+                explicit: true,
             }));
         }
         (None, _, Some(fallback)) => fallback.clone(),
         (None, _, None) if todo => return Ok(None),
-        (None, _, None) => return Err(InstanceError::MissingStart),
+        (None, _, None) => return Err(InstanceError::MissingStart.into()),
     };
     let duration = component
         .property("DURATION")
         .map(|p| p.duration())
         .transpose()?;
+    let explicit = end.is_some();
     let length = match (&start, end, duration) {
         (DateOrDateTime::Date(s), Some(DateOrDateTime::Date(e)), _) => Length::Nominal(Duration {
             days: u32::try_from((e.days() - s.days()).max(0)).unwrap_or(0),
             ..Duration::default()
         }),
-        (_, Some(end), _) => Length::Exact((utc(zones, &end)? - utc(zones, &start)?).max(0)),
+        (_, Some(end), _) => Length::Exact((utc(tz, &end)? - utc(tz, &start)?).max(0)),
         (_, None, Some(duration)) if duration.negative => Length::Exact(0),
         (_, None, Some(duration)) => Length::Nominal(duration),
         (DateOrDateTime::Date(_), None, None) if !todo => Length::Nominal(Duration {
@@ -230,18 +281,22 @@ fn timing(
         }),
         _ => Length::Exact(0),
     };
-    Ok(Some(Timing { start, length }))
+    Ok(Some(Timing {
+        start,
+        length,
+        explicit,
+    }))
 }
 
 /// The end of an instance starting at `local` in `zone` (the instant
 /// `start`).
 fn end_of(
-    zones: &Timezones,
+    tz: &mut Converter<'_>,
     local: LocalDateTime,
     zone: &Zone,
     start: i64,
     length: Length,
-) -> Result<i64, InstanceError> {
+) -> Result<i64, Stop> {
     let duration = match length {
         Length::Exact(seconds) => return Ok(start.saturating_add(seconds)),
         Length::Nominal(duration) if duration.days == 0 => {
@@ -251,9 +306,7 @@ fn end_of(
     };
     let moved = local.seconds() + i64::from(duration.days) * DAY;
     let end = match LocalDateTime::from_seconds(moved) {
-        Some(moved) => zones
-            .local_to_utc(zone, moved)
-            .ok_or(InstanceError::UnknownTimeZone)?,
+        Some(moved) => tz.local_to_utc(zone, moved)?,
         None => start.saturating_add(i64::from(duration.days) * DAY),
     };
     Ok(end.saturating_add(i64::from(duration.seconds)).max(start))
@@ -269,16 +322,25 @@ struct Override {
     delta: i64,
     start: i64,
     end: i64,
+    explicit: bool,
 }
 
 /// The matching key of a recurrence identifier: a day number for a master
 /// starting on a date, an instant otherwise.
-fn key_of(zones: &Timezones, value: &DateOrDateTime, dates: bool) -> Result<i64, InstanceError> {
+fn key_of(tz: &mut Converter<'_>, value: &DateOrDateTime, dates: bool) -> Result<i64, Stop> {
     if dates {
         Ok(value.date().days())
     } else {
-        utc(zones, value)
+        utc(tz, value)
     }
+}
+
+/// The start and end of an instance, and whether the end was explicit.
+#[derive(Clone, Copy)]
+struct Span {
+    start: i64,
+    end: i64,
+    explicit: bool,
 }
 
 /// Collects the generated instances.
@@ -294,7 +356,7 @@ struct Collector<'a> {
 }
 
 impl Collector<'_> {
-    fn add(&mut self, key: i64, day: i64, recurrence_id: DateOrDateTime, start: i64, end: i64) {
+    fn add(&mut self, key: i64, day: i64, recurrence_id: DateOrDateTime, span: Span) {
         if !self.seen.insert(key)
             || self.exact.contains(&key)
             || self.excluded_days.contains(&day)
@@ -303,16 +365,22 @@ impl Collector<'_> {
             return;
         }
         let later = self.futures.partition_point(|f| f.key < key);
-        let (start, end, source) = match later.checked_sub(1).and_then(|i| self.futures.get(i)) {
+        let (span, source) = match later.checked_sub(1).and_then(|i| self.futures.get(i)) {
             Some(f) => {
-                let moved = start.saturating_add(f.delta);
-                (moved, moved + (f.end - f.start), Source::Range(f.index))
+                let moved = span.start.saturating_add(f.delta);
+                let span = Span {
+                    start: moved,
+                    end: moved + (f.end - f.start),
+                    explicit: f.explicit,
+                };
+                (span, Source::Range(f.index))
             }
-            None => (start, end, Source::Master),
+            None => (span, Source::Master),
         };
         let instance = Instance {
-            start,
-            end,
+            start: span.start,
+            end: span.end,
+            explicit_end: span.explicit,
             recurrence_id,
             source,
         };
@@ -324,18 +392,43 @@ impl Collector<'_> {
 
 /// The instances of `components`, the master and overrides of one `UID`,
 /// that overlap `range` (see [`Instance::overlaps`]), with the zones of
-/// `zones`.
+/// `zones`, within `budget` (see the [module](self)).
 pub fn expand(
     components: &[&Component],
     zones: &Timezones,
     range: Range<i64>,
     budget: Budget,
 ) -> Result<Expansion, InstanceError> {
+    let mut out = Expansion::default();
+    let mut tz = Converter::new(zones, budget.max_steps);
+    match collect(components, &mut tz, &range, budget, &mut out) {
+        Ok(()) => {}
+        Err(Stop::Exhausted) => out.truncated = true,
+        Err(Stop::Error(error)) => return Err(error),
+    }
+    out.instances.sort_by_key(|i| (i.start, i.end));
+    if out.instances.len() > budget.max_instances {
+        out.instances.truncate(budget.max_instances);
+        out.truncated = true;
+    }
+    Ok(out)
+}
+
+/// Adds the instances of `components` to `out`.
+fn collect(
+    components: &[&Component],
+    tz: &mut Converter<'_>,
+    range: &Range<i64>,
+    budget: Budget,
+    out: &mut Expansion,
+) -> Result<(), Stop> {
     let mut master = None;
     let mut ids = Vec::new();
     for (index, component) in components.iter().enumerate() {
         match component.property("RECURRENCE-ID") {
-            None if master.replace(index).is_some() => return Err(InstanceError::Structure),
+            None if master.replace(index).is_some() => {
+                return Err(InstanceError::Structure.into());
+            }
             None => {}
             Some(property) => {
                 let future = property
@@ -345,12 +438,9 @@ pub fn expand(
             }
         }
     }
-    let mut out = Expansion {
-        master,
-        ..Expansion::default()
-    };
+    out.master = master;
     let master_timing = match master.and_then(|i| components.get(i)) {
-        Some(component) => timing(component, zones, None)?,
+        Some(component) => timing(component, tz, None)?,
         None => None,
     };
     out.undated = master.is_some() && master_timing.is_none();
@@ -362,16 +452,15 @@ pub fn expand(
     for (index, recurrence_id, future) in ids {
         let component = components.get(index).ok_or(InstanceError::Structure)?;
         let as_dates = dates.unwrap_or(matches!(recurrence_id, DateOrDateTime::Date(_)));
-        let key = key_of(zones, &recurrence_id, as_dates)?;
+        let key = key_of(tz, &recurrence_id, as_dates)?;
         if !keys.insert(key) {
-            return Err(InstanceError::Structure);
+            return Err(InstanceError::Structure.into());
         }
-        let own =
-            timing(component, zones, Some(&recurrence_id))?.ok_or(InstanceError::Structure)?;
-        let start = utc(zones, &own.start)?;
+        let own = timing(component, tz, Some(&recurrence_id))?.ok_or(InstanceError::Structure)?;
+        let start = utc(tz, &own.start)?;
         let (local, zone) = clock_of(&own.start);
-        let end = end_of(zones, local, &zone, start, own.length)?;
-        let delta = start - utc(zones, &recurrence_id)?;
+        let end = end_of(tz, local, &zone, start, own.length)?;
+        let delta = start - utc(tz, &recurrence_id)?;
         overrides.push(Override {
             index,
             recurrence_id,
@@ -380,190 +469,250 @@ pub fn expand(
             delta,
             start,
             end,
+            explicit: own.explicit,
         });
     }
     if let (Some(timing), Some(index)) = (master_timing, master) {
         let component = components.get(index).ok_or(InstanceError::Structure)?;
-        generate(
-            component, &timing, zones, &overrides, &range, budget, &mut out,
-        )?;
+        let mut generator = Generator::new(component, &timing, tz, &overrides, range)?;
+        let result = generator.run(component, &timing, tz, budget, out);
+        out.instances.append(&mut generator.collector.kept);
+        result?;
     }
     for o in &overrides {
         let instance = Instance {
             start: o.start,
             end: o.end,
+            explicit_end: o.explicit,
             recurrence_id: o.recurrence_id.clone(),
             source: Source::Override(o.index),
         };
-        if instance.overlaps(&range) {
+        if instance.overlaps(range) {
             out.instances.push(instance);
         }
     }
-    out.instances.sort_by_key(|i| (i.start, i.end));
-    if out.instances.len() > budget.max_instances {
-        out.instances.truncate(budget.max_instances);
-        out.truncated = true;
-    }
-    Ok(out)
+    Ok(())
 }
 
-/// Adds the instances that the master generates.
-fn generate(
-    component: &Component,
-    timing: &Timing,
-    zones: &Timezones,
-    overrides: &[Override],
-    range: &Range<i64>,
-    budget: Budget,
-    out: &mut Expansion,
-) -> Result<(), InstanceError> {
-    let dates = matches!(timing.start, DateOrDateTime::Date(_));
-    let (anchor, clock) = clock_of(&timing.start);
-    let spread = zones.spread(&clock).ok_or(InstanceError::UnknownTimeZone)?;
-    let mut futures: Vec<&Override> = overrides.iter().filter(|o| o.future).collect();
-    futures.sort_by_key(|f| f.key);
-    let shift = futures
-        .iter()
-        .map(|f| f.delta.saturating_abs().saturating_add(f.end - f.start))
-        .max()
-        .unwrap_or(0);
-    let longest = timing.length.most();
-    let mut collector = Collector {
-        range: range.clone(),
-        exact: BTreeSet::new(),
-        excluded_days: BTreeSet::new(),
-        overridden: overrides.iter().map(|o| o.key).collect(),
-        futures,
-        seen: BTreeSet::new(),
-        kept: Vec::new(),
-    };
-    for property in component.properties_named("EXDATE") {
-        for item in property.date_list()? {
-            let value = match item {
-                DateOrPeriod::Date(value) => value,
-                DateOrPeriod::Period(period) => DateOrDateTime::DateTime(period.start),
-            };
-            match &value {
-                DateOrDateTime::Date(date) if !dates => {
-                    collector.excluded_days.insert(date.days());
-                }
-                _ => {
-                    collector.exact.insert(key_of(zones, &value, dates)?);
+/// The generation of the master's instances.
+struct Generator<'o> {
+    dates: bool,
+    clock: Zone,
+    spread: i64,
+    collector: Collector<'o>,
+}
+
+impl<'o> Generator<'o> {
+    fn new(
+        component: &Component,
+        timing: &Timing,
+        tz: &mut Converter<'_>,
+        overrides: &'o [Override],
+        range: &Range<i64>,
+    ) -> Result<Self, Stop> {
+        let dates = matches!(timing.start, DateOrDateTime::Date(_));
+        let (_, clock) = clock_of(&timing.start);
+        let spread = tz
+            .zones()
+            .spread(&clock)
+            .ok_or(InstanceError::UnknownTimeZone)?;
+        let mut futures: Vec<&Override> = overrides.iter().filter(|o| o.future).collect();
+        futures.sort_by_key(|f| f.key);
+        let mut collector = Collector {
+            range: range.clone(),
+            exact: BTreeSet::new(),
+            excluded_days: BTreeSet::new(),
+            overridden: overrides.iter().map(|o| o.key).collect(),
+            futures,
+            seen: BTreeSet::new(),
+            kept: Vec::new(),
+        };
+        for property in component.properties_named("EXDATE") {
+            for item in property.date_list()? {
+                let value = match item {
+                    DateOrPeriod::Date(value) => value,
+                    DateOrPeriod::Period(period) => DateOrDateTime::DateTime(period.start),
+                };
+                match &value {
+                    DateOrDateTime::Date(date) if !dates => {
+                        collector.excluded_days.insert(date.days());
+                    }
+                    _ => {
+                        collector.exact.insert(key_of(tz, &value, dates)?);
+                    }
                 }
             }
         }
+        Ok(Self {
+            dates,
+            clock,
+            spread,
+            collector,
+        })
     }
-    let rdates: Vec<DateOrPeriod> = component
-        .properties_named("RDATE")
-        .map(|p| p.date_list())
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .flatten()
-        .collect();
-    let cap = budget
-        .max_instances
-        .saturating_add(rdates.len())
-        .saturating_add(1);
-    // The local window in which generated starts can give instances that
-    // overlap the range.
-    let window = |utc: i64, sign: i64| -> Result<LocalDateTime, InstanceError> {
-        let offset = zones
-            .offset_at(&clock, utc)
-            .ok_or(InstanceError::UnknownTimeZone)?;
+
+    /// The local reading, on the master's clock, of the instant `utc`
+    /// moved by the spread in the direction `sign`: a bound of the
+    /// starts that can give instances overlapping the range.
+    fn window(&self, tz: &mut Converter<'_>, utc: i64, sign: i64) -> Result<LocalDateTime, Stop> {
+        let offset = tz.offset_at(&self.clock, utc)?;
         Ok(clamp_local(
             utc.saturating_add(i64::from(offset.0))
-                .saturating_add(sign * spread),
+                .saturating_add(sign * self.spread),
         ))
-    };
-    let lower = window(
-        range.start.saturating_sub(longest).saturating_sub(shift),
-        -1,
-    )?;
-    let upper = window(range.end.saturating_add(shift), 1)?;
-    let rules: Vec<Recur> = component
-        .properties_named("RRULE")
-        .map(|p| Recur::parse(&p.value))
-        .collect::<Result<_, _>>()?;
-    let add = |collector: &mut Collector<'_>, local: LocalDateTime| {
-        let start = zones
-            .local_to_utc(&clock, local)
-            .ok_or(InstanceError::UnknownTimeZone)?;
-        let end = end_of(zones, local, &clock, start, timing.length)?;
-        let (key, id) = if dates {
+    }
+
+    /// Adds the generated start `local`; returns its instant.
+    fn add(
+        &mut self,
+        tz: &mut Converter<'_>,
+        timing: &Timing,
+        local: LocalDateTime,
+    ) -> Result<i64, Stop> {
+        let start = tz.local_to_utc(&self.clock, local)?;
+        let end = end_of(tz, local, &self.clock, start, timing.length)?;
+        let (key, id) = if self.dates {
             (local.date.days(), DateOrDateTime::Date(local.date))
         } else {
             let id = DateTime {
                 local,
-                zone: clock.clone(),
+                zone: self.clock.clone(),
             };
             (start, DateOrDateTime::DateTime(id))
         };
-        collector.add(key, local.date.days(), id, start, end);
-        Ok::<i64, InstanceError>(start)
-    };
-    if rules.is_empty() {
-        add(&mut collector, anchor)?;
-    }
-    for rule in &rules {
-        // A UTC UNTIL of a rule on another clock is compared in UTC.
-        let until = match &rule.until {
-            Some(DateOrDateTime::DateTime(dt)) if dt.zone == Zone::Utc && clock != Zone::Utc => {
-                Some(dt.local.seconds())
-            }
-            _ => None,
+        let span = Span {
+            start,
+            end,
+            explicit: timing.explicit,
         };
-        let mut occurrences = rule
-            .occurrences(&timing.start)
-            .starting_at(lower)
-            .ending_at(upper)
-            .with_budget(Budget {
-                max_instances: usize::MAX,
-                max_steps: budget.max_steps,
-            });
-        if until.is_some() {
-            occurrences = occurrences.with_until(None);
+        self.collector.add(key, local.date.days(), id, span);
+        Ok(start)
+    }
+
+    /// Generates the instances of the rules and the `RDATE`s.
+    fn run(
+        &mut self,
+        component: &Component,
+        timing: &Timing,
+        tz: &mut Converter<'_>,
+        budget: Budget,
+        out: &mut Expansion,
+    ) -> Result<(), Stop> {
+        let rdates: Vec<DateOrPeriod> = component
+            .properties_named("RDATE")
+            .map(|p| p.date_list())
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+        let rules: Vec<Recur> = component
+            .properties_named("RRULE")
+            .map(|p| Recur::parse(&p.value))
+            .collect::<Result<_, _>>()?;
+        let cap = budget
+            .max_instances
+            .saturating_add(rdates.len())
+            .saturating_add(1);
+        let range = self.collector.range.clone();
+        let shift = self
+            .collector
+            .futures
+            .iter()
+            .map(|f| f.delta.saturating_abs().saturating_add(f.end - f.start))
+            .max()
+            .unwrap_or(0);
+        let longest = timing.length.most();
+        let lower = self.window(
+            tz,
+            range.start.saturating_sub(longest).saturating_sub(shift),
+            -1,
+        )?;
+        let upper = self.window(tz, range.end.saturating_add(shift), 1)?;
+        if rules.is_empty() {
+            let (anchor, _) = clock_of(&timing.start);
+            self.add(tz, timing, anchor)?;
         }
-        for local in occurrences.by_ref() {
-            if let Some(until) = until {
-                let start = zones
-                    .local_to_utc(&clock, local)
-                    .ok_or(InstanceError::UnknownTimeZone)?;
-                if start > until.saturating_add(spread) {
+        for rule in &rules {
+            // A UTC UNTIL of a rule on another clock is compared in UTC.
+            let until = match &rule.until {
+                Some(DateOrDateTime::DateTime(dt))
+                    if dt.zone == Zone::Utc && self.clock != Zone::Utc =>
+                {
+                    Some(dt.local.seconds())
+                }
+                _ => None,
+            };
+            let mut occurrences = rule
+                .occurrences(&timing.start)
+                .starting_at(lower)
+                .ending_at(upper)
+                .with_budget(Budget {
+                    max_instances: usize::MAX,
+                    max_steps: 0,
+                });
+            if until.is_some() {
+                occurrences = occurrences.with_until(None);
+            }
+            // The rule's steps are charged as they are spent, so that the
+            // rules and the time zone work share one budget.
+            let mut charged: usize = 0;
+            loop {
+                occurrences.set_max_steps(charged.saturating_add(tz.meter.remaining()));
+                let next = occurrences.next();
+                tz.meter.charge(occurrences.steps() - charged)?;
+                charged = occurrences.steps();
+                let Some(local) = next else { break };
+                if let Some(until) = until {
+                    let start = tz.local_to_utc(&self.clock, local)?;
+                    if start > until.saturating_add(self.spread) {
+                        break;
+                    }
+                    if start > until {
+                        continue;
+                    }
+                }
+                self.add(tz, timing, local)?;
+                if self.collector.kept.len() > cap {
+                    out.truncated = true;
                     break;
                 }
-                if start > until {
-                    continue;
-                }
             }
-            add(&mut collector, local)?;
-            if collector.kept.len() > cap {
-                out.truncated = true;
-                break;
+            if occurrences.truncated() {
+                return Err(Stop::Exhausted);
             }
         }
-        out.truncated |= occurrences.truncated();
+        for item in rdates {
+            let (value, period_end) = match item {
+                DateOrPeriod::Date(value) => (value, None),
+                DateOrPeriod::Period(period) => {
+                    (DateOrDateTime::DateTime(period.start), Some(period.end))
+                }
+            };
+            let start = utc(tz, &value)?;
+            let (local, zone) = clock_of(&value);
+            let (end, explicit) = match period_end {
+                Some(PeriodEnd::End(end)) => {
+                    (utc(tz, &DateOrDateTime::DateTime(end))?.max(start), true)
+                }
+                Some(PeriodEnd::Duration(duration)) => (
+                    end_of(tz, local, &zone, start, Length::Nominal(duration))?,
+                    false,
+                ),
+                None => (
+                    end_of(tz, local, &zone, start, timing.length)?,
+                    timing.explicit,
+                ),
+            };
+            let key = if self.dates { local.date.days() } else { start };
+            let span = Span {
+                start,
+                end,
+                explicit,
+            };
+            self.collector.add(key, local.date.days(), value, span);
+        }
+        Ok(())
     }
-    for item in rdates {
-        let (value, period_end) = match item {
-            DateOrPeriod::Date(value) => (value, None),
-            DateOrPeriod::Period(period) => {
-                (DateOrDateTime::DateTime(period.start), Some(period.end))
-            }
-        };
-        let start = utc(zones, &value)?;
-        let (local, zone) = clock_of(&value);
-        let end = match period_end {
-            Some(PeriodEnd::End(end)) => utc(zones, &DateOrDateTime::DateTime(end))?.max(start),
-            Some(PeriodEnd::Duration(duration)) => {
-                end_of(zones, local, &zone, start, Length::Nominal(duration))?
-            }
-            None => end_of(zones, local, &zone, start, timing.length)?,
-        };
-        let key = if dates { local.date.days() } else { start };
-        collector.add(key, local.date.days(), value, start, end);
-    }
-    out.instances.append(&mut collector.kept);
-    Ok(())
 }
 
 #[cfg(test)]

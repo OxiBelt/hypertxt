@@ -90,7 +90,9 @@ fn refuses_malformed_rules() {
     for text in [
         "",
         "COUNT=1",
-        "FREQ=DAILY;",
+        "FREQ=DAILY;;",
+        ";FREQ=DAILY",
+        ";",
         "FREQ=DAILY;;COUNT=1",
         "FREQ=FORTNIGHTLY",
         "FREQ=DAILY;FREQ=DAILY",
@@ -133,6 +135,21 @@ fn refuses_malformed_rules() {
         "FREQ",
     ] {
         assert_eq!(Recur::parse(text), Err(InvalidValue), "{text}");
+    }
+}
+
+#[test]
+fn accepts_one_trailing_semicolon() {
+    for (text, written) in [
+        ("FREQ=DAILY;", "FREQ=DAILY"),
+        (
+            "FREQ=WEEKLY;COUNT=3;BYDAY=MO;",
+            "FREQ=WEEKLY;COUNT=3;BYDAY=MO",
+        ),
+    ] {
+        let rule = Recur::parse(text).unwrap();
+        assert_eq!(rule.to_string(), written);
+        assert_eq!(Recur::parse(written), Ok(rule));
     }
 }
 
@@ -500,4 +517,65 @@ fn rules_built_in_code_do_not_panic() {
     assert_eq!(Weekday::from_index(6), Some(Weekday::Sunday));
     assert_eq!(Weekday::from_index(7), None);
     let _ = LocalDateTime::midnight(Date::MAX);
+}
+
+#[test]
+fn leap_seconds_are_not_distinct_occurrences() {
+    // BYSECOND=60 would be the instant of the next minute's second 0.
+    assert_eq!(
+        all(
+            "FREQ=MINUTELY;COUNT=3;BYSECOND=0,60",
+            &floating("20240101T000000")
+        ),
+        ["20240101T000000", "20240101T000100", "20240101T000200"]
+    );
+    let mut only = Recur::parse("FREQ=MINUTELY;BYSECOND=60")
+        .unwrap()
+        .occurrences(&floating("20240101T000000"))
+        .ending_at(local("20240102T000000"));
+    assert_eq!(only.by_ref().count(), 1);
+    assert!(!only.truncated());
+}
+
+#[test]
+fn yearly_week_numbers_count_calendar_years() {
+    // The period is the calendar year: the Monday of week 1 of 2025 is
+    // in 2024, INTERVAL=2 skips the years 2025 to 2027, and week 1 of
+    // 2030 begins in 2029.
+    let start = floating("20240101T090000");
+    let found: Vec<String> = Recur::parse("FREQ=YEARLY;INTERVAL=2;BYWEEKNO=1;BYDAY=MO")
+        .unwrap()
+        .occurrences(&start)
+        .take(4)
+        .map(|at| at.to_string())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "20240101T090000",
+            "20241230T090000",
+            "20280103T090000",
+            "20301230T090000"
+        ]
+    );
+}
+
+#[test]
+fn periods_past_the_bounds_are_not_built() {
+    // A rule that matches nothing ends at the first period past the upper
+    // bound or UNTIL, not at year 9999 or with the budget.
+    let rule = Recur::parse("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30").unwrap();
+    let start = floating("20000101T000000");
+    let mut bounded = rule
+        .occurrences(&start)
+        .starting_at(local("20050101T000000"))
+        .ending_at(local("20101231T235959"));
+    assert_eq!(bounded.by_ref().count(), 0);
+    assert!(!bounded.truncated());
+    assert!(bounded.steps() < 6 * 40, "{}", bounded.steps());
+    let mut until = Recur::parse("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30;UNTIL=20101231")
+        .unwrap()
+        .occurrences(&start);
+    assert_eq!(until.by_ref().count(), 1);
+    assert!(until.steps() < 11 * 40, "{}", until.steps());
 }

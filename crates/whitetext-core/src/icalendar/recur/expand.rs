@@ -11,7 +11,11 @@
 //! that no part names takes its value from `DTSTART`, as the table of
 //! RFC 5545 §3.3.10 has it. The candidates form a product of sorted
 //! lists, so they come in order, `BYSETPOS` picks positions in it, and
-//! positions before a bound are skipped by binary search.
+//! positions before a bound are skipped by binary search. A period that
+//! starts after the upper bound or `UNTIL` ends the expansion without
+//! being built, so that a rule that no longer matches stops there.
+//! See [`Occurrences`] for the period of `YEARLY` rules with `BYWEEKNO`
+//! and for `BYSECOND=60`.
 
 use alloc::vec::Vec;
 
@@ -27,7 +31,10 @@ pub struct Budget {
     /// The most occurrences produced.
     pub max_instances: usize,
     /// The most steps: periods of the rule visited, days of a period
-    /// examined and candidates examined.
+    /// examined and candidates examined. An instance expansion
+    /// ([`expand_instances`](crate::icalendar::expand_instances)) also
+    /// counts its time zone work here, and shares the steps among all its
+    /// rules.
     pub max_steps: usize,
 }
 
@@ -209,7 +216,9 @@ impl Plan {
             time.hour(),
         );
         let minutes = unit(&rule.by_minute, 59, frequency <= Minutely, time.minute());
-        let seconds = unit(&rule.by_second, 60, frequency == Secondly, time.second());
+        // BYSECOND=60 is dropped (see Occurrences); DTSTART's own leap
+        // second is kept.
+        let seconds = unit(&rule.by_second, 59, frequency == Secondly, time.second());
         let mut set_pos: Vec<i16> = rule
             .by_set_pos
             .iter()
@@ -378,6 +387,16 @@ enum Built {
 /// `UNTIL` and pass it to [`with_until`](Self::with_until), or pass
 /// `None` there and compare the converted occurrences.
 ///
+/// A `YEARLY` rule with `BYWEEKNO` takes the calendar year as its period,
+/// as python-dateutil does (RFC 5545 does not say): the numbered weeks
+/// are those of the week-numbering year, but only their days within the
+/// calendar year count, and `INTERVAL` counts calendar years. With
+/// `DTSTART` 2024-01-01, `FREQ=YEARLY;INTERVAL=2;BYWEEKNO=1;BYDAY=MO`
+/// gives 2024-01-01, 2024-12-30 (the Monday of week 1 of 2025), then
+/// 2028-01-03. `BYSECOND=60` matches no second: a leap second reading is
+/// the instant of the next minute's first second (leap seconds are not
+/// counted), so it is not a distinct occurrence.
+///
 /// Iteration ends after the last occurrence, at year 9999, past the bounds
 /// set with [`ending_at`](Self::ending_at), or when the [`Budget`] is
 /// spent, which [`truncated`](Self::truncated) then reports.
@@ -514,6 +533,22 @@ impl Occurrences {
         self.steps
     }
 
+    /// Changes the most steps, counting those already spent, for a caller
+    /// that shares one budget among several iterations.
+    pub(crate) fn set_max_steps(&mut self, max_steps: usize) {
+        self.budget.max_steps = max_steps;
+    }
+
+    /// Whether a period starting at the reading `seconds` is past the
+    /// upper bound or `UNTIL`: its candidates are at or after its start.
+    fn past(&self, seconds: i64) -> bool {
+        let Some(start) = LocalDateTime::from_seconds(seconds) else {
+            return false;
+        };
+        let after = |bound: Option<LocalDateTime>| bound.is_some_and(|b| start > b);
+        after(self.upper) || after(self.until)
+    }
+
     fn finish(&mut self) -> Option<LocalDateTime> {
         self.done = true;
         None
@@ -583,7 +618,7 @@ impl Occurrences {
                     let month = at.rem_euclid(12) + 1;
                     (at.div_euclid(12), month..=month)
                 };
-                if year > 9999 {
+                if year > 9999 || self.past(days_from_civil(year, *months.start(), 1) * DAY) {
                     return Built::Done;
                 }
                 for month in months {
@@ -602,7 +637,7 @@ impl Occurrences {
                 }
             }
             Weekly | Daily => {
-                if at > MAX_DAY {
+                if at > MAX_DAY || self.past(at * DAY) {
                     return Built::Done;
                 }
                 let length = if frequency == Weekly { 7 } else { 1 };
@@ -626,7 +661,7 @@ impl Occurrences {
             }
             _ => {
                 let day = at.div_euclid(DAY);
-                if day > MAX_DAY {
+                if day > MAX_DAY || self.past(at) {
                     return Built::Done;
                 }
                 let Some(date) = Date::from_days(day) else {

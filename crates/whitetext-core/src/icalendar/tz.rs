@@ -3,13 +3,31 @@
 //!
 //! A [`TimeZone`] holds the `STANDARD` and `DAYLIGHT` observances of a
 //! `VTIMEZONE`. The offset in effect at an instant is the `TZOFFSETTO` of
-//! the observance with the latest onset at or before it; before the first
-//! onset, the `TZOFFSETFROM` of the earliest observance. Onsets that an
-//! `RRULE` defines are computed only near the instant asked for, within a
-//! fixed [`Budget`]. A local time that a change skips is read with the
-//! offset before the gap, so that it moves forward by the gap, and one
-//! that a change repeats is read as its first occurrence, the earlier
-//! instant (§3.3.5).
+//! the observance with the latest onset at or before it (of two at the
+//! same instant, the later one written); before the first onset, the
+//! `TZOFFSETFROM` of the earliest observance. A local time that a change
+//! skips is read with the offset before the gap, so that it moves forward
+//! by the gap, and one that a change repeats is read as its first
+//! occurrence, the earlier instant (§3.3.5). The gap rule assumes that
+//! two changes are further apart than the zone's [`TimeZone::spread`],
+//! as in every real zone.
+//!
+//! The work is bounded whatever the `VTIMEZONE` says. Reading a zone
+//! refuses ([`InvalidValue`]) more than [`TimeZone::MAX_OBSERVANCES`]
+//! observances, more than one `RRULE` in an observance (§3.6.5 says it
+//! SHOULD NOT occur more than once), an `RRULE` more frequent than
+//! `DAILY` (real zones use `YEARLY`), more than
+//! [`TimeZone::MAX_LISTED_ONSETS`] onsets given by `DTSTART`, `RDATE`
+//! and `RRULE`s with `COUNT` (expanded when the zone is read, within
+//! [`TimeZone::BUILD_STEPS`] steps). The onsets of the other rules are
+//! computed one calendar year at a time, only for the years that a lookup
+//! needs, each year at most once per conversion or per instance
+//! expansion, and every year and lookup counts against a step budget:
+//! [`TimeZone::LOOKUP_STEPS`] for one conversion through the methods
+//! here, the expansion's [`Budget`] in
+//! [`expand_instances`](crate::icalendar::expand_instances). A conversion
+//! whose budget runs out gives `None` (and the expansion is truncated),
+//! never an offset found with part of the onsets.
 //!
 //! [`Timezones`] resolves the three forms of date-time values: UTC, local
 //! time with a `TZID` (looked up among the zones it holds; an unknown
@@ -19,21 +37,15 @@
 //! Instants are seconds since 1970-01-01T00:00:00Z, leap seconds not
 //! counted.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::recur::{Budget, Frequency, Recur};
 use super::value::{
-    DAY, Date, DateOrDateTime, DateTime, InvalidValue, LocalDateTime, Time, UtcOffset, Zone,
+    Date, DateOrDateTime, DateTime, InvalidValue, LocalDateTime, Time, UtcOffset, Zone,
 };
 use super::{Component, DateOrPeriod, Property};
-
-/// The work allowed to find the onset of one observance's rule.
-const LOOKUP: Budget = Budget {
-    max_instances: 10_000,
-    max_steps: 100_000,
-};
 
 /// The seconds of 0000-01-01T00:00:00 and 9999-12-31T23:59:59.
 const FIRST_SECOND: i64 = -62_167_219_200;
@@ -44,6 +56,55 @@ const LAST_SECOND: i64 = 253_402_300_799;
 pub(crate) fn clamp_local(seconds: i64) -> LocalDateTime {
     LocalDateTime::from_seconds(seconds.clamp(FIRST_SECOND, LAST_SECOND))
         .unwrap_or(LocalDateTime::midnight(Date::MIN))
+}
+
+/// Midnight starting the year `year` (0 to 9999).
+fn new_year(year: i64) -> LocalDateTime {
+    let date = u16::try_from(year)
+        .ok()
+        .and_then(|year| Date::new(year, 1, 1))
+        .unwrap_or(Date::MIN);
+    LocalDateTime::midnight(date)
+}
+
+/// The step budget of a conversion ran out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Exhausted;
+
+/// Steps spent against a most.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Meter {
+    used: usize,
+    max: usize,
+}
+
+impl Meter {
+    pub(crate) fn new(max: usize) -> Self {
+        Self { used: 0, max }
+    }
+
+    /// The steps left.
+    pub(crate) fn remaining(&self) -> usize {
+        self.max.saturating_sub(self.used)
+    }
+
+    /// Spends `steps`; fails once more than the most are spent.
+    pub(crate) fn charge(&mut self, steps: usize) -> Result<(), Exhausted> {
+        self.used = self.used.saturating_add(steps);
+        if self.used > self.max {
+            Err(Exhausted)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// The rule onsets of one zone found so far: the years computed, and the
+/// onsets by instant and observance index.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Onsets {
+    years: BTreeSet<i64>,
+    found: BTreeSet<(i64, usize)>,
 }
 
 /// Whether an observance is standard or daylight saving time.
@@ -68,14 +129,12 @@ pub struct Observance {
     pub offset_from: UtcOffset,
     /// `TZOFFSETTO`, the offset from each onset.
     pub offset_to: UtcOffset,
-    /// The `RRULE`s of further onsets.
-    pub rules: Vec<Recur>,
+    /// The `RRULE` of further onsets, if any.
+    pub rule: Option<Recur>,
     /// The `RDATE` onsets, on the same clock as `start`.
     pub dates: Vec<LocalDateTime>,
     /// The `TZNAME`s.
     pub names: Vec<String>,
-    /// The last onset of each rule that ends (with `UNTIL` or `COUNT`).
-    ends: Vec<Option<LocalDateTime>>,
 }
 
 /// The only property named `name`; none or several are refused.
@@ -91,7 +150,8 @@ impl Observance {
     /// Reads a `STANDARD` or `DAYLIGHT` subcomponent. `DTSTART`,
     /// `TZOFFSETFROM` and `TZOFFSETTO` are required once each; `DTSTART`
     /// and `RDATE` must be local times (or dates), and `RDATE` values in
-    /// UTC are converted with `TZOFFSETFROM`.
+    /// UTC are converted with `TZOFFSETFROM`. At most one `RRULE` is
+    /// accepted, `DAILY` or less frequent.
     pub fn from_component(component: &Component) -> Result<Self, InvalidValue> {
         let kind = match component.name.as_str() {
             "STANDARD" => ObservanceKind::Standard,
@@ -107,10 +167,15 @@ impl Observance {
         };
         let offset_from = single(component, "TZOFFSETFROM")?.utc_offset()?;
         let offset_to = single(component, "TZOFFSETTO")?.utc_offset()?;
-        let rules = component
-            .properties_named("RRULE")
-            .map(|p| Recur::parse(&p.value))
-            .collect::<Result<_, _>>()?;
+        let mut rules = component.properties_named("RRULE");
+        let rule = rules.next().map(|p| Recur::parse(&p.value)).transpose()?;
+        if rules.next().is_some()
+            || rule
+                .as_ref()
+                .is_some_and(|r| r.frequency < Frequency::Daily)
+        {
+            return Err(InvalidValue);
+        }
         let mut dates = Vec::new();
         for property in component.properties_named("RDATE") {
             for item in property.date_list()? {
@@ -132,22 +197,15 @@ impl Observance {
             .properties_named("TZNAME")
             .map(Property::text)
             .collect();
-        let mut observance = Self {
+        Ok(Self {
             kind,
             start,
             offset_from,
             offset_to,
-            rules,
+            rule,
             dates,
             names,
-            ends: Vec::new(),
-        };
-        observance.ends = observance
-            .rules
-            .iter()
-            .map(|rule| observance.end_of(rule))
-            .collect();
-        Ok(observance)
+        })
     }
 
     /// `DTSTART` as a value.
@@ -156,14 +214,6 @@ impl Observance {
             local: self.start,
             zone: Zone::Floating,
         })
-    }
-
-    /// The last onset of `rule`, if it ends.
-    fn end_of(&self, rule: &Recur) -> Option<LocalDateTime> {
-        if rule.count.is_some() {
-            return rule.occurrences(&self.dtstart()).with_budget(LOOKUP).last();
-        }
-        self.search(rule, self.until_of(rule)?)
     }
 
     /// The `UNTIL` of `rule` on this observance's clock.
@@ -180,69 +230,19 @@ impl Observance {
         }
     }
 
-    /// The latest onset at or before `limit`, both on this observance's
-    /// clock (the one in effect before its onsets). The rules are searched
-    /// back from `limit` in growing windows, the first one interval of
-    /// the rule long, each within a fixed budget; if a budget runs out,
-    /// the latest onset found is taken.
-    pub fn last_onset(&self, limit: LocalDateTime) -> Option<LocalDateTime> {
-        if self.start > limit {
-            return None;
-        }
-        let mut best = self.start;
-        for &date in &self.dates {
-            if date <= limit && date > best {
-                best = date;
-            }
-        }
-        for (rule, end) in self.rules.iter().zip(&self.ends) {
-            let found = match end {
-                Some(end) if *end <= limit => Some(*end),
-                _ => self.search(rule, limit),
-            };
-            best = best.max(found.unwrap_or(best));
-        }
-        Some(best)
-    }
-
-    /// The latest onset of `rule` at or before `limit`.
-    fn search(&self, rule: &Recur, limit: LocalDateTime) -> Option<LocalDateTime> {
-        let until = self.until_of(rule);
-        let end = until.map_or(limit, |until| until.min(limit));
-        if end < self.start {
-            return None;
-        }
-        let unit = match rule.frequency {
-            Frequency::Yearly => 366 * DAY,
-            Frequency::Monthly => 31 * DAY,
-            Frequency::Weekly => 7 * DAY,
-            Frequency::Daily => DAY,
-            Frequency::Hourly => 3600,
-            Frequency::Minutely => 60,
-            Frequency::Secondly => 1,
-        };
-        let mut span = unit.saturating_mul(i64::from(rule.interval()));
-        let dtstart = self.dtstart();
-        loop {
-            let lower = clamp_local(end.seconds().saturating_sub(span)).max(self.start);
-            let last = rule
-                .occurrences(&dtstart)
-                .with_until(until)
-                .starting_at(lower)
-                .ending_at(end)
-                .with_budget(LOOKUP)
-                .last();
-            if last.is_some() || lower <= self.start {
-                return last;
-            }
-            span = span.saturating_mul(8);
-        }
-    }
-
     /// The instant of the onset `onset` on this observance's clock.
     fn instant(&self, onset: LocalDateTime) -> i64 {
         onset.seconds() - i64::from(self.offset_from.0)
     }
+}
+
+/// An observance whose rule is evaluated by year: its index and the first
+/// and last years that the rule can reach.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Ruled {
+    index: usize,
+    first: i64,
+    last: i64,
 }
 
 /// A time zone: a `VTIMEZONE` (RFC 5545 §3.6.5).
@@ -250,43 +250,145 @@ impl Observance {
 pub struct TimeZone {
     tzid: String,
     observances: Vec<Observance>,
+    /// The onsets of `DTSTART`, `RDATE` and `COUNT` rules: instant and
+    /// observance index, sorted.
+    listed: Vec<(i64, usize)>,
+    /// The observances whose rule is evaluated by year.
+    ruled: Vec<Ruled>,
+    /// The smallest and largest `TZOFFSETFROM` of `ruled`.
+    from_low: i64,
+    from_high: i64,
+    /// The offset before the first onset.
+    initial: UtcOffset,
+    /// The distinct offsets, in increasing order.
+    offsets: Vec<i32>,
 }
 
 impl TimeZone {
+    /// The most `STANDARD` and `DAYLIGHT` observances of a zone.
+    pub const MAX_OBSERVANCES: usize = 256;
+    /// The most onsets that `DTSTART`, `RDATE` and the `RRULE`s with
+    /// `COUNT` of a zone give together.
+    pub const MAX_LISTED_ONSETS: usize = 4096;
+    /// The most steps (see [`Budget`]) to expand the `RRULE`s with `COUNT`
+    /// of a zone when it is read.
+    pub const BUILD_STEPS: usize = 200_000;
+    /// The most steps of one conversion through [`offset_at`],
+    /// [`to_local`], [`to_utc`] or the [`Timezones`] methods; a year of
+    /// rule onsets costs its rules' steps and one more, a lookup one.
+    ///
+    /// [`offset_at`]: Self::offset_at
+    /// [`to_local`]: Self::to_local
+    /// [`to_utc`]: Self::to_utc
+    pub const LOOKUP_STEPS: usize = 100_000;
+
     /// Reads a `VTIMEZONE`: one `TZID` and at least one observance, each
-    /// well formed ([`Observance::from_component`]). Other subcomponents
-    /// are ignored.
+    /// well formed ([`Observance::from_component`]), within the limits of
+    /// the [module](self). Other subcomponents are ignored.
     pub fn from_component(component: &Component) -> Result<Self, InvalidValue> {
         if component.name != "VTIMEZONE" {
             return Err(InvalidValue);
         }
         let tzid = single(component, "TZID")?.value.clone();
-        let observances: Vec<Observance> = component
-            .components
-            .iter()
-            .filter(|c| c.name == "STANDARD" || c.name == "DAYLIGHT")
-            .map(Observance::from_component)
-            .collect::<Result<_, _>>()?;
-        if observances.is_empty() {
-            return Err(InvalidValue);
+        let mut observances = Vec::new();
+        for child in &component.components {
+            if child.name == "STANDARD" || child.name == "DAYLIGHT" {
+                if observances.len() == Self::MAX_OBSERVANCES {
+                    return Err(InvalidValue);
+                }
+                observances.push(Observance::from_component(child)?);
+            }
         }
-        Ok(Self { tzid, observances })
+        Self::build(tzid, observances)
+    }
+
+    /// Prepares the lookups of the observances.
+    fn build(tzid: String, observances: Vec<Observance>) -> Result<Self, InvalidValue> {
+        let initial = observances
+            .iter()
+            .min_by_key(|o| o.instant(o.start))
+            .ok_or(InvalidValue)?
+            .offset_from;
+        let mut listed = Vec::new();
+        let mut ruled = Vec::new();
+        let mut steps = 0usize;
+        for (index, o) in observances.iter().enumerate() {
+            let at = |onset| (o.instant(onset), index);
+            listed.push(at(o.start));
+            listed.extend(o.dates.iter().map(|&date| at(date)));
+            if listed.len() > Self::MAX_LISTED_ONSETS {
+                return Err(InvalidValue);
+            }
+            let Some(rule) = &o.rule else { continue };
+            if rule.count.is_none() {
+                let first = i64::from(o.start.date.year());
+                let last = o.until_of(rule).map_or(9999, |u| i64::from(u.date.year()));
+                if last >= first {
+                    ruled.push(Ruled { index, first, last });
+                }
+                continue;
+            }
+            let mut occurrences = rule.occurrences(&o.dtstart()).with_budget(Budget {
+                max_instances: Self::MAX_LISTED_ONSETS,
+                max_steps: Self::BUILD_STEPS.saturating_sub(steps),
+            });
+            // The first occurrence is DTSTART, listed already.
+            for onset in occurrences.by_ref().skip(1) {
+                listed.push(at(onset));
+                if listed.len() > Self::MAX_LISTED_ONSETS {
+                    return Err(InvalidValue);
+                }
+            }
+            if occurrences.truncated() {
+                return Err(InvalidValue);
+            }
+            steps = steps.saturating_add(occurrences.steps());
+        }
+        listed.sort_unstable();
+        listed.dedup();
+        let froms = ruled
+            .iter()
+            .filter_map(|r| observances.get(r.index).map(|o| i64::from(o.offset_from.0)));
+        let from_low = froms.clone().min().unwrap_or(0);
+        let from_high = froms.max().unwrap_or(0);
+        let mut offsets: Vec<i32> = observances
+            .iter()
+            .flat_map(|o| [o.offset_from.0, o.offset_to.0])
+            .collect();
+        offsets.sort_unstable();
+        offsets.dedup();
+        Ok(Self {
+            tzid,
+            observances,
+            listed,
+            ruled,
+            from_low,
+            from_high,
+            initial,
+            offsets,
+        })
     }
 
     /// A zone with one offset at all times.
     pub fn fixed(tzid: &str, offset: UtcOffset) -> Self {
+        let observance = Observance {
+            kind: ObservanceKind::Standard,
+            start: clamp_local(FIRST_SECOND),
+            offset_from: offset,
+            offset_to: offset,
+            rule: None,
+            dates: Vec::new(),
+            names: Vec::new(),
+        };
         Self {
             tzid: String::from(tzid),
-            observances: alloc::vec![Observance {
-                kind: ObservanceKind::Standard,
-                start: clamp_local(FIRST_SECOND),
-                offset_from: offset,
-                offset_to: offset,
-                rules: Vec::new(),
-                dates: Vec::new(),
-                names: Vec::new(),
-                ends: Vec::new(),
-            }],
+            listed: alloc::vec![(observance.instant(observance.start), 0)],
+            observances: alloc::vec![observance],
+            ruled: Vec::new(),
+            from_low: 0,
+            from_high: 0,
+            initial: offset,
+            offsets: alloc::vec![offset.0],
         }
     }
 
@@ -300,74 +402,153 @@ impl TimeZone {
         &self.observances
     }
 
-    /// The offset from UTC in effect at the instant `utc`.
-    pub fn offset_at(&self, utc: i64) -> UtcOffset {
-        let mut best: Option<(i64, &Observance)> = None;
-        for observance in &self.observances {
-            let clock = utc.saturating_add(i64::from(observance.offset_from.0));
-            if clock < FIRST_SECOND {
+    /// Computes the rule onsets of `year`, unless done.
+    fn fill(&self, onsets: &mut Onsets, meter: &mut Meter, year: i64) -> Result<(), Exhausted> {
+        if onsets.years.contains(&year) {
+            return Ok(());
+        }
+        meter.charge(1)?;
+        let first = new_year(year);
+        let last = LocalDateTime {
+            date: Date::new(first.date.year(), 12, 31).unwrap_or(first.date),
+            time: Time::new(23, 59, 60).unwrap_or(Time::MIDNIGHT),
+        };
+        for ruled in &self.ruled {
+            if year < ruled.first || year > ruled.last {
                 continue;
             }
-            if let Some(onset) = observance.last_onset(clamp_local(clock)) {
-                let at = observance.instant(onset);
-                if best.is_none_or(|(b, _)| at >= b) {
-                    best = Some((at, observance));
-                }
+            let Some(o) = self.observances.get(ruled.index) else {
+                continue;
+            };
+            let Some(rule) = &o.rule else { continue };
+            let mut occurrences = rule
+                .occurrences(&o.dtstart())
+                .with_until(o.until_of(rule))
+                .starting_at(first)
+                .ending_at(last)
+                .with_budget(Budget {
+                    max_instances: usize::MAX,
+                    max_steps: meter.remaining(),
+                });
+            for onset in occurrences.by_ref() {
+                onsets.found.insert((o.instant(onset), ruled.index));
+            }
+            meter.charge(occurrences.steps())?;
+            if occurrences.truncated() {
+                return Err(Exhausted);
             }
         }
-        if let Some((_, observance)) = best {
-            return observance.offset_to;
-        }
-        self.observances
-            .iter()
-            .min_by_key(|o| o.instant(o.start))
-            .map_or(UtcOffset(0), |o| o.offset_from)
+        onsets.years.insert(year);
+        Ok(())
     }
 
-    /// The wall clock reading at the instant `utc`, if its year is 0 to
-    /// 9999.
+    /// The latest onset at or before the instant `utc`: its instant and
+    /// observance index.
+    fn latest(
+        &self,
+        onsets: &mut Onsets,
+        meter: &mut Meter,
+        utc: i64,
+    ) -> Result<Option<(i64, usize)>, Exhausted> {
+        meter.charge(1)?;
+        let listed = self.listed.partition_point(|&(at, _)| at <= utc);
+        let mut best = listed
+            .checked_sub(1)
+            .and_then(|i| self.listed.get(i))
+            .copied();
+        // Rule onsets of later years than the clock's or the rules' last
+        // are after `utc` or none; those of a year before `year` are
+        // before its start less `from_low`.
+        let clock = utc.saturating_add(self.from_high);
+        let Some(bottom) = self.ruled.iter().map(|r| r.first).min() else {
+            return Ok(best);
+        };
+        if clock < FIRST_SECOND {
+            return Ok(best);
+        }
+        let last = self.ruled.iter().map(|r| r.last).max().unwrap_or(bottom);
+        let mut year = i64::from(clamp_local(clock).date.year()).min(last);
+        while year >= bottom {
+            self.fill(onsets, meter, year)?;
+            let found = onsets.found.range(..=(utc, usize::MAX)).next_back();
+            best = best.max(found.copied());
+            let floor = new_year(year).seconds() - self.from_low;
+            if best.is_some_and(|(at, _)| at >= floor) {
+                break;
+            }
+            year -= 1;
+        }
+        Ok(best)
+    }
+
+    /// The offset at the instant `utc`, with the onsets found so far.
+    pub(crate) fn offset_with(
+        &self,
+        onsets: &mut Onsets,
+        meter: &mut Meter,
+        utc: i64,
+    ) -> Result<UtcOffset, Exhausted> {
+        Ok(match self.latest(onsets, meter, utc)? {
+            Some((_, index)) => self
+                .observances
+                .get(index)
+                .map_or(self.initial, |o| o.offset_to),
+            None => self.initial,
+        })
+    }
+
+    /// The instant of the wall clock reading `local`, with the onsets
+    /// found so far (see [`to_utc`](Self::to_utc)).
+    pub(crate) fn utc_with(
+        &self,
+        onsets: &mut Onsets,
+        meter: &mut Meter,
+        local: LocalDateTime,
+    ) -> Result<i64, Exhausted> {
+        let seconds = local.seconds();
+        // The largest offset that holds gives the earliest instant.
+        for &offset in self.offsets.iter().rev() {
+            let utc = seconds - i64::from(offset);
+            if self.offset_with(onsets, meter, utc)?.0 == offset {
+                return Ok(utc);
+            }
+        }
+        // In a gap: the change lies after `seconds - largest`, so the
+        // offset there is the one before the gap, if no other change
+        // comes within the spread before it.
+        let largest = self.offsets.last().copied().unwrap_or(0);
+        let before = self.offset_with(onsets, meter, seconds - i64::from(largest))?;
+        Ok(seconds - i64::from(before.0))
+    }
+
+    /// The offset from UTC in effect at the instant `utc`; `None` if the
+    /// lookup needs more than [`LOOKUP_STEPS`](Self::LOOKUP_STEPS) steps.
+    pub fn offset_at(&self, utc: i64) -> Option<UtcOffset> {
+        let mut meter = Meter::new(Self::LOOKUP_STEPS);
+        self.offset_with(&mut Onsets::default(), &mut meter, utc)
+            .ok()
+    }
+
+    /// The wall clock reading at the instant `utc`; `None` if its year is
+    /// not 0 to 9999 or the lookup needs more than
+    /// [`LOOKUP_STEPS`](Self::LOOKUP_STEPS) steps.
     pub fn to_local(&self, utc: i64) -> Option<LocalDateTime> {
-        LocalDateTime::from_seconds(utc.checked_add(i64::from(self.offset_at(utc).0))?)
+        LocalDateTime::from_seconds(utc.checked_add(i64::from(self.offset_at(utc)?.0))?)
     }
 
     /// The instant of the wall clock reading `local` (RFC 5545 §3.3.5): of
     /// two instants, the earlier; in a gap, the reading taken with the
-    /// offset before the gap.
-    pub fn to_utc(&self, local: LocalDateTime) -> i64 {
-        let seconds = local.seconds();
-        let offsets = self.offsets();
-        let mut found: Option<i64> = None;
-        for &offset in &offsets {
-            let utc = seconds - i64::from(offset);
-            if self.offset_at(utc).0 == offset {
-                found = Some(found.map_or(utc, |f| f.min(utc)));
-            }
-        }
-        if let Some(utc) = found {
-            return utc;
-        }
-        // In a gap: the change lies after `seconds - largest`, so the
-        // offset there is the one before the gap.
-        let largest = offsets.last().copied().unwrap_or(0);
-        seconds - i64::from(self.offset_at(seconds - i64::from(largest)).0)
-    }
-
-    /// The distinct offsets of the observances, in increasing order.
-    fn offsets(&self) -> Vec<i32> {
-        let mut offsets: Vec<i32> = self
-            .observances
-            .iter()
-            .flat_map(|o| [o.offset_from.0, o.offset_to.0])
-            .collect();
-        offsets.sort_unstable();
-        offsets.dedup();
-        offsets
+    /// offset before the gap (see the [module](self)). `None` if the
+    /// lookups need more than [`LOOKUP_STEPS`](Self::LOOKUP_STEPS) steps.
+    pub fn to_utc(&self, local: LocalDateTime) -> Option<i64> {
+        let mut meter = Meter::new(Self::LOOKUP_STEPS);
+        self.utc_with(&mut Onsets::default(), &mut meter, local)
+            .ok()
     }
 
     /// The largest offset less the smallest, in seconds.
     pub fn spread(&self) -> i64 {
-        let offsets = self.offsets();
-        match (offsets.first(), offsets.last()) {
+        match (self.offsets.first(), self.offsets.last()) {
             (Some(low), Some(high)) => i64::from(*high) - i64::from(*low),
             _ => 0,
         }
@@ -432,48 +613,130 @@ impl Timezones {
         }
     }
 
+    /// A converter for one conversion.
+    fn once(&self) -> Converter<'_> {
+        Converter::new(self, TimeZone::LOOKUP_STEPS)
+    }
+
     /// The offset of `zone` at the instant `utc`; `None` for an unknown
-    /// `TZID`.
+    /// `TZID` or past [`TimeZone::LOOKUP_STEPS`].
     pub fn offset_at(&self, zone: &Zone, utc: i64) -> Option<UtcOffset> {
-        Some(
-            self.resolve(zone)
-                .ok()?
-                .map_or(UtcOffset(0), |tz| tz.offset_at(utc)),
-        )
+        self.once().offset_at(zone, utc).ok()
     }
 
     /// The instant of a wall clock reading in `zone`; `None` for an
-    /// unknown `TZID`.
+    /// unknown `TZID` or past [`TimeZone::LOOKUP_STEPS`].
     pub fn local_to_utc(&self, zone: &Zone, local: LocalDateTime) -> Option<i64> {
-        Some(
-            self.resolve(zone)
-                .ok()?
-                .map_or(local.seconds(), |tz| tz.to_utc(local)),
-        )
+        self.once().local_to_utc(zone, local).ok()
     }
 
     /// The wall clock reading in `zone` at the instant `utc`; `None` for
-    /// an unknown `TZID` or a year past 9999.
+    /// an unknown `TZID`, past [`TimeZone::LOOKUP_STEPS`] or a year past
+    /// 9999.
     pub fn utc_to_local(&self, zone: &Zone, utc: i64) -> Option<LocalDateTime> {
         let offset = self.offset_at(zone, utc)?;
         LocalDateTime::from_seconds(utc.checked_add(i64::from(offset.0))?)
     }
 
     /// The instant of a `DATE` (midnight, floating) or `DATE-TIME` value;
-    /// `None` for an unknown `TZID`.
+    /// `None` for an unknown `TZID` or past [`TimeZone::LOOKUP_STEPS`].
     pub fn to_utc(&self, value: &DateOrDateTime) -> Option<i64> {
-        match value {
-            DateOrDateTime::Date(date) => {
-                self.local_to_utc(&Zone::Floating, LocalDateTime::midnight(*date))
-            }
-            DateOrDateTime::DateTime(dt) => self.local_to_utc(&dt.zone, dt.local),
-        }
+        self.once().instant(value).ok()
     }
 
     /// The [`TimeZone::spread`] of `zone`, 0 for UTC; `None` for an
     /// unknown `TZID`.
     pub fn spread(&self, zone: &Zone) -> Option<i64> {
         Some(self.resolve(zone).ok()?.map_or(0, TimeZone::spread))
+    }
+}
+
+/// Why a conversion failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fail {
+    /// A `TZID` that the zones do not hold.
+    Unknown,
+    /// The step budget ran out.
+    Exhausted,
+}
+
+impl From<Exhausted> for Fail {
+    fn from(_: Exhausted) -> Self {
+        Self::Exhausted
+    }
+}
+
+/// Conversions that share one step budget and the rule onsets found, so
+/// that each year of each zone is computed once.
+pub(crate) struct Converter<'a> {
+    zones: &'a Timezones,
+    floating: Onsets,
+    named: BTreeMap<&'a str, Onsets>,
+    pub(crate) meter: Meter,
+}
+
+impl<'a> Converter<'a> {
+    /// A converter with a budget of `max_steps`.
+    pub(crate) fn new(zones: &'a Timezones, max_steps: usize) -> Self {
+        Self {
+            zones,
+            floating: Onsets::default(),
+            named: BTreeMap::new(),
+            meter: Meter::new(max_steps),
+        }
+    }
+
+    /// The zones.
+    pub(crate) fn zones(&self) -> &'a Timezones {
+        self.zones
+    }
+
+    /// The zone of `zone` and its onsets; `None` for UTC.
+    fn zone(&mut self, zone: &Zone) -> Result<Option<(&'a TimeZone, &mut Onsets)>, Fail> {
+        match zone {
+            Zone::Utc => Ok(None),
+            Zone::Floating => Ok(self
+                .zones
+                .floating
+                .as_ref()
+                .map(|tz| (tz, &mut self.floating))),
+            Zone::Tzid(tzid) => {
+                let (key, tz) = self.zones.zones.get_key_value(tzid).ok_or(Fail::Unknown)?;
+                Ok(Some((tz, self.named.entry(key.as_str()).or_default())))
+            }
+        }
+    }
+
+    /// The offset of `zone` at the instant `utc`.
+    pub(crate) fn offset_at(&mut self, zone: &Zone, utc: i64) -> Result<UtcOffset, Fail> {
+        let mut meter = self.meter;
+        let result = match self.zone(zone)? {
+            None => Ok(UtcOffset(0)),
+            Some((tz, onsets)) => tz.offset_with(onsets, &mut meter, utc),
+        };
+        self.meter = meter;
+        Ok(result?)
+    }
+
+    /// The instant of a wall clock reading in `zone`.
+    pub(crate) fn local_to_utc(&mut self, zone: &Zone, local: LocalDateTime) -> Result<i64, Fail> {
+        let mut meter = self.meter;
+        let result = match self.zone(zone)? {
+            None => Ok(local.seconds()),
+            Some((tz, onsets)) => tz.utc_with(onsets, &mut meter, local),
+        };
+        self.meter = meter;
+        Ok(result?)
+    }
+
+    /// The instant of a `DATE` (midnight, floating) or `DATE-TIME` value.
+    pub(crate) fn instant(&mut self, value: &DateOrDateTime) -> Result<i64, Fail> {
+        match value {
+            DateOrDateTime::Date(date) => {
+                self.local_to_utc(&Zone::Floating, LocalDateTime::midnight(*date))
+            }
+            DateOrDateTime::DateTime(dt) => self.local_to_utc(&dt.zone, dt.local),
+        }
     }
 }
 
