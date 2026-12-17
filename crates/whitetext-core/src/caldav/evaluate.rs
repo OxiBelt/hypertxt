@@ -1,7 +1,7 @@
 //! The evaluation of a `CALDAV:filter` against a calendar object (RFC 4791
 //! §7.8, §9.7, §9.9); [`Filter::matches`] describes it.
 
-use alloc::string::String;
+use alloc::borrow::Cow;
 use alloc::vec::Vec;
 use core::ops::Range;
 
@@ -11,13 +11,10 @@ use super::filter::{
 };
 use super::matching::{Collation, TextMatch};
 use super::property::SupportedCollationSet;
-use super::work::{
-    DAY, EvalBudget, EvalError, SetExpansion, Time, Work, has_instances, instance_passes,
-    is_undated_todo, recurrence_sets,
-};
+use super::work::{DAY, EvalBudget, EvalError, Time, Work, property_bytes};
 use crate::icalendar::{
     Component, Date, DateOrDateTime, DateTime, LocalDateTime, Period, Property, Timezones, Zone,
-    split_list, unescape_text,
+    unescape_text,
 };
 
 impl Filter {
@@ -94,12 +91,16 @@ impl Filter {
     /// [`EvalError::UnsupportedCollation`], which a server avoids by checking
     /// [`Filter::unsupported_collation`] first.
     ///
-    /// The work is bounded by an [`EvalBudget`] of steps and instances: each
-    /// filter, component, property and value examined costs a step, a text
-    /// match the length of the text and of the values, and expansions their
-    /// own steps and the instances they return. When it runs out, the
+    /// The work is bounded by an [`EvalBudget`] of steps and instances (its
+    /// documentation lists the charges): each filter, component, property,
+    /// parameter and value examined costs a step, the names compared and the
+    /// values read or matched their bytes, the grouping of recurrence sets
+    /// (for time ranges only) the bytes of their `UID`s, and expansions
+    /// their own steps and the instances they return. A list is split as it
+    /// is matched, and a recurrence set is expanded and its instances read
+    /// once for all its components. When the budget runs out, the
     /// evaluation fails with [`EvalError::Exhausted`] rather than answer from
-    /// part of the instances.
+    /// part of the data.
     pub fn matches(
         &self,
         calendar: &Component,
@@ -138,13 +139,13 @@ impl Work<'_> {
         if depth > Filter::MAX_DEPTH {
             return Err(EvalError::TooDeep);
         }
-        self.charge(siblings.len().saturating_add(1))?;
-        let candidates: Vec<usize> = siblings
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.name.eq_ignore_ascii_case(&filter.name))
-            .map(|(i, _)| i)
-            .collect();
+        self.charge(1)?;
+        let mut candidates = Vec::new();
+        for (index, component) in siblings.iter().enumerate() {
+            if self.same_name(&component.name, &filter.name)? {
+                candidates.push(index);
+            }
+        }
         let (time_range, prop_filters, comp_filters) = match &filter.condition {
             CompCondition::IsNotDefined => return Ok(candidates.is_empty()),
             CompCondition::Defined {
@@ -153,17 +154,24 @@ impl Work<'_> {
                 comp_filters,
             } => (time_range, prop_filters, comp_filters),
         };
-        let (sets, set_of) = recurrence_sets(siblings, &candidates);
-        let mut expanded: Vec<Option<SetExpansion>> = sets.iter().map(|_| None).collect();
-        for (&index, &set) in candidates.iter().zip(&set_of) {
+        // The recurrence sets are needed for the time ranges, this one or
+        // those of the alarms below.
+        let (sets, set_of) = if time_range.is_some() || comp_filters.iter().any(has_time_range) {
+            self.recurrence_sets(siblings, &candidates)?
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let mut matched: Vec<Option<SetMatch>> = sets.iter().map(|_| None).collect();
+        for (at, &index) in candidates.iter().enumerate() {
             let Some(component) = siblings.get(index) else {
                 continue;
             };
-            let members = sets.get(set).map_or(&[][..], Vec::as_slice);
+            let set = set_of.get(at).copied();
+            let members = set.and_then(|s| sets.get(s)).map_or(&[][..], Vec::as_slice);
             if let Some(range) = time_range {
                 let range = range.to_range();
                 let mut none = None;
-                let cached = expanded.get_mut(set).unwrap_or(&mut none);
+                let cached = set.and_then(|s| matched.get_mut(s)).unwrap_or(&mut none);
                 if !self.in_range(siblings, members, index, parent, &range, cached)? {
                     continue;
                 }
@@ -204,8 +212,9 @@ impl Work<'_> {
     }
 
     /// Whether the component at `index` of `siblings`, of the recurrence
-    /// set `set`, overlaps `range` (RFC 4791 §9.9). `cached` keeps the
-    /// expansion of the set for the other components of the set.
+    /// set `set`, overlaps `range` (RFC 4791 §9.9). `cached` keeps, for
+    /// the other components of the set, which members of the set have an
+    /// instance that passes, found in one pass over the instances.
     fn in_range(
         &mut self,
         siblings: &[Component],
@@ -213,34 +222,41 @@ impl Work<'_> {
         index: usize,
         parent: Option<&Parent<'_>>,
         range: &Range<i64>,
-        cached: &mut Option<SetExpansion>,
+        cached: &mut Option<SetMatch>,
     ) -> Result<bool, EvalError> {
         let Some(component) = siblings.get(index) else {
             return Ok(false);
         };
         match component.name.as_str() {
-            "VTODO" if is_undated_todo(component) => self.undated_todo(component, range),
             "VEVENT" | "VTODO" | "VJOURNAL" => {
-                if !has_instances(component) {
+                if self.is_undated_todo(component)? {
+                    return self.undated_todo(component, range);
+                }
+                if !self.has_instances(component)? {
                     return Ok(false);
                 }
-                if cached.is_none() {
-                    *cached = Some(self.expand_set(siblings, set, range.clone())?);
-                }
-                let Some(expansion) = cached.as_ref() else {
-                    return Ok(false);
-                };
-                for instance in expansion.instances() {
-                    if expansion.owner(instance) == Some(index)
-                        && instance_passes(component, instance, range)
-                    {
-                        return Ok(true);
+                let found = match cached {
+                    Some(found) => found,
+                    None => {
+                        let expansion = self.expand_set(siblings, set, range.clone())?;
+                        let tests = self.member_tests(siblings, &expansion)?;
+                        cached.insert(SetMatch {
+                            passing: expansion.passing(&tests, range),
+                            truncated: expansion.truncated(),
+                            members: expansion.members,
+                        })
                     }
-                }
-                if expansion.truncated() {
+                };
+                let passes = found
+                    .members
+                    .binary_search(&index)
+                    .ok()
+                    .and_then(|at| found.passing.get(at))
+                    .is_some_and(|&p| p);
+                if !passes && found.truncated {
                     return Err(EvalError::Exhausted);
                 }
-                Ok(false)
+                Ok(passes)
             }
             "VFREEBUSY" => self.freebusy_in_range(component, range),
             "VALARM" => self.alarm_in_range(component, parent, range),
@@ -284,7 +300,7 @@ impl Work<'_> {
             (Time::Absent, _) | (_, Time::Absent) => {}
             _ => return Ok(false),
         }
-        for property in freebusy.properties_named("FREEBUSY") {
+        for property in self.properties(freebusy, "FREEBUSY")? {
             for (start, end) in self.periods(property)? {
                 if range.start < end && range.end > start {
                     return Ok(true);
@@ -302,10 +318,14 @@ impl Work<'_> {
         parent: Option<&Parent<'_>>,
         range: &Range<i64>,
     ) -> Result<bool, EvalError> {
-        let Some(trigger) = alarm.property("TRIGGER") else {
+        let Some(trigger) = self.property(alarm, "TRIGGER")? else {
             return Ok(false);
         };
-        let repeat = match (alarm.property("REPEAT"), alarm.property("DURATION")) {
+        self.charge(property_bytes(trigger))?;
+        let repeat = match (
+            self.property(alarm, "REPEAT")?,
+            self.property(alarm, "DURATION")?,
+        ) {
             (Some(repeat), Some(every)) => match (repeat.value.parse::<u32>(), every.duration()) {
                 (Ok(count), Ok(every)) if !every.negative && every.as_seconds() > 0 => Repeat {
                     count,
@@ -315,9 +335,7 @@ impl Work<'_> {
             },
             _ => Repeat::ONCE,
         };
-        let absolute = trigger
-            .parameter_value("VALUE")
-            .is_some_and(|v| v.eq_ignore_ascii_case("DATE-TIME"));
+        let absolute = self.parameter_is(trigger, "VALUE", "DATE-TIME")?;
         if absolute {
             let Ok(value) = trigger.date_or_date_time() else {
                 return Ok(false);
@@ -330,16 +348,14 @@ impl Work<'_> {
             return Ok(false);
         };
         let offset = offset.as_seconds();
-        let from_end = trigger
-            .parameter_value("RELATED")
-            .is_some_and(|v| v.eq_ignore_ascii_case("END"));
+        let from_end = self.parameter_is(trigger, "RELATED", "END")?;
         let Some(parent) = parent else {
             return Ok(false);
         };
         let Some(holder) = parent.siblings.get(parent.index) else {
             return Ok(false);
         };
-        if !matches!(holder.name.as_str(), "VEVENT" | "VTODO") || !has_instances(holder) {
+        if !matches!(holder.name.as_str(), "VEVENT" | "VTODO") || !self.has_instances(holder)? {
             return Ok(false);
         }
         // The anchors (instance starts or ends) whose triggers can fall in
@@ -372,7 +388,7 @@ impl Work<'_> {
         self.charge(1)?;
         let (test, param_filters) = match &filter.condition {
             PropCondition::IsNotDefined => {
-                return Ok(component.property(&filter.name).is_none());
+                return Ok(!self.has(component, &filter.name)?);
             }
             PropCondition::Defined {
                 test,
@@ -380,7 +396,7 @@ impl Work<'_> {
             } => (test, param_filters),
         };
         let mut any = false;
-        for property in component.properties_named(&filter.name) {
+        for property in self.properties(component, &filter.name)? {
             any = true;
             self.charge(1)?;
             let passes = match test {
@@ -388,10 +404,7 @@ impl Work<'_> {
                 Some(PropTest::TimeRange(range)) => {
                     self.value_in_range(property, &range.to_range())?
                 }
-                Some(PropTest::TextMatch(text)) => {
-                    let values = text_values(property);
-                    self.text_match(text, values.iter().map(String::as_str))?
-                }
+                Some(PropTest::TextMatch(text)) => self.text_match_property(text, property)?,
             };
             if passes && self.all_params(param_filters, property)? {
                 return Ok(true);
@@ -423,22 +436,23 @@ impl Work<'_> {
 
     fn param(&mut self, filter: &ParamFilter, property: &Property) -> Result<bool, EvalError> {
         self.charge(1)?;
-        let mut found = property
-            .parameters
-            .iter()
-            .filter(|p| p.name.eq_ignore_ascii_case(&filter.name));
-        match &filter.condition {
-            ParamCondition::IsNotDefined => Ok(found.next().is_none()),
-            ParamCondition::Defined(None) => Ok(found.next().is_some()),
-            ParamCondition::Defined(Some(text)) => {
-                for parameter in found {
-                    if self.text_match(text, parameter.values.iter().map(String::as_str))? {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
+        let text = match &filter.condition {
+            ParamCondition::IsNotDefined => {
+                return Ok(self.parameter(property, &filter.name)?.is_none());
+            }
+            ParamCondition::Defined(None) => {
+                return Ok(self.parameter(property, &filter.name)?.is_some());
+            }
+            ParamCondition::Defined(Some(text)) => text,
+        };
+        for parameter in &property.parameters {
+            if self.same_name(&parameter.name, &filter.name)?
+                && self.text_match(text, parameter.values.iter().map(|v| Cow::Borrowed(&**v)))?
+            {
+                return Ok(true);
             }
         }
+        Ok(false)
     }
 
     /// Whether one of the values of `property`, dates, date-times or
@@ -448,11 +462,14 @@ impl Work<'_> {
         property: &Property,
         range: &Range<i64>,
     ) -> Result<bool, EvalError> {
-        let tzid = property.parameter_value("TZID");
-        let kind = property.parameter_value("VALUE");
+        let tzid = self.parameter(property, "TZID")?;
+        let kind = self.parameter(property, "VALUE")?;
+        if let Some(kind) = kind {
+            self.charge(kind.len())?;
+        }
         let is = |name: &str| kind.is_some_and(|k| k.eq_ignore_ascii_case(name));
         for item in property.value.split(',') {
-            self.charge(1)?;
+            self.charge(item.len().saturating_add(1))?;
             if is("PERIOD") || (kind.is_none() && item.contains('/')) {
                 let Ok(period) = Period::parse(item, tzid) else {
                     continue;
@@ -495,11 +512,12 @@ impl Work<'_> {
             _ => return Ok(None),
         }
         let (Some(start), Some(duration)) = (
-            component.property("DTSTART"),
-            component.property("DURATION"),
+            self.property(component, "DTSTART")?,
+            self.property(component, "DURATION")?,
         ) else {
             return Ok(None);
         };
+        self.charge(property_bytes(start).saturating_add(property_bytes(duration)))?;
         let (Ok(start), Ok(duration)) = (start.date_or_date_time(), duration.duration()) else {
             return Ok(None);
         };
@@ -520,11 +538,12 @@ impl Work<'_> {
     }
 
     /// Whether `values` match `text` (§9.7.5): one of them holds it, or,
-    /// negated, none does.
+    /// negated, none does. Each value is charged as it is read, so that
+    /// those produced on demand cost what is produced.
     pub(super) fn text_match<'v>(
         &mut self,
         text: &TextMatch,
-        values: impl Iterator<Item = &'v str>,
+        values: impl Iterator<Item = Cow<'v, str>>,
     ) -> Result<bool, EvalError> {
         let fold = match &text.collation {
             Collation::AsciiCasemap => true,
@@ -546,6 +565,31 @@ impl Work<'_> {
         }
         Ok(found != text.negate)
     }
+
+    /// Whether the values of `property` match `text`: `TEXT` unescaped and,
+    /// for a list, split into its items one at a time; others as written.
+    fn text_match_property(
+        &mut self,
+        text: &TextMatch,
+        property: &Property,
+    ) -> Result<bool, EvalError> {
+        let is_text = match self.parameter(property, "VALUE")? {
+            Some(kind) => self.same_name(kind, "TEXT")?,
+            None => !NOT_TEXT.contains(&property.name.as_str()),
+        };
+        let value = property.value.as_str();
+        if !is_text {
+            return self.text_match(text, core::iter::once(Cow::Borrowed(value)));
+        }
+        if TEXT_LISTS.contains(&property.name.as_str()) {
+            let items = list_items(value).map(|item| Cow::Owned(unescape_text(item)));
+            self.text_match(text, items)
+        } else {
+            self.charge(value.len())?;
+            let value = unescape_text(value);
+            self.text_match(text, core::iter::once(Cow::Owned(value)))
+        }
+    }
 }
 
 /// The component that holds the subcomponents being tested, in its
@@ -554,6 +598,25 @@ struct Parent<'c> {
     siblings: &'c [Component],
     set: &'c [usize],
     index: usize,
+}
+
+/// Which members of an expanded recurrence set (sibling indices, in
+/// order) have an instance that passes a time range.
+struct SetMatch {
+    members: Vec<usize>,
+    passing: Vec<bool>,
+    truncated: bool,
+}
+
+/// Whether a component filter tests a time range.
+fn has_time_range(filter: &CompFilter) -> bool {
+    matches!(
+        &filter.condition,
+        CompCondition::Defined {
+            time_range: Some(_),
+            ..
+        }
+    )
 }
 
 /// The repetitions of an alarm: `count` more triggers, `every` seconds
@@ -593,11 +656,14 @@ fn clamp(value: i128) -> i64 {
     i64::try_from(value).unwrap_or(if value < 0 { i64::MIN } else { i64::MAX })
 }
 
-/// The properties whose values RFC 5545 types other than `TEXT`.
-const NOT_TEXT: [&str; 27] = [
+/// The properties whose values RFC 5545, RFC 7986, RFC 9074 and RFC 9253
+/// type other than `TEXT`.
+const NOT_TEXT: [&str; 33] = [
+    "ACKNOWLEDGED",
     "ATTACH",
     "ATTENDEE",
     "COMPLETED",
+    "CONFERENCE",
     "CREATED",
     "DTEND",
     "DTSTAMP",
@@ -608,15 +674,19 @@ const NOT_TEXT: [&str; 27] = [
     "EXRULE",
     "FREEBUSY",
     "GEO",
+    "IMAGE",
     "LAST-MODIFIED",
+    "LINK",
     "ORGANIZER",
     "PERCENT-COMPLETE",
     "PRIORITY",
     "RDATE",
     "RECURRENCE-ID",
+    "REFRESH-INTERVAL",
     "REPEAT",
     "RRULE",
     "SEQUENCE",
+    "SOURCE",
     "TRIGGER",
     "TZOFFSETFROM",
     "TZOFFSETTO",
@@ -627,24 +697,26 @@ const NOT_TEXT: [&str; 27] = [
 /// The `TEXT` properties that hold lists.
 const TEXT_LISTS: [&str; 2] = ["CATEGORIES", "RESOURCES"];
 
-/// The values of a property that a text match tests: `TEXT` unescaped
-/// and split if a list, others as written.
-fn text_values(property: &Property) -> Vec<String> {
-    let text = match property.parameter_value("VALUE") {
-        Some(kind) => kind.eq_ignore_ascii_case("TEXT"),
-        None => !NOT_TEXT.contains(&property.name.as_str()),
-    };
-    if !text {
-        return alloc::vec![property.value.clone()];
-    }
-    if TEXT_LISTS.contains(&property.name.as_str()) {
-        split_list(&property.value)
-            .into_iter()
-            .map(unescape_text)
-            .collect()
-    } else {
-        alloc::vec![unescape_text(&property.value)]
-    }
+/// The items of a list value, split at the commas that are not escaped
+/// (RFC 5545 §3.1.1), one at a time, not decoded.
+fn list_items(value: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(value);
+    core::iter::from_fn(move || {
+        let text = rest?;
+        let mut escaped = false;
+        for (i, c) in text.char_indices() {
+            match c {
+                '\\' if !escaped => escaped = true,
+                ',' if !escaped => {
+                    rest = text.get(i + 1..);
+                    return text.get(..i);
+                }
+                _ => escaped = false,
+            }
+        }
+        rest = None;
+        Some(text)
+    })
 }
 
 fn fold_byte(byte: u8, fold: bool) -> u8 {
@@ -657,19 +729,28 @@ fn fold_byte(byte: u8, fold: bool) -> u8 {
 
 /// The failure function of Knuth, Morris and Pratt for `needle`.
 fn failure_table(needle: &[u8], fold: bool) -> Vec<usize> {
-    let mut table = alloc::vec![0; needle.len()];
+    let mut table = Vec::with_capacity(needle.len());
     let mut k = 0;
-    for i in 1..needle.len() {
-        let byte = fold_byte(needle[i], fold);
-        while k > 0 && fold_byte(needle[k], fold) != byte {
-            k = table[k - 1];
+    for (i, &byte) in needle.iter().enumerate() {
+        if i > 0 {
+            k = advance(needle, &table, k, fold_byte(byte, fold), fold);
         }
-        if fold_byte(needle[k], fold) == byte {
-            k += 1;
-        }
-        table[i] = k;
+        table.push(k);
     }
     table
+}
+
+/// The length of the longest prefix of `needle` that ends at `byte`,
+/// after a match of `k` bytes, with the failure function `table` of at
+/// least the first `k` bytes.
+fn advance(needle: &[u8], table: &[usize], mut k: usize, byte: u8, fold: bool) -> usize {
+    loop {
+        match needle.get(k) {
+            Some(&b) if fold_byte(b, fold) == byte => return k + 1,
+            _ if k == 0 => return 0,
+            _ => k = table.get(k - 1).copied().unwrap_or(0),
+        }
+    }
 }
 
 /// Whether `haystack` holds `needle`, in time linear in both.
@@ -679,15 +760,9 @@ fn contains(haystack: &[u8], needle: &[u8], table: &[usize], fold: bool) -> bool
     }
     let mut k = 0;
     for &byte in haystack {
-        let byte = fold_byte(byte, fold);
-        while k > 0 && fold_byte(needle[k], fold) != byte {
-            k = table[k - 1];
-        }
-        if fold_byte(needle[k], fold) == byte {
-            k += 1;
-            if k == needle.len() {
-                return true;
-            }
+        k = advance(needle, table, k, fold_byte(byte, fold), fold);
+        if k == needle.len() {
+            return true;
         }
     }
     false

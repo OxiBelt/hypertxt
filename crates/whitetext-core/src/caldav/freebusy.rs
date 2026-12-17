@@ -7,7 +7,7 @@ use core::ops::Range;
 
 use super::matching::TimeRange;
 use super::shape::utc_text;
-use super::work::{EvalBudget, EvalError, Work, recurrence_sets};
+use super::work::{EvalBudget, EvalError, Work};
 use crate::icalendar::{Component, DateTime, LocalDateTime, Parameter, Property, Timezones};
 
 /// A type of busy time (RFC 5545 §3.2.9), in the order a period lists
@@ -83,11 +83,31 @@ pub struct BusyPeriod {
 /// `DTSTART` and `DTEND` are the range (left out for an open end) and
 /// whose busy periods are `FREEBUSY` properties, one per period, by
 /// start, in UTC with a duration, as in the example of §7.10.1.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// The periods are coalesced when those added since the last time
+/// outnumber those then kept, so that adding many calendar objects takes
+/// time in proportion to their periods (and its logarithm), and memory in
+/// proportion to the coalesced periods and those of the last object.
+///
+/// A range without an end (§9.9 allows one) leaves the instances of a rule
+/// without an end unbounded: their expansion exhausts any budget. A server
+/// ends such a range itself, at a horizon of its choosing, and reports that
+/// end in `DTEND`, rather than answer 507 for every recurring event.
+#[derive(Clone, Debug)]
 pub struct FreeBusy {
     range: TimeRange,
     busy: Vec<BusyPeriod>,
+    /// How many periods of `busy` were coalesced last.
+    coalesced: usize,
 }
+
+impl PartialEq for FreeBusy {
+    fn eq(&self, other: &Self) -> bool {
+        self.range == other.range && self.periods() == other.periods()
+    }
+}
+
+impl Eq for FreeBusy {}
 
 impl FreeBusy {
     /// No busy time yet in `range`, the `CALDAV:time-range` of the
@@ -96,6 +116,7 @@ impl FreeBusy {
         Self {
             range,
             busy: Vec::new(),
+            coalesced: 0,
         }
     }
 
@@ -116,7 +137,10 @@ impl FreeBusy {
         let mut work = Work::new(zones, budget);
         let result = self.collect(calendar, &mut work);
         work.finish(budget);
-        self.busy = coalesce(core::mem::take(&mut self.busy));
+        if self.busy.len() > self.coalesced.saturating_mul(2) {
+            self.busy = coalesce(core::mem::take(&mut self.busy));
+            self.coalesced = self.busy.len();
+        }
         result
     }
 
@@ -130,15 +154,17 @@ impl FreeBusy {
             .filter(|(_, c)| c.name == "VEVENT")
             .map(|(i, _)| i)
             .collect();
-        let (sets, _) = recurrence_sets(siblings, &events);
+        let (sets, _) = work.recurrence_sets(siblings, &events)?;
         for set in &sets {
             let expansion = work.expand_set(siblings, set, range.clone())?;
+            let mut kinds = Vec::with_capacity(expansion.members.len());
+            for event in expansion.members.iter().filter_map(|&i| siblings.get(i)) {
+                kinds.push(event_type(work, event)?);
+            }
             for instance in expansion.instances() {
-                let Some(event) = expansion.owner(instance).and_then(|i| siblings.get(i)) else {
-                    continue;
-                };
-                if instance.overlaps(&range)
-                    && let Some(kind) = event_type(event)
+                let kind = expansion.position(instance).and_then(|at| kinds.get(at));
+                if let Some(&Some(kind)) = kind
+                    && instance.overlaps(&range)
                 {
                     self.push(kind, instance.start, instance.end, &range);
                 }
@@ -147,11 +173,13 @@ impl FreeBusy {
                 return Err(EvalError::Exhausted);
             }
         }
-        for freebusy in calendar.components_named("VFREEBUSY") {
-            for property in freebusy.properties_named("FREEBUSY") {
-                let kind = property
-                    .parameter_value("FBTYPE")
-                    .map_or(Some(BusyType::Busy), BusyType::from_fbtype);
+        for freebusy in calendar.components.iter().filter(|c| c.name == "VFREEBUSY") {
+            for property in work.properties(freebusy, "FREEBUSY")? {
+                let kind = work.parameter(property, "FBTYPE")?;
+                if let Some(kind) = kind {
+                    work.charge(kind.len())?;
+                }
+                let kind = kind.map_or(Some(BusyType::Busy), BusyType::from_fbtype);
                 let Some(kind) = kind else { continue };
                 for (start, end) in work.periods(property)? {
                     self.push(kind, start, end, &range);
@@ -169,9 +197,10 @@ impl FreeBusy {
         }
     }
 
-    /// The busy periods, coalesced, by start and then type.
-    pub fn periods(&self) -> &[BusyPeriod] {
-        &self.busy
+    /// The busy periods, coalesced, by start and then type: a sort of
+    /// those kept, which [`to_component`](Self::to_component) does once.
+    pub fn periods(&self) -> Vec<BusyPeriod> {
+        coalesce(self.busy.clone())
     }
 
     /// The `VFREEBUSY` component, stamped at `dtstamp` (UTC).
@@ -184,7 +213,7 @@ impl FreeBusy {
         if let Some(end) = self.range.end {
             out.properties.push(Property::new("DTEND", utc(end)));
         }
-        for period in &self.busy {
+        for period in self.periods() {
             let value = alloc::format!(
                 "{}/{}",
                 utc_text(period.start),
@@ -214,19 +243,20 @@ fn utc(value: LocalDateTime) -> String {
 }
 
 /// The busy type of a `VEVENT`, `None` when it is free (§7.10).
-fn event_type(event: &Component) -> Option<BusyType> {
-    let is = |name: &str, value: &str| {
-        event
-            .property(name)
-            .is_some_and(|p| p.value.eq_ignore_ascii_case(value))
+fn event_type(work: &mut Work<'_>, event: &Component) -> Result<Option<BusyType>, EvalError> {
+    let mut is = |name: &str, value: &str| match work.property(event, name)? {
+        Some(property) => work.same_name(&property.value, value),
+        None => Ok(false),
     };
-    if is("TRANSP", "TRANSPARENT") || is("STATUS", "CANCELLED") {
-        None
-    } else if is("STATUS", "TENTATIVE") {
-        Some(BusyType::BusyTentative)
-    } else {
-        Some(BusyType::Busy)
-    }
+    Ok(
+        if is("TRANSP", "TRANSPARENT")? || is("STATUS", "CANCELLED")? {
+            None
+        } else if is("STATUS", "TENTATIVE")? {
+            Some(BusyType::BusyTentative)
+        } else {
+            Some(BusyType::Busy)
+        },
+    )
 }
 
 /// Merges the periods of one type that overlap or touch; sorts them by

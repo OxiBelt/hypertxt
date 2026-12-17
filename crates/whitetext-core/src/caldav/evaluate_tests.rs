@@ -685,3 +685,160 @@ fn invalid_data_does_not_match() {
         all.1
     ));
 }
+
+/// The steps that `filter` takes on `body` from the default budget, or
+/// the error.
+fn steps(body: &str, comp: CompFilter) -> Result<usize, EvalError> {
+    let calendar = object(body);
+    let mut budget = EvalBudget::default();
+    filter_of(comp).matches(&calendar, &zones(&calendar), &mut budget)?;
+    Ok(EvalBudget::DEFAULT.remaining().max_steps - budget.remaining().max_steps)
+}
+
+/// `count` overrides of `UID:u`, one an hour from 2200 on.
+fn far_overrides(count: usize) -> String {
+    (0..count)
+        .map(|i| {
+            alloc::format!(
+                "BEGIN:VEVENT\nUID:u\nRECURRENCE-ID:22{:02}{:02}{:02}T{:02}0000Z\nEND:VEVENT\n",
+                i / 8064,
+                1 + i / 672 % 12,
+                1 + i / 24 % 28,
+                i % 24
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn recurrence_sets_are_tested_in_one_pass() {
+    // Overrides outside the range, a master with many instances in it:
+    // each override is looked up among the instances that pass, rather
+    // than among all of them.
+    let mut body = String::from(
+        "BEGIN:VEVENT\nUID:u\nDTSTART:20000101T000000Z\nRRULE:FREQ=HOURLY;COUNT=5000\n\
+         SUMMARY:a\nEND:VEVENT\n",
+    );
+    body.push_str(&far_overrides(1000));
+    let filter = |name: &str| {
+        CompFilter::new("VEVENT")
+            .with_time_range(range(Some("19990101T000000Z"), Some("21000101T000000Z")))
+            .with_prop_filter(text(name, TextMatch::new("a")))
+    };
+    assert_eq!(matches(&body, filter("LOCATION")), Ok(false));
+    assert_eq!(matches(&body, filter("SUMMARY")), Ok(true));
+    // An override in range passes, one out of range does not.
+    let calendar = object(&alloc::format!(
+        "{}BEGIN:VEVENT\nUID:u\nRECURRENCE-ID:20000101T050000Z\nDTSTART:20500101T000000Z\n\
+         SUMMARY:moved\nEND:VEVENT\n",
+        far_overrides(3)
+    ));
+    let moved = |start: &str, end: &str| {
+        filter_of(
+            CompFilter::new("VEVENT")
+                .with_time_range(range(Some(start), Some(end)))
+                .with_prop_filter(text("SUMMARY", TextMatch::new("moved"))),
+        )
+        .matches(&calendar, &zones(&calendar), &mut EvalBudget::default())
+    };
+    assert_eq!(moved("20500101T000000Z", "20500102T000000Z"), Ok(true));
+    assert_eq!(moved("20000101T000000Z", "20000102T000000Z"), Ok(false));
+}
+
+#[test]
+fn lists_are_split_on_demand() {
+    // A long list whose first item matches: each filter reads that item
+    // only, and is charged for it.
+    let mut list = String::from("hit");
+    for _ in 0..20_000 {
+        list.push_str(",\\,\\;y");
+    }
+    let body = event(&alloc::format!(
+        "DTSTART:20000101T000000Z\nCATEGORIES:{list}\n"
+    ));
+    let mut first = CompFilter::new("VEVENT");
+    for _ in 0..100 {
+        first = first.with_prop_filter(text("CATEGORIES", TextMatch::new("hit")));
+    }
+    assert!(steps(&body, first).unwrap() < 20_000);
+    // Read to the end, every item is charged: the list cannot be read
+    // more often than the budget allows.
+    let mut none = TextMatch::new("none");
+    none.negate = true;
+    let mut last = CompFilter::new("VEVENT");
+    for _ in 0..100 {
+        last = last.with_prop_filter(text("CATEGORIES", none.clone()));
+    }
+    assert_eq!(steps(&body, last), Err(EvalError::Exhausted));
+}
+
+#[test]
+fn property_lookups_are_charged() {
+    // Each lookup examines every property: many filters on a component
+    // with many properties exhaust the budget.
+    let props: String = (0..10_000).map(|i| alloc::format!("X-A{i}:x\n")).collect();
+    let body = event(&alloc::format!("DTSTART:20000101T000000Z\n{props}"));
+    let mut absent = CompFilter::new("VEVENT");
+    for _ in 0..1000 {
+        absent = absent.with_prop_filter(PropFilter::new("X-NOPE", PropCondition::IsNotDefined));
+    }
+    assert_eq!(steps(&body, absent), Err(EvalError::Exhausted));
+    // So does a long name compared again and again.
+    let long = alloc::format!("X-{}", "A".repeat(10_000));
+    let body = event(&alloc::format!("{long}:x\n"));
+    let mut same = CompFilter::new("VEVENT");
+    let defined = PropCondition::Defined {
+        test: None,
+        param_filters: Vec::new(),
+    };
+    for _ in 0..200 {
+        same = same.with_prop_filter(PropFilter::new(&long, defined.clone()));
+    }
+    assert_eq!(steps(&body, same), Err(EvalError::Exhausted));
+}
+
+#[test]
+fn recurrence_sets_only_for_time_ranges() {
+    // Alarms with long UIDs that share a prefix: grouping them by UID
+    // costs their bytes, so it is done only for a time range.
+    let prefix = "x".repeat(10_000);
+    let alarms: String = (0..100)
+        .map(|i| alloc::format!("BEGIN:VALARM\nUID:{prefix}{i}\nTRIGGER:-PT1M\nEND:VALARM\n"))
+        .collect();
+    let body = event(&alloc::format!("DTSTART:20000101T000000Z\n{alarms}"));
+    let mut plain = CompFilter::new("VEVENT");
+    for _ in 0..200 {
+        plain = plain.with_comp_filter(CompFilter::new("VALARM"));
+    }
+    assert!(steps(&body, plain).unwrap() < 300_000);
+    let mut timed = CompFilter::new("VEVENT");
+    for _ in 0..200 {
+        timed = timed.with_comp_filter(
+            CompFilter::new("VALARM")
+                .with_time_range(range(Some("19991231T235900Z"), Some("20000101T000000Z"))),
+        );
+    }
+    assert_eq!(steps(&body, timed), Err(EvalError::Exhausted));
+}
+
+#[test]
+fn values_of_other_types_are_matched_as_written() {
+    // RFC 7986, RFC 9074 and RFC 9253 types: URIs, durations, date-times.
+    for line in [
+        "SOURCE:http://x/a\\,b\n",
+        "IMAGE;VALUE=URI:http://x/a\\,b\n",
+        "CONFERENCE;VALUE=URI:http://x/a\\,b\n",
+        "LINK;LINKREL=x:http://x/a\\,b\n",
+    ] {
+        let body = event(&alloc::format!("DTSTART:20000101T000000Z\n{line}"));
+        let name = line.split([':', ';']).next().unwrap();
+        let found = |t: &str| {
+            matches(
+                &body,
+                CompFilter::new("VEVENT").with_prop_filter(text(name, TextMatch::new(t))),
+            )
+        };
+        assert_eq!(found("a\\,b"), Ok(true), "{line}");
+        assert_eq!(found("a,b"), Ok(false), "{line}");
+    }
+}

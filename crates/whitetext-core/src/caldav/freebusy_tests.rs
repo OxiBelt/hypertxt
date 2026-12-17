@@ -178,3 +178,36 @@ fn durations() {
     );
     assert_eq!(BusyType::BusyUnavailable.as_str(), "BUSY-UNAVAILABLE");
 }
+
+#[test]
+fn many_objects_are_coalesced_as_they_come() {
+    // The same busy hours in many objects: the periods are coalesced from
+    // time to time, and the result does not depend on when.
+    let calendar = object(
+        "BEGIN:VFREEBUSY\nUID:f\nFREEBUSY:20060101T100000Z/PT1H,20060101T103000Z/PT1H\n\
+         FREEBUSY;FBTYPE=BUSY-TENTATIVE:20060101T120000Z/PT1H\nEND:VFREEBUSY\n",
+    );
+    let other = object("BEGIN:VFREEBUSY\nUID:g\nFREEBUSY:20060101T113000Z/PT1H\nEND:VFREEBUSY\n");
+    let all = range(Some("20060101T000000Z"), Some("20060102T000000Z"));
+    let mut many = FreeBusy::new(all);
+    let mut budget = EvalBudget::default();
+    for _ in 0..1000 {
+        many.add(&calendar, &zones(&calendar), &mut budget).unwrap();
+    }
+    many.add(&other, &zones(&other), &mut budget).unwrap();
+    let mut once = FreeBusy::new(all);
+    once.add(&calendar, &zones(&calendar), &mut budget).unwrap();
+    once.add(&other, &zones(&other), &mut budget).unwrap();
+    assert_eq!(many, once);
+    assert_eq!(
+        many.periods(),
+        [
+            period(BusyType::Busy, "20060101T100000Z", "20060101T123000Z"),
+            period(
+                BusyType::BusyTentative,
+                "20060101T120000Z",
+                "20060101T130000Z"
+            ),
+        ]
+    );
+}

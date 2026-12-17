@@ -334,3 +334,211 @@ fn expansion_is_bounded() {
         Err(EvalError::Exhausted)
     );
 }
+
+const EASTERN: &str = "BEGIN:VTIMEZONE\nTZID:US/Eastern\nBEGIN:DAYLIGHT\n\
+    DTSTART:20000404T020000\nRRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=4\n\
+    TZOFFSETFROM:-0500\nTZOFFSETTO:-0400\nEND:DAYLIGHT\nBEGIN:STANDARD\n\
+    DTSTART:20001026T020000\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\n\
+    TZOFFSETFROM:-0400\nTZOFFSETTO:-0500\nEND:STANDARD\nEND:VTIMEZONE\n";
+
+/// The instances of `body` (components) from `start` to `end`, as
+/// `name:value` lines.
+fn expanded(body: &str, start: &str, end: &str) -> Vec<Vec<String>> {
+    let calendar = object(&alloc::format!("{EASTERN}{body}"));
+    let request = CalendarDataRequest {
+        recurrence: Some(Recurrence::Expand(interval(start, end))),
+        ..CalendarDataRequest::default()
+    };
+    shape(&request, &calendar)
+        .unwrap()
+        .components
+        .iter()
+        .map(lines)
+        .collect()
+}
+
+#[test]
+fn expand_keeps_recurrence_ids() {
+    // An override alone keeps its RECURRENCE-ID, in UTC (§9.6.5).
+    let out = expanded(
+        "BEGIN:VEVENT\nUID:o\nRECURRENCE-ID;TZID=US/Eastern:20060104T090000\n\
+         DTSTART:20060104T150000Z\nDURATION:PT1H\nSUMMARY:moved\nEND:VEVENT\n",
+        "20060101T000000Z",
+        "20060201T000000Z",
+    );
+    assert_eq!(
+        out,
+        [[
+            "UID:o",
+            "DTSTART:20060104T150000Z",
+            "RECURRENCE-ID:20060104T140000Z",
+            "DURATION:PT1H",
+            "SUMMARY:moved",
+        ]]
+    );
+}
+
+#[test]
+fn expand_writes_the_end_of_each_instance() {
+    // A period of RDATE ends at its own end: DTEND takes the place of
+    // DURATION, which gives the end of the other instances.
+    let out = expanded(
+        "BEGIN:VEVENT\nUID:r\nDTSTART:20060102T100000Z\nDURATION:PT1H\n\
+         RDATE;VALUE=PERIOD:20060105T100000Z/20060105T130000Z\nEND:VEVENT\n",
+        "20060101T000000Z",
+        "20060201T000000Z",
+    );
+    assert_eq!(
+        out,
+        [
+            [
+                "UID:r",
+                "DTSTART:20060102T100000Z",
+                "RECURRENCE-ID:20060102T100000Z",
+                "DURATION:PT1H",
+            ],
+            [
+                "UID:r",
+                "DTSTART:20060105T100000Z",
+                "RECURRENCE-ID:20060105T100000Z",
+                "DTEND:20060105T130000Z",
+            ],
+        ]
+    );
+    // Without DTEND and DURATION, a period gets a DTEND (DUE for a
+    // VTODO).
+    let out = expanded(
+        "BEGIN:VTODO\nUID:t\nDTSTART:20060102T100000Z\n\
+         RDATE;VALUE=PERIOD:20060105T100000Z/PT3H\nEND:VTODO\n",
+        "20060101T000000Z",
+        "20060201T000000Z",
+    );
+    assert_eq!(
+        out[0],
+        [
+            "UID:t",
+            "DTSTART:20060102T100000Z",
+            "RECURRENCE-ID:20060102T100000Z"
+        ]
+    );
+    assert_eq!(
+        out[1],
+        [
+            "UID:t",
+            "DTSTART:20060105T100000Z",
+            "RECURRENCE-ID:20060105T100000Z",
+            "DUE:20060105T130000Z",
+        ]
+    );
+    // A day across the change to daylight time lasts 23 hours: in UTC,
+    // its end is written, the next day keeps DURATION.
+    let out = expanded(
+        "BEGIN:VEVENT\nUID:d\nDTSTART;TZID=US/Eastern:20060401T120000\nDURATION:P1D\n\
+         RRULE:FREQ=DAILY;COUNT=2\nEND:VEVENT\n",
+        "20060101T000000Z",
+        "20060501T000000Z",
+    );
+    assert_eq!(
+        out[0][1..],
+        [
+            "DTSTART:20060401T170000Z",
+            "RECURRENCE-ID:20060401T170000Z",
+            "DTEND:20060402T160000Z"
+        ]
+    );
+    assert_eq!(out[1][3], "DURATION:P1D");
+}
+
+#[test]
+fn expand_converts_other_components() {
+    // Other components lose their TZIDs with the VTIMEZONEs.
+    let out = expanded(
+        "BEGIN:VAVAILABILITY\nUID:a\nDTSTART;TZID=US/Eastern:20060104T090000\n\
+         BEGIN:AVAILABLE\nUID:b\nDTSTART;TZID=US/Eastern:20060104T100000\nEND:AVAILABLE\n\
+         END:VAVAILABILITY\n",
+        "20060101T000000Z",
+        "20060201T000000Z",
+    );
+    assert_eq!(out, [["UID:a", "DTSTART:20060104T140000Z"]]);
+}
+
+#[test]
+fn expanded_output_is_bounded_by_the_budget() {
+    // Each copy costs its bytes: a big property copied per instance
+    // exhausts the budget before it fills memory.
+    let big = |count: usize| {
+        object(&alloc::format!(
+            "BEGIN:VEVENT\nUID:b\nDTSTART:20060101T000000Z\nRRULE:FREQ=HOURLY;COUNT={count}\n\
+             DESCRIPTION:{}\nEND:VEVENT\n",
+            "x".repeat(20_000)
+        ))
+    };
+    let request = CalendarDataRequest {
+        recurrence: Some(Recurrence::Expand(interval(
+            "20060101T000000Z",
+            "20070101T000000Z",
+        ))),
+        ..CalendarDataRequest::default()
+    };
+    assert_eq!(shape(&request, &big(100)), Err(EvalError::Exhausted));
+    let calendar = big(10);
+    let mut budget = EvalBudget::default();
+    let out = request
+        .shape(&calendar, &zones(&calendar), &mut budget)
+        .unwrap();
+    let written: usize = out
+        .components
+        .iter()
+        .flat_map(|c| &c.properties)
+        .map(|p| p.value.len())
+        .sum();
+    assert_eq!(out.components.len(), 10);
+    assert!(written <= EvalBudget::DEFAULT.remaining().max_steps - budget.remaining().max_steps);
+}
+
+#[test]
+fn selection_looks_names_up() {
+    // Names are compared without regard to case; among repeated names the
+    // first requested wins.
+    let calendar =
+        object("BEGIN:VEVENT\nUID:s\nDTSTART:20060101T000000Z\nSUMMARY:x\nX-A:1\nEND:VEVENT\n");
+    let prop = |name: &str, novalue: bool| PropRequest {
+        name: name.into(),
+        novalue,
+    };
+    let mut event = CompRequest::all("vevent");
+    event.props = Selection::Only(alloc::vec![
+        prop("x-a", false),
+        prop("summary", true),
+        prop("SUMMARY", false),
+        prop("uid", false),
+    ]);
+    let mut top = CompRequest::all("VCALENDAR");
+    top.comps = Selection::Only(alloc::vec![CompRequest::all("VTODO"), event]);
+    let request = CalendarDataRequest {
+        comp: Some(top.clone()),
+        ..CalendarDataRequest::default()
+    };
+    let out = shape(&request, &calendar).unwrap();
+    assert_eq!(lines(&out.components[0]), ["UID:s", "SUMMARY:", "X-A:1"]);
+    // Many properties and many names requested: a search per property.
+    let props: String = (0..2000).map(|i| alloc::format!("X-A{i}:x\n")).collect();
+    let calendar = object(&alloc::format!("BEGIN:VEVENT\nUID:s\n{props}END:VEVENT\n"));
+    let mut event = CompRequest::all("VEVENT");
+    event.props = Selection::Only(
+        (0..2000)
+            .map(|i| prop(&alloc::format!("X-B{i}"), false))
+            .collect(),
+    );
+    top.comps = Selection::Only(alloc::vec![event]);
+    let request = CalendarDataRequest {
+        comp: Some(top),
+        ..CalendarDataRequest::default()
+    };
+    let mut budget = EvalBudget::default();
+    let out = request
+        .shape(&calendar, &zones(&calendar), &mut budget)
+        .unwrap();
+    assert!(out.components[0].properties.is_empty());
+    assert!(budget.remaining().max_steps > 500_000);
+}

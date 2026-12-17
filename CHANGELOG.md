@@ -25,7 +25,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `limit-recurrence-set`, `limit-freebusy-set`) and `FreeBusy` computes the
   `VFREEBUSY` of a `free-busy-query` (busy types from `TRANSP` and
   `STATUS`, stored `FREEBUSY` periods, coalesced and clipped), all within
-  one `EvalBudget` of steps and instances (`EvalError::Exhausted` past it).
+  one `EvalBudget` of steps and instances that charges the bytes read,
+  compared and written, output included (`EvalError::Exhausted` past it).
 - `whitetext-core`: the iCalendar data format (RFC 5545) in the `icalendar`
   module and the `icalendar` feature (passed on by `whitetext`): components
   and properties parsed from content lines (unfolding, also inside UTF-8

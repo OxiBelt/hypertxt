@@ -5,12 +5,11 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 use core::ops::Range;
 
-use super::data::{CalendarDataRequest, CompRequest, Recurrence, Selection};
-use super::work::{
-    EvalBudget, EvalError, Work, has_instances, instance_passes, is_undated_todo, recurrence_sets,
-};
+use super::data::{CalendarDataRequest, CompRequest, PropRequest, Recurrence, Selection};
+use super::work::{EvalBudget, EvalError, Work, property_bytes};
 use crate::icalendar::instances::Instance;
 use crate::icalendar::tz::clamp_local;
 use crate::icalendar::{
@@ -30,10 +29,16 @@ impl CalendarDataRequest {
     ///    (the master, or the override), without `RRULE`, `RDATE`, `EXDATE`
     ///    and `EXRULE`, with `DTSTART` and `DTEND` (`DUE` for a `VTODO`) set
     ///    to the instance and, for a set that recurs (a rule, dates or
-    ///    overrides), a `RECURRENCE-ID` without `RANGE`. These are in UTC, or
-    ///    dates for a component that starts on a date (dates are kept, not
-    ///    times "with reference to time zone information"). Other properties
-    ///    with a `TZID` are converted to UTC; floating ones are kept. The
+    ///    overrides) or a component that has one, a `RECURRENCE-ID` without
+    ///    `RANGE`. A `DURATION` is kept when it gives the end of the
+    ///    instance from its new `DTSTART`; otherwise (an `RDATE` period, a
+    ///    day across a change of offset) the end is written as `DTEND` or
+    ///    `DUE` in its place, as it is when the instance ends otherwise than
+    ///    a component without either does. These are in UTC, or dates for a
+    ///    component that starts on a date (dates are kept, not times "with
+    ///    reference to time zone information"). Other properties with a
+    ///    `TZID`, in these components and in the others that the calendar
+    ///    object holds, are converted to UTC; floating ones are kept. The
     ///    `VTIMEZONE`s are removed. A `VTODO` without `DTSTART` and `DUE` is
     ///    kept as it is when it passes the test. A set whose times cannot be
     ///    read is kept as it is, rather than lost.
@@ -56,8 +61,11 @@ impl CalendarDataRequest {
     ///    top-level `CALDAV:comp` with another name than the calendar object
     ///    returns an empty component.
     ///
-    /// The work comes from the [`EvalBudget`], as for the filters: copying an
-    /// instance costs a step per property and component it holds.
+    /// The work comes from the [`EvalBudget`], as for the filters: copying
+    /// the calendar object costs a step per property and component it
+    /// holds, and each component that `CALDAV:expand` writes the bytes of
+    /// its names, parameters and values, so that the output is bounded by
+    /// the budget too.
     pub fn shape(
         &self,
         calendar: &Component,
@@ -83,6 +91,21 @@ fn size(component: &Component) -> usize {
     let mut stack = alloc::vec![component];
     while let Some(c) = stack.pop() {
         total = total.saturating_add(1 + c.properties.len());
+        stack.extend(&c.components);
+    }
+    total
+}
+
+/// The bytes of the names, parameters and values that a component holds,
+/// its subcomponents included.
+fn bytes(component: &Component) -> usize {
+    let mut total = 0usize;
+    let mut stack = alloc::vec![component];
+    while let Some(c) = stack.pop() {
+        total = total.saturating_add(c.name.len() + 1);
+        for property in &c.properties {
+            total = total.saturating_add(property_bytes(property));
+        }
         stack.extend(&c.components);
     }
     total
@@ -129,7 +152,10 @@ impl Work<'_> {
             self.limit_freebusy_set(&mut out, &interval.to_range())?;
         }
         match &request.comp {
-            Some(comp) => self.select(&out, comp, 1),
+            Some(comp) => {
+                let sorted = self.sort_request(comp, 1)?;
+                self.select(&out, &sorted, 1)
+            }
             None => Ok(out),
         }
     }
@@ -143,7 +169,7 @@ impl Work<'_> {
             .filter(|(_, c)| recurs(c))
             .map(|(i, _)| i)
             .collect();
-        let (sets, _) = recurrence_sets(siblings, &candidates);
+        let (sets, _) = self.recurrence_sets(siblings, &candidates)?;
         // A set is expanded where its first component is.
         let firsts: BTreeMap<usize, &Vec<usize>> = sets
             .iter()
@@ -160,7 +186,10 @@ impl Work<'_> {
                 continue;
             }
             if !recurs(component) {
-                out.components.push(component.clone());
+                // Its `TZID`s would name the `VTIMEZONE`s removed.
+                let mut copy = component.clone();
+                self.utc_tree(&mut copy)?;
+                out.components.push(copy);
                 continue;
             }
             if let Some(set) = firsts.get(&index) {
@@ -180,7 +209,7 @@ impl Work<'_> {
     ) -> Result<Vec<Component>, EvalError> {
         let mut out = Vec::new();
         for component in set.iter().filter_map(|&i| siblings.get(i)) {
-            if is_undated_todo(component) && self.undated_todo(component, range)? {
+            if self.is_undated_todo(component)? && self.undated_todo(component, range)? {
                 self.charge(size(component))?;
                 let mut copy = component.clone();
                 self.utc_tree(&mut copy)?;
@@ -190,7 +219,7 @@ impl Work<'_> {
         let expansion = self.expand_set(siblings, set, range.clone())?;
         if expansion.expansion.is_none() {
             for component in set.iter().filter_map(|&i| siblings.get(i)) {
-                if has_instances(component) {
+                if self.has_instances(component)? {
                     self.charge(size(component))?;
                     out.push(component.clone());
                 }
@@ -200,78 +229,172 @@ impl Work<'_> {
         if expansion.truncated() {
             return Err(EvalError::Exhausted);
         }
-        let recurring = expansion.members.len() > 1
-            || expansion.members.iter().any(|&i| {
-                siblings
-                    .get(i)
-                    .is_some_and(|c| c.property("RRULE").is_some() || c.property("RDATE").is_some())
-            });
+        let mut recurring = expansion.members.len() > 1;
+        for component in expansion.members.iter().filter_map(|&i| siblings.get(i)) {
+            recurring =
+                recurring || self.has(component, "RRULE")? || self.has(component, "RDATE")?;
+        }
+        let tests = self.member_tests(siblings, &expansion)?;
+        // The templates of the members, made when they first describe an
+        // instance.
+        let mut templates: Vec<Option<Template>> = expansion.members.iter().map(|_| None).collect();
         for instance in expansion.instances() {
-            let Some(template) = expansion.owner(instance).and_then(|i| siblings.get(i)) else {
+            let Some(at) = expansion.position(instance) else {
                 continue;
             };
-            if instance_passes(template, instance, range) {
-                out.push(self.instance_component(template, instance, recurring)?);
+            let (Some(test), Some(source)) = (
+                tests.get(at),
+                expansion.owner(instance).and_then(|i| siblings.get(i)),
+            ) else {
+                continue;
+            };
+            if !test.passes(instance, range) {
+                continue;
             }
+            let Some(slot) = templates.get_mut(at) else {
+                continue;
+            };
+            let template = match slot {
+                Some(template) => template,
+                None => slot.insert(self.template(source, recurring)?),
+            };
+            out.push(self.instance_component(template, instance)?);
         }
         Ok(out)
     }
 
-    /// The component of one instance, from the component that describes
-    /// it.
-    fn instance_component(
-        &mut self,
-        template: &Component,
-        instance: &Instance,
-        recurring: bool,
-    ) -> Result<Component, EvalError> {
-        self.charge(size(template))?;
-        let end_name = if template.name == "VTODO" {
-            "DUE"
-        } else {
-            "DTEND"
+    /// The template of the instances that `component` describes: its
+    /// properties in UTC, without those of the recurrence.
+    fn template(&mut self, component: &Component, recurring: bool) -> Result<Template, EvalError> {
+        self.charge(bytes(component))?;
+        let end_name = match component.name.as_str() {
+            "VEVENT" => Some("DTEND"),
+            "VTODO" => Some("DUE"),
+            _ => None,
         };
-        let due_only = template.name == "VTODO"
-            && template.property("DTSTART").is_none()
-            && template.property("DUE").is_some();
-        let recurrence_id = if recurring {
-            Some(self.recurrence_id(&instance.recurrence_id)?)
-        } else {
-            None
+        let mut template = Template {
+            name: component.name.clone(),
+            properties: Vec::with_capacity(component.properties.len() + 2),
+            components: Vec::new(),
+            start: None,
+            end: None,
+            duration: None,
+            end_name,
+            date: false,
+            end_date: false,
+            recurrence_id: recurring,
+            bytes: 0,
         };
-        let mut properties = Vec::with_capacity(template.properties.len() + 2);
-        let mut started = false;
-        for property in &template.properties {
+        for property in &component.properties {
+            let at = template.properties.len();
             match property.name.as_str() {
-                "RRULE" | "RDATE" | "EXDATE" | "EXRULE" | "RECURRENCE-ID" => {}
-                "DTSTART" => {
-                    properties.push(self.at(property, instance.start)?);
-                    started = true;
+                "RRULE" | "RDATE" | "EXDATE" | "EXRULE" => continue,
+                "RECURRENCE-ID" => {
+                    template.recurrence_id = true;
+                    continue;
                 }
-                name if name == end_name => properties.push(self.at(property, instance.end)?),
-                _ => properties.push(self.utc_property(property)?),
+                "DTSTART" if template.start.is_none() => {
+                    template.start = Some(at);
+                    template.date = is_date(property);
+                    template.properties.push(retimed(property));
+                }
+                name if Some(name) == end_name && template.end.is_none() => {
+                    template.end = Some(at);
+                    template.end_date = is_date(property);
+                    template.properties.push(retimed(property));
+                }
+                "DURATION" if end_name.is_some() && template.duration.is_none() => {
+                    let seconds = property.duration().ok().map(|d| d.as_seconds());
+                    template.duration = Some((at, seconds));
+                    template.properties.push(property.clone());
+                }
+                _ => template.properties.push(self.utc_property(property)?),
             }
         }
-        if !started && !due_only {
-            let start = Property::new("DTSTART", utc_text(instance.start));
-            properties.insert(0, start);
+        template.components = component.components.clone();
+        for sub in &mut template.components {
+            self.utc_tree(sub)?;
         }
-        if let Some(id) = recurrence_id {
-            let at = properties
-                .iter()
-                .position(|p| p.name == "DTSTART")
-                .map_or(properties.len(), |i| i + 1);
-            properties.insert(at, id);
+        template.bytes = template
+            .properties
+            .iter()
+            .map(property_bytes)
+            .chain(template.components.iter().map(bytes))
+            .fold(template.name.len() + 64, usize::saturating_add);
+        Ok(template)
+    }
+
+    /// The component of one instance, from the template of the component
+    /// that describes it.
+    fn instance_component(
+        &mut self,
+        template: &Template,
+        instance: &Instance,
+    ) -> Result<Component, EvalError> {
+        self.charge(template.bytes)?;
+        let mut properties = template.properties.clone();
+        if let Some(property) = template.start.and_then(|at| properties.get_mut(at))
+            && let Some(value) = self.time_value(template.date, instance.start)?
+        {
+            property.value = value;
         }
-        let mut out = Component {
+        if let Some(property) = template.end.and_then(|at| properties.get_mut(at))
+            && let Some(value) = self.time_value(template.end_date, instance.end)?
+        {
+            property.value = value;
+        }
+        let end = match (template.end_name, template.end, template.duration) {
+            (Some(name), None, Some((at, seconds))) => {
+                let implied = seconds.map(|s| instance.start.saturating_add(s));
+                let differs = if template.date {
+                    instance.explicit_end
+                } else {
+                    instance.explicit_end || implied != Some(instance.end)
+                };
+                if differs && let Some(slot) = properties.get_mut(at) {
+                    *slot = self.end_property(name, template.date, instance.end)?;
+                }
+                None
+            }
+            (Some(name), None, None)
+                if instance.explicit_end || (!template.date && instance.end != instance.start) =>
+            {
+                Some(self.end_property(name, template.date, instance.end)?)
+            }
+            _ => None,
+        };
+        let due_only =
+            template.start.is_none() && template.end_name == Some("DUE") && template.end.is_some();
+        if template.start.is_none() && !due_only {
+            properties.insert(0, Property::new("DTSTART", utc_text(instance.start)));
+        }
+        let after_start = properties
+            .iter()
+            .position(|p| p.name == "DTSTART")
+            .map_or(properties.len(), |i| i + 1);
+        if let Some(end) = end {
+            properties.insert(after_start, end);
+        }
+        if template.recurrence_id {
+            let id = self.recurrence_id(&instance.recurrence_id)?;
+            properties.insert(after_start, id);
+        }
+        Ok(Component {
             name: template.name.clone(),
             properties,
             components: template.components.clone(),
-        };
-        for sub in &mut out.components {
-            self.utc_tree(sub)?;
-        }
-        Ok(out)
+        })
+    }
+
+    /// An end property, `DTEND` or `DUE`, at the instant `utc`.
+    fn end_property(&mut self, name: &str, date: bool, utc: i64) -> Result<Property, EvalError> {
+        let value = self.time_value(date, utc)?;
+        Ok(match value {
+            Some(value) if date => {
+                Property::new(name, value).with_parameter(Parameter::new("VALUE", "DATE"))
+            }
+            _ => Property::new(name, utc_text(utc)),
+        })
     }
 
     /// The `RECURRENCE-ID` of an instance: a date, or a UTC date-time.
@@ -286,37 +409,27 @@ impl Work<'_> {
         })
     }
 
-    /// `property` (a `DTSTART`, `DTEND` or `DUE`) set to the instant
-    /// `utc`: a date on the clock of floating time if it holds a date, a
-    /// UTC date-time otherwise.
-    fn at(&mut self, property: &Property, utc: i64) -> Result<Property, EvalError> {
-        let value = if is_date(property) {
-            match self.floating_date(utc)? {
-                Some(date) => alloc::format!("{date}"),
-                None => property.value.clone(),
-            }
+    /// The value of a time at the instant `utc`: a date on the clock of
+    /// floating time if `date`, a UTC date-time otherwise; `None` if the
+    /// date cannot be found.
+    fn time_value(&mut self, date: bool, utc: i64) -> Result<Option<String>, EvalError> {
+        if date {
+            Ok(self.floating_date(utc)?.map(|d| alloc::format!("{d}")))
         } else {
-            utc_text(utc)
-        };
-        Ok(Property {
-            name: property.name.clone(),
-            parameters: without_tzid(property, ""),
-            value,
-        })
+            Ok(Some(utc_text(utc)))
+        }
     }
 
     /// `property` with its date-time or period values in UTC if it has a
     /// `TZID`; as it is otherwise, or if they cannot be read.
     fn utc_property(&mut self, property: &Property) -> Result<Property, EvalError> {
-        let Some(tzid) = property.parameter_value("TZID") else {
+        let Some(tzid) = self.parameter(property, "TZID")? else {
             return Ok(property.clone());
         };
-        let periods = property
-            .parameter_value("VALUE")
-            .is_some_and(|v| v.eq_ignore_ascii_case("PERIOD"));
+        let periods = self.parameter_is(property, "VALUE", "PERIOD")?;
         let mut values = Vec::new();
         for item in property.value.split(',') {
-            self.charge(1)?;
+            self.charge(item.len().saturating_add(1))?;
             let converted = if periods {
                 match Period::parse(item, Some(tzid)) {
                     Ok(period) => self.utc_period(&period)?,
@@ -357,9 +470,9 @@ impl Work<'_> {
     fn utc_tree(&mut self, component: &mut Component) -> Result<(), EvalError> {
         let mut stack = alloc::vec![component];
         while let Some(c) = stack.pop() {
-            self.charge(1)?;
+            self.charge(c.properties.len().saturating_add(1))?;
             for property in &mut c.properties {
-                if property.parameter("TZID").is_some() {
+                if self.parameter(property, "TZID")?.is_some() {
                     *property = self.utc_property(property)?;
                 }
             }
@@ -381,7 +494,7 @@ impl Work<'_> {
             .filter(|(_, c)| recurs(c))
             .map(|(i, _)| i)
             .collect();
-        let (sets, _) = recurrence_sets(siblings, &candidates);
+        let (sets, _) = self.recurrence_sets(siblings, &candidates)?;
         let mut dropped = BTreeSet::new();
         for set in &sets {
             self.drop_overrides(siblings, set, range, &mut dropped)?;
@@ -408,16 +521,20 @@ impl Work<'_> {
         range: &Range<i64>,
         dropped: &mut BTreeSet<usize>,
     ) -> Result<(), EvalError> {
-        let is_override = |i: &usize| {
-            siblings
-                .get(*i)
-                .is_some_and(|c| c.property("RECURRENCE-ID").is_some())
-        };
-        let overrides: Vec<usize> = set.iter().copied().filter(is_override).collect();
+        let mut overrides = Vec::new();
+        let mut master = None;
+        for &index in set {
+            let Some(component) = siblings.get(index) else {
+                continue;
+            };
+            match self.property(component, "RECURRENCE-ID")? {
+                Some(id) => overrides.push((index, id)),
+                None => master = master.or(Some(index)),
+            }
+        }
         if overrides.is_empty() {
             return Ok(());
         }
-        let master = set.iter().copied().find(|i| !is_override(i));
         let full = self.expand_set(siblings, set, range.clone())?;
         if full.expansion.is_none() {
             return Ok(());
@@ -425,19 +542,18 @@ impl Work<'_> {
         if full.truncated() {
             return Err(EvalError::Exhausted);
         }
+        let tests = self.member_tests(siblings, &full)?;
         let mut impacted = BTreeSet::new();
-        for instance in full.instances() {
-            if let Some(owner) = full.owner(instance)
+        for (at, passes) in full.passing(&tests, range).into_iter().enumerate() {
+            if let Some(&owner) = full.members.get(at)
+                && passes
                 && Some(owner) != master
-                && siblings
-                    .get(owner)
-                    .is_some_and(|c| instance_passes(c, instance, range))
             {
                 impacted.insert(owner);
             }
         }
         // The original times: the master's own instances.
-        let mut original = Vec::new();
+        let mut original = BTreeSet::new();
         if let Some((master, component)) = master.and_then(|m| Some((m, siblings.get(m)?))) {
             let own = self.expand_set(siblings, &[master], range.clone())?;
             if own.expansion.is_none() {
@@ -446,34 +562,29 @@ impl Work<'_> {
             if own.truncated() {
                 return Err(EvalError::Exhausted);
             }
+            let test = self.instance_test(component)?;
             for instance in own.instances() {
-                if instance_passes(component, instance, range)
+                if test.passes(instance, range)
                     && let Some(key) = self.instant(&instance.recurrence_id)?
                 {
-                    original.push(key);
+                    original.insert(key);
                 }
             }
         }
-        for index in overrides {
+        let last = original.last().copied();
+        for (index, id) in overrides {
             if impacted.contains(&index) {
                 continue;
             }
-            let Some(id) = siblings
-                .get(index)
-                .and_then(|c| c.property("RECURRENCE-ID"))
-            else {
-                continue;
-            };
+            self.charge(property_bytes(id))?;
             let Ok(value) = id.date_or_date_time() else {
                 continue;
             };
             let Some(key) = self.instant(&value)? else {
                 continue;
             };
-            let future = id
-                .parameter_value("RANGE")
-                .is_some_and(|r| r.eq_ignore_ascii_case("THISANDFUTURE"));
-            if !original.contains(&key) && !(future && original.iter().any(|&k| k >= key)) {
+            let future = self.parameter_is(id, "RANGE", "THISANDFUTURE")?;
+            if !original.contains(&key) && !(future && last.is_some_and(|k| k >= key)) {
                 dropped.insert(index);
             }
         }
@@ -497,10 +608,10 @@ impl Work<'_> {
                     kept.push(property);
                     continue;
                 }
-                let tzid = property.parameter_value("TZID");
+                let tzid = self.parameter(&property, "TZID")?;
                 let mut values: Vec<&str> = Vec::new();
                 for item in property.value.split(',') {
-                    self.charge(1)?;
+                    self.charge(item.len().saturating_add(1))?;
                     let Ok(period) = Period::parse(item, tzid) else {
                         continue;
                     };
@@ -525,14 +636,15 @@ impl Work<'_> {
     fn select(
         &mut self,
         component: &Component,
-        request: &CompRequest,
+        sorted: &Sorted<'_>,
         depth: usize,
     ) -> Result<Component, EvalError> {
         if depth > CalendarDataRequest::MAX_DEPTH {
             return Err(EvalError::TooDeep);
         }
+        let request = sorted.request;
         self.charge(1 + component.properties.len() + component.components.len())?;
-        if !component.name.eq_ignore_ascii_case(&request.name) {
+        if !self.same_name(&component.name, &request.name)? {
             return Ok(Component::new(&component.name));
         }
         if let (Selection::Only(props), Selection::Only(comps)) = (&request.props, &request.comps)
@@ -544,12 +656,9 @@ impl Work<'_> {
         let mut out = Component::new(&component.name);
         match &request.props {
             Selection::All => out.properties = component.properties.clone(),
-            Selection::Only(props) => {
+            Selection::Only(_) => {
                 for property in &component.properties {
-                    let wanted = props
-                        .iter()
-                        .find(|p| p.name.eq_ignore_ascii_case(&property.name));
-                    if let Some(wanted) = wanted {
+                    if let Some(wanted) = self.find(&sorted.props, &property.name, |p| &p.name)? {
                         let mut copy = property.clone();
                         if wanted.novalue {
                             copy.value.clear();
@@ -561,11 +670,10 @@ impl Work<'_> {
         }
         match &request.comps {
             Selection::All => out.components = component.components.clone(),
-            Selection::Only(comps) => {
+            Selection::Only(_) => {
                 for sub in &component.components {
-                    if let Some(wanted) = comps
-                        .iter()
-                        .find(|c| c.name.eq_ignore_ascii_case(&sub.name))
+                    if let Some(wanted) =
+                        self.find(&sorted.comps, &sub.name, |c| &c.request.name)?
                     {
                         out.components.push(self.select(sub, wanted, depth + 1)?);
                     }
@@ -573,6 +681,134 @@ impl Work<'_> {
             }
         }
         Ok(out)
+    }
+
+    /// `request` with its lists sorted by name without regard to ASCII case
+    /// (in the order of the request among equal names), for
+    /// [`find`](Self::find), once for the whole shaping: the bytes of each
+    /// name for each level of a sort.
+    fn sort_request<'r>(
+        &mut self,
+        request: &'r CompRequest,
+        depth: usize,
+    ) -> Result<Sorted<'r>, EvalError> {
+        if depth > CalendarDataRequest::MAX_DEPTH {
+            return Err(EvalError::TooDeep);
+        }
+        self.charge(request.name.len().saturating_add(1))?;
+        let mut sorted = Sorted {
+            request,
+            props: Vec::new(),
+            comps: Vec::new(),
+        };
+        if let Selection::Only(props) = &request.props {
+            self.charge_sort(props.iter().map(|p| p.name.len()), props.len())?;
+            sorted.props = props.iter().collect();
+            sorted
+                .props
+                .sort_by(|a, b| compare_names(&a.name, &b.name, &mut 0));
+        }
+        if let Selection::Only(comps) = &request.comps {
+            self.charge_sort(comps.iter().map(|c| c.name.len()), comps.len())?;
+            for comp in comps {
+                sorted.comps.push(self.sort_request(comp, depth + 1)?);
+            }
+            sorted
+                .comps
+                .sort_by(|a, b| compare_names(&a.request.name, &b.request.name, &mut 0));
+        }
+        Ok(sorted)
+    }
+
+    /// Charges a sort of `count` names of the lengths `lengths`.
+    fn charge_sort(
+        &mut self,
+        lengths: impl Iterator<Item = usize>,
+        count: usize,
+    ) -> Result<(), EvalError> {
+        let levels = (usize::BITS - count.leading_zeros()) as usize + 1;
+        for length in lengths {
+            self.charge((length + 1).saturating_mul(levels))?;
+        }
+        Ok(())
+    }
+
+    /// The first item of `index`, sorted by name, named `key`: a step for
+    /// each byte compared.
+    fn find<'s, T>(
+        &mut self,
+        index: &'s [T],
+        key: &str,
+        name: impl Fn(&T) -> &str,
+    ) -> Result<Option<&'s T>, EvalError> {
+        let mut compared = 0usize;
+        let at = index.partition_point(|item| {
+            compare_names(name(item), key, &mut compared) == Ordering::Less
+        });
+        let found = index
+            .get(at)
+            .filter(|item| compare_names(name(item), key, &mut compared) == Ordering::Equal);
+        self.charge(compared.saturating_add(1))?;
+        Ok(found)
+    }
+}
+
+/// A `CALDAV:comp` with its lists of properties and components sorted by
+/// name.
+struct Sorted<'r> {
+    request: &'r CompRequest,
+    props: Vec<&'r PropRequest>,
+    comps: Vec<Sorted<'r>>,
+}
+
+/// A component of a recurrence set made ready to write its instances.
+struct Template {
+    name: String,
+    /// The properties in UTC, without those of the recurrence; those at
+    /// `start` and `end` take the times of each instance.
+    properties: Vec<Property>,
+    components: Vec<Component>,
+    start: Option<usize>,
+    end: Option<usize>,
+    /// The position of `DURATION` and its length, if it can be read.
+    duration: Option<(usize, Option<i64>)>,
+    /// `DTEND` for a `VEVENT`, `DUE` for a `VTODO`.
+    end_name: Option<&'static str>,
+    /// Whether `DTSTART` holds a date.
+    date: bool,
+    /// Whether the end property holds a date.
+    end_date: bool,
+    /// Whether the instances get a `RECURRENCE-ID`.
+    recurrence_id: bool,
+    /// The bytes of an instance.
+    bytes: usize,
+}
+
+/// `property` (a `DTSTART`, `DTEND` or `DUE`) without its `TZID`, its
+/// value to be set to each instance.
+fn retimed(property: &Property) -> Property {
+    Property {
+        name: property.name.clone(),
+        parameters: without_tzid(property, ""),
+        value: property.value.clone(),
+    }
+}
+
+/// Compares names without regard to ASCII case, adding the bytes
+/// compared to `compared`.
+fn compare_names(a: &str, b: &str, compared: &mut usize) -> Ordering {
+    let (mut a, mut b) = (a.bytes(), b.bytes());
+    loop {
+        *compared += 1;
+        match (a.next(), b.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => match x.to_ascii_uppercase().cmp(&y.to_ascii_uppercase()) {
+                Ordering::Equal => {}
+                order => return order,
+            },
+        }
     }
 }
 
