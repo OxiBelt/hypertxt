@@ -582,8 +582,9 @@ async fn chunked_append_past_max_append_size_is_413() {
     .await
     .unwrap();
     let text = String::from_utf8_lossy(&read).to_ascii_lowercase();
-    assert!(text.contains("http/1.1 413"), "{text}");
-    assert!(text.contains("upload-limit: max-size="), "{text}");
+    let at = text.find("http/1.1 413").expect(&text);
+    // The final response's own fields, not the 104's.
+    assert!(text[at..].contains("upload-limit: max-size="), "{text}");
     assert!(received.lock().unwrap().is_empty());
 }
 
@@ -657,4 +658,59 @@ async fn partial_creation_below_min_size() {
     assert_eq!(upload_complete(response.headers()), Some(false));
     assert!(response.headers().contains(HeaderName::UPLOAD_LIMIT));
     assert!(received.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn append_past_max_size_frees_the_upload() {
+    let limits = Limits {
+        max_size: Some(100),
+        ..Limits::none()
+    };
+    // One upload at a time: the refused one must free its slot.
+    let (addr, _received) = start_with(limits, "/uploads", 1, Duration::from_secs(60)).await;
+    let client = Client::new();
+    let created = client
+        .request(request(
+            addr,
+            Method::POST,
+            "/files",
+            &[(HeaderName::UPLOAD_COMPLETE, "?0"), VERSION],
+            b"abc",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let resource = location(&created.head);
+    let refused = client
+        .request(request(
+            addr,
+            Method::PATCH,
+            &resource,
+            &[
+                (HeaderName::CONTENT_TYPE, PARTIAL_UPLOAD),
+                (HeaderName::UPLOAD_OFFSET, "3"),
+                (HeaderName::UPLOAD_COMPLETE, "?0"),
+                (HeaderName::UPLOAD_LENGTH, "1000"),
+            ],
+            b"d",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::CONTENT_TOO_LARGE);
+    let gone = client
+        .request(request(addr, Method::HEAD, &resource, &[VERSION], b""))
+        .await
+        .unwrap();
+    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+    let again = client
+        .request(request(
+            addr,
+            Method::POST,
+            "/files",
+            &[(HeaderName::UPLOAD_COMPLETE, "?0"), VERSION],
+            b"abc",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(again.status(), StatusCode::CREATED);
 }

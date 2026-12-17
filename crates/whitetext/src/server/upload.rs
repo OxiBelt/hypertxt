@@ -584,11 +584,14 @@ impl<S: Service> ResumableUploads<S> {
             // so a concurrent `DELETE` cannot take it away.
             Finished::Completed => {
                 let data = std::mem::take(&mut guard.data);
-                // The completed upload keeps no header fields (credentials
-                // among them) while it waits for its lifetime to end.
+                // The completed upload keeps neither the header fields nor
+                // the target (credentials and signed queries among them)
+                // while it waits for its lifetime to end.
                 let headers = std::mem::take(&mut guard.head.headers);
+                let path = guard.head.path.take();
                 let mut head = guard.head.clone();
                 head.headers = headers;
+                head.path = path;
                 Outcome::Completed(head, data)
             }
             finished => Outcome::Finished(finished),

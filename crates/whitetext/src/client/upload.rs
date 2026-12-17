@@ -358,7 +358,8 @@ impl Client {
     /// upload resource is cancelled (`DELETE`, §9.1) and the error is
     /// [`ErrorKind::Upload`]. A creation request refused before any upload
     /// resource exists (such as a 503 for want of room) fails with
-    /// [`Failure::NoResource`] and is not retried. Without an upload
+    /// [`Failure::NoResource`] and is not retried, apart from the careful
+    /// creation that follows a 413 with `Upload-Limit`. Without an upload
     /// resource, a transport
     /// error is returned as it is; so is any other error that is no
     /// interruption (an invalid URI, for one), without cancelling the
