@@ -24,8 +24,9 @@ use crate::clock;
 /// secure if the target's scheme is `https` or `wss` or, unless
 /// [`with_loopback_secure`](Self::with_loopback_secure) turns it off, if
 /// the host is a loopback one (`localhost`, `127.0.0.0/8`, `::1`), which
-/// user agents commonly trust. Names under `localhost` do not count:
-/// a resolver may send them off the host.
+/// user agents commonly trust, `localhost` because resolvers keep it on
+/// the host by convention (RFC 6761 §6.3). Names under `localhost` do
+/// not count: resolvers commonly look them up like other names.
 ///
 /// Tunnels (`CONNECT` requests, extended ones too, other than WebSocket
 /// handshakes) neither get nor set cookies.
@@ -118,7 +119,7 @@ impl fmt::Debug for CookieJar {
             Err(std::sync::TryLockError::Poisoned(poisoned)) => {
                 f.field("jar", &*poisoned.into_inner())
             }
-            Err(std::sync::TryLockError::WouldBlock) => f.field("jar", &"<locked>"),
+            Err(std::sync::TryLockError::WouldBlock) => f.field("jar", &format_args!("<locked>")),
         };
         f.field("loopback_secure", &self.loopback_secure).finish()
     }

@@ -552,3 +552,26 @@ fn eviction_keeps_the_cookie_just_stored() {
     assert_eq!(get(&mut jar, &http("b.example", "/")), "b=1");
     assert_eq!(jar.len(), 1);
 }
+
+#[test]
+fn insecure_cookies_never_evict_secure_ones_first() {
+    let config = JarConfig {
+        max_cookies_per_domain: 2,
+        ..JarConfig::default()
+    };
+    let mut jar = Jar::with_config(config);
+    let secure = http("example.com", "/").with_secure(true);
+    set(&mut jar, "s1=1; Secure", &secure).unwrap();
+    set(&mut jar, "s2=1; Secure", &secure).unwrap();
+    let insecure = http("example.com", "/");
+    // Even at an earlier `now`, the new insecure cookie is the one to go.
+    jar.store(
+        &SetCookie::parse(b"evil=1").unwrap(),
+        &insecure,
+        at(NOW - 10),
+    )
+    .unwrap();
+    let mut names: Vec<_> = jar.iter().map(|c| c.name().to_vec()).collect();
+    names.sort();
+    assert_eq!(names, [b"s1".to_vec(), b"s2".to_vec()]);
+}

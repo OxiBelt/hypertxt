@@ -22,7 +22,7 @@ pub(super) struct CanonicalHost {
 /// converted, since that needs the IDNA tables, and so are percent-
 /// encoded names and labels that are neither NR-LDH labels nor A-labels
 /// (underscores, an empty label for a trailing dot), and names whose last
-/// label is all digits. An A-label must
+/// label is a number. An A-label must
 /// decode as Punycode to some non-ASCII text; the full IDNA2008 check of
 /// that text is not made.
 pub(super) fn canonicalize(host: &str) -> Option<CanonicalHost> {
@@ -48,17 +48,23 @@ pub(super) fn canonicalize(host: &str) -> Option<CanonicalHost> {
     if !name.split('.').all(|label| is_label(label.as_bytes())) {
         return None;
     }
-    // A name whose last label is all digits is no DNS name, and URL
-    // parsers read it as an IPv4 address (WHATWG URL "ends in a number"):
-    // as a name it could set a cookie for an IP address.
-    if name
-        .rsplit('.')
-        .next()
-        .is_some_and(|label| label.bytes().all(|b| b.is_ascii_digit()))
-    {
+    // A name whose last label is a number (decimal, or `0x` and hex
+    // digits) is no DNS name, and URL parsers read it as an IPv4 address
+    // (WHATWG URL "ends in a number"): as a name it could set a cookie
+    // for an IP address.
+    if name.rsplit('.').next().is_some_and(is_number) {
         return None;
     }
     Some(CanonicalHost { name, ip: false })
+}
+
+/// Whether `label` is a number in an IPv4 address as URL parsers read
+/// one: decimal digits, or `0x` and hexadecimal digits.
+fn is_number(label: &str) -> bool {
+    match label.strip_prefix("0x") {
+        Some(hex) => hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => label.bytes().all(|b| b.is_ascii_digit()),
+    }
 }
 
 /// An NR-LDH label or an A-label (RFC 5890 §2.3.1), lowercase.
@@ -237,6 +243,10 @@ mod tests {
             "a.1.2.3.4",
             "1.2.3",
             "example.123",
+            "a.0x7f",
+            "1.0x7f",
+            "0x7f.0.0.0x1",
+            "a.0x",
         ] {
             assert_eq!(canon(host), None, "{host}");
         }

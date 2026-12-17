@@ -139,9 +139,14 @@ impl Client {
                 },
             }
         };
+        let checked = handshake.check(&response);
+        // A 101 sets cookies only once the handshake is valid (RFC 6455
+        // §4.1); a refusal's final response sets them as any response.
         #[cfg(feature = "cookie")]
-        self.store_cookies(cookie_target.as_ref(), &response);
-        let protocol = handshake.check(&response)?;
+        if checked.is_ok() || response.status != whitetext_core::StatusCode::SWITCHING_PROTOCOLS {
+            self.store_cookies(cookie_target.as_ref(), &response);
+        }
+        let protocol = checked?;
         let upgraded = pooled
             .conn
             .take_upgraded()

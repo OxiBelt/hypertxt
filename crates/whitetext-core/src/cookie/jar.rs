@@ -533,7 +533,8 @@ impl Jar {
     /// Removes excess cookies (§5.7): first in `domain`, then in the
     /// whole jar, expired cookies first, then those not `Secure` (within
     /// a domain over its limit), then the least recently used. The cookie
-    /// numbered `keep`, just stored, goes last, so that a `now` earlier
+    /// numbered `keep`, just stored, goes last among them (among the
+    /// insecure or the `Secure` ones of a domain), so that a `now` earlier
     /// than other cookies' last access does not evict it first.
     fn evict(&mut self, domain: &str, keep: u64, now: HttpDate) {
         if let Some(cookies) = self.domains.get_mut(domain)
@@ -542,10 +543,14 @@ impl Jar {
             let before = cookies.len();
             cookies.retain(|c| !c.is_expired(now));
             while cookies.len() > self.config.max_cookies_per_domain {
-                let others = || cookies.iter().enumerate().filter(|(_, c)| c.order != keep);
-                let victim = least_recently_used(others().filter(|(_, c)| !c.secure))
-                    .or_else(|| least_recently_used(others()))
-                    .or_else(|| least_recently_used(cookies.iter().enumerate()));
+                // Insecure cookies first (the new one too, if insecure),
+                // so an insecure response never pushes out a `Secure`
+                // cookie while an insecure one is left.
+                let victim = cookies
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, c)| (c.secure, c.order == keep, c.last_access, c.order))
+                    .map(|(i, _)| i);
                 match victim {
                     Some(index) => drop(cookies.remove(index)),
                     None => break,
@@ -580,13 +585,6 @@ impl Jar {
             }
         }
     }
-}
-
-/// The index of the least recently used cookie, the oldest on a tie.
-fn least_recently_used<'a>(cookies: impl Iterator<Item = (usize, &'a Cookie)>) -> Option<usize> {
-    cookies
-        .min_by_key(|(_, c)| (c.last_access, c.order))
-        .map(|(i, _)| i)
 }
 
 /// Whether a canonical `domain` field is an IP address.
