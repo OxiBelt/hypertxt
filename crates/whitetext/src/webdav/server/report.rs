@@ -76,9 +76,17 @@ impl Inner {
         }
         // Property values can name any resource, so the expansion reads
         // the tree as it goes, off the runtime's threads.
+        let costly = Costly::default();
+        #[cfg(feature = "webdav-quota")]
+        if names(&request.0)
+            .iter()
+            .any(super::quota::is_quota_property)
+        {
+            let _ = costly.usage.set(self.usage(false).await);
+        }
         let inner = self.clone();
         let answer = tokio::task::spawn_blocking(move || {
-            let mut source = Source::new(&inner, authority.as_deref(), &base);
+            let mut source = Source::new(&inner, authority.as_deref(), &base, costly);
             let share = (EXPAND_BUDGET / hrefs.len().max(1)).max(1);
             let responses = hrefs
                 .iter()
@@ -133,7 +141,8 @@ struct Source<'a> {
     /// The request's authority, or a stand-in that matches nothing a
     /// client can name when it sent none.
     authority: String,
-    /// Computed when first needed, on this blocking thread.
+    /// Computed first if the request needs it, else when first needed, on
+    /// this blocking thread.
     costly: Costly,
     /// The size of the property values read so far, as [`size`] counts
     /// it; once past [`EXPAND_MAX_OUTPUT`], nothing more is read.
@@ -141,14 +150,14 @@ struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    fn new(inner: &'a Inner, authority: Option<&str>, href: &str) -> Self {
+    fn new(inner: &'a Inner, authority: Option<&str>, href: &str, costly: Costly) -> Self {
         let authority = authority.unwrap_or("authority.invalid").to_owned();
         let base = Reference::parse(format!("http://{authority}{href}").as_bytes()).ok();
         Self {
             inner,
             base,
             authority,
-            costly: Costly::default(),
+            costly,
             output: 0,
         }
     }
@@ -185,6 +194,18 @@ impl PropertySource for Source<'_> {
             Outcome::Status(_) => None,
         }
     }
+}
+
+/// The names of `items` and of the items nested in them.
+#[cfg(feature = "webdav-quota")]
+fn names(items: &[whitetext_core::webdav::report::ExpandItem]) -> Vec<Name> {
+    let mut names = Vec::new();
+    let mut pending: Vec<_> = items.iter().collect();
+    while let Some(item) = pending.pop() {
+        names.push(item.name.clone());
+        pending.extend(&item.expand);
+    }
+    names
 }
 
 /// The size of `element`: the bytes of its names and text, plus a few for
