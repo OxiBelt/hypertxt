@@ -306,10 +306,6 @@ fn reads_dates_and_times() {
     assert_eq!(utc.local.seconds(), 885_193_200);
     assert_eq!(utc.to_string(), "19980119T070000Z");
     assert_eq!(
-        DateTime::parse("19980119T070000Z", Some("X")),
-        Err(InvalidValue)
-    );
-    assert_eq!(
         DateTime::parse("19980118T230000", None).unwrap().zone,
         Zone::Floating
     );
@@ -421,4 +417,63 @@ fn escapes_text() {
     assert_eq!(unescape_text("x\\Ny\\q\\"), "x\ny\\q\\");
     assert_eq!(split_list("a\\,b,c\\\\,d"), ["a\\,b", "c\\\\", "d"]);
     assert_eq!(split_list(""), [""]);
+}
+
+#[test]
+fn value_parsers_refuse_non_ascii() {
+    assert_eq!(Date::parse("202é101"), Err(InvalidValue));
+    assert_eq!(DateTime::parse("20240101T1é000", None), Err(InvalidValue));
+    assert_eq!(UtcOffset::parse("+1é0"), Err(InvalidValue));
+    let calendar = Component::parse(
+        b"BEGIN:VCALENDAR\r\nDTSTART;VALUE=DATE:202\xc3\xa9101\r\nEND:VCALENDAR\r\n",
+        &Limits::DEFAULT,
+    )
+    .unwrap();
+    assert_eq!(
+        calendar.properties[0].date_or_date_time(),
+        Err(InvalidValue)
+    );
+}
+
+#[test]
+fn writes_names_in_upper_case_and_refuses_structure_names() {
+    let tree = Component::new("VCALENDAR").with_component(Component {
+        name: String::from("vevent"),
+        properties: vec![Property {
+            name: String::from("summary"),
+            parameters: vec![Parameter {
+                name: String::from("language"),
+                values: vec![String::from("en")],
+            }],
+            value: String::from("x"),
+        }],
+        components: vec![],
+    });
+    let text = tree.to_text().unwrap();
+    assert!(text.contains("BEGIN:VEVENT\r\nSUMMARY;LANGUAGE=en:x\r\nEND:VEVENT"));
+    let injected = Component::new("VCALENDAR").with_property(Property {
+        name: String::from("begin"),
+        parameters: vec![],
+        value: String::from("VEVENT"),
+    });
+    assert_eq!(injected.to_text(), Err(InvalidName));
+}
+
+#[test]
+fn reads_with_a_byte_order_mark_and_utc_with_tzid() {
+    let calendar = Component::parse(
+        b"\xEF\xBB\xBFBEGIN:VCALENDAR\r\nDTSTART;TZID=X:20240101T000000Z\r\nX-P;Q=a^Nb:v\r\nEND:VCALENDAR\r\n",
+        &Limits::DEFAULT,
+    )
+    .unwrap();
+    let start = calendar.properties[0].date_or_date_time().unwrap();
+    assert!(matches!(
+        start,
+        DateOrDateTime::DateTime(DateTime {
+            zone: Zone::Utc,
+            ..
+        })
+    ));
+    // Only `^n` is a line break (RFC 6868 §3).
+    assert_eq!(calendar.properties[1].parameter_value("Q"), Some("a^Nb"));
 }

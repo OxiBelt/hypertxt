@@ -1,6 +1,6 @@
 //! The content lines that iCalendar (RFC 5545 §3.1) and vCard (RFC 6350
 //! §3.3) share: unfolding, names, parameters with RFC 6868 escapes, and
-//! the writing of lines folded at 75 octets.
+//! the writing of lines folded at 75 octets. vCard is to use it too.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -13,7 +13,8 @@ use core::fmt;
 pub struct Parameter {
     /// The name, in upper case.
     pub name: String,
-    /// The values, in order; at least one, possibly empty.
+    /// The values, in order; a parsed parameter has at least one,
+    /// possibly empty. No values are written as one empty value.
     pub values: Vec<String>,
 }
 
@@ -139,8 +140,10 @@ impl core::error::Error for ParseError {}
 /// break followed by a space or tab continues the line. Line breaks are
 /// CRLF, or a bare LF, which many producers write. Empty lines are
 /// skipped. Unfolding works on bytes, so a fold inside a UTF-8 sequence
-/// is restored before the line is decoded.
+/// is restored before the line is decoded. A leading UTF-8 byte order
+/// mark, which some exports carry, is skipped.
 pub(crate) fn unfold(input: &[u8], max_lines: usize) -> Result<Vec<Vec<u8>>, ParseError> {
+    let input = input.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(input);
     let mut lines: Vec<Vec<u8>> = Vec::new();
     let mut current: Vec<u8> = Vec::new();
     let mut flush = |current: &mut Vec<u8>| {
@@ -283,7 +286,7 @@ fn decode_caret(value: &str) -> String {
     while let Some(c) = chars.next() {
         if c == '^' {
             match chars.peek() {
-                Some('n' | 'N') => {
+                Some('n') => {
                     out.push('\n');
                     chars.next();
                     continue;
@@ -330,9 +333,9 @@ fn write_parameter_value(value: &str, out: &mut String) {
     }
 }
 
-/// Writes a content line, folded so that no physical line exceeds 75
-/// octets (RFC 5545 §3.1, RFC 6350 §3.2), never inside a UTF-8 sequence,
-/// and ended with CRLF. Control characters of the value other than tab
+/// Writes a content line, names in upper case, folded so that no
+/// physical line exceeds 75 octets (RFC 5545 §3.1, RFC 6350 §3.2), never
+/// inside a UTF-8 sequence, and ended with CRLF. Control characters of the value other than tab
 /// are left out: values that need line breaks carry them escaped.
 pub(crate) fn write_line(
     group: Option<&str>,
@@ -346,10 +349,10 @@ pub(crate) fn write_line(
         line.push_str(group);
         line.push('.');
     }
-    line.push_str(name);
+    line.push_str(&name.to_ascii_uppercase());
     for parameter in parameters {
         line.push(';');
-        line.push_str(&parameter.name);
+        line.push_str(&parameter.name.to_ascii_uppercase());
         line.push('=');
         for (i, value) in parameter.values.iter().enumerate() {
             if i > 0 {

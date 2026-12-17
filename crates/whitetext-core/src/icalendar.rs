@@ -147,7 +147,8 @@ pub enum DateOrPeriod {
 /// `VALARM`, or others, with its properties and subcomponents in order.
 ///
 /// The derived `Clone`, `PartialEq` and `Debug` recurse; a parsed tree is
-/// at most [`Limits::max_depth`] deep.
+/// at most [`Limits::max_depth`] deep. So does dropping a tree: bound
+/// the depth of trees built in code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Component {
     /// The name, in upper case.
@@ -229,33 +230,35 @@ impl Component {
         Ok(done)
     }
 
-    /// Writes the component as an iCalendar stream. Fails on a name of a
-    /// component, property or parameter that is not a name of RFC 5545
-    /// (`ALPHA`, `DIGIT` and `-`); those of a parsed tree always are.
+    /// Writes the component as an iCalendar stream, names in upper case.
+    /// Fails on a name of a component, property or parameter that is not
+    /// a name of RFC 5545 (`ALPHA`, `DIGIT` and `-`), or a property named
+    /// `BEGIN` or `END`; those of a parsed tree never are.
     pub fn to_text(&self) -> Result<String, InvalidName> {
         let mut out = String::new();
         self.write(&mut out)?;
         Ok(out)
     }
 
-    /// Appends the component to `out`, as [`to_text`](Self::to_text).
+    /// Appends the component to `out`, as [`to_text`](Self::to_text). On
+    /// failure, `out` holds the lines written before the invalid name.
     pub fn write(&self, out: &mut String) -> Result<(), InvalidName> {
         // Depth-first without recursion: each frame is a component and
         // the index of its next subcomponent.
         let mut stack: Vec<(&Self, usize)> = alloc::vec![(self, 0)];
         check(&self.name)?;
-        write_line(None, "BEGIN", &[], &self.name, out);
+        write_line(None, "BEGIN", &[], &self.name.to_ascii_uppercase(), out);
         write_properties(self, out)?;
         while let Some(top) = stack.last_mut() {
             let component = top.0;
             if let Some(child) = component.components.get(top.1) {
                 top.1 += 1;
                 check(&child.name)?;
-                write_line(None, "BEGIN", &[], &child.name, out);
+                write_line(None, "BEGIN", &[], &child.name.to_ascii_uppercase(), out);
                 write_properties(child, out)?;
                 stack.push((child, 0));
             } else {
-                write_line(None, "END", &[], &component.name, out);
+                write_line(None, "END", &[], &component.name.to_ascii_uppercase(), out);
                 stack.pop();
             }
         }
@@ -307,7 +310,8 @@ fn check(name: &str) -> Result<(), InvalidName> {
 fn write_properties(component: &Component, out: &mut String) -> Result<(), InvalidName> {
     for property in &component.properties {
         check(&property.name)?;
-        if property.name == "BEGIN" || property.name == "END" {
+        if property.name.eq_ignore_ascii_case("BEGIN") || property.name.eq_ignore_ascii_case("END")
+        {
             return Err(InvalidName);
         }
         for parameter in &property.parameters {

@@ -66,7 +66,7 @@ impl Date {
 
     /// Parses `date-value` (`YYYYMMDD`).
     pub fn parse(text: &str) -> Result<Self, InvalidValue> {
-        if text.len() != 8 {
+        if text.len() != 8 || !text.is_ascii() {
             return Err(InvalidValue);
         }
         let year = digits(&text[..4], 4)?;
@@ -188,7 +188,7 @@ impl Time {
 
     /// Parses `time` without the `Z` (`HHMMSS`).
     fn parse(text: &str) -> Result<Self, InvalidValue> {
-        if text.len() != 6 {
+        if text.len() != 6 || !text.is_ascii() {
             return Err(InvalidValue);
         }
         let hour = digits(&text[..2], 2)?;
@@ -280,14 +280,12 @@ pub struct DateTime {
 }
 
 impl DateTime {
-    /// Parses a `date-time`. A `Z` suffix makes it UTC, which a `TZID`
-    /// must not accompany (§3.2.19); otherwise `tzid` gives the zone, or
-    /// none for floating time.
+    /// Parses a `date-time`. A `Z` suffix makes it UTC; a `TZID` must not
+    /// accompany it (§3.2.19), but producers write one, so it is then
+    /// ignored, as common implementations do. Otherwise `tzid` gives the
+    /// zone, or none for floating time.
     pub fn parse(text: &str, tzid: Option<&str>) -> Result<Self, InvalidValue> {
         if let Some(utc) = text.strip_suffix('Z') {
-            if tzid.is_some() {
-                return Err(InvalidValue);
-            }
             return Ok(Self {
                 local: LocalDateTime::parse(utc)?,
                 zone: Zone::Utc,
@@ -438,10 +436,10 @@ impl Duration {
         if self.negative { -total } else { total }
     }
 
-    /// `start` moved by the duration: days on the wall clock, then exact
-    /// seconds. On one clock (UTC or floating) this is
-    /// [`as_seconds`](Self::as_seconds) added; for local time, the caller
-    /// adds the days here and converts before adding seconds.
+    /// `start` moved by [`as_seconds`](Self::as_seconds), on one clock
+    /// (UTC or floating time), where nominal days are 24 hours. In a zone
+    /// with daylight saving changes, nominal days move the wall clock and
+    /// seconds the instant; the recurrence and time zone code does that.
     pub fn add_to(self, start: LocalDateTime) -> Option<LocalDateTime> {
         LocalDateTime::from_seconds(start.seconds().checked_add(self.as_seconds())?)
     }
@@ -533,6 +531,9 @@ impl UtcOffset {
     /// Parses `utc-offset`: a sign, `HHMM` and optional `SS`. `-0000`,
     /// which the grammar forbids, is read as zero, as producers write it.
     pub fn parse(text: &str) -> Result<Self, InvalidValue> {
+        if !text.is_ascii() {
+            return Err(InvalidValue);
+        }
         let (sign, rest) = match text.as_bytes().first() {
             Some(b'+') => (1, &text[1..]),
             Some(b'-') => (-1, &text[1..]),
