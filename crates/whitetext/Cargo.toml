@@ -140,6 +140,9 @@ webdav-ordering = ["webdav", "whitetext-core/webdav-ordering"]
 # and with `h1` redirect references in `webdav::FileSystem` and
 # `webdav::DavClient`.
 webdav-redirectref = ["webdav", "whitetext-core/webdav-redirectref"]
+# Access control (RFC 3744): `whitetext::webdav_acl`, and with `h1` access
+# control in `webdav::FileSystem` and `webdav::DavClient`.
+webdav-acl = ["webdav", "whitetext-core/webdav-acl"]
 # SEARCH (RFC 5323) with `DAV:basicsearch`: `whitetext::webdav_search`, and
 # with `h1` searches in `webdav::FileSystem` and `webdav::DavClient`.
 webdav-search = ["webdav", "whitetext-core/webdav-search"]
