@@ -445,3 +445,135 @@ mod prefer {
         assert_eq!((applied, body.as_str()), (None, ""));
     }
 }
+
+#[cfg(feature = "webdav-mkcol")]
+mod mkcol {
+    use whitetext::webdav::ComplianceClass;
+    use whitetext::webdav_mkcol::{EXTENDED_MKCOL, ExtendedMkcol, VALID_RESOURCETYPE};
+
+    use super::*;
+
+    fn resourcetype(extra: Option<Name>) -> Element {
+        let mut element =
+            Element::new(property::RESOURCETYPE).with_child(Element::new(Name::dav("collection")));
+        if let Some(extra) = extra {
+            element = element.with_child(Element::new(extra));
+        }
+        element
+    }
+
+    #[tokio::test]
+    async fn creates_collections_with_properties() {
+        let fx = start().await;
+        let classes = fx.dav.options(&fx.url("/")).await.unwrap();
+        assert!(classes.contains(&EXTENDED_MKCOL));
+        assert!(classes.contains(&ComplianceClass::TWO));
+
+        let request = ExtendedMkcol {
+            properties: vec![
+                resourcetype(None),
+                Element::new(property::DISPLAYNAME).with_text("Docs"),
+                Element::new(Name::new("urn:x", "color")).with_text("blue"),
+            ],
+        };
+        fx.dav
+            .mkcol_extended(&fx.url("/docs/"), &request, None)
+            .await
+            .unwrap();
+        let found = fx
+            .dav
+            .properties(
+                &fx.url("/docs/"),
+                &[property::DISPLAYNAME, Name::new("urn:x", "color")],
+            )
+            .await
+            .unwrap();
+        let texts: Vec<String> = found.iter().map(Element::text).collect();
+        assert_eq!(texts, ["Docs", "blue"]);
+        // The collection exists, and a plain MKCOL still works.
+        fx.dav.mkcol(&fx.url("/docs/sub/"), None).await.unwrap();
+        assert_eq!(fx.put("/docs/sub/a.txt", b"a").await, StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn refuses_unknown_types_and_live_properties() {
+        let fx = start().await;
+        let special = ExtendedMkcol {
+            properties: vec![
+                resourcetype(Some(Name::new("urn:x", "special"))),
+                Element::new(property::DISPLAYNAME).with_text("S"),
+            ],
+        };
+        let refused = fx
+            .dav
+            .mkcol_extended(&fx.url("/special/"), &special, None)
+            .await
+            .unwrap_err();
+        let DavError::Properties { status, propstats } = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(propstats[0].properties[0].name, property::RESOURCETYPE);
+        assert_eq!(propstats[0].error[0].name, VALID_RESOURCETYPE);
+        assert_eq!(propstats[1].status, StatusCode::FAILED_DEPENDENCY);
+        assert_eq!(fx.put("/special/a", b"a").await, StatusCode::CONFLICT);
+
+        let live = ExtendedMkcol {
+            properties: vec![Element::new(property::GETETAG).with_text("\"x\"")],
+        };
+        let refused = fx
+            .dav
+            .mkcol_extended(&fx.url("/live/"), &live, None)
+            .await
+            .unwrap_err();
+        let DavError::Properties { status, .. } = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // Other XML bodies, and bodies that are not XML.
+        let (code, _, _) = fx
+            .send(Method::MKCOL, "/other/", &[], r#"<x:mk xmlns:x="urn:x"/>"#)
+            .await;
+        assert_eq!(code, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        let fields = [("content-type", "text/plain")];
+        let (code, _, _) = fx
+            .send(
+                Method::MKCOL,
+                "/other/",
+                &fields,
+                "<D:mkcol xmlns:D=\"DAV:\"/>",
+            )
+            .await;
+        assert_eq!(code, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        let (code, _, _) = fx
+            .send(
+                Method::MKCOL,
+                "/other/",
+                &[],
+                r#"<D:mkcol xmlns:D="DAV:"/>"#,
+            )
+            .await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        let (code, _, _) = fx.send(Method::PUT, "/other/a", &[], "a").await;
+        assert_eq!(code, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn removes_the_collection_when_properties_do_not_fit() {
+        let fx = start_with(|fs| fs.with_max_dead_properties(64)).await;
+        let request = ExtendedMkcol {
+            properties: vec![Element::new(Name::new("urn:x", "big")).with_text("x".repeat(200))],
+        };
+        let refused = fx
+            .dav
+            .mkcol_extended(&fx.url("/big/"), &request, None)
+            .await
+            .unwrap_err();
+        let DavError::Properties { status, .. } = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
+        assert_eq!(fx.put("/big/a", b"a").await, StatusCode::CONFLICT);
+    }
+}

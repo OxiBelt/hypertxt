@@ -159,43 +159,16 @@ impl Inner {
             }
             changes.push((name, value));
         }
-        let protected: Vec<&Name> = names
-            .iter()
-            .filter(|n| PROTECTED.contains(n) || is_on_request(n))
-            .collect();
-        let (failed, code, conditions) = if !protected.is_empty() {
+        let protected: Vec<&Name> = names.iter().filter(|n| is_protected(n)).collect();
+        let propstats = if !protected.is_empty() {
             let condition = Condition::new(condition::CANNOT_MODIFY_PROTECTED_PROPERTY);
-            (protected, StatusCode::FORBIDDEN, vec![condition])
+            outcome(&names, &protected, StatusCode::FORBIDDEN, vec![condition])
         } else if self.dead().apply(&path, changes).is_err() {
-            (
-                names.iter().collect(),
-                StatusCode::INSUFFICIENT_STORAGE,
-                Vec::new(),
-            )
+            let all: Vec<&Name> = names.iter().collect();
+            outcome(&names, &all, StatusCode::INSUFFICIENT_STORAGE, Vec::new())
         } else {
-            (Vec::new(), StatusCode::OK, Vec::new())
+            outcome(&names, &[], StatusCode::OK, Vec::new())
         };
-        let mut propstats = Vec::new();
-        if failed.is_empty() {
-            let all = names.iter().map(|n| Element::new(n.clone())).collect();
-            propstats.push(PropStat::new(all, StatusCode::OK));
-        } else {
-            let mut stat = PropStat::new(
-                failed.iter().map(|n| Element::new((*n).clone())).collect(),
-                code,
-            );
-            stat.error = conditions;
-            propstats.push(stat);
-            // The others fail because these did (§9.2.1, 424).
-            let others: Vec<Element> = names
-                .iter()
-                .filter(|n| !failed.contains(n))
-                .map(|n| Element::new(n.clone()))
-                .collect();
-            if !others.is_empty() {
-                propstats.push(PropStat::new(others, StatusCode::FAILED_DEPENDENCY));
-            }
-        }
         let answer = MultiStatus {
             responses: vec![DavResponse::propstat(path.href(collection), propstats)],
             description: None,
@@ -207,6 +180,42 @@ impl Inner {
         }
         multistatus(&answer)
     }
+}
+
+/// Whether clients cannot change the property `name`: it is a live one.
+pub(super) fn is_protected(name: &Name) -> bool {
+    PROTECTED.contains(name) || is_on_request(name)
+}
+
+/// The propstats of a change of the properties `names`, all or none: all
+/// with 200 (OK) if nothing `failed`, else `failed` with `code` and
+/// `conditions` and the others with 424 (Failed Dependency), since they
+/// fail because these did (RFC 4918 §9.2.1).
+pub(super) fn outcome(
+    names: &[Name],
+    failed: &[&Name],
+    code: StatusCode,
+    conditions: Vec<Condition>,
+) -> Vec<PropStat> {
+    if failed.is_empty() {
+        let all = names.iter().map(|n| Element::new(n.clone())).collect();
+        return vec![PropStat::new(all, StatusCode::OK)];
+    }
+    let mut stat = PropStat::new(
+        failed.iter().map(|n| Element::new((*n).clone())).collect(),
+        code,
+    );
+    stat.error = conditions;
+    let mut propstats = vec![stat];
+    let others: Vec<Element> = names
+        .iter()
+        .filter(|n| !failed.contains(n))
+        .map(|n| Element::new(n.clone()))
+        .collect();
+    if !others.is_empty() {
+        propstats.push(PropStat::new(others, StatusCode::FAILED_DEPENDENCY));
+    }
+    propstats
 }
 
 /// A 207 (Multi-Status) response with `answer`.

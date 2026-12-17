@@ -3,6 +3,8 @@
 mod dead;
 mod files;
 mod locks;
+#[cfg(feature = "webdav-mkcol")]
+mod mkcol;
 mod path;
 mod prefer;
 mod props;
@@ -99,6 +101,11 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// with 204 (No Content), `depth-noroot` leaves the request's collection
 /// out of a `Depth: 1` answer, and `return=representation` answers a
 /// `PUT` with the stored file; `Preference-Applied` names what it applied.
+///
+/// With the `webdav-mkcol` feature `MKCOL` takes a `DAV:mkcol` body (RFC
+/// 5689) and sets its dead properties on the new collection, all or none;
+/// it creates plain collections only, so another resource type is refused
+/// with 403 (Forbidden) and `DAV:valid-resourcetype`.
 ///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
@@ -306,7 +313,7 @@ impl Inner {
     fn options(&self) -> Response<Body> {
         let mut response = status(StatusCode::OK);
         let headers = response.headers_mut();
-        headers.insert(HeaderName::DAV, HeaderValue::from_static("1, 2"));
+        headers.insert(HeaderName::DAV, compliance());
         headers.insert(ALLOW_FIELD, ALLOW);
         response
     }
@@ -413,6 +420,15 @@ impl Inner {
             .await
             .map_err(|_| status(StatusCode::CONTENT_TOO_LARGE))
     }
+}
+
+/// The `DAV` field of `OPTIONS` answers: the compliance classes.
+fn compliance() -> HeaderValue {
+    #[allow(unused_mut)]
+    let mut classes = String::from("1, 2");
+    #[cfg(feature = "webdav-mkcol")]
+    classes.push_str(", extended-mkcol");
+    HeaderValue::from_vec(classes.into_bytes()).unwrap_or(HeaderValue::from_static("1, 2"))
 }
 
 /// What is known of a resource an `If` field names.

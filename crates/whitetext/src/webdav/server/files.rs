@@ -215,18 +215,27 @@ impl Inner {
         }
         let conditions = self.check_if(&exchange).await?;
         self.check_locks(conditions.as_ref(), &[(&exchange.path, Write::Create)])?;
-        // No request body is defined for MKCOL (§9.3.1).
-        let body = exchange
-            .body
-            .collect_limited(0)
-            .await
-            .map_err(|_| status(StatusCode::UNSUPPORTED_MEDIA_TYPE))?;
-        if !body.is_empty() {
-            return Err(status(StatusCode::UNSUPPORTED_MEDIA_TYPE));
+        #[cfg(feature = "webdav-mkcol")]
+        let request = self.extended_mkcol(&exchange.head, exchange.body).await?;
+        // RFC 4918 defines no request body for MKCOL (§9.3.1).
+        #[cfg(not(feature = "webdav-mkcol"))]
+        {
+            let body = exchange
+                .body
+                .collect_limited(0)
+                .await
+                .map_err(|_| status(StatusCode::UNSUPPORTED_MEDIA_TYPE))?;
+            if !body.is_empty() {
+                return Err(status(StatusCode::UNSUPPORTED_MEDIA_TYPE));
+            }
         }
         tokio::fs::create_dir(exchange.path.file(&self.root))
             .await
             .map_err(io_error)?;
+        #[cfg(feature = "webdav-mkcol")]
+        if let Some(request) = request {
+            return self.set_mkcol_properties(&exchange.path, request).await;
+        }
         self.dead().remove_tree(&exchange.path);
         Ok(status(StatusCode::CREATED))
     }
