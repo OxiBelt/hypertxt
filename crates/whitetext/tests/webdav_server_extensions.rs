@@ -719,6 +719,7 @@ mod quota {
 #[cfg(feature = "webdav-add-member")]
 mod add_member {
     use whitetext::webdav_add_member::ADD_MEMBER;
+    use whitetext::{HeaderName, HeaderValue, Request, RequestHead, Uri};
 
     use super::*;
 
@@ -822,6 +823,57 @@ mod add_member {
         );
     }
 
+    /// POSTs `chunks` as a body of unknown length.
+    async fn post_streamed(fx: &Fixture, path: &str, slug: &str, chunks: usize) -> StatusCode {
+        let uri = Uri::from_bytes(fx.url(path).as_bytes()).unwrap();
+        let (mut sender, body) = Body::channel(4);
+        let mut request = Request::new(RequestHead::from_uri(Method::POST, uri), body);
+        request.headers_mut().insert(
+            HeaderName::SLUG,
+            HeaderValue::from_vec(slug.as_bytes().to_vec()).unwrap(),
+        );
+        let sent = tokio::spawn(async move {
+            for _ in 0..chunks {
+                if sender.send_data(vec![b'x'; 10]).await.is_err() {
+                    return;
+                }
+            }
+            sender.finish();
+        });
+        let status = fx.client.request(request).await.unwrap().status();
+        sent.await.unwrap();
+        status
+    }
+
+    #[tokio::test]
+    async fn never_replaces_or_leaves_files() {
+        let fx = start_with(|fs| fs.with_max_put(25)).await;
+        assert_eq!(fx.put("/victim.txt", b"mine").await, StatusCode::CREATED);
+        // A taken name is passed over.
+        assert_eq!(
+            post_streamed(&fx, "/", "victim.txt", 1).await,
+            StatusCode::CREATED
+        );
+        assert_eq!(content(&fx, &fx.url("/victim.txt")).await, "mine");
+        assert_eq!(content(&fx, &fx.url("/victim-2.txt")).await, "x".repeat(10));
+        // A failed POST leaves nothing, and takes nothing.
+        assert_eq!(
+            post_streamed(&fx, "/", "big.txt", 5).await,
+            StatusCode::CONTENT_TOO_LARGE
+        );
+        let resources = fx.dav.resources(&fx.url("/"), Depth::One).await.unwrap();
+        assert_eq!(resources.len(), 3, "{resources:?}");
+        // A slug too long for a file name falls back to a name of the
+        // server's.
+        let long = "n".repeat(300);
+        let made_up = fx
+            .dav
+            .post_member(&fx.url("/"), "text/plain", Body::full("x"), Some(&long))
+            .await
+            .unwrap();
+        assert!(!made_up.contains(&long));
+    }
+
     #[cfg(feature = "webdav-quota")]
     #[tokio::test]
     async fn keeps_to_the_quota() {
@@ -832,7 +884,11 @@ mod add_member {
             .await
             .unwrap_err();
         assert_eq!(status_of(refused), 507);
-        // Nothing stays behind.
+        // Bodies of unknown length too, and nothing stays behind.
+        assert_eq!(
+            post_streamed(&fx, "/", "a", 1).await,
+            StatusCode::INSUFFICIENT_STORAGE
+        );
         let resources = fx.dav.resources(&fx.url("/"), Depth::One).await.unwrap();
         assert_eq!(resources.len(), 1);
     }

@@ -223,7 +223,7 @@ impl Inner {
     /// Writes `body` to `out`: 413 (Content Too Large) beyond the largest
     /// `PUT`, 507 (Insufficient Storage) beyond `allowance`, the room the
     /// quota leaves.
-    async fn write(
+    pub(super) async fn write(
         &self,
         mut out: tokio::fs::File,
         mut body: Body,
