@@ -122,7 +122,9 @@
 //! `digest-auth`, `digest-fields`, `ece`, `hoba`, `mutual`, `precis`,
 //! `scram` and `signatures`, and `unencoded-digest`
 //! (draft-ietf-httpbis-unencoded-digest-05), which enables
-//! `digest-fields`. With `h1`, the authentication schemes also reach the
+//! `digest-fields` and adds `whitetext::integrity`, which adds the
+//! integrity fields to bodies as they are sent and checks them as they
+//! are read. With `h1`, the authentication schemes also reach the
 //! client and the server:
 //!
 //! | Feature | Client | Server |
@@ -166,6 +168,8 @@ pub mod connect_udp;
 mod error;
 #[cfg(all(feature = "h1", feature = "h2"))]
 mod http2;
+#[cfg(feature = "unencoded-digest")]
+pub mod integrity;
 #[cfg(feature = "proxy-status")]
 pub mod proxy_status;
 #[cfg(all(feature = "forwarded", feature = "h1"))]

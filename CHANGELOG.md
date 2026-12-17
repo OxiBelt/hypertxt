@@ -12,7 +12,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `IntegrityField` reads any of the three integrity fields or their
   preference fields from a header or trailer section, and `content_codings`,
   `is_unencoded` and `unencoded_digest_is_sensitive` tell which bytes the
-  field covers and when it must be left out (`aes128gcm`).
+  field covers and when it must be left out (`aes128gcm`). With it,
+  `whitetext::integrity::Integrity` adds `Content-Digest`, `Repr-Digest` and
+  `Unencoded-Digest` to requests and responses (in trailers for streamed
+  bodies), answers `Want-*` preferences, and checks received bodies as they
+  are read (`ErrorKind::Integrity`).
 - `whitetext-core`: the 419 (Purpose Declined) status code of
   draft-ietf-httpbis-pre-denied-01 (`StatusCode::PURPOSE_DECLINED`) and, with
   the new `pre-denied` feature, `pre_denied`: the `Sec-Purpose` request field

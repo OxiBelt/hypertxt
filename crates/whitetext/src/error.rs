@@ -92,6 +92,12 @@ pub enum ErrorKind {
     /// sent as a request or response.
     #[cfg(feature = "bhttp")]
     BinaryMessage(whitetext_core::bhttp::InvalidMessage),
+    /// A body failed the check of its integrity fields (RFC 9530,
+    /// draft-ietf-httpbis-unencoded-digest-05): a digest does not match,
+    /// or a required field is unusable. The data read so far is not to be
+    /// trusted.
+    #[cfg(feature = "unencoded-digest")]
+    Integrity(crate::integrity::IntegrityError),
 }
 
 impl Error {
@@ -222,6 +228,8 @@ impl fmt::Display for Error {
             ErrorKind::Datagram(error) => error.fmt(f),
             #[cfg(feature = "bhttp")]
             ErrorKind::BinaryMessage(error) => error.fmt(f),
+            #[cfg(feature = "unencoded-digest")]
+            ErrorKind::Integrity(error) => write!(f, "integrity check failed: {error}"),
         }
     }
 }
@@ -250,6 +258,8 @@ impl std::error::Error for Error {
             ErrorKind::Datagram(error) => Some(error),
             #[cfg(feature = "bhttp")]
             ErrorKind::BinaryMessage(error) => Some(error),
+            #[cfg(feature = "unencoded-digest")]
+            ErrorKind::Integrity(error) => Some(error),
             _ => None,
         }
     }

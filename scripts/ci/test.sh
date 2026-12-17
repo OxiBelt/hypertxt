@@ -38,6 +38,7 @@ run -p whitetext --no-default-features --features h1,bearer --locked
 run -p whitetext --no-default-features --features h1,digest-auth,rustcrypto --locked
 run -p whitetext --no-default-features --features h1,scram,rustcrypto --locked
 run -p whitetext --no-default-features --features h1,mutual,rustcrypto --locked
+run -p whitetext --no-default-features --features h1,unencoded-digest,rustcrypto --locked
 run -p whitetext-security --no-default-features --locked
 run -p whitetext-security --no-default-features --features basic --locked
 run -p whitetext-security --no-default-features --features bearer --locked
