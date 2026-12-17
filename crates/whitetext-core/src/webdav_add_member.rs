@@ -63,9 +63,32 @@ pub fn add_member_from_error(error: &Element) -> Option<String> {
     add_member(condition.child(&ADD_MEMBER)?).ok()
 }
 
+/// A path segment for a member from decoded `Slug` text: the text with
+/// surrounding whitespace removed, percent-encoded so that it is one
+/// segment (`/` included). Returns `None` for text that is empty, `.` or
+/// `..`, or holds control characters. A server still applies its own
+/// naming rules, such as those of its file system, and picks another
+/// name when the segment is taken (RFC 5023 §9.7 leaves the name to the
+/// server).
+pub fn slug_segment(slug: &str) -> Option<String> {
+    let slug = slug.trim();
+    if slug.is_empty() || slug == "." || slug == ".." || slug.chars().any(char::is_control) {
+        return None;
+    }
+    Some(crate::uri::percent::encode(
+        slug.as_bytes(),
+        &crate::uri::percent::PATH_SEGMENT,
+    ))
+}
+
 /// Decodes a `Slug` field value (RFC 5023 §9.7): text of printable ASCII
 /// and whitespace in which `%XX` sequences encode UTF-8. Fails on other
 /// bytes, a malformed `%` sequence or invalid UTF-8.
+///
+/// The text is the client's and is not sanitized: it can hold `/`, `..`,
+/// NUL or other control characters. A server that builds a member's name
+/// from it must not use it as a path segment or file name directly; see
+/// [`slug_segment`].
 pub fn decode_slug(value: &[u8]) -> Option<String> {
     let mut bytes = Vec::with_capacity(value.len());
     let mut i = 0;
@@ -179,5 +202,17 @@ mod tests {
             decode_slug(encode_slug("x\ny").as_bytes()).as_deref(),
             Some("x\ny")
         );
+    }
+
+    #[test]
+    fn slug_segments() {
+        assert_eq!(
+            slug_segment(" caf\u{e9} a/b ").as_deref(),
+            Some("caf%C3%A9%20a%2Fb")
+        );
+        assert_eq!(slug_segment("..a").as_deref(), Some("..a"));
+        for bad in ["", "  ", ".", "..", " .. ", "a\0b", "a\ny", "\u{85}"] {
+            assert_eq!(slug_segment(bad), None, "{bad:?}");
+        }
     }
 }

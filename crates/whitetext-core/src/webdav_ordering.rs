@@ -56,13 +56,27 @@ pub const POSITION_SET: Name = Name::dav("position-set");
 pub const ORDERING_MODIFIED: Name = Name::dav("ordering-modified");
 
 /// Whether an ordering type URI means an ordered collection: anything
-/// but [`UNORDERED`].
+/// but [`UNORDERED`], whose scheme compares without regard to case (RFC
+/// 3986 §6.2.2.1), so `dav:unordered` is unordered too.
 pub fn is_ordered(ordering_type: &str) -> bool {
-    ordering_type != UNORDERED
+    !same_ordering_type(ordering_type, UNORDERED)
+}
+
+/// Whether two ordering type URIs are the same: equal but for the case
+/// of their schemes.
+pub fn same_ordering_type(a: &str, b: &str) -> bool {
+    match (a.split_once(':'), b.split_once(':')) {
+        (Some((scheme_a, rest_a)), Some((scheme_b, rest_b))) => {
+            scheme_a.eq_ignore_ascii_case(scheme_b) && rest_a == rest_b
+        }
+        _ => a == b,
+    }
 }
 
 /// Parses an `Ordering-Type` field value (RFC 3648 §5.1): an absolute
-/// URI, such as [`CUSTOM`] or [`UNORDERED`].
+/// URI, such as [`CUSTOM`] or [`UNORDERED`]. A `DAV:` scheme in another
+/// case is written as `DAV:`, so the result compares equal to the
+/// constants.
 pub fn parse_ordering_type(value: &[u8]) -> Result<String, InvalidValue> {
     let value = value.trim_ascii();
     let uri = Reference::parse(value).map_err(|_| InvalidValue)?;
@@ -71,8 +85,36 @@ pub fn parse_ordering_type(value: &[u8]) -> Result<String, InvalidValue> {
     }
     // An absolute URI is ASCII.
     core::str::from_utf8(value)
-        .map(String::from)
+        .map(normalize_dav_scheme)
         .map_err(|_| InvalidValue)
+}
+
+/// `uri`, with a `DAV:` scheme in any case written `DAV:`.
+fn normalize_dav_scheme(uri: &str) -> String {
+    match uri.split_once(':') {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("DAV") => alloc::format!("DAV:{rest}"),
+        _ => String::from(uri),
+    }
+}
+
+/// `segment` with the hexadecimal digits of its percent-encodings in
+/// uppercase, the normal form of RFC 3986 §6.2.2.1, so that segments
+/// compare byte for byte.
+fn normalize_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    let mut hex = 0;
+    for c in segment.chars() {
+        if hex > 0 {
+            hex -= 1;
+            out.push(c.to_ascii_uppercase());
+            continue;
+        }
+        if c == '%' {
+            hex = 2;
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// The `DAV:ordering-type` property value for `uri`.
@@ -80,19 +122,21 @@ pub fn ordering_type_element(uri: &str) -> Element {
     Element::new(ORDERING_TYPE).with_child(href(uri))
 }
 
-/// Reads a `DAV:ordering-type` element: its URI.
+/// Reads a `DAV:ordering-type` element: its URI, which must be absolute
+/// (RFC 3648 §4.1.1), normalized as by [`parse_ordering_type`].
 pub fn ordering_type(element: &Element) -> Result<String, BodyError> {
     expect(element, "ordering-type")?;
     let uri = value_text(required(element, "href")?);
-    if uri.is_empty() {
-        return Err(BodyError::Invalid("ordering-type"));
-    }
-    Ok(uri)
+    parse_ordering_type(uri.as_bytes()).map_err(|_| BodyError::Invalid("ordering-type"))
 }
 
 /// Where to put a collection member (RFC 3648 §6.1, §7): the `Position`
 /// field and the `DAV:position` element. Segments are path segments of
-/// the collection's members, percent-encoded as in their URIs.
+/// the collection's members, percent-encoded as in their URIs. The
+/// readers write the hexadecimal digits of percent-encodings in
+/// uppercase (RFC 3986 §6.2.2.1), and [`Ordering`] compares segments
+/// byte for byte, so a server keeps its members' segments in that form
+/// too (as [`crate::uri::percent::encode`] writes them).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Position {
     /// At the beginning.
@@ -126,7 +170,7 @@ impl Position {
         if !is_segment(segment) {
             return Err(InvalidValue);
         }
-        let segment = String::from(segment);
+        let segment = normalize_segment(segment);
         if keyword.eq_ignore_ascii_case(b"before") {
             Ok(Self::Before(segment))
         } else if keyword.eq_ignore_ascii_case(b"after") {
@@ -136,7 +180,9 @@ impl Position {
         }
     }
 
-    /// The field value.
+    /// The field value. The segment is written as it is: one that is not
+    /// a path segment (see [`is_segment`]) makes a value that does not
+    /// parse.
     pub fn to_value(&self) -> String {
         match self {
             Self::First => String::from("first"),
@@ -188,7 +234,7 @@ fn segment(element: &Element) -> Result<String, BodyError> {
     if !is_segment(&segment) {
         return Err(BodyError::Invalid("segment"));
     }
-    Ok(segment)
+    Ok(normalize_segment(&segment))
 }
 
 /// One `DAV:order-member` instruction of `ORDERPATCH`.

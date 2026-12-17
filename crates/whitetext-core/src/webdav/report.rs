@@ -17,6 +17,7 @@
 //! (Multi-Status) body with the report of each resource in the
 //! `DAV:prop` of its response.
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -122,16 +123,19 @@ impl ExpandProperty {
     }
 
     /// Reads a `DAV:expand-property` element. A `DAV:property` without a
-    /// `name` attribute, or with a name or namespace that is not a
-    /// non-empty XML name or URI (or a namespace longer than
-    /// `limits.max_namespace_len`), is refused; its `namespace` defaults
-    /// to `DAV:`.
+    /// `name` attribute, with a name that is not an XML name, or with a
+    /// namespace longer than `limits.max_namespace_len` is refused. Its
+    /// `namespace` defaults to `DAV:`; an empty `namespace` names a
+    /// property in no namespace (as an empty `xmlns` does in XML). When a
+    /// level lists a property more than once, the first entry is kept and
+    /// the others are dropped, so the request asks for each property once.
     pub fn from_element(element: &Element, limits: &Limits) -> Result<Self, BodyError> {
         expect(element, "expand-property")?;
         Ok(Self(items(element, limits)?))
     }
 
-    /// The `DAV:expand-property` element.
+    /// The `DAV:expand-property` element. A property in no namespace is
+    /// written with an empty `namespace` attribute.
     pub fn to_element(&self) -> Element {
         let mut root = Element::new(EXPAND_PROPERTY);
         push_items(&mut root, &self.0);
@@ -168,6 +172,16 @@ impl ExpandProperty {
 }
 
 /// Reads the properties of resources for [`ExpandProperty::expand`].
+///
+/// The `href` of a nested call is the text of a `DAV:href` in a property
+/// value, and property values can be dead properties that a client wrote
+/// with `PROPPATCH`. It is untrusted: it can name another host, hold dot
+/// segments or percent-encoded bytes, or name a resource the requester
+/// may not read. A source resolves it against the request URI,
+/// normalizes it, and applies the same access control as to a `PROPFIND`
+/// of that resource, answering `None` (or 403 propstats) where the
+/// requester may not see it. The `max_responses` of
+/// [`ExpandProperty::expand`] bounds the number of calls.
 pub trait PropertySource {
     /// The properties `names` of the resource at `href`, grouped by
     /// status as in a `PROPFIND` answer, or `None` when there is no such
@@ -199,6 +213,13 @@ fn expand_resource<S: PropertySource + ?Sized>(
 ) -> Result<Response, ExpandError> {
     *budget = budget.checked_sub(1).ok_or(ExpandError::TooLarge)?;
     let names: Vec<Name> = items.iter().map(|item| item.name.clone()).collect();
+    // A source can report many properties, so they are matched through
+    // an index rather than a scan of the items.
+    let nested: BTreeMap<&Name, &[ExpandItem]> = items
+        .iter()
+        .filter(|item| !item.expand.is_empty())
+        .map(|item| (&item.name, item.expand.as_slice()))
+        .collect();
     let Some(mut propstats) = source.properties(uri, &names) else {
         return Ok(Response::status(
             alloc::vec![String::from(uri)],
@@ -207,12 +228,9 @@ fn expand_resource<S: PropertySource + ?Sized>(
     };
     for propstat in propstats.iter_mut().filter(|p| p.status == StatusCode::OK) {
         for property in &mut propstat.properties {
-            let Some(item) = items.iter().find(|item| item.name == property.name) else {
+            let Some(expand) = nested.get(&property.name).copied() else {
                 continue;
             };
-            if item.expand.is_empty() {
-                continue;
-            }
             for node in &mut property.children {
                 let Node::Element(child) = node else { continue };
                 if !child.name.is_dav("href") {
@@ -220,7 +238,7 @@ fn expand_resource<S: PropertySource + ?Sized>(
                 }
                 let target = child.text();
                 let target = target.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r'));
-                let nested = expand_resource(target, &item.expand, source, budget)?;
+                let nested = expand_resource(target, expand, source, budget)?;
                 // A response built here always has an href and a status
                 // or properties, so it can be written.
                 *child = nested.to_element().unwrap_or_else(|_| href(target));
@@ -240,7 +258,8 @@ fn expand_resource<S: PropertySource + ?Sized>(
 fn items(element: &Element, limits: &Limits) -> Result<Vec<ExpandItem>, BodyError> {
     // The parser bounds the depth of the tree, so this recursion is
     // bounded by `limits.max_depth`.
-    let mut found = Vec::new();
+    let mut found: Vec<ExpandItem> = Vec::new();
+    let mut seen = BTreeSet::new();
     for property in element.elements().filter(|e| e.name.is_dav("property")) {
         let local = property
             .attribute(&Name::local("name"))
@@ -249,14 +268,19 @@ fn items(element: &Element, limits: &Limits) -> Result<Vec<ExpandItem>, BodyErro
         let namespace = property
             .attribute(&Name::local("namespace"))
             .unwrap_or(xml::DAV_NAMESPACE);
-        if namespace.is_empty() || namespace.len() > limits.max_namespace_len {
+        if namespace.len() > limits.max_namespace_len {
             return Err(BodyError::Invalid("property"));
         }
-        let name = if namespace == xml::DAV_NAMESPACE {
+        let name = if namespace.is_empty() {
+            Name::local(String::from(local))
+        } else if namespace == xml::DAV_NAMESPACE {
             Name::new(xml::Namespace::DAV, String::from(local))
         } else {
             Name::new(namespace, String::from(local))
         };
+        if !seen.insert(name.clone()) {
+            continue;
+        }
         found.push(ExpandItem {
             name,
             expand: items(property, limits)?,
@@ -269,10 +293,12 @@ fn push_items(element: &mut Element, items: &[ExpandItem]) {
     for item in items {
         let mut property = Element::new(Name::dav("property"))
             .with_attribute(Name::local("name"), item.name.local.clone().into_owned());
-        if let Some(namespace) = &item.name.namespace
-            && namespace.as_str() != xml::DAV_NAMESPACE
-        {
-            property = property.with_attribute(Name::local("namespace"), namespace.as_str());
+        match &item.name.namespace {
+            Some(namespace) if namespace.as_str() == xml::DAV_NAMESPACE => {}
+            Some(namespace) => {
+                property = property.with_attribute(Name::local("namespace"), namespace.as_str());
+            }
+            None => property = property.with_attribute(Name::local("namespace"), ""),
         }
         push_items(&mut property, &item.expand);
         element.children.push(Node::Element(property));

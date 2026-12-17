@@ -34,7 +34,7 @@ mod eval;
 mod schema;
 
 pub use basic::{BasicSearch, Compare, Expr, Literal, Order, OrderKey, Scope, Select};
-pub use eval::{Candidate, Truth, Unsupported};
+pub use eval::{Candidate, MAX_LIKE_PATTERN, Truth, Unsupported};
 pub use schema::{
     BasicSearchSchema, OpDesc, Operand, PropDesc, QuerySchema, query_schema_response,
 };

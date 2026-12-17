@@ -1,13 +1,14 @@
 //! Running a `DAV:basicsearch` query over candidate resources.
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
 
-use super::basic::{BasicSearch, Compare, Expr, Literal, OrderKey};
+use super::basic::{BasicSearch, Compare, Expr, Literal, OrderKey, is_like_pattern};
 use crate::date::HttpDate;
-use crate::webdav::xml::{Element, Name, XML_NAMESPACE};
+use crate::webdav::xml::{Element, Name, Node, XML_NAMESPACE};
 
 /// A truth value of three-valued logic (RFC 5323 §5.5.1, Appendix A).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -48,12 +49,27 @@ impl fmt::Display for Unsupported {
 
 impl core::error::Error for Unsupported {}
 
+/// The longest `DAV:like` pattern, in characters, that
+/// [`BasicSearch::evaluate`] matches; a longer one is [`Unsupported`]
+/// (422). Matching costs at most the pattern length times the value
+/// length, so this keeps it linear in the value.
+pub const MAX_LIKE_PATTERN: usize = 256;
+
 /// A resource that a query is evaluated against.
 pub trait Candidate {
     /// The property element `name` with its value, or `None` when it is
     /// not defined (NULL, §5.5.3). An `xml:lang` attribute on it gives the
-    /// language of the value.
-    fn property(&self, name: &Name) -> Option<Element>;
+    /// language of the value. A candidate that holds its properties
+    /// lends them (`Cow::Borrowed`), so a query reads them without a
+    /// copy.
+    fn property(&self, name: &Name) -> Option<Cow<'_, Element>>;
+
+    /// Whether the property `name` is defined (`DAV:is-defined`). The
+    /// default asks [`property`](Self::property); a candidate that
+    /// builds values on demand can answer without building one.
+    fn is_defined(&self, name: &Name) -> bool {
+        self.property(name).is_some()
+    }
 
     /// Whether the resource is a collection (`DAV:is-collection`).
     fn is_collection(&self) -> bool;
@@ -75,8 +91,11 @@ pub trait Candidate {
 impl BasicSearch {
     /// Checks that the query uses only what [`evaluate`](Self::evaluate)
     /// and [`sort`](Self::sort) support, before any candidate is read:
-    /// no unknown operator and no `DAV:typed-literal`. `DAV:contains`
-    /// depends on the candidates, which report it as they are evaluated.
+    /// no unknown operator, no `DAV:typed-literal`, and no `DAV:like`
+    /// pattern that is malformed or longer than [`MAX_LIKE_PATTERN`].
+    /// `DAV:contains` depends on the candidates, which report it as they
+    /// are evaluated, so whether a query using it is refused can depend
+    /// on the candidates when another operand decides the result first.
     pub fn check(&self) -> Result<(), Unsupported> {
         match &self.condition {
             Some(condition) => check(condition),
@@ -94,11 +113,12 @@ impl BasicSearch {
     }
 
     /// Sorts matching candidates by `DAV:orderby` (§5.6): the first order
-    /// is the most significant, undefined values come before defined ones
-    /// in ascending order, and properties compare as in `DAV:lt`; values
-    /// that cannot be compared that way (malformed, or with element
-    /// content) come after the others, in the order of their text. The
-    /// sort is stable and reads each property once.
+    /// is the most significant, and properties compare as in `DAV:lt`.
+    /// In ascending order, undefined values come first and values that
+    /// cannot be compared that way (malformed, or with element content)
+    /// last, in the order of their text; a descending order reverses the
+    /// whole order, so undefined values come last. The sort is stable and
+    /// reads each property once.
     pub fn sort<C: Candidate>(&self, candidates: &mut [C]) {
         if self.order_by.is_empty() {
             return;
@@ -161,10 +181,10 @@ fn key(property: &Name, value: &Element, caseless: bool) -> Key {
         return Key::Other(value.text());
     };
     match kind(property) {
-        Kind::Integer => integer(&text).map_or(Key::Other(text), Key::Integer),
-        Kind::Date => date(&text).map_or(Key::Other(text), Key::Date),
-        Kind::Text if caseless => Key::Text(text.chars().flat_map(char::to_lowercase).collect()),
-        Kind::Text => Key::Text(text),
+        Kind::Integer => integer(&text).map_or_else(|| Key::Other(text.into_owned()), Key::Integer),
+        Kind::Date => date(&text).map_or_else(|| Key::Other(text.into_owned()), Key::Date),
+        Kind::Text if caseless => Key::Text(fold(&text).collect()),
+        Kind::Text => Key::Text(text.into_owned()),
     }
 }
 
@@ -176,9 +196,19 @@ fn check(expr: &Expr) -> Result<(), Unsupported> {
             literal: Literal::Typed(..),
             ..
         } => Err(Unsupported(Name::dav("typed-literal"))),
+        Expr::Like { pattern, .. } => check_like(pattern),
         Expr::Unknown(name) => Err(Unsupported(name.clone())),
         _ => Ok(()),
     }
+}
+
+/// A `DAV:like` pattern the matcher takes: well formed and at most
+/// [`MAX_LIKE_PATTERN`] characters.
+fn check_like(pattern: &str) -> Result<(), Unsupported> {
+    if pattern.chars().count() > MAX_LIKE_PATTERN || !is_like_pattern(pattern) {
+        return Err(Unsupported(Name::dav("like")));
+    }
+    Ok(())
 }
 
 fn evaluate<C: Candidate + ?Sized>(expr: &Expr, candidate: &C) -> Result<Truth, Unsupported> {
@@ -230,29 +260,31 @@ fn evaluate<C: Candidate + ?Sized>(expr: &Expr, candidate: &C) -> Result<Truth, 
             }
         }
         Expr::IsCollection => Truth::from_bool(candidate.is_collection()),
-        Expr::IsDefined(property) => Truth::from_bool(candidate.property(property).is_some()),
+        Expr::IsDefined(property) => Truth::from_bool(candidate.is_defined(property)),
         Expr::LanguageDefined(property) => match candidate.property(property) {
             None => Truth::Unknown,
             Some(value) => Truth::from_bool(language(&value).is_some()),
         },
+        // UNKNOWN only for an undefined property; a value without a
+        // known language does not match (§5.12.2).
         Expr::LanguageMatches(property, wanted) => match candidate.property(property) {
             None => Truth::Unknown,
-            Some(value) => match language(&value) {
-                None => Truth::Unknown,
-                Some(lang) => Truth::from_bool(language_matches(lang, wanted)),
-            },
+            Some(value) => Truth::from_bool(
+                language(&value).is_some_and(|lang| language_matches(lang, wanted)),
+            ),
         },
         Expr::Like {
             property,
             pattern,
             caseless,
-        } => match candidate.property(property).as_ref().and_then(simple_text) {
-            None => Truth::Unknown,
-            Some(text) => match like(&text, pattern, caseless.unwrap_or(false)) {
-                Some(matched) => Truth::from_bool(matched),
+        } => {
+            check_like(pattern)?;
+            let value = candidate.property(property);
+            match value.as_deref().and_then(simple_text) {
                 None => Truth::Unknown,
-            },
-        },
+                Some(text) => Truth::from_bool(like(&text, pattern, caseless.unwrap_or(false))),
+            }
+        }
         Expr::Contains(phrase) => match candidate.contains(phrase) {
             Some(found) => Truth::from_bool(found),
             None => return Err(Unsupported(Name::dav("contains"))),
@@ -263,11 +295,21 @@ fn evaluate<C: Candidate + ?Sized>(expr: &Expr, candidate: &C) -> Result<Truth, 
 
 /// The text of a property with simple content, or `None` for mixed or
 /// element content, which comparisons treat as UNKNOWN (§5.5.4).
-fn simple_text(element: &Element) -> Option<String> {
-    if element.elements().next().is_some() {
-        return None;
+fn simple_text(element: &Element) -> Option<Cow<'_, str>> {
+    match element.children.as_slice() {
+        [] => Some(Cow::Borrowed("")),
+        [Node::Text(text)] => Some(Cow::Borrowed(text)),
+        _ if element.elements().next().is_some() => None,
+        _ => Some(Cow::Owned(element.text())),
     }
-    Some(element.text())
+}
+
+/// The characters of `text` folded for caseless matching (§5.18): their
+/// lowercase forms. Every caseless comparison, sort and pattern uses
+/// this, an approximation of Unicode default caseless matching (it does
+/// not fold `ß` to `ss`, for example).
+fn fold(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().flat_map(char::to_lowercase)
 }
 
 /// The `xml:lang` of a property value.
@@ -397,9 +439,7 @@ pub(super) fn rfc3339(text: &str) -> Option<i64> {
 
 fn compare_text(a: &str, b: &str, caseless: bool) -> Ordering {
     if caseless {
-        a.chars()
-            .flat_map(char::to_lowercase)
-            .cmp(b.chars().flat_map(char::to_lowercase))
+        fold(a).cmp(fold(b))
     } else {
         a.cmp(b)
     }
@@ -413,32 +453,37 @@ enum Token {
     Char(char),
 }
 
-/// Whether `text` matches the `DAV:like` `pattern` (§5.15.1), or `None`
-/// for a malformed pattern (a `\` not followed by `_`, `%` or `\`).
-/// Matching takes time proportional to the product of the lengths at
-/// most, whatever the pattern.
-fn like(text: &str, pattern: &str, caseless: bool) -> Option<bool> {
-    let fold = |c: char| -> char {
-        if caseless {
-            c.to_lowercase().next().unwrap_or(c)
-        } else {
-            c
-        }
-    };
+/// Whether `text` matches the `DAV:like` `pattern` (§5.15.1), a pattern
+/// [`check_like`] accepts (a `\` before another character is taken as
+/// that character). Matching takes time proportional to the product of
+/// the lengths at most, whatever the pattern.
+fn like(text: &str, pattern: &str, caseless: bool) -> bool {
     let mut tokens = Vec::new();
     let mut chars = pattern.chars();
     while let Some(c) = chars.next() {
-        tokens.push(match c {
-            '_' => Token::One,
-            '%' => Token::Any,
-            '\\' => match chars.next()? {
-                c @ ('_' | '%' | '\\') => Token::Char(c),
-                _ => return None,
-            },
-            c => Token::Char(fold(c)),
-        });
+        let c = match c {
+            '_' => {
+                tokens.push(Token::One);
+                continue;
+            }
+            '%' => {
+                tokens.push(Token::Any);
+                continue;
+            }
+            '\\' => chars.next().unwrap_or('\\'),
+            c => c,
+        };
+        if caseless {
+            tokens.extend(c.to_lowercase().map(Token::Char));
+        } else {
+            tokens.push(Token::Char(c));
+        }
     }
-    let text: Vec<char> = text.chars().map(fold).collect();
+    let text: Vec<char> = if caseless {
+        fold(text).collect()
+    } else {
+        text.chars().collect()
+    };
     // Greedy matching with backtracking to the last `%` only.
     let (mut t, mut p) = (0usize, 0usize);
     let mut star: Option<(usize, usize)> = None;
@@ -462,14 +507,15 @@ fn like(text: &str, pattern: &str, caseless: bool) -> Option<bool> {
                     t = st + 1;
                     star = Some((sp, st + 1));
                 }
-                None => return Some(false),
+                None => return false,
             },
         }
     }
-    Some(tokens[p..].iter().all(|token| *token == Token::Any))
+    tokens[p..].iter().all(|token| *token == Token::Any)
 }
 
 #[cfg(test)]
 pub(super) fn like_for_tests(text: &str, pattern: &str, caseless: bool) -> Option<bool> {
-    like(text, pattern, caseless)
+    check_like(pattern).ok()?;
+    Some(like(text, pattern, caseless))
 }
