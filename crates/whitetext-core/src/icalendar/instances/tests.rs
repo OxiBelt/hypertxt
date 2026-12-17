@@ -85,37 +85,40 @@ fn single_events() {
             DateTime::parse("20240101T090000", Some("America/New_York")).unwrap()
         )
     );
-    // The range is half-open; the instance must reach into it.
-    assert!(
-        run(&body, ("20240101T000000", "20240101T140000"))
-            .instances
-            .is_empty()
-    );
-    assert!(
-        run(&body, ("20240101T150000", "20240102T000000"))
-            .instances
-            .is_empty()
+    // The instances touching the range, edges included, are returned;
+    // `overlaps` tells those in the half-open range of the VEVENT test.
+    assert_eq!(
+        overlaps(&body, ("20240101T000000", "20240101T140000")),
+        [false]
     );
     assert_eq!(
-        run(&body, ("20240101T145959", "20240101T150000"))
-            .instances
-            .len(),
-        1
+        overlaps(&body, ("20240101T150000", "20240102T000000")),
+        [false]
     );
+    assert_eq!(
+        overlaps(&body, ("20240101T145959", "20240101T150000")),
+        [true]
+    );
+    assert_eq!(overlaps(&body, ("20240101T000000", "20240101T135959")), []);
+    assert_eq!(overlaps(&body, ("20240101T150001", "20240102T000000")), []);
     // Without an end, a date-time start takes no time and must lie
     // within the range.
     let instant = event(&["DTSTART:20240101T140000Z"]);
     assert_eq!(
-        run(&instant, ("20240101T140000", "20240101T140001"))
-            .instances
-            .len(),
-        1
+        overlaps(&instant, ("20240101T140000", "20240101T140001")),
+        [true]
     );
-    assert!(
-        run(&instant, ("20240101T130000", "20240101T140000"))
-            .instances
-            .is_empty()
+    assert_eq!(
+        overlaps(&instant, ("20240101T130000", "20240101T140000")),
+        [false]
     );
+}
+
+/// Whether each instance found in `range` passes [`Instance::overlaps`].
+fn overlaps(body: &str, range: (&str, &str)) -> Vec<bool> {
+    let span = utc(range.0)..utc(range.1);
+    let found = run(body, range);
+    found.instances.iter().map(|i| i.overlaps(&span)).collect()
 }
 
 #[test]
@@ -423,6 +426,13 @@ fn to_dos() {
         spans(&run(&both, YEAR_2024)),
         [span("20240105T100000", "20240105T120000")]
     );
+    // A to-do due at the end of the range is returned, for the VTODO
+    // test of RFC 4791 §9.9 (start < DUE and end >= DUE) to match it,
+    // though the VEVENT test does not.
+    let range = ("20240101T000000", "20240105T220000");
+    assert_eq!(overlaps(&due, range), [false]);
+    let range = ("20240105T215959", "20240106T000000");
+    assert_eq!(overlaps(&due, range), [true]);
     let undated = item("VTODO", &["SUMMARY:Someday"]);
     let found = run(&undated, YEAR_2024);
     assert!(found.undated);
@@ -642,8 +652,7 @@ fn explicit_ends_are_tested_strictly() {
     ] {
         let mut all = alloc::vec!["DTSTART:20240101T140000Z"];
         all.extend_from_slice(lines);
-        let found = run(&event(&all), at_start);
-        assert_eq!(found.instances.len(), usize::from(matched), "{lines:?}");
+        assert_eq!(overlaps(&event(&all), at_start), [matched], "{lines:?}");
         let found = run(&event(&all), YEAR_2024);
         assert_eq!(found.instances[0].explicit_end, explicit, "{lines:?}");
     }
@@ -656,6 +665,6 @@ fn explicit_ends_are_tested_strictly() {
     let found = run(&periods, YEAR_2024);
     let explicit: Vec<bool> = found.instances.iter().map(|i| i.explicit_end).collect();
     assert_eq!(explicit, [false, true, false]);
-    let found = run(&periods, ("20240102T140000", "20240104T000000"));
-    assert_eq!(spans(&found), [span("20240103T140000", "20240103T140000")]);
+    let range = ("20240102T140000", "20240104T000000");
+    assert_eq!(overlaps(&periods, range), [false, true]);
 }

@@ -48,7 +48,7 @@ pub use crate::content_line::{Limits, Parameter, ParseError, ParseErrorKind};
 use crate::content_line::{is_name, parse_line, unfold, write_line};
 pub use instances::{Expansion, Instance, InstanceError, Source, expand as expand_instances};
 pub use recur::{Budget, Frequency, Occurrences, Recur, Weekday, WeekdayNum};
-pub use tz::{Observance, ObservanceKind, TimeZone, Timezones};
+pub use tz::{Observance, ObservanceKind, TimeZone, Timezones, TzError};
 pub use value::{
     Date, DateOrDateTime, DateTime, Duration, InvalidValue, LocalDateTime, Period, PeriodEnd, Time,
     UtcOffset, Zone, escape_text, split_list, unescape_text,
