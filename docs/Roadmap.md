@@ -175,6 +175,19 @@ need TLS wait for browntls.
 | Binary HTTP messages in the client and server | RFC 9292: conversions from and to requests and responses with trailers and interim responses, `Client::send_binary`; Oblivious HTTP (RFC 9458) needs HPKE and is not planned here | Done |
 | Building protocols with HTTP | RFC 9205 (BCP 56): a review of the library and its extensions against the guidance, with gaps, in [Building on HTTP](BuildingOnHttp.md) | Done |
 
+## Cookies
+
+HTTP state management after draft-ietf-httpbis-rfc6265bis-22, which
+obsoletes RFC 6265, RFC 2965 and RFC 2109
+([Cookies](Architecture.md#cookies)):
+
+| Step | Scope | Status |
+|---|---|---|
+| Cookie fields | RFC 6265bis: `Set-Cookie` parsing and serialization, `cookie-date`, the `Cookie` field, `cookie` module (sans-I/O) | Sans-I/O done |
+| Cookie store | RFC 6265bis: the storage and retrieval models | Planned |
+| Cookies in the client | RFC 6265bis: a cookie jar for `Client` | Planned |
+| Legacy cookies | RFC 2965 (`Set-Cookie2`, `Cookie2`) and RFC 2109 are obsolete: not supported | Done |
+
 ## HTTP/3
 
 HTTP/3 runs over QUIC. It will be implemented once the project's own QUIC

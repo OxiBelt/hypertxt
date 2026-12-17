@@ -161,6 +161,10 @@ connect-ip = ["capsule", "whitetext-core/connect-ip"]
 # with conversions from and to requests and responses, and with `h1`
 # `Client::send_binary`.
 bhttp = ["whitetext-core/bhttp"]
+# HTTP cookies (draft-ietf-httpbis-rfc6265bis-22, obsoleting RFC 6265, RFC
+# 2965 and RFC 2109): `whitetext::cookie`, the `Set-Cookie` and `Cookie`
+# fields.
+cookie = ["whitetext-core/cookie"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `whitetext::security`

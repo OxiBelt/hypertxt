@@ -721,6 +721,19 @@ separately; the 102 (Processing) status it defined was removed by RFC
 | `whitetext::webdav::DavClient` (Tokio) | The WebDAV and binding methods on `Client`, with `If` conditions, `DAV:error` conditions and 207 answers reported as errors, XML limits and a response body size limit | Done |
 | `whitetext::webdav::FileSystem` (Tokio) | A class 1 and 2 WebDAV `Service` over a directory: `GET`, `HEAD`, `PUT` (written to a temporary file and renamed), `DELETE`, `MKCOL`, `COPY`, `MOVE`, `PROPFIND` (depth 0 and 1), `PROPPATCH` with dead properties kept in memory, `If` entity tags and lock tokens; `LOCK` (new, refresh, unmapped paths) and `UNLOCK` on a `LockTable` in memory, with 423 and `DAV:lock-token-submitted` for writes without the tokens, `DAV:lockdiscovery` and `DAV:supportedlock`, lock count and timeout limits; paths are decoded once and checked segment by segment, symbolic links below the root and names Windows cannot hold (device names, on Windows) are refused, and request, upload, listing and property sizes are bounded | Done |
 
+## Cookies
+
+HTTP state management: the `Set-Cookie` and `Cookie` fields, after
+draft-ietf-httpbis-rfc6265bis-22 (RFC 6265bis). The newest specification
+wins: RFC 6265bis obsoletes RFC 6265, which obsoleted RFC 2965 and RFC
+2109, so `Set-Cookie2` and `Cookie2` are not supported and RFC 2109's
+attributes are unknown ones. The feature is a sans-I/O module of
+`whitetext-core`, which the `whitetext` crate passes through.
+
+| Feature | Module | Contents | Status |
+|---|---|---|---|
+| `cookie` | `cookie` | Servers: `SetCookie` checks the grammar and rules of §4.1 when it writes a field (token names, `cookie-octet` values, positive `Max-Age`, host-name `Domain`, `SameSite=None` and the `__Secure-` and `__Host-` prefixes only with `Secure`, no second cookie of one name in a response), `request_cookies` and `find_cookie` read the `Cookie` field lines leniently (§4.2). User agents: `SetCookie::parse` is the lenient algorithm of §5.6 (control characters other than a tab and name-value pairs over 4096 bytes ignore the line, attribute values over 1024 bytes are skipped, the last of repeated attributes counts) and `parse_cookie_date` the `cookie-date` algorithm (§5.1.1) | Sans-I/O done |
+
 ## Caching extensions
 
 Extensions of HTTP caching (RFC 9111) extend the `cache` module of

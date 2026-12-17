@@ -71,6 +71,7 @@
 //! | `connect-ip` | [`connect_ip`] | Proxying IP in HTTP (RFC 9484); enables `capsule` and `uri-template` |
 //! | `connect-udp` | [`connect_udp`] | Proxying UDP in HTTP (RFC 9298); enables `capsule` and `uri-template` |
 //! | `proxy-status` | [`proxy_status`] | The `Proxy-Status` field (RFC 9209, RFC 9532); enables `sf` |
+//! | `cookie` | [`cookie`] | Cookies: `Set-Cookie` and `Cookie` (RFC 6265bis, obsoleting RFC 6265, RFC 2965 and RFC 2109) |
 //!
 //! Without a feature, since it needs no more than a status code and a
 //! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers
@@ -144,6 +145,8 @@ pub mod connect_ip;
 pub mod connect_udp;
 #[cfg(feature = "content-disposition")]
 pub mod content_disposition;
+#[cfg(feature = "cookie")]
+pub mod cookie;
 pub mod date;
 #[cfg(feature = "delta")]
 pub mod delta;

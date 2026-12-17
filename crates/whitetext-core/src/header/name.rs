@@ -62,7 +62,7 @@ header_names! {
     CONTENT_RANGE = "content-range";
     /// `content-type` (RFC 9110 §8.3).
     CONTENT_TYPE = "content-type";
-    /// `cookie` (RFC 6265 §5.4).
+    /// `cookie` (RFC 6265 §5.4; draft-ietf-httpbis-rfc6265bis §4.2).
     COOKIE = "cookie";
     /// `date` (RFC 9110 §6.6.1).
     DATE = "date";
@@ -112,7 +112,7 @@ header_names! {
     RETRY_AFTER = "retry-after";
     /// `server` (RFC 9110 §10.2.4).
     SERVER = "server";
-    /// `set-cookie` (RFC 6265 §4.1).
+    /// `set-cookie` (RFC 6265 §4.1; draft-ietf-httpbis-rfc6265bis §4.1).
     SET_COOKIE = "set-cookie";
     /// `te` (RFC 9110 §10.1.4).
     TE = "te";
