@@ -236,6 +236,16 @@ mod prefer {
         assert_eq!(seen.method, Method::PROPPATCH);
         assert_eq!(seen.field("prefer"), Some("return=minimal"));
 
+        // RFC 8144 §2.2 allows 200 (OK) too, with any body.
+        script.answer(200, &[], "");
+        dav.proppatch_minimal(&format!("{base}/f"), &set, None)
+            .await
+            .unwrap();
+        script.answer(200, &[("content-type", "text/plain")], "done");
+        dav.proppatch_minimal(&format!("{base}/f"), &set, None)
+            .await
+            .unwrap();
+
         script.answer(
             207,
             &[],

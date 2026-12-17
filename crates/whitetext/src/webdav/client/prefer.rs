@@ -64,7 +64,8 @@ impl DavClient {
 
     /// `PROPPATCH` that prefers a minimal answer (RFC 8144 §2.2): when
     /// every instruction succeeds the server may answer 204 (No Content)
-    /// instead of 207 (Multi-Status). Either success is `Ok`; a property
+    /// or 200 (OK), whatever the body, instead of 207 (Multi-Status).
+    /// Each success is `Ok`; a property
     /// that fails makes them all fail, and the 207 answer becomes
     /// [`DavError::Partial`], as with [`DavClient::proppatch`].
     pub async fn proppatch_minimal(
@@ -79,7 +80,7 @@ impl DavClient {
         let response = self
             .send(Method::PROPPATCH, uri, headers, Some(body))
             .await?;
-        if response.status().as_u16() == 204 {
+        if matches!(response.status().as_u16(), 200 | 204) {
             return Ok(());
         }
         let answer = self.multistatus(response).await?;
