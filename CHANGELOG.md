@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`webdav-acl`, with `h1`): `DavClient::read_acl`, `set_acl`,
+  `supported_privileges`, `current_user_privileges`,
+  `principal_collections` and the principal reports
+  `acl_principal_prop_set`, `principal_match`,
+  `principal_property_search` and `principal_search_property_set` (RFC
+  3744).
 - `whitetext` (`webdav-search`, with `h1`): `DavClient::search_grammars`
   (`DASL`), `supported_query_grammars`, `search`, `basic_search` and
   `query_schema` (RFC 5323).

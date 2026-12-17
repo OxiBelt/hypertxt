@@ -3,6 +3,8 @@
 //! The methods of the WebDAV extensions live in submodules, each behind
 //! the feature of its extension; they share the private helpers here.
 
+#[cfg(feature = "webdav-acl")]
+mod acl;
 #[cfg(feature = "webdav-add-member")]
 mod add_member;
 #[cfg(feature = "webdav-mkcol")]
