@@ -115,14 +115,12 @@ impl Merge {
         if sources.is_empty() || sources.iter().any(String::is_empty) {
             return Err(BodyError::Invalid("source"));
         }
-        let mut as_checkout = Element::new(Name::dav("checkout"));
-        as_checkout.children = element.children.clone();
         Ok(Self {
             sources,
             no_auto_merge: single(element, "no-auto-merge")?.is_some(),
             no_checkout: single(element, "no-checkout")?.is_some(),
             checkin_activity: single(element, "checkin-activity")?.is_some(),
-            checkout: Checkout::from_element(&as_checkout)?,
+            checkout: Checkout::from_children(element)?,
             properties: single(element, "prop")?
                 .map(|prop| prop.elements().map(|e| e.name.clone()).collect()),
         })
@@ -366,6 +364,9 @@ impl CompareBaselineReport {
                 continue;
             }
             let uris = hrefs(entry);
+            if uris.iter().any(String::is_empty) {
+                return Err(BodyError::Invalid("compare-baseline-report"));
+            }
             changes.push(match (&*entry.name.local, uris.as_slice()) {
                 ("added-version", [uri]) => BaselineChange::Added(uri.clone()),
                 ("deleted-version", [uri]) => BaselineChange::Deleted(uri.clone()),
@@ -417,7 +418,7 @@ pub fn parse_version_controlled_bindings(
         .filter(|e| e.name.is_dav("version-controlled-binding"))
         .map(|binding| {
             Ok(VersionControlledBinding {
-                name: value_text(required(binding, "binding-name")?),
+                name: binding_name(required(binding, "binding-name")?)?,
                 version_history: one_href(
                     required(binding, "version-history")?,
                     "version-history",
@@ -456,11 +457,21 @@ pub fn eclipsed_set(names: &[&str]) -> Element {
 /// Reads `DAV:eclipsed-set`.
 pub fn parse_eclipsed_set(element: &Element) -> Result<Vec<String>, BodyError> {
     expect(element, "eclipsed-set")?;
-    Ok(element
+    element
         .elements()
         .filter(|e| e.name.is_dav("binding-name"))
-        .map(value_text)
-        .collect())
+        .map(binding_name)
+        .collect()
+}
+
+/// A `DAV:binding-name`: a URL segment (RFC 3253 §14.1.1), checked with
+/// [`is_segment`](crate::webdav::is_segment).
+fn binding_name(element: &Element) -> Result<String, BodyError> {
+    let name = value_text(element);
+    if !crate::webdav::is_segment(&name) {
+        return Err(BodyError::Invalid("binding-name"));
+    }
+    Ok(name)
 }
 
 fn wrapped_href(local: &'static str, uri: &str) -> Element {

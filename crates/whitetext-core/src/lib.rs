@@ -68,7 +68,7 @@
 //! | `webdav-redirectref` | [`webdav_redirectref`] | Redirect reference resources (RFC 4437); enables `webdav` |
 //! | `webdav-acl` | [`webdav_acl`] | Access control: principals, privileges, ACLs and their reports (RFC 3744); enables `webdav` |
 //! | `webdav-search` | [`webdav_search`] | `SEARCH` with `DAV:basicsearch` (RFC 5323); enables `webdav` |
-//! | `webdav-versioning` | [`webdav_versioning`] | Versioning (RFC 3253): version histories, checkout and checkin, labels; enables `webdav` |
+//! | `webdav-versioning` | [`webdav_versioning`] | Versioning (RFC 3253), all packages: version histories, checkout and checkin, labels, merges, baselines, activities and workspaces; enables `webdav` |
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |

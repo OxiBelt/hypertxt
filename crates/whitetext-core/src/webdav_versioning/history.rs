@@ -353,46 +353,84 @@ pub enum MergeKind {
     /// Neither: the target is checked out and the source goes into its
     /// `DAV:merge-set` or `DAV:auto-merge-set`
     /// (`DAV:checked-out-for-merge`, `DAV:update-merge-set`), with this
-    /// nearest common ancestor for `DAV:conflict-preview`.
-    Conflict(Option<String>),
+    /// nearest common ancestor for `DAV:conflict-preview`. Every version
+    /// descends from the root, so two versions of a history always have
+    /// one.
+    Conflict(String),
 }
 
 impl VersionHistory {
-    /// How merging `source` into a target at `target` goes.
-    pub fn merge_kind(&self, target: &str, source: &str) -> MergeKind {
-        if self.is_ancestor(source, target) {
-            MergeKind::Ancestor
-        } else if self.is_ancestor(target, source) {
-            MergeKind::Descendant
-        } else {
-            MergeKind::Conflict(self.common_ancestor(target, source).map(String::from))
+    /// How merging `source` into a target at `target` goes. Fails with
+    /// `DAV:must-select-version-in-history` when either is not a version
+    /// of this history. The work is linear in the history.
+    pub fn merge_kind(&self, target: &str, source: &str) -> Result<MergeKind, Name> {
+        let target = self
+            .position(target)
+            .ok_or(c::MUST_SELECT_VERSION_IN_HISTORY)?;
+        let source = self
+            .position(source)
+            .ok_or(c::MUST_SELECT_VERSION_IN_HISTORY)?;
+        let mut of_target = alloc::vec![false; self.versions.len()];
+        self.mark_ancestors(target, &mut of_target);
+        if of_target[source] {
+            return Ok(MergeKind::Ancestor);
         }
+        let mut of_source = alloc::vec![false; self.versions.len()];
+        self.mark_ancestors(source, &mut of_source);
+        if of_source[target] {
+            return Ok(MergeKind::Descendant);
+        }
+        let common = latest_common(&of_target, &of_source)
+            .map_or_else(|| self.root.clone(), |i| self.versions[i].name.clone());
+        Ok(MergeKind::Conflict(common))
     }
 
     /// A nearest common ancestor of `a` and `b`: the most recently
-    /// created version that is an ancestor of both (or one of them).
+    /// created version that is an ancestor of both (or one of them), or
+    /// `None` when either is not in the history. The work is linear in
+    /// the history.
     pub fn common_ancestor(&self, a: &str, b: &str) -> Option<&str> {
-        self.versions
-            .iter()
-            .rev()
-            .map(|v| v.name.as_str())
-            .find(|v| self.is_ancestor(v, a) && self.is_ancestor(v, b))
+        let (a, b) = (self.position(a)?, self.position(b)?);
+        let mut of_a = alloc::vec![false; self.versions.len()];
+        let mut of_b = alloc::vec![false; self.versions.len()];
+        self.mark_ancestors(a, &mut of_a);
+        self.mark_ancestors(b, &mut of_b);
+        latest_common(&of_a, &of_b).map(|i| self.versions[i].name.as_str())
     }
 
     /// The versions of `selected` that have no descendant in `selected`:
-    /// the latest versions an activity selects (§13.6, §13.12).
+    /// the latest versions an activity selects (§13.6, §13.12), in
+    /// creation order. Names not in the history are ignored. One walk
+    /// over the history: descendants are created after their ancestors.
     pub fn latest_in<'h>(&'h self, selected: &[String]) -> Vec<&'h str> {
-        self.versions
-            .iter()
-            .map(|v| v.name.as_str())
-            .filter(|v| selected.iter().any(|s| s == v))
-            .filter(|v| {
-                !selected.iter().any(|other| {
-                    other != v && self.get(other).is_some() && self.is_ancestor(v, other)
-                })
-            })
+        let len = self.versions.len();
+        let mut is_selected = alloc::vec![false; len];
+        for name in selected {
+            if let Some(i) = self.position(name) {
+                is_selected[i] = true;
+            }
+        }
+        // `below[i]`: a selected version descends from version `i`.
+        let mut below = alloc::vec![false; len];
+        for i in (0..len).rev() {
+            if is_selected[i] || below[i] {
+                for predecessor in &self.versions[i].predecessors {
+                    if let Some(p) = self.position(predecessor) {
+                        below[p] = true;
+                    }
+                }
+            }
+        }
+        (0..len)
+            .filter(|&i| is_selected[i] && !below[i])
+            .map(|i| self.versions[i].name.as_str())
             .collect()
     }
+}
+
+/// The most recently created version marked in both sets.
+fn latest_common(a: &[bool], b: &[bool]) -> Option<usize> {
+    (0..a.len()).rev().find(|&i| a[i] && b[i])
 }
 
 /// Replaces `removed` in `predecessors` by `replacement`, keeping each

@@ -174,6 +174,14 @@ fn reports() {
         )
         .is_err()
     );
+    assert!(
+        CompareBaselineReport::parse(
+            b"<D:compare-baseline-report xmlns:D=\"DAV:\"><D:added-version>\
+              <D:href/></D:added-version></D:compare-baseline-report>",
+            &LIMITS
+        )
+        .is_err()
+    );
     // RFC 3253 §13.6.
     let request = latest_activity_version("/act/7").to_document().unwrap();
     assert_eq!(
@@ -229,6 +237,11 @@ fn properties() {
         parse_eclipsed_set(&element(&xml)),
         Ok(alloc::vec![s("a"), s("b")])
     );
+    // Binding names are URL segments.
+    for bad in ["", "a/b", ".."] {
+        let xml = eclipsed_set(&[bad]).to_document().unwrap();
+        assert!(parse_eclipsed_set(&element(&xml)).is_err(), "{bad:?}");
+    }
 }
 
 #[test]
@@ -251,21 +264,35 @@ fn merging() {
     }
     assert_eq!(main.version(), "3");
     assert_eq!(branch.version(), "5");
-    assert_eq!(history.merge_kind("3", "2"), MergeKind::Ancestor);
-    assert_eq!(history.merge_kind("3", "3"), MergeKind::Ancestor);
-    assert_eq!(history.merge_kind("2", "5"), MergeKind::Descendant);
+    assert_eq!(history.merge_kind("3", "2"), Ok(MergeKind::Ancestor));
+    assert_eq!(history.merge_kind("3", "3"), Ok(MergeKind::Ancestor));
+    assert_eq!(history.merge_kind("2", "5"), Ok(MergeKind::Descendant));
     assert_eq!(
         history.merge_kind("3", "5"),
-        MergeKind::Conflict(Some(s("2")))
+        Ok(MergeKind::Conflict(s("2")))
     );
+    // Versions outside the history are refused, even the same name twice.
+    for (target, source) in [("99", "99"), ("1", "99"), ("99", "1")] {
+        assert_eq!(
+            history.merge_kind(target, source),
+            Err(c::MUST_SELECT_VERSION_IN_HISTORY)
+        );
+    }
+    assert!(!history.is_ancestor("x", "x"));
     assert_eq!(history.common_ancestor("4", "3"), Some("2"));
     assert_eq!(history.common_ancestor("5", "4"), Some("4"));
-    // Merging 5 into 3: check out, then check in with both predecessors.
+    assert_eq!(history.common_ancestor("5", "x"), None);
+    // Merging 5 into 3: check out, then check in with both predecessors,
+    // keeping the resource's state in step with the history.
     main.checkout(&mut history, false).unwrap();
-    let merged = history
-        .checkin("3", &[s("3"), s("5")], false, Forks::default(), false)
+    if let CheckState::CheckedOut { predecessors, .. } = &mut main {
+        predecessors.push(s("5"));
+    }
+    let merged = main
+        .checkin(&mut history, Checkin::default(), Forks::default())
         .unwrap();
-    assert_eq!(history.merge_kind(&merged, "5"), MergeKind::Ancestor);
+    assert_eq!(history.get("3").unwrap().checkouts, 0);
+    assert_eq!(history.merge_kind(&merged, "5"), Ok(MergeKind::Ancestor));
     assert_eq!(history.get(&merged).unwrap().predecessors, [s("3"), s("5")]);
     // An activity selecting 2, 4 and 5 has 5 as its latest version; one
     // selecting 3 and 4 has two.
@@ -276,4 +303,32 @@ fn merging() {
         history.checkout("9", false),
         Err(c::MUST_SELECT_VERSION_IN_HISTORY)
     );
+}
+
+#[test]
+fn large_histories_merge_quickly() {
+    // Two branches of 5 000 versions each from the root: the old
+    // algorithms took time cubic in the history here.
+    const N: usize = 5_000;
+    let mut history = VersionHistory::new();
+    let mut a = CheckState::CheckedIn(s("1"));
+    let mut b = CheckState::CheckedIn(s("1"));
+    for _ in 0..N {
+        a.checkout(&mut history, true).unwrap();
+        a.checkin(&mut history, Checkin::default(), Forks::default())
+            .unwrap();
+        b.checkout(&mut history, true).unwrap();
+        b.checkin(&mut history, Checkin::default(), Forks::default())
+            .unwrap();
+    }
+    assert_eq!(
+        history.merge_kind(a.version(), b.version()),
+        Ok(MergeKind::Conflict(s("1")))
+    );
+    assert_eq!(
+        history.merge_kind(a.version(), "1"),
+        Ok(MergeKind::Ancestor)
+    );
+    let selected: Vec<String> = history.versions().iter().map(|v| v.name.clone()).collect();
+    assert_eq!(history.latest_in(&selected), [a.version(), b.version()]);
 }
