@@ -44,8 +44,9 @@ type Allow = Arc<dyn Fn(SocketAddr) -> bool + Send + Sync>;
 /// [`Builder::extended_connect`](super::Builder::extended_connect), an
 /// `h2c` extended `CONNECT`, must match the proxy's [`Template`]: one that
 /// breaks §3.2 or §3.3 gets 400, one outside the template 404 (§4.2).
-/// Once a request is accepted, the proxy sends 100 (Continue) (§4.3),
-/// resolves a DNS name within 10 seconds, keeps the addresses that
+/// Once a request is accepted, the proxy sends 100 (Continue) (§4.3)
+/// unless [`send_continue`](Self::send_continue) turned it off, resolves
+/// a DNS name within 10 seconds, keeps the addresses that
 /// [`allow`](Self::allow) accepts (an IPv4-mapped IPv6 address is checked
 /// and used as the IPv4 address it maps), and opens the TCP connection
 /// before it answers (§3), within [`connect_timeout`](Self::connect_timeout)
@@ -101,6 +102,7 @@ pub struct TcpProxy<S> {
     allow: Allow,
     connect_timeout: Duration,
     idle_timeout: Option<Duration>,
+    send_continue: bool,
     inner: S,
 }
 
@@ -111,6 +113,7 @@ impl<S: fmt::Debug> fmt::Debug for TcpProxy<S> {
             .field("name", &self.name)
             .field("connect_timeout", &self.connect_timeout)
             .field("idle_timeout", &self.idle_timeout)
+            .field("send_continue", &self.send_continue)
             .field("inner", &self.inner)
             .finish_non_exhaustive()
     }
@@ -120,8 +123,8 @@ impl<S> TcpProxy<S> {
     /// Serves CONNECT-TCP requests that match `template`, and passes every
     /// other request to `inner`. By default every destination but
     /// unspecified, multicast, broadcast, loopback and link-local
-    /// addresses is allowed, connecting may take 30 seconds, and tunnels
-    /// have no idle timeout.
+    /// addresses is allowed, connecting may take 30 seconds, tunnels have
+    /// no idle timeout, and accepted requests get 100 (Continue).
     pub fn new(template: Template, inner: S) -> Self {
         let name = template
             .authority()
@@ -135,6 +138,7 @@ impl<S> TcpProxy<S> {
             allow: Arc::new(|address: SocketAddr| !is_local(address.ip())),
             connect_timeout: CONNECT_TIMEOUT,
             idle_timeout: None,
+            send_continue: true,
             inner,
         }
     }
@@ -171,6 +175,16 @@ impl<S> TcpProxy<S> {
         self
     }
 
+    /// Whether an accepted request gets 100 (Continue) before the TCP
+    /// connection is open, as §4.3 recommends: `true` by default. Turn it
+    /// off behind a gateway that takes a 100 response to a request
+    /// without `Expect: 100-continue` for the final response, such as
+    /// nginx 1.31, which then never passes the upgrade on.
+    pub fn send_continue(mut self, send: bool) -> Self {
+        self.send_continue = send;
+        self
+    }
+
     /// The wrapped service.
     pub fn into_inner(self) -> S {
         self.inner
@@ -190,6 +204,7 @@ impl<S: Service> Service for TcpProxy<S> {
             allow: Arc::clone(&self.allow),
             connect_timeout: self.connect_timeout,
             idle_timeout: self.idle_timeout,
+            send_continue: self.send_continue,
         };
         async move {
             match route {
@@ -207,6 +222,7 @@ struct Proxy {
     allow: Allow,
     connect_timeout: Duration,
     idle_timeout: Option<Duration>,
+    send_continue: bool,
 }
 
 impl Proxy {
@@ -224,7 +240,9 @@ impl Proxy {
                 return refuse(status, member, version);
             }
         };
-        if let Some(informational) = Informational::for_request(&request) {
+        if self.send_continue
+            && let Some(informational) = Informational::for_request(&request)
+        {
             // Advisory: a failure is ignored.
             let _ = informational.send_continue().await;
         }

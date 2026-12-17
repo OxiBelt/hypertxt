@@ -339,9 +339,8 @@ async fn unknown_names_are_reported() {
     assert_eq!(status.members()[0].error(), Some(ErrorType::DnsError));
 }
 
-#[tokio::test]
-async fn success_responses_carry_proxy_status() {
-    let template = start().await;
+/// The heads a raw HTTP/1.1 CONNECT-TCP request gets, up to the 101.
+async fn upgrade_heads(template: &Template) -> String {
     let echo = echo_peer().await;
     let uri = template.expand(&target(echo)).unwrap();
     let mut tcp = TcpStream::connect(template.authority().as_str())
@@ -354,17 +353,24 @@ async fn success_responses_carry_proxy_status() {
         template.authority().as_str()
     );
     tcp.write_all(request.as_bytes()).await.unwrap();
-    // Two heads: 100 (Continue), then 101.
     let mut head = Vec::new();
     let mut byte = [0; 1];
-    while head.windows(4).filter(|w| w == b"\r\n\r\n").count() < 2 {
+    loop {
         tokio::time::timeout(LIMIT, tcp.read_exact(&mut byte))
             .await
             .unwrap()
             .unwrap();
         head.push(byte[0]);
+        let text = String::from_utf8_lossy(&head).to_ascii_lowercase();
+        if text.ends_with("\r\n\r\n") && text.contains(" 101 ") {
+            return text;
+        }
     }
-    let text = String::from_utf8_lossy(&head).to_ascii_lowercase();
+}
+
+#[tokio::test]
+async fn success_responses_carry_proxy_status() {
+    let text = upgrade_heads(&start().await).await;
     // 100 (Continue) once the request is accepted, then 101 (§4.3).
     assert!(text.starts_with("http/1.1 100 continue\r\n\r\n"), "{text}");
     assert!(
@@ -373,6 +379,21 @@ async fn success_responses_carry_proxy_status() {
     );
     assert!(text.contains("upgrade: connect-tcp\r\n"), "{text}");
     assert!(text.contains("proxy-status: proxy.test"), "{text}");
+}
+
+#[tokio::test]
+async fn continue_can_be_turned_off() {
+    let template = start_proxy(Server::builder(), |proxy| {
+        proxy
+            .allow(|addr| addr.ip().is_loopback() && addr.is_ipv4())
+            .send_continue(false)
+    })
+    .await;
+    let text = upgrade_heads(&template).await;
+    assert!(
+        text.starts_with("http/1.1 101 switching protocols\r\n"),
+        "{text}"
+    );
 }
 
 #[tokio::test]
