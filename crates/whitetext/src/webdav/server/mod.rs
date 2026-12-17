@@ -95,7 +95,8 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// `DAV:href`s in property values that the report expands are resolved
 /// against the request URI; those of other servers, and paths the server
 /// refuses, are reported as not found, and an expansion that would read
-/// more than 100 000 properties in all gets 507 (Insufficient Storage).
+/// more than 100 000 properties, or copy more than 16 MiB of property
+/// values, in all gets 507 (Insufficient Storage).
 ///
 /// With the `webdav-prefer` feature the server applies the preferences of
 /// RFC 8144: `return=minimal` leaves the 404 propstats out of `PROPFIND`

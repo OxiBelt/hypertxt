@@ -7,7 +7,7 @@ use whitetext_core::uri::Reference;
 use whitetext_core::webdav::report::{
     EXPAND_PROPERTY, ExpandProperty, PropertySource, SUPPORTED_REPORT, parse_request,
 };
-use whitetext_core::webdav::xml::Name;
+use whitetext_core::webdav::xml::{Element, Name, Node};
 use whitetext_core::webdav::{
     Condition, Depth, MultiStatus, Outcome, PropFind, PropStat, SimpleRef,
 };
@@ -22,6 +22,12 @@ use crate::{Body, HeaderName, Response, StatusCode};
 /// ones included, plus one for each resource read: shared out evenly
 /// among the resources of a `Depth: 1` request.
 const EXPAND_BUDGET: usize = 100_000;
+
+/// How large the property values an expand-property answer copies may be
+/// in all, in bytes of names and text: a value that names a resource many
+/// times is copied for each, so the number of reads alone does not bound
+/// the answer.
+const EXPAND_MAX_OUTPUT: usize = 16 * 1024 * 1024;
 
 impl Inner {
     /// `REPORT`: the expand-property report of the request's resource and,
@@ -74,16 +80,18 @@ impl Inner {
         let answer = tokio::task::spawn_blocking(move || {
             let mut source = Source::new(&inner, authority.as_deref(), &base);
             let share = (EXPAND_BUDGET / hrefs.len().max(1)).max(1);
-            hrefs
+            let responses = hrefs
                 .iter()
                 .map(|href| request.expand(href, &mut source, share))
-                .collect::<Result<Vec<_>, _>>()
+                .collect::<Result<Vec<_>, _>>();
+            (responses, source.output > EXPAND_MAX_OUTPUT)
         })
         .await;
         let responses = match answer {
-            Ok(Ok(responses)) => responses,
+            Ok((_, true)) => return Err(status(StatusCode::INSUFFICIENT_STORAGE)),
+            Ok((Ok(responses), false)) => responses,
             // Too much to build in memory.
-            Ok(Err(_)) => return Err(status(StatusCode::INSUFFICIENT_STORAGE)),
+            Ok((Err(_), false)) => return Err(status(StatusCode::INSUFFICIENT_STORAGE)),
             Err(_) => return Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
         };
         let mut answer = MultiStatus {
@@ -127,6 +135,9 @@ struct Source<'a> {
     authority: String,
     /// Computed when first needed, on this blocking thread.
     costly: Costly,
+    /// The size of the property values read so far, as [`size`] counts
+    /// it; once past [`EXPAND_MAX_OUTPUT`], nothing more is read.
+    output: usize,
 }
 
 impl<'a> Source<'a> {
@@ -138,6 +149,7 @@ impl<'a> Source<'a> {
             base,
             authority,
             costly: Costly::default(),
+            output: 0,
         }
     }
 
@@ -155,6 +167,9 @@ impl<'a> Source<'a> {
 
 impl PropertySource for Source<'_> {
     fn properties(&mut self, href: &str, names: &[Name]) -> Option<Vec<PropStat>> {
+        if self.output > EXPAND_MAX_OUTPUT {
+            return None;
+        }
         let path = self.resolve(href)?;
         let metadata = self.inner.metadata_blocking(&path)?;
         let request = PropFind::Prop(names.to_vec());
@@ -162,8 +177,29 @@ impl PropertySource for Source<'_> {
             .inner
             .describe(&path, &metadata, &request, &self.costly);
         match response.outcome {
-            Outcome::PropStat(propstats) => Some(propstats),
+            Outcome::PropStat(propstats) => {
+                let read: usize = propstats.iter().flat_map(|p| &p.properties).map(size).sum();
+                self.output = self.output.saturating_add(read);
+                Some(propstats)
+            }
             Outcome::Status(_) => None,
         }
     }
+}
+
+/// The size of `element`: the bytes of its names and text, plus a few for
+/// each node, so that empty elements count too.
+fn size(element: &Element) -> usize {
+    let mut total = 0usize;
+    let mut pending = vec![element];
+    while let Some(element) = pending.pop() {
+        total = total.saturating_add(element.name.local.len() + 8);
+        for node in &element.children {
+            match node {
+                Node::Element(child) => pending.push(child),
+                Node::Text(text) => total = total.saturating_add(text.len()),
+            }
+        }
+    }
+    total
 }
