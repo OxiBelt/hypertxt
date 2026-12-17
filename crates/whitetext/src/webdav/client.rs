@@ -16,6 +16,8 @@ mod quota;
 #[cfg(feature = "webdav-redirectref")]
 mod redirectref;
 mod report;
+#[cfg(feature = "webdav-search")]
+mod search;
 
 use std::fmt;
 

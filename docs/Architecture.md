@@ -757,6 +757,7 @@ and share the client's request and response handling:
 | `webdav-quota` | `quota`: `Quota` from the two properties, `None` without `DAV:quota-used-bytes` |
 | `webdav-ordering` | `ordering_type`, `mkcol_ordered` (`Ordering-Type` and `Position`), `orderpatch` (207 refusals as `DavError::Partial`), `copy_to_position`, `move_to_position`; ordering types and segments are checked before sending |
 | `webdav-redirectref` | `mkredirectref`, `update_redirectref` (illegal targets refused before sending), `redirect_target` (read with `Apply-To-Redirect-Ref: T`), `apply_to_redirect_refs` (a client whose every request carries that field, for `DELETE`, `MOVE`, `LOCK` and the rest on references) |
+| `webdav-search` | `search_grammars` (`DASL`), `supported_query_grammars`, `search` (any grammar element), `basic_search`, `query_schema` |
 
 ## Caching extensions
 
