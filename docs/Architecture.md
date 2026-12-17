@@ -755,6 +755,7 @@ and share the client's request and response handling:
 | `webdav-mkcol` | `mkcol_extended`; a refusal with a `DAV:mkcol-response` body becomes `DavError::Properties` (status and propstats), and the shared request path also serves CalDAV's `MKCALENDAR` |
 | `webdav-add-member` | `add_member_uri` (`DAV:add-member`, resolved), `post_member` (`Slug` encoded, `Location` resolved), `add_member` (both) |
 | `webdav-quota` | `quota`: `Quota` from the two properties, `None` without `DAV:quota-used-bytes` |
+| `webdav-ordering` | `ordering_type`, `mkcol_ordered` (`Ordering-Type` and `Position`), `orderpatch` (207 refusals as `DavError::Partial`), `copy_to_position`, `move_to_position`; ordering types and segments are checked before sending |
 
 ## Caching extensions
 

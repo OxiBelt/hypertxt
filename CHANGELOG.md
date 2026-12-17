@@ -6,6 +6,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`webdav-ordering`, with `h1`): `DavClient::ordering_type`,
+  `mkcol_ordered`, `orderpatch`, `copy_to_position` and
+  `move_to_position` for ordered collections (RFC 3648).
 - `whitetext` (with `h1`): `DavClient::mkcol_extended` (`webdav-mkcol`,
   RFC 5689), with the new `DavError::Properties` for refusals that list
   the properties; `add_member_uri`, `post_member` and `add_member`

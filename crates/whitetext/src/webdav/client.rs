@@ -7,6 +7,8 @@
 mod add_member;
 #[cfg(feature = "webdav-mkcol")]
 mod mkcol;
+#[cfg(feature = "webdav-ordering")]
+mod ordering;
 #[cfg(feature = "webdav-prefer")]
 mod prefer;
 #[cfg(feature = "webdav-quota")]
@@ -324,12 +326,12 @@ impl DavClient {
             return Err(DavError::Invalid("COPY depth"));
         }
         self.transfer(
+            if_headers(condition)?,
             Method::COPY,
             uri,
             destination,
             Some(depth),
             overwrite,
-            condition,
         )
         .await
     }
@@ -342,8 +344,15 @@ impl DavClient {
         overwrite: bool,
         condition: Option<&IfHeader>,
     ) -> Result<Transfer, DavError> {
-        self.transfer(Method::MOVE, uri, destination, None, overwrite, condition)
-            .await
+        self.transfer(
+            if_headers(condition)?,
+            Method::MOVE,
+            uri,
+            destination,
+            None,
+            overwrite,
+        )
+        .await
     }
 
     /// `LOCK` (RFC 4918 §9.10): asks for a new lock of `depth` (0 or
@@ -471,16 +480,17 @@ impl DavClient {
         Ok(created_or_replaced(&response))
     }
 
+    /// `COPY` or `MOVE` with the fields `headers` and those of the
+    /// transfer.
     async fn transfer(
         &self,
+        mut headers: HeaderMap,
         method: Method,
         uri: &str,
         destination: &str,
         depth: Option<Depth>,
         overwrite: bool,
-        condition: Option<&IfHeader>,
     ) -> Result<Transfer, DavError> {
-        let mut headers = if_headers(condition)?;
         let destination = parse_destination(destination.as_bytes())
             .map_err(|_| DavError::Invalid("destination"))?;
         headers.insert(

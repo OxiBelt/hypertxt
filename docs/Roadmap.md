@@ -192,7 +192,7 @@ idempotence of the methods).
 | Extended `MKCOL` | RFC 5689 | Done (sans-I/O, client) |
 | `POST` to collections | RFC 5995 | Done (sans-I/O, client) |
 | Quotas | RFC 4331 | Done (sans-I/O, client) |
-| Ordered collections | RFC 3648 | Sans-I/O done |
+| Ordered collections | RFC 3648 | Done (sans-I/O, client) |
 | Redirect references | RFC 4437 | Sans-I/O done |
 | `SEARCH` | RFC 5323 | Sans-I/O done |
 | Access control | RFC 3744 | Sans-I/O done |
