@@ -87,9 +87,10 @@ struct Entry {
 /// and that differs between runs of a server that forgets the log, such
 /// as `http://example.com/sync/<random>/`, so that tokens of an earlier
 /// run are refused. A collection's token is the revision of the latest
-/// change at any depth below it, so it stays the same while nothing below
-/// it changes, as an `If` state token needs (§5), unless the log forgets
-/// changes (below).
+/// change at any depth below it, or of the latest removal of the
+/// collection or one above it, if later; so it stays the same while
+/// nothing below it changes, as an `If` state token needs (§5), unless
+/// the log forgets changes (below).
 ///
 /// The log keeps one entry per path, at most `max_changes`; when there
 /// are more, it forgets the oldest and refuses tokens older than them
@@ -97,7 +98,9 @@ struct Entry {
 /// collection none of whose remaining changes are below it then gets the
 /// token of the oldest kept state, so its earlier token stops matching,
 /// even though nothing below it changed. Finding a token takes time
-/// linear in the changes kept since the collection's last change.
+/// linear in the changes kept since the collection's last change, and a
+/// report time linear in the changes kept since its token, whatever its
+/// limit.
 ///
 /// When a collection was removed after a token, the token is refused for
 /// that collection and the collections below it, and for a level infinite
