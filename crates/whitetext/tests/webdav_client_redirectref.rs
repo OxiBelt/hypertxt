@@ -106,7 +106,9 @@ async fn redirect_target_applies_to_the_reference() {
         </D:response></D:multistatus>"#,
     );
     let found = dav.redirect_target(&format!("{base}/ref")).await.unwrap();
-    assert_eq!(found, Some(("/target/".to_owned(), Lifetime::Permanent)));
+    let found = found.unwrap();
+    assert_eq!(found.target, "/target/");
+    assert_eq!(found.lifetime, Lifetime::Permanent);
     let seen = script.last();
     assert_eq!(seen.method, Method::PROPFIND);
     assert_eq!(seen.field("apply-to-redirect-ref"), Some("T"));
@@ -127,7 +129,11 @@ async fn redirect_target_applies_to_the_reference() {
         </D:response></D:multistatus>"#,
     );
     let found = dav.redirect_target(&format!("{base}/ref")).await.unwrap();
-    assert_eq!(found, Some(("t".to_owned(), Lifetime::Temporary)));
+    let found = found.unwrap();
+    assert_eq!(
+        (found.target.as_str(), found.lifetime),
+        ("t", Lifetime::Temporary)
+    );
 
     script.answer(
         207,
