@@ -123,6 +123,8 @@ webdav = ["whitetext-core/webdav", "tokio/fs"]
 icalendar = ["whitetext-core/icalendar"]
 # Collection synchronization for WebDAV (RFC 6578): `whitetext::webdav_sync`.
 webdav-sync = ["webdav", "whitetext-core/webdav-sync"]
+# Calendaring extensions to WebDAV, CalDAV (RFC 4791): `whitetext::caldav`.
+caldav = ["webdav", "icalendar", "whitetext-core/caldav"]
 # PATCH (RFC 5789): `whitetext::patch`.
 patch = ["whitetext-core/patch"]
 # Early data (RFC 8470): `whitetext::early_data` and, with `h1`,

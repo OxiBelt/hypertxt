@@ -6,6 +6,16 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: CalDAV (RFC 4791) in the `caldav` module and the
+  `caldav` feature (passed on by `whitetext`, enables `webdav` and
+  `icalendar`), its protocol elements without I/O: `Method::MKCALENDAR`,
+  the `CALDAV:` names, the collection and principal properties with typed
+  values, the preconditions (with `SupportedFilter`), the `MKCALENDAR`,
+  `calendar-query`, `calendar-multiget` and `free-busy-query` bodies with
+  the `calendar-data` a request asks for, query `Filter`s whose invalid
+  forms are reported as `valid-filter` apart from malformed XML, the
+  calendar data of responses, and `validate_object` for the rules of
+  §4.1. Filter evaluation and calendar data shaping are not there yet.
 - `whitetext-core`: the iCalendar data format (RFC 5545) in the `icalendar`
   module and the `icalendar` feature (passed on by `whitetext`): components
   and properties parsed from content lines (unfolding, also inside UTF-8

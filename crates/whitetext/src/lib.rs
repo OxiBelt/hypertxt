@@ -87,7 +87,9 @@
 //! WebDAV (RFC 4918, RFC 5842), with a client on `client::Client` and a
 //! file system server; `webdav-sync` adds `whitetext::webdav_sync`,
 //! collection synchronization (RFC 6578); `icalendar` adds
-//! `whitetext::icalendar`, the iCalendar format (RFC 5545); `patch` adds
+//! `whitetext::icalendar`, the iCalendar format (RFC 5545);
+//! `caldav` adds `whitetext::caldav`, the protocol elements of
+//! CalDAV (RFC 4791), with `webdav` and `icalendar`; `patch` adds
 //! `whitetext::patch` (RFC 5789); `early-data` adds
 //! `whitetext::early_data` (RFC 8470) and a
 //! server wrapper that answers 425 (Too Early); `delta` adds

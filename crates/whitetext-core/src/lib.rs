@@ -61,6 +61,7 @@
 //! | `icalendar` | [`icalendar`] | The iCalendar data format (RFC 5545) |
 //! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
 //! | `webdav-sync` | [`webdav_sync`] | Collection synchronization for WebDAV (RFC 6578); enables `webdav` |
+//! | `caldav` | [`caldav`] | Calendaring extensions to WebDAV, CalDAV (RFC 4791); enables `webdav` and `icalendar` |
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
@@ -132,6 +133,8 @@ pub mod bhttp;
 pub mod cache;
 #[cfg(feature = "cache-status")]
 pub mod cache_status;
+#[cfg(feature = "caldav")]
+pub mod caldav;
 #[cfg(feature = "capsule")]
 pub mod capsule;
 #[cfg(feature = "cdn-loop")]
