@@ -291,7 +291,7 @@ fn members_of_a_removed_collection_go_without_saying() {
     let start = log.token("/");
     log.changed("/cal/sub/x.ics");
     log.removed("/cal/sub/y.ics");
-    log.removed("/cal/sub");
+    log.collection_removed("/cal/sub");
     log.changed("/cal/z.ics");
     let all = log
         .since("/cal", &start, SyncLevel::Infinite, None)
@@ -303,20 +303,89 @@ fn members_of_a_removed_collection_go_without_saying() {
             ("/cal/z.ics", Change::Changed)
         ]
     );
-    // Mapped again: its members are reported once more.
+    let one = log.since("/cal", &start, SyncLevel::One, None).unwrap();
+    assert_eq!(paths(&one), paths(&all));
+    // Mapped again: level infinite cannot tell what the old one held,
+    // level 1 reports it changed.
     log.changed("/cal/sub");
-    let all = log
-        .since("/cal", &start, SyncLevel::Infinite, None)
-        .unwrap();
     assert_eq!(
-        paths(&all),
+        log.since("/cal", &start, SyncLevel::Infinite, None),
+        Err(InvalidToken)
+    );
+    let one = log.since("/cal", &start, SyncLevel::One, None).unwrap();
+    assert_eq!(
+        paths(&one),
         [
-            ("/cal/sub/x.ics", Change::Changed),
-            ("/cal/sub/y.ics", Change::Removed),
             ("/cal/z.ics", Change::Changed),
-            ("/cal/sub", Change::Changed),
+            ("/cal/sub", Change::Changed)
         ]
     );
+    // A token from after the removal still works.
+    let after = log.token("/cal");
+    log.changed("/cal/sub/w.ics");
+    let all = log
+        .since("/cal", &after, SyncLevel::Infinite, None)
+        .unwrap();
+    assert_eq!(paths(&all), [("/cal/sub/w.ics", Change::Changed)]);
+}
+
+#[test]
+fn a_token_of_a_removed_collection_is_refused() {
+    let mut log = SyncLog::new("t:", 100);
+    log.changed("/c");
+    log.changed("/c/x");
+    let token = log.token("/c/");
+    log.collection_removed("/c");
+    log.changed("/c");
+    for collection in ["/c", "/c/"] {
+        assert_eq!(
+            log.since(collection, &token, SyncLevel::One, None),
+            Err(InvalidToken)
+        );
+    }
+    // Below a removed collection too.
+    let mut log = SyncLog::new("t:", 100);
+    log.changed("/p/c/d/x");
+    let token = log.token("/p/c/d");
+    log.collection_removed("/p");
+    log.changed("/p");
+    assert_eq!(
+        log.since("/p/c/d", &token, SyncLevel::One, None),
+        Err(InvalidToken)
+    );
+    // The parent of a removed collection still has its changes.
+    let mut log = SyncLog::new("t:", 100);
+    log.changed("/p/c/x");
+    let token = log.token("/p");
+    log.collection_removed("/p/c");
+    let changes = log.since("/p/", &token, SyncLevel::One, None).unwrap();
+    assert_eq!(paths(&changes), [("/p/c", Change::Removed)]);
+}
+
+#[test]
+fn trailing_slashes_name_the_same_collection() {
+    let mut log = SyncLog::new("t:", 100);
+    let start = log.token("/a/");
+    log.changed("/a/x");
+    log.changed("/a/y/");
+    assert_eq!(log.token("/a/"), log.token("/a"));
+    let changes = log.since("/a/", &start, SyncLevel::One, None).unwrap();
+    assert_eq!(
+        paths(&changes),
+        [("/a/x", Change::Changed), ("/a/y", Change::Changed)]
+    );
+    assert_eq!(log.token("//"), log.token("/"));
+}
+
+#[test]
+fn a_zero_limit_still_moves_on() {
+    let mut log = SyncLog::new("t:", 100);
+    let start = log.token("/");
+    log.changed("/a");
+    log.changed("/b");
+    let first = log.since("/", &start, SyncLevel::One, Some(0)).unwrap();
+    assert_eq!(paths(&first), [("/a", Change::Changed)]);
+    assert!(first.truncated);
 }
 
 #[test]

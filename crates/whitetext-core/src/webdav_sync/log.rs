@@ -61,6 +61,9 @@ impl core::error::Error for InvalidToken {}
 struct Entry {
     revision: u64,
     change: Change,
+    /// The revision at which the path was last unmapped as a collection,
+    /// if the log knows of it; it is kept when the path is mapped again.
+    collection_removed: Option<u64>,
 }
 
 /// The latest change of each member path, numbered by a revision counter,
@@ -68,12 +71,15 @@ struct Entry {
 /// `DAV:sync-token` property (RFC 6578 §3.2, §4).
 ///
 /// The server records every member URL it maps, changes or unmaps, in
-/// every collection that supports synchronization: a `PUT`, a `MOVE`
-/// (the source removed, the destination changed), and for a removed
-/// collection only the collection itself (§3.5.2). Paths are strings of
-/// `/`-separated segments that start with `/` and have no trailing `/`,
-/// the root being `/`; the server spells each one the same way every
-/// time, as it does in hrefs.
+/// every collection that supports synchronization: a `PUT` changes one
+/// path; a `MOVE` removes the source and changes the destination and,
+/// for a collection, every member below the destination, as a `COPY` or
+/// `BIND` of a collection does (§3.5.1); a removed collection is recorded
+/// with [`collection_removed`](Self::collection_removed) alone, its
+/// members going with it (§3.5.2). Paths are strings of `/`-separated
+/// segments that start with `/`, the root being `/`; a trailing `/` is
+/// ignored, so collections may be named as in their URLs. The server
+/// spells each path the same way every time, as it does in hrefs.
 ///
 /// A token is the `base` given to [`new`](Self::new) followed by a
 /// revision number. Pick a base that makes the result a URI (RFC 6578 §4)
@@ -81,11 +87,22 @@ struct Entry {
 /// as `http://example.com/sync/<random>/`, so that tokens of an earlier
 /// run are refused. A collection's token is the revision of the latest
 /// change at any depth below it, so it stays the same while nothing below
-/// it changes, as an `If` state token needs (§5).
+/// it changes, as an `If` state token needs (§5), unless the log forgets
+/// changes (below).
 ///
 /// The log keeps one entry per path, at most `max_changes`; when there
 /// are more, it forgets the oldest and refuses tokens older than them
-/// (the `DAV:valid-sync-token` precondition), as §3.2 permits.
+/// (the `DAV:valid-sync-token` precondition), as §3.2 permits. A
+/// collection none of whose remaining changes are below it then gets the
+/// token of the oldest kept state, so its earlier token stops matching,
+/// even though nothing below it changed. Finding a token takes time
+/// linear in the changes kept since the collection's last change.
+///
+/// When a collection was removed after a token, the token is refused for
+/// that collection and the collections below it, and for a level infinite
+/// report on a collection above it that was mapped again since: the log
+/// cannot list what the earlier collection held, so the client starts
+/// over.
 #[derive(Clone, Debug)]
 pub struct SyncLog {
     base: String,
@@ -113,26 +130,38 @@ impl SyncLog {
         }
     }
 
+    /// Records that `path`, which is not a collection, was unmapped.
+    pub fn removed(&mut self, path: &str) {
+        self.record(path, Change::Removed, false);
+    }
+
+    /// Records that the collection `path` was unmapped, with its members,
+    /// which need no record of their own (RFC 6578 §3.5.2).
+    pub fn collection_removed(&mut self, path: &str) {
+        self.record(path, Change::Removed, true);
+    }
+
     /// Records that `path` was mapped or its resource changed.
     pub fn changed(&mut self, path: &str) {
-        self.record(path, Change::Changed);
+        self.record(path, Change::Changed, false);
     }
 
-    /// Records that `path` was unmapped. For a collection, record the
-    /// collection only: its members go with it (RFC 6578 §3.5.2).
-    pub fn removed(&mut self, path: &str) {
-        self.record(path, Change::Removed);
-    }
-
-    fn record(&mut self, path: &str, change: Change) {
+    fn record(&mut self, path: &str, change: Change, collection: bool) {
+        let path = normalize(path);
+        // 2^64 changes cannot happen; were the counter to stop, a revision
+        // would name two states.
         self.revision = self.revision.saturating_add(1);
-        let entry = Entry {
+        let mut entry = Entry {
             revision: self.revision,
             change,
+            collection_removed: collection.then_some(self.revision),
         };
         match self.latest.get_mut(path) {
             Some(old) => {
                 self.order.remove(&old.revision);
+                if !collection {
+                    entry.collection_removed = old.collection_removed;
+                }
                 *old = entry;
             }
             None => {
@@ -152,7 +181,7 @@ impl SyncLog {
     /// The current token of `collection`: the `DAV:sync-token` property,
     /// and what a report on it brings the client to.
     pub fn token(&self, collection: &str) -> String {
-        self.token_of(self.last_revision(collection))
+        self.token_of(self.last_revision(normalize(collection)))
     }
 
     /// The revision of the latest change below `collection`, or the
@@ -186,7 +215,8 @@ impl SyncLog {
     }
 
     /// The members of `collection` that changed since `token`, at `level`
-    /// (RFC 6578 §3.5), at most `limit` of them (§3.6).
+    /// (RFC 6578 §3.5), at most `limit` of them (§3.6); a limit of 0
+    /// counts as 1, so that paging moves on.
     ///
     /// With level 1 these are the internal members; with level infinite
     /// all members, except those below a removed collection, whose
@@ -208,12 +238,16 @@ impl SyncLog {
         level: SyncLevel,
         limit: Option<usize>,
     ) -> Result<Changes, InvalidToken> {
+        let collection = normalize(collection);
         let from = self.revision_of(token)?;
+        if self.collection_gone(collection, from) {
+            return Err(InvalidToken);
+        }
         let in_scope = |path: &str| match level {
             SyncLevel::One => path != collection && parent(path) == collection,
             SyncLevel::Infinite => is_descendant(path, collection),
         };
-        let limit = limit.unwrap_or(usize::MAX);
+        let limit = limit.unwrap_or(usize::MAX).max(1);
         let mut members = Vec::new();
         let mut last = from;
         let mut truncated = false;
@@ -221,11 +255,19 @@ impl SyncLog {
             if !in_scope(path) || self.below_removed(path, collection) {
                 continue;
             }
+            let change = self.latest.get(path).map_or(Change::Removed, |e| e.change);
+            if level == SyncLevel::Infinite
+                && change == Change::Changed
+                && self.removed_after(path, from)
+            {
+                // A collection below was removed and mapped again: what
+                // the earlier one held is unknown.
+                return Err(InvalidToken);
+            }
             if members.len() == limit {
                 truncated = true;
                 break;
             }
-            let change = self.latest.get(path).map_or(Change::Removed, |e| e.change);
             members.push(Member {
                 path: path.clone(),
                 change,
@@ -244,6 +286,29 @@ impl SyncLog {
         })
     }
 
+    /// Whether `path` was unmapped as a collection after `from`.
+    fn removed_after(&self, path: &str, from: u64) -> bool {
+        self.latest
+            .get(path)
+            .and_then(|e| e.collection_removed)
+            .is_some_and(|at| at > from)
+    }
+
+    /// Whether `collection` or a collection above it was unmapped after
+    /// `from`, so that a token from then names another collection.
+    fn collection_gone(&self, collection: &str, from: u64) -> bool {
+        let mut current = collection;
+        loop {
+            if self.removed_after(current, from) {
+                return true;
+            }
+            if current == "/" {
+                return false;
+            }
+            current = parent(current);
+        }
+    }
+
     /// Whether a collection between `collection` (exclusive) and `path`
     /// (exclusive) was removed and not mapped again since.
     fn below_removed(&self, path: &str, collection: &str) -> bool {
@@ -260,6 +325,12 @@ impl SyncLog {
         }
         false
     }
+}
+
+/// `path` without a trailing `/`, except for the root.
+fn normalize(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() { "/" } else { trimmed }
 }
 
 /// The parent collection of `path`; the root is its own parent.

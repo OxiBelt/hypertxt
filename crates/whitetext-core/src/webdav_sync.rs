@@ -10,9 +10,12 @@
 //!
 //! The report is sent with the `REPORT` method (RFC 3253 §3.6) and
 //! `Depth: 0`; other depths are refused with 400 (Bad Request) (RFC 6578
-//! §3.3). A sync token is also a state token for the `If` field (§5): a
-//! request that names a collection's current token in a `Resource_Tag`
-//! list only proceeds if nothing below the collection changed.
+//! §3.2), except that a request without `DAV:sync-level` may carry its
+//! level in `Depth`, as drafts of RFC 6578 had it (Appendix A).
+//!
+//! A sync token is also a state token for the `If` field (§5): a request
+//! that names a collection's current token in a `Resource_Tag` list only
+//! proceeds if nothing below the collection changed.
 
 mod log;
 mod report;
