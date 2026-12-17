@@ -66,19 +66,34 @@ pub fn add_member_from_error(error: &Element) -> Option<String> {
 /// A path segment for a member from decoded `Slug` text: the text with
 /// surrounding whitespace removed, percent-encoded so that it is one
 /// segment (`/` included). Returns `None` for text that is empty, `.` or
-/// `..`, or holds control characters. A server still applies its own
+/// `..`, or holds control characters (Unicode `Cc`), line or paragraph
+/// separators, or the bidirectional and zero-width format characters
+/// that can make a name display unlike what it is (such as U+202E). Other
+/// format characters pass, encoded. A server still applies its own
 /// naming rules, such as those of its file system, and picks another
 /// name when the segment is taken (RFC 5023 §9.7 leaves the name to the
 /// server).
 pub fn slug_segment(slug: &str) -> Option<String> {
     let slug = slug.trim();
-    if slug.is_empty() || slug == "." || slug == ".." || slug.chars().any(char::is_control) {
+    if slug.is_empty() || slug == "." || slug == ".." || slug.chars().any(is_hidden) {
         return None;
     }
     Some(crate::uri::percent::encode(
         slug.as_bytes(),
         &crate::uri::percent::PATH_SEGMENT,
     ))
+}
+
+/// Whether `c` is a control character or one that hides or reorders text.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
 }
 
 /// Decodes a `Slug` field value (RFC 5023 §9.7): text of printable ASCII
@@ -211,7 +226,19 @@ mod tests {
             Some("caf%C3%A9%20a%2Fb")
         );
         assert_eq!(slug_segment("..a").as_deref(), Some("..a"));
-        for bad in ["", "  ", ".", "..", " .. ", "a\0b", "a\ny", "\u{85}"] {
+        for bad in [
+            "",
+            "  ",
+            ".",
+            "..",
+            " .. ",
+            "a\0b",
+            "a\ny",
+            "\u{85}",
+            "a\u{202E}b",
+            "\u{2028}",
+            "\u{FEFF}a",
+        ] {
             assert_eq!(slug_segment(bad), None, "{bad:?}");
         }
     }

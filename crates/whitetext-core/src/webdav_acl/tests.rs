@@ -786,6 +786,14 @@ fn deny_all_fails_closed() {
         twice.leaves(&WRITE),
         [WRITE, WRITE_PROPERTIES, WRITE_CONTENT, BIND, UNBIND]
     );
+    // A name nested in itself: both finds give the outer node.
+    let nested = SupportedPrivilegeSet(alloc::vec![SupportedPrivilege::new(
+        custom.clone(),
+        "outer",
+        alloc::vec![SupportedPrivilege::new(custom.clone(), "inner", Vec::new())],
+    )]);
+    assert_eq!(nested.find(&custom).unwrap().description, "outer");
+    assert_eq!(nested.index().find(&custom).unwrap().description, "outer");
 }
 
 #[test]
@@ -820,4 +828,92 @@ fn large_acls_stay_fast() {
     let acl = Acl(aces);
     assert_eq!(acl.check(&[ALL], &wide, &user, &NOBODY), Access::Granted);
     assert_eq!(wide.leaves(&ALL).len(), 25_000);
+}
+
+#[test]
+fn current_user_privileges_match_checks() {
+    // Random ACLs over a tree with a duplicate and an unlisted privilege:
+    // the one-pass answer equals a check of each privilege.
+    let mut tree = SupportedPrivilegeSet::standard();
+    tree.0
+        .push(SupportedPrivilege::new(WRITE, "Write again", Vec::new()));
+    let names: Vec<Name> = alloc::vec![
+        ALL,
+        READ,
+        WRITE,
+        WRITE_CONTENT,
+        WRITE_PROPERTIES,
+        BIND,
+        UNBIND,
+        UNLOCK,
+        READ_ACL,
+        WRITE_ACL,
+        Name::new("urn:x", "unlisted"),
+    ];
+    let principals = [
+        Principal::All,
+        Principal::Href(String::from("/u")),
+        Principal::Unauthenticated,
+    ];
+    let user = Someone(Some(&["/u"]));
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    for _ in 0..2_000 {
+        let aces: Vec<Ace> = (0..next(6))
+            .map(|_| {
+                let privileges: Vec<Name> = (0..1 + next(3))
+                    .map(|_| names[next(names.len())].clone())
+                    .collect();
+                let principal = principals[next(principals.len())].clone();
+                if next(2) == 0 {
+                    Ace::grant(principal, privileges)
+                } else {
+                    Ace::deny(principal, privileges)
+                }
+            })
+            .collect();
+        let acl = Acl(aces);
+        let mut expected = Vec::new();
+        for privilege in tree.privileges() {
+            let name = &privilege.privilege;
+            if expected.contains(name) || tree.index().is_abstract(name) == Some(true) {
+                continue;
+            }
+            if acl.check(core::slice::from_ref(name), &tree, &user, &NOBODY) == Access::Granted {
+                expected.push(name.clone());
+            }
+        }
+        assert_eq!(
+            acl.current_user_privileges(&tree, &user, &NOBODY),
+            expected,
+            "{acl:?}"
+        );
+    }
+}
+
+#[test]
+fn current_user_privileges_stay_fast() {
+    // A wide tree and many ACEs naming many privileges each.
+    let leaves: Vec<Name> = (0..25_000)
+        .map(|i| Name::new("urn:x", alloc::format!("p{i}")))
+        .collect();
+    let wide = SupportedPrivilegeSet(alloc::vec![SupportedPrivilege::new(
+        ALL,
+        "All",
+        leaves
+            .iter()
+            .map(|name| SupportedPrivilege::new(name.clone(), "", Vec::new()))
+            .collect(),
+    )]);
+    let acl = Acl((0..200)
+        .map(|i| Ace::grant(Principal::All, leaves[i * 100..i * 100 + 125].to_vec()))
+        .collect());
+    let user = Someone(Some(&["/u"]));
+    let granted = acl.current_user_privileges(&wide, &user, &NOBODY);
+    assert_eq!(granted.len(), 20_025);
 }

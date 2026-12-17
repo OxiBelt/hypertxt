@@ -253,24 +253,36 @@ pub fn resolve_target(target: &str, base: &str) -> Option<String> {
 
 /// The location for a request URI whose leading part, up to and including
 /// a redirect reference, is replaced by `target` (an absolute URI), with
-/// `remainder`, the rest of the request path, appended to the target's
-/// path: before any query or fragment of `target`, with one `/` between
-/// them (RFC 4437 §11 drops a `/` that ends `target`).
+/// `remainder`, the rest of the request URI, concatenated (RFC 4437 §11).
+/// The remainder's path goes after the target's path with one `/`
+/// between them (a `/` that ends `target` is dropped before a remainder
+/// that starts with one). The remainder's query or fragment, if it has
+/// one, replaces the target's; otherwise the target's is kept.
 pub fn location_with_remainder(target: &str, remainder: &str) -> String {
-    let split = target.find(['?', '#']).unwrap_or(target.len());
-    let (path, tail) = target.split_at(split);
+    let split = |uri: &'_ str| -> (usize, bool) {
+        let at = uri.find(['?', '#']).unwrap_or(uri.len());
+        (at, at < uri.len())
+    };
+    let (target_at, _) = split(target);
+    let (remainder_at, remainder_has_tail) = split(remainder);
+    let (path, target_tail) = target.split_at(target_at);
+    let (more, remainder_tail) = remainder.split_at(remainder_at);
     let mut location = String::from(path);
-    if !remainder.is_empty() {
-        match (location.ends_with('/'), remainder.starts_with('/')) {
+    if !more.is_empty() {
+        match (location.ends_with('/'), more.starts_with('/')) {
             (true, true) => {
                 location.pop();
             }
             (false, false) => location.push('/'),
             _ => {}
         }
+        location.push_str(more);
     }
-    location.push_str(remainder);
-    location.push_str(tail);
+    location.push_str(if remainder_has_tail {
+        remainder_tail
+    } else {
+        target_tail
+    });
     location
 }
 
