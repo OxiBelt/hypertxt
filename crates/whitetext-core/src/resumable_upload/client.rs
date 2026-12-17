@@ -411,8 +411,11 @@ impl ClientUpload {
             return Next::Failed(failure);
         }
         if let Some(length) = upload_length(&head.headers) {
+            // A length below an offset is as inconsistent as a changed one.
+            let below = length < self.offset.max(offset);
             match self.length {
                 Some(known) if known != length => return Next::Failed(Failure::Inconsistent),
+                _ if below => return Next::Failed(Failure::Inconsistent),
                 _ => self.length = Some(length),
             }
         }

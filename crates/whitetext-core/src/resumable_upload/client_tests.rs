@@ -330,6 +330,29 @@ fn offset_retrieval_outcomes() {
         resumable().on_offset(&length),
         Next::Failed(Failure::Inconsistent)
     );
+    // A length below the offset is not recorded (found by fuzzing).
+    let mut upload = ClientUpload::new(None);
+    upload.creation_headers(&mut HeaderMap::new(), Some(0), false);
+    let created = response(
+        201,
+        &[
+            (HeaderName::LOCATION, "/upload/x"),
+            (HeaderName::UPLOAD_COMPLETE, "?0"),
+        ],
+    );
+    assert_eq!(upload.on_final(&created), Next::Append(0));
+    upload.append_headers(&mut HeaderMap::new(), Some(10), false);
+    let appended = response(204, &[(HeaderName::UPLOAD_COMPLETE, "?0")]);
+    assert_eq!(upload.on_final(&appended), Next::Append(10));
+    let short = response(
+        204,
+        &[
+            (HeaderName::UPLOAD_OFFSET, "10"),
+            (HeaderName::UPLOAD_LENGTH, "5"),
+        ],
+    );
+    assert_eq!(upload.on_offset(&short), Next::Failed(Failure::Inconsistent));
+    assert_eq!(upload.length(), None);
     let complete = response(
         204,
         &[
