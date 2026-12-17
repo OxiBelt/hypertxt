@@ -1,4 +1,8 @@
 //! Ordered collections (RFC 3648) on [`DavClient`].
+//!
+//! `DavClient` has no `PUT`: to place a new resource with `PUT` (§6.1),
+//! send it with [`Client`](crate::client::Client) and the
+//! [`HeaderName::POSITION`] field of [`Position::to_value`].
 
 use whitetext_core::webdav::{Depth, IfHeader, is_segment};
 use whitetext_core::webdav_ordering::{
