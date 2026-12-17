@@ -211,3 +211,33 @@ fn many_objects_are_coalesced_as_they_come() {
         ]
     );
 }
+
+#[test]
+fn the_periods_kept_are_bounded() {
+    // Disjoint busy hours from many objects, each with a budget of its
+    // own: past the most periods kept, adding fails, then and after.
+    let all = range(Some("20000101T000000Z"), Some("20300101T000000Z"));
+    let mut busy = FreeBusy::new(all).with_max_periods(1000);
+    let mut failed = None;
+    for i in 0..60 {
+        let calendar = object(&alloc::format!(
+            "BEGIN:VEVENT\nUID:x{i}\nDTSTART:20000101T00{i:02}00Z\nDURATION:PT1S\n\
+             RRULE:FREQ=HOURLY;COUNT=100\nEND:VEVENT\n"
+        ));
+        let mut own = EvalBudget::default();
+        if busy.add(&calendar, &zones(&calendar), &mut own).is_err() {
+            failed.get_or_insert(i);
+        }
+    }
+    // 100 periods an object, coalesced from time to time: past 1000 (the
+    // eleventh object), the next coalescing fails.
+    assert!(failed.is_some_and(|i| (10..=20).contains(&i)), "{failed:?}");
+    assert!(busy.periods().len() <= 2001);
+    let calendar =
+        object("BEGIN:VFREEBUSY\nUID:f\nFREEBUSY:20060101T100000Z/PT1H\nEND:VFREEBUSY\n");
+    assert_eq!(
+        busy.add(&calendar, &zones(&calendar), &mut EvalBudget::default()),
+        Err(EvalError::Exhausted)
+    );
+    assert_eq!(FreeBusy::DEFAULT_MAX_PERIODS, 100_000);
+}

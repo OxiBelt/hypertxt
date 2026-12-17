@@ -2,6 +2,7 @@
 //! times, durations, periods, UTC offsets and text.
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -280,8 +281,18 @@ pub enum Zone {
     Floating,
     /// Form #2, UTC (`Z`).
     Utc,
-    /// Form #3, local time in the zone of the `TZID` parameter.
-    Tzid(String),
+    /// Form #3, local time in the zone of the `TZID` parameter, shared:
+    /// the values of one property, and the instances of a recurrence
+    /// set, hold one copy of it.
+    Tzid(Arc<str>),
+}
+
+impl Zone {
+    /// The zone of a value with the `TZID` parameter `tzid`, floating
+    /// without one.
+    pub fn of_tzid(tzid: Option<&str>) -> Self {
+        tzid.map_or(Self::Floating, |t| Self::Tzid(Arc::from(t)))
+    }
 }
 
 /// A date-time value (RFC 5545 §3.3.5).
@@ -305,9 +316,22 @@ impl DateTime {
                 zone: Zone::Utc,
             });
         }
+        Self::parse_in(text, &Zone::of_tzid(tzid))
+    }
+
+    /// Parses a `date-time` as [`parse`](Self::parse) does, in `zone`
+    /// (see [`Zone::of_tzid`]) unless it ends with `Z`; `zone` is shared,
+    /// not copied, so that the items of a list cost no copy of a `TZID`.
+    pub fn parse_in(text: &str, zone: &Zone) -> Result<Self, InvalidValue> {
+        if let Some(utc) = text.strip_suffix('Z') {
+            return Ok(Self {
+                local: LocalDateTime::parse(utc)?,
+                zone: Zone::Utc,
+            });
+        }
         Ok(Self {
             local: LocalDateTime::parse(text)?,
-            zone: tzid.map_or(Zone::Floating, |t| Zone::Tzid(String::from(t))),
+            zone: zone.clone(),
         })
     }
 
@@ -513,8 +537,14 @@ pub struct Period {
 impl Period {
     /// Parses `period`; `tzid` applies to both date-times.
     pub fn parse(text: &str, tzid: Option<&str>) -> Result<Self, InvalidValue> {
+        Self::parse_in(text, &Zone::of_tzid(tzid))
+    }
+
+    /// Parses `period` with both date-times in `zone`, shared (see
+    /// [`DateTime::parse_in`]).
+    pub fn parse_in(text: &str, zone: &Zone) -> Result<Self, InvalidValue> {
         let (start, end) = text.split_once('/').ok_or(InvalidValue)?;
-        let start = DateTime::parse(start, tzid)?;
+        let start = DateTime::parse_in(start, zone)?;
         let end = if end.starts_with(['P', '+', '-']) {
             let duration = Duration::parse(end)?;
             if duration.negative {
@@ -522,7 +552,7 @@ impl Period {
             }
             PeriodEnd::Duration(duration)
         } else {
-            PeriodEnd::End(DateTime::parse(end, tzid)?)
+            PeriodEnd::End(DateTime::parse_in(end, zone)?)
         };
         Ok(Self { start, end })
     }

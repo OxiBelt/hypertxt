@@ -9,7 +9,7 @@ use super::condition::{
     SUPPORTED_CALENDAR_COMPONENT, VALID_CALENDAR_DATA, VALID_CALENDAR_OBJECT_RESOURCE,
 };
 use super::property::SupportedCalendarComponentSet;
-use crate::icalendar::{Component, DateOrDateTime, LocalDateTime, Zone, unescape_text};
+use crate::icalendar::{Component, DateOrDateTime, LocalDateTime, TimeZone, Zone, unescape_text};
 use crate::webdav::xml::Name;
 
 /// What [`validate_object`] found out about a calendar object resource.
@@ -35,8 +35,9 @@ pub struct ObjectInfo {
 ///
 /// 1. [`VALID_CALENDAR_DATA`]: the object is a `VCALENDAR` with at least
 ///    one component; each `VTIMEZONE` has one `TZID`, distinct from the
-///    others; each other component has one `UID` and at most one
-///    `RECURRENCE-ID`, a date or date-time.
+///    others and at most [`TimeZone::MAX_TZID`] bytes long (as
+///    [`TimeZone::from_component`] requires); each other component has
+///    one `UID` and at most one `RECURRENCE-ID`, a date or date-time.
 /// 2. [`VALID_CALENDAR_OBJECT_RESOURCE`]: the object has no `METHOD`
 ///    property; its components other than `VTIMEZONE` are all of one
 ///    type and share one `UID`; at most one has no `RECURRENCE-ID` (the
@@ -72,7 +73,8 @@ pub fn validate_object(
     for component in &calendar.components {
         if component.name == "VTIMEZONE" {
             let tzid = only(component, "TZID")?.ok_or(VALID_CALENDAR_DATA)?;
-            if !tzids.insert(unescape_text(&tzid.value)) {
+            let tzid = unescape_text(&tzid.value);
+            if tzid.len() > TimeZone::MAX_TZID || !tzids.insert(tzid) {
                 return Err(VALID_CALENDAR_DATA);
             }
             continue;
@@ -177,7 +179,7 @@ fn key(value: &DateOrDateTime) -> (LocalDateTime, u8, &str) {
         DateOrDateTime::DateTime(date_time) => match &date_time.zone {
             Zone::Floating => (date_time.local, 1, ""),
             Zone::Utc => (date_time.local, 2, ""),
-            Zone::Tzid(tzid) => (date_time.local, 3, tzid.as_str()),
+            Zone::Tzid(tzid) => (date_time.local, 3, &**tzid),
         },
     }
 }
@@ -296,6 +298,11 @@ mod tests {
             ),
             (
                 calendar("BEGIN:VTIMEZONE\nEND:VTIMEZONE\n"),
+                VALID_CALENDAR_DATA,
+            ),
+            // A TZID longer than TimeZone::MAX_TZID.
+            (
+                calendar(&ZONE.replace("US/Eastern", &"Z".repeat(TimeZone::MAX_TZID + 1))),
                 VALID_CALENDAR_DATA,
             ),
             // METHOD.

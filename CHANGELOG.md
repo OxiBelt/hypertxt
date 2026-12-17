@@ -6,27 +6,30 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
-- `whitetext-core`: CalDAV (RFC 4791) in the `caldav` module and the
-  `caldav` feature (passed on by `whitetext`, enables `webdav` and
-  `icalendar`), its protocol elements without I/O: `Method::MKCALENDAR`,
-  the `CALDAV:` names, the collection and principal properties with typed
-  values, the preconditions (with `SupportedFilter`), the `MKCALENDAR`,
-  `calendar-query`, `calendar-multiget` and `free-busy-query` bodies with
-  the `calendar-data` a request asks for, query `Filter`s whose invalid
-  forms are reported as `valid-filter` apart from malformed XML, the
-  calendar data of responses, and `validate_object` for the rules of
-  §4.1. On calendar data: `Filter::matches` evaluates filters (§9.7, the
-  time ranges of §9.9 on every recurrence instance, `VTODO` without dates,
-  `VFREEBUSY` periods, `VALARM` triggers with repetitions, substring text
-  matches with `i;ascii-casemap` and `i;octet`, and
-  `Filter::unsupported_collation` for the `supported-collation`
-  precondition), `CalendarDataRequest::shape` returns the parts a request
-  asks for (`comp` selection with `novalue`, `expand` into UTC instances,
-  `limit-recurrence-set`, `limit-freebusy-set`) and `FreeBusy` computes the
-  `VFREEBUSY` of a `free-busy-query` (busy types from `TRANSP` and
-  `STATUS`, stored `FREEBUSY` periods, coalesced and clipped), all within
-  one `EvalBudget` of steps and instances that charges the bytes read,
-  compared and written, output included (`EvalError::Exhausted` past it).
+- `whitetext-core`: CalDAV (RFC 4791) in the `caldav` module and the `caldav`
+  feature (passed on by `whitetext`, enables `webdav` and `icalendar`), its
+  protocol elements without I/O: `Method::MKCALENDAR`, the `CALDAV:` names, the
+  collection and principal properties with typed values, the preconditions (with
+  `SupportedFilter`), the `MKCALENDAR`, `calendar-query`, `calendar-multiget`
+  and `free-busy-query` bodies with the `calendar-data` a request asks for,
+  query `Filter`s whose invalid forms are reported as `valid-filter` apart from
+  malformed XML, the calendar data of responses, and `validate_object` for the
+  rules of §4.1 (and `VTIMEZONE` `TZID`s of at most 1024 bytes). On calendar
+  data: `Filter::matches` evaluates filters (§9.7, the time ranges of §9.9 on
+  every recurrence instance, `VTODO` without dates, `VFREEBUSY` periods,
+  `VALARM` triggers with repetitions, substring text matches with
+  `i;ascii-casemap` and `i;octet`, and `Filter::unsupported_collation` for the
+  `supported-collation` precondition), `CalendarDataRequest::shape` returns the
+  parts a request asks for (`comp` selection with `novalue`, `expand` into UTC
+  instances, `limit-recurrence-set`, `limit-freebusy-set`) and `FreeBusy`
+  computes the `VFREEBUSY` of a `free-busy-query` (busy types from `TRANSP` and
+  `STATUS`, stored `FREEBUSY` periods, coalesced and clipped, at most 100 000
+  kept by default), all within one `EvalBudget` per report of steps, instances
+  and output bytes (16 MiB by default; `take` and `restore` cap each calendar
+  object within it) that charges the bytes read and compared and the output
+  written (`EvalError::Exhausted` past it). Time ranges without an end are
+  tested over growing windows that stop at the first instances that pass, and
+  the alarms of a recurrence set share one expansion.
 - `whitetext-core`: the iCalendar data format (RFC 5545) in the `icalendar`
   module and the `icalendar` feature (passed on by `whitetext`): components
   and properties parsed from content lines (unfolding, also inside UTF-8
@@ -44,7 +47,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   observance in a year, steps, with the time spent proportional to the
   steps), UTC offsets at an instant, local times in daylight saving gaps
   and overlaps resolved as RFC 5545 §3.3.5 says, and `Timezones` for
-  `TZID` and floating values; conversions fail with a `TzError` (unknown
+  `TZID` and floating values (`TZID`s of at most 1024 bytes, shared by
+  the values of a property and the instances of a recurrence set, and
+  looked up once for them); conversions fail with a `TzError` (unknown
   `TZID`, step budget run out, year outside 0 to 9999). Instances
   (`instances`): the instances of a recurring component and its overrides
   that touch a UTC range, edges included, for the caller to apply the

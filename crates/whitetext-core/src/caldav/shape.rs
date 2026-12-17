@@ -22,26 +22,28 @@ impl CalendarDataRequest {
     /// [`Filter::matches`](super::Filter::matches) reads them), within
     /// `budget`. It applies, in order:
     ///
-    /// 1. `CALDAV:expand` (§9.6.5): each recurrence set of `VEVENT`, `VTODO`
-    ///    or `VJOURNAL` components (those with one `UID`) is replaced by one
-    ///    component per instance that passes the time range test of §9.9,
-    ///    by start: a copy of the component that describes the instance
-    ///    (the master, or the override), without `RRULE`, `RDATE`, `EXDATE`
-    ///    and `EXRULE`, with `DTSTART` and `DTEND` (`DUE` for a `VTODO`) set
-    ///    to the instance and, for a set that recurs (a rule, dates or
-    ///    overrides) or a component that has one, a `RECURRENCE-ID` without
-    ///    `RANGE`. A `DURATION` is kept when it gives the end of the
-    ///    instance from its new `DTSTART`; otherwise (an `RDATE` period, a
-    ///    day across a change of offset) the end is written as `DTEND` or
-    ///    `DUE` in its place, as it is when the instance ends otherwise than
-    ///    a component without either does. These are in UTC, or dates for a
-    ///    component that starts on a date (dates are kept, not times "with
-    ///    reference to time zone information"). Other properties with a
-    ///    `TZID`, in these components and in the others that the calendar
-    ///    object holds, are converted to UTC; floating ones are kept. The
-    ///    `VTIMEZONE`s are removed. A `VTODO` without `DTSTART` and `DUE` is
-    ///    kept as it is when it passes the test. A set whose times cannot be
-    ///    read is kept as it is, rather than lost.
+    /// 1. `CALDAV:expand` (§9.6.5): each recurrence set of `VEVENT`, `VTODO` or
+    ///    `VJOURNAL` components (those with one `UID`) is replaced by one
+    ///    component per instance that passes the time range test of §9.9, by
+    ///    start: a copy of the component that describes the instance (the
+    ///    master, or the override), without `RRULE`, `RDATE`, `EXDATE` and
+    ///    `EXRULE`, with `DTSTART` and `DTEND` (`DUE` for a `VTODO`) set to the
+    ///    instance and, for a set that recurs (a rule, dates or overrides) or a
+    ///    component that has one, a `RECURRENCE-ID` without `RANGE`. A
+    ///    `DURATION` is kept when it gives the end of the instance from its new
+    ///    `DTSTART`; otherwise (an `RDATE` period, a day across a change of
+    ///    offset) the end is written as `DTEND` or `DUE` in its place, as it is
+    ///    when the instance ends otherwise than a component without either
+    ///    does. These are in UTC, or dates for a component that starts on a
+    ///    date (dates are kept, not times "with reference to time zone
+    ///    information"), except for its instances at a date-time (an `RDATE`
+    ///    date-time or period), whose start and end are UTC date-times so that
+    ///    their time and length are kept. Other properties with a `TZID`, in
+    ///    these components and in the others that the calendar object holds,
+    ///    are converted to UTC; floating ones are kept. The `VTIMEZONE`s are
+    ///    removed. A `VTODO` without `DTSTART` and `DUE` is kept as it is when
+    ///    it passes the test. A set whose times cannot be read is kept as it
+    ///    is, rather than lost.
     /// 2. `CALDAV:limit-recurrence-set` (§9.6.6): the overrides kept are
     ///    those that impact the range: their instance, or one that a
     ///    `RANGE=THISANDFUTURE` override moves, passes the test of §9.9, or
@@ -63,9 +65,11 @@ impl CalendarDataRequest {
     ///
     /// The work comes from the [`EvalBudget`], as for the filters: copying
     /// the calendar object costs a step per property and component it
-    /// holds, and each component that `CALDAV:expand` writes the bytes of
-    /// its names, parameters and values, so that the output is bounded by
-    /// the budget too.
+    /// holds, and each component that `CALDAV:expand` writes a step per
+    /// property and component and the bytes of its names, parameters and
+    /// values from the output bytes of the budget
+    /// ([`EvalBudget::DEFAULT_OUTPUT`] unless set otherwise), so that the
+    /// output is bounded too, apart from the steps.
     pub fn shape(
         &self,
         calendar: &Component,
@@ -284,6 +288,7 @@ impl Work<'_> {
             end_date: false,
             recurrence_id: recurring,
             bytes: 0,
+            size: 0,
         };
         for property in &component.properties {
             let at = template.properties.len();
@@ -321,45 +326,56 @@ impl Work<'_> {
             .map(property_bytes)
             .chain(template.components.iter().map(bytes))
             .fold(template.name.len() + 64, usize::saturating_add);
+        template.size = template
+            .components
+            .iter()
+            .map(size)
+            .fold(template.properties.len() + 3, usize::saturating_add);
         Ok(template)
     }
 
     /// The component of one instance, from the template of the component
-    /// that describes it.
+    /// that describes it. An instance at a date-time (an `RDATE`
+    /// date-time or period) of a component that starts on a date gets
+    /// its start and end as UTC date-times, so that its time and length
+    /// are kept.
     fn instance_component(
         &mut self,
         template: &Template,
         instance: &Instance,
     ) -> Result<Component, EvalError> {
-        self.charge(template.bytes)?;
+        self.charge(template.size)?;
+        self.charge_output(template.bytes)?;
+        let timed = matches!(instance.recurrence_id, DateOrDateTime::DateTime(_));
+        let (date, end_date) = (template.date && !timed, template.end_date && !timed);
         let mut properties = template.properties.clone();
         if let Some(property) = template.start.and_then(|at| properties.get_mut(at))
-            && let Some(value) = self.time_value(template.date, instance.start)?
+            && let Some(value) = self.time_value(date, instance.start)?
         {
-            property.value = value;
+            set_time(property, value, date);
         }
         if let Some(property) = template.end.and_then(|at| properties.get_mut(at))
-            && let Some(value) = self.time_value(template.end_date, instance.end)?
+            && let Some(value) = self.time_value(end_date, instance.end)?
         {
-            property.value = value;
+            set_time(property, value, end_date);
         }
         let end = match (template.end_name, template.end, template.duration) {
             (Some(name), None, Some((at, seconds))) => {
                 let implied = seconds.map(|s| instance.start.saturating_add(s));
-                let differs = if template.date {
+                let differs = if date {
                     instance.explicit_end
                 } else {
                     instance.explicit_end || implied != Some(instance.end)
                 };
                 if differs && let Some(slot) = properties.get_mut(at) {
-                    *slot = self.end_property(name, template.date, instance.end)?;
+                    *slot = self.end_property(name, date, instance.end)?;
                 }
                 None
             }
             (Some(name), None, None)
-                if instance.explicit_end || (!template.date && instance.end != instance.start) =>
+                if instance.explicit_end || (!date && instance.end != instance.start) =>
             {
-                Some(self.end_property(name, template.date, instance.end)?)
+                Some(self.end_property(name, date, instance.end)?)
             }
             _ => None,
         };
@@ -423,20 +439,21 @@ impl Work<'_> {
     /// `property` with its date-time or period values in UTC if it has a
     /// `TZID`; as it is otherwise, or if they cannot be read.
     fn utc_property(&mut self, property: &Property) -> Result<Property, EvalError> {
-        let Some(tzid) = self.parameter(property, "TZID")? else {
+        if self.parameter(property, "TZID")?.is_none() {
             return Ok(property.clone());
-        };
+        }
+        let zone = self.zone_of(property)?;
         let periods = self.parameter_is(property, "VALUE", "PERIOD")?;
         let mut values = Vec::new();
         for item in property.value.split(',') {
             self.charge(item.len().saturating_add(1))?;
             let converted = if periods {
-                match Period::parse(item, Some(tzid)) {
+                match Period::parse_in(item, &zone) {
                     Ok(period) => self.utc_period(&period)?,
                     Err(_) => None,
                 }
             } else {
-                match DateTime::parse(item, Some(tzid)) {
+                match DateTime::parse_in(item, &zone) {
                     Ok(value) => self
                         .instant(&DateOrDateTime::DateTime(value))?
                         .map(utc_text),
@@ -608,11 +625,11 @@ impl Work<'_> {
                     kept.push(property);
                     continue;
                 }
-                let tzid = self.parameter(&property, "TZID")?;
+                let zone = self.zone_of(&property)?;
                 let mut values: Vec<&str> = Vec::new();
                 for item in property.value.split(',') {
                     self.charge(item.len().saturating_add(1))?;
-                    let Ok(period) = Period::parse(item, tzid) else {
+                    let Ok(period) = Period::parse_in(item, &zone) else {
                         continue;
                     };
                     if let Some((start, end)) = self.period_span(&period)?
@@ -780,8 +797,21 @@ struct Template {
     end_date: bool,
     /// Whether the instances get a `RECURRENCE-ID`.
     recurrence_id: bool,
-    /// The bytes of an instance.
+    /// The bytes of an instance, an upper bound.
     bytes: usize,
+    /// The properties and components of an instance, an upper bound.
+    size: usize,
+}
+
+/// Sets the value of a `DTSTART`, `DTEND` or `DUE` of an instance: a
+/// date, or a date-time without the `VALUE=DATE` of a date.
+fn set_time(property: &mut Property, value: String, date: bool) {
+    property.value = value;
+    if !date {
+        property
+            .parameters
+            .retain(|p| !p.name.eq_ignore_ascii_case("VALUE"));
+    }
 }
 
 /// `property` (a `DTSTART`, `DTEND` or `DUE`) without its `TZID`, its

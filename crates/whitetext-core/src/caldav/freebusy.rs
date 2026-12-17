@@ -87,7 +87,13 @@ pub struct BusyPeriod {
 /// The periods are coalesced when those added since the last time
 /// outnumber those then kept, so that adding many calendar objects takes
 /// time in proportion to their periods (and its logarithm), and memory in
-/// proportion to the coalesced periods and those of the last object.
+/// proportion to the coalesced periods and those of the last object. The
+/// [`EvalBudget`] of a report, shared by its calendar objects, bounds the
+/// periods found; the periods kept are bounded besides, by
+/// [`DEFAULT_MAX_PERIODS`](Self::DEFAULT_MAX_PERIODS) or
+/// [`with_max_periods`](Self::with_max_periods): past it, once coalesced,
+/// [`add`](Self::add) fails with [`EvalError::Exhausted`], then and for
+/// every later calendar object, and the busy time is incomplete.
 ///
 /// A range without an end (§9.9 allows one) leaves the instances of a rule
 /// without an end unbounded: their expansion exhausts any budget. A server
@@ -99,6 +105,10 @@ pub struct FreeBusy {
     busy: Vec<BusyPeriod>,
     /// How many periods of `busy` were coalesced last.
     coalesced: usize,
+    /// The most periods kept, coalesced.
+    max_periods: usize,
+    /// Whether more than `max_periods` were found.
+    full: bool,
 }
 
 impl PartialEq for FreeBusy {
@@ -110,6 +120,9 @@ impl PartialEq for FreeBusy {
 impl Eq for FreeBusy {}
 
 impl FreeBusy {
+    /// The most busy periods kept by default, coalesced: 100 000.
+    pub const DEFAULT_MAX_PERIODS: usize = 100_000;
+
     /// No busy time yet in `range`, the `CALDAV:time-range` of the
     /// request.
     pub fn new(range: TimeRange) -> Self {
@@ -117,7 +130,16 @@ impl FreeBusy {
             range,
             busy: Vec::new(),
             coalesced: 0,
+            max_periods: Self::DEFAULT_MAX_PERIODS,
+            full: false,
         }
+    }
+
+    /// Keeps at most `max` busy periods, coalesced, rather than
+    /// [`DEFAULT_MAX_PERIODS`](Self::DEFAULT_MAX_PERIODS).
+    pub fn with_max_periods(mut self, max: usize) -> Self {
+        self.max_periods = max;
+        self
     }
 
     /// The range.
@@ -126,22 +148,36 @@ impl FreeBusy {
     }
 
     /// Adds the busy time of `calendar`, a calendar object, its times read
-    /// with `zones`, within `budget`. On failure, the busy time found in
-    /// `calendar` before it is kept.
+    /// with `zones`, within `budget`, which the [report](EvalBudget)
+    /// shares. On failure, the busy time found in `calendar` before it is
+    /// kept; past the most periods kept, it fails at once.
     pub fn add(
         &mut self,
         calendar: &Component,
         zones: &Timezones,
         budget: &mut EvalBudget,
     ) -> Result<(), EvalError> {
+        if self.full {
+            return Err(EvalError::Exhausted);
+        }
         let mut work = Work::new(zones, budget);
         let result = self.collect(calendar, &mut work);
         work.finish(budget);
         if self.busy.len() > self.coalesced.saturating_mul(2) {
-            self.busy = coalesce(core::mem::take(&mut self.busy));
-            self.coalesced = self.busy.len();
+            self.compact()?;
         }
         result
+    }
+
+    /// Coalesces the periods; fails past the most kept.
+    fn compact(&mut self) -> Result<(), EvalError> {
+        self.busy = coalesce(core::mem::take(&mut self.busy));
+        self.coalesced = self.busy.len();
+        if self.busy.len() > self.max_periods {
+            self.full = true;
+            return Err(EvalError::Exhausted);
+        }
+        Ok(())
     }
 
     fn collect(&mut self, calendar: &Component, work: &mut Work<'_>) -> Result<(), EvalError> {
@@ -166,7 +202,7 @@ impl FreeBusy {
                 if let Some(&Some(kind)) = kind
                     && instance.overlaps(&range)
                 {
-                    self.push(kind, instance.start, instance.end, &range);
+                    self.push(kind, instance.start, instance.end, &range)?;
                 }
             }
             if expansion.truncated() {
@@ -182,19 +218,30 @@ impl FreeBusy {
                 let kind = kind.map_or(Some(BusyType::Busy), BusyType::from_fbtype);
                 let Some(kind) = kind else { continue };
                 for (start, end) in work.periods(property)? {
-                    self.push(kind, start, end, &range);
+                    self.push(kind, start, end, &range)?;
                 }
             }
         }
         Ok(())
     }
 
-    /// Adds a period, clipped to `range`, if it takes time in it.
-    fn push(&mut self, kind: BusyType, start: i64, end: i64, range: &Range<i64>) {
+    /// Adds a period, clipped to `range`, if it takes time in it; the
+    /// periods are coalesced when they reach twice the most kept.
+    fn push(
+        &mut self,
+        kind: BusyType,
+        start: i64,
+        end: i64,
+        range: &Range<i64>,
+    ) -> Result<(), EvalError> {
         let (start, end) = (start.max(range.start), end.min(range.end));
         if end > start {
             self.busy.push(BusyPeriod { kind, start, end });
+            if self.busy.len() > self.max_periods.saturating_mul(2) {
+                self.compact()?;
+            }
         }
+        Ok(())
     }
 
     /// The busy periods, coalesced, by start and then type: a sort of
