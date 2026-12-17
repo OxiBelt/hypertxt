@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (with `h1`): `DavClient::mkcol_extended` (`webdav-mkcol`,
+  RFC 5689), with the new `DavError::Properties` for refusals that list
+  the properties; `add_member_uri`, `post_member` and `add_member`
+  (`webdav-add-member`, RFC 5995); and `quota` (`webdav-quota`, RFC 4331).
 - `whitetext` (`webdav-prefer`, with `h1`): `DavClient::propfind_minimal`,
   `report_minimal` and `proppatch_minimal` prefer minimal answers (RFC
   8144 §2), `depth-noroot` on request (§4); the client minimizes the

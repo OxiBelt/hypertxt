@@ -3,8 +3,14 @@
 //! The methods of the WebDAV extensions live in submodules, each behind
 //! the feature of its extension; they share the private helpers here.
 
+#[cfg(feature = "webdav-add-member")]
+mod add_member;
+#[cfg(feature = "webdav-mkcol")]
+mod mkcol;
 #[cfg(feature = "webdav-prefer")]
 mod prefer;
+#[cfg(feature = "webdav-quota")]
+mod quota;
 mod report;
 
 use std::fmt;
@@ -12,9 +18,9 @@ use std::fmt;
 use whitetext_core::webdav::xml::{Element, Limits, Name};
 use whitetext_core::webdav::{
     Bind, BodyError, ComplianceClass, Condition, Depth, IfCondition, IfGroup, IfHeader, IfState,
-    LockDiscovery, LockInfo, MultiStatus, Outcome, PropFind, PropPatch, Resource, Timeout,
-    is_segment, lock_token_value, overwrite_value, parse_dav, parse_destination, parse_lock_token,
-    unbind_element,
+    LockDiscovery, LockInfo, MultiStatus, Outcome, PropFind, PropPatch, PropStat, Resource,
+    Timeout, is_segment, lock_token_value, overwrite_value, parse_dav, parse_destination,
+    parse_lock_token, unbind_element,
 };
 
 use crate::client::Client;
@@ -49,6 +55,16 @@ pub enum DavError {
     /// a `PROPPATCH` failed for some property, and so for all (RFC 4918
     /// §9.2, §9.6.1, §9.8.5). The body says which.
     Partial(MultiStatus),
+    /// The server refused a request that sets properties as it creates a
+    /// resource, such as an extended `MKCOL` (RFC 5689 §3), and said for
+    /// each property why: the ones that failed and those that would
+    /// otherwise have been set, with 424 (Failed Dependency).
+    Properties {
+        /// The status of the response.
+        status: StatusCode,
+        /// The properties, grouped by status, with their errors.
+        propstats: Vec<PropStat>,
+    },
     /// The response body is not the XML the method answers with.
     Body(BodyError),
     /// An argument or a response field is invalid: the text names it.
@@ -61,6 +77,9 @@ impl fmt::Display for DavError {
             Self::Http(error) => write!(f, "WebDAV request failed: {error}"),
             Self::Status { status, .. } => write!(f, "WebDAV request failed with {status}"),
             Self::Partial(_) => f.write_str("WebDAV request failed for some resources"),
+            Self::Properties { status, .. } => {
+                write!(f, "WebDAV request failed with {status} for its properties")
+            }
             Self::Body(error) => write!(f, "invalid WebDAV response body: {error}"),
             Self::Invalid(what) => write!(f, "invalid WebDAV {what}"),
         }
