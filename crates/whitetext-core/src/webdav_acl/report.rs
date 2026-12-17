@@ -54,7 +54,9 @@ pub struct PrincipalMatch {
     /// `DAV:self` ([`Principal::SelfPrincipal`]: members that are
     /// principals the user matches) or `DAV:principal-property`
     /// ([`Principal::Property`]: members whose property names a principal
-    /// the user matches).
+    /// the user matches). The report has no other form, so
+    /// [`to_element`](Self::to_element) writes any other principal as
+    /// `DAV:self`.
     pub principal: Principal,
     /// `DAV:prop`: the properties to report, if any.
     pub properties: Option<Vec<Name>>,
@@ -187,7 +189,12 @@ impl PrincipalPropertySearch {
     /// each searched property is defined and one of its runs of
     /// character data contains the string, without regard to case
     /// (§9.4.1). `property` gives a property of the principal, or `None`
-    /// when it is not defined or not searchable.
+    /// when it is not defined or not searchable. Case is folded to the
+    /// lowercase forms, an approximation of Unicode caseless matching
+    /// (`ß` does not match `SS`). An empty `DAV:match` matches every
+    /// principal with the property, so a server may want to answer such
+    /// searches with `DAV:number-of-matches-within-limits` when they find
+    /// too many.
     pub fn matches(&self, mut property: impl FnMut(&Name) -> Option<Element>) -> bool {
         self.searches.iter().all(|search| {
             let pattern = fold(&search.pattern);

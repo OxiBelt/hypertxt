@@ -33,7 +33,9 @@ mod report;
 
 pub use ace::{Ace, AceKind, Acl, AclRestrictions, Principal};
 pub use eval::{Access, AclPolicy, AclTarget, User};
-pub use privilege::{SupportedPrivilege, SupportedPrivilegeSet, parse_privileges, privilege_set};
+pub use privilege::{
+    PrivilegeIndex, SupportedPrivilege, SupportedPrivilegeSet, parse_privileges, privilege_set,
+};
 pub use report::{
     AclPrincipalPropSet, PrincipalMatch, PrincipalPropertySearch, PrincipalSearchProperty,
     PrincipalSearchPropertySet, PropertySearch,
@@ -203,7 +205,7 @@ impl NeedPrivileges {
     }
 
     /// Reads the `DAV:need-privileges` of a `DAV:error` element, if it
-    /// has one.
+    /// has one. Each `DAV:resource` must name an href and a privilege.
     pub fn from_error(error: &Element) -> Result<Option<Self>, BodyError> {
         if !error.name.is_dav("error") {
             return Err(BodyError::Invalid("error"));
@@ -217,7 +219,11 @@ impl NeedPrivileges {
                 .dav_child("href")
                 .map(value_text)
                 .ok_or(BodyError::Invalid("resource"))?;
-            for privilege in parse_privileges(resource)? {
+            let privileges = parse_privileges(resource)?;
+            if privileges.is_empty() {
+                return Err(BodyError::Invalid("resource"));
+            }
+            for privilege in privileges {
                 lacking.push((uri.clone(), privilege));
             }
         }

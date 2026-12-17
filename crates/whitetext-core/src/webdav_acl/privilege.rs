@@ -1,5 +1,6 @@
 //! Privileges and their aggregation (RFC 3744 §3, §5.3, §5.4).
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -87,15 +88,114 @@ impl SupportedPrivilege {
         }
     }
 
-    fn leaves(&self, out: &mut Vec<Name>) {
+    /// Records this node and what it contains in `index`; returns the
+    /// leaves of the node. Recursion is bounded by the depth of the
+    /// tree, which the reader limits to `MAX_DEPTH`.
+    fn index<'s>(&'s self, index: &mut PrivilegeIndex<'s>) -> Vec<usize> {
+        let mut leaves = Vec::new();
         if self.contains.is_empty() {
-            if !out.contains(&self.privilege) {
-                out.push(self.privilege.clone());
+            let next = index.leaves.len();
+            let leaf = *index.leaf_ids.entry(&self.privilege).or_insert(next);
+            if leaf == next {
+                index.leaves.push(&self.privilege);
             }
+            leaves.push(leaf);
         } else {
             for contained in &self.contains {
-                contained.leaves(out);
+                leaves.extend(contained.index(index));
             }
+        }
+        let entry = index.names.entry(&self.privilege).or_insert_with(|| Entry {
+            node: self,
+            is_abstract: false,
+            leaves: Vec::new(),
+        });
+        entry.is_abstract |= self.is_abstract;
+        entry.leaves.extend_from_slice(&leaves);
+        leaves
+    }
+}
+
+/// A supported privilege name in a [`PrivilegeIndex`].
+#[derive(Debug)]
+struct Entry<'a> {
+    /// Its first node, in tree order.
+    node: &'a SupportedPrivilege,
+    /// Whether any of its nodes is abstract.
+    is_abstract: bool,
+    /// The leaves of all its nodes, sorted and each once.
+    leaves: Vec<usize>,
+}
+
+/// A [`SupportedPrivilegeSet`] prepared for lookups: each privilege name
+/// maps to the leaf privileges it stands for, so that ACL checks cost a
+/// lookup per privilege instead of a walk of the trees. A name that
+/// appears more than once stands for the leaves of all its nodes.
+#[derive(Debug)]
+pub struct PrivilegeIndex<'a> {
+    /// The leaf privileges, each once, in tree order.
+    leaves: Vec<&'a Name>,
+    leaf_ids: BTreeMap<&'a Name, usize>,
+    names: BTreeMap<&'a Name, Entry<'a>>,
+    /// The leaves of `DAV:all` (§3.11): those of its nodes when the set
+    /// lists it, every leaf otherwise.
+    all: Vec<usize>,
+}
+
+impl<'a> PrivilegeIndex<'a> {
+    /// Indexes `set`.
+    pub fn new(set: &'a SupportedPrivilegeSet) -> Self {
+        let mut index = Self {
+            leaves: Vec::new(),
+            leaf_ids: BTreeMap::new(),
+            names: BTreeMap::new(),
+            all: Vec::new(),
+        };
+        for root in &set.0 {
+            root.index(&mut index);
+        }
+        for entry in index.names.values_mut() {
+            entry.leaves.sort_unstable();
+            entry.leaves.dedup();
+        }
+        index.all = match index.names.get(&super::ALL) {
+            Some(entry) => entry.leaves.clone(),
+            None => (0..index.leaves.len()).collect(),
+        };
+        index
+    }
+
+    /// The first node of `privilege` in tree order, if it is supported.
+    pub fn find(&self, privilege: &Name) -> Option<&'a SupportedPrivilege> {
+        self.names.get(privilege).map(|entry| entry.node)
+    }
+
+    /// Whether `privilege` is supported and abstract (any of its nodes),
+    /// or `None` when it is not supported.
+    pub fn is_abstract(&self, privilege: &Name) -> Option<bool> {
+        self.names.get(privilege).map(|entry| entry.is_abstract)
+    }
+
+    /// The leaves `privilege` stands for, as indices into the leaves of
+    /// the set, sorted; `None` when it is not supported, except for
+    /// `DAV:all`, which stands for every leaf when the set does not list
+    /// it (§3.11).
+    pub(super) fn leaf_ids(&self, privilege: &Name) -> Option<&[usize]> {
+        match self.names.get(privilege) {
+            Some(entry) => Some(&entry.leaves),
+            None if *privilege == super::ALL && !self.all.is_empty() => Some(&self.all),
+            None => None,
+        }
+    }
+
+    /// The privileges that are not aggregates and that `privilege` stands
+    /// for, in tree order: itself when it aggregates nothing or is not
+    /// supported, and every supported one for `DAV:all` when the set does
+    /// not list it (§3.11).
+    pub fn leaves(&self, privilege: &Name) -> Vec<Name> {
+        match self.leaf_ids(privilege) {
+            Some(ids) => ids.iter().map(|&id| self.leaves[id].clone()).collect(),
+            None => alloc::vec![privilege.clone()],
         }
     }
 }
@@ -173,29 +273,35 @@ impl SupportedPrivilegeSet {
         all
     }
 
-    /// The description of `privilege`, if it is supported.
+    /// The description of `privilege`, if it is supported: its first
+    /// node in tree order.
     pub fn find(&self, privilege: &Name) -> Option<&SupportedPrivilege> {
-        self.privileges()
-            .into_iter()
-            .find(|p| p.privilege == *privilege)
+        fn search<'s>(
+            nodes: &'s [SupportedPrivilege],
+            privilege: &Name,
+        ) -> Option<&'s SupportedPrivilege> {
+            nodes.iter().find_map(|node| {
+                if node.privilege == *privilege {
+                    Some(node)
+                } else {
+                    search(&node.contains, privilege)
+                }
+            })
+        }
+        search(&self.0, privilege)
+    }
+
+    /// The set prepared for many lookups, such as the evaluation of an
+    /// ACL.
+    pub fn index(&self) -> PrivilegeIndex<'_> {
+        PrivilegeIndex::new(self)
     }
 
     /// The privileges that are not aggregates and that `privilege` stands
-    /// for: itself when it aggregates nothing or is not supported, and
-    /// every supported one for `DAV:all` when the set does not list it
-    /// (§3.11).
+    /// for: see [`PrivilegeIndex::leaves`]. For many lookups, use
+    /// [`index`](Self::index).
     pub fn leaves(&self, privilege: &Name) -> Vec<Name> {
-        let mut out = Vec::new();
-        match self.find(privilege) {
-            Some(found) => found.leaves(&mut out),
-            None if *privilege == super::ALL && !self.0.is_empty() => {
-                for root in &self.0 {
-                    root.leaves(&mut out);
-                }
-            }
-            None => out.push(privilege.clone()),
-        }
-        out
+        self.index().leaves(privilege)
     }
 }
 
