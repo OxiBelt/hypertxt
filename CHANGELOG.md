@@ -6,6 +6,16 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the methods of the WebDAV extensions as `Method`
+  constants: `VERSION-CONTROL`, `REPORT`, `CHECKOUT`, `CHECKIN`,
+  `UNCHECKOUT`, `MKWORKSPACE`, `UPDATE`, `LABEL`, `MERGE`, `MKACTIVITY` and
+  `BASELINE-CONTROL` (RFC 3253), `ACL` (RFC 3744), `ORDERPATCH` (RFC 3648),
+  `SEARCH` (RFC 5323), `MKREDIRECTREF` and `UPDATEREDIRECTREF` (RFC 4437),
+  safe and idempotent as the IANA method registry records them (RFC 7237:
+  `REPORT` and `SEARCH` are safe, all are idempotent, so the HTTP/1.1
+  client may send them again on a closed pooled connection); and the field
+  names `Label`, `Ordering-Type`, `Position`, `Redirect-Ref`,
+  `Apply-To-Redirect-Ref`, `DASL`, `Prefer` and `Preference-Applied`.
 - CI: the unit tests, with every feature set, also run against musl libc in
   Alpine Linux containers on x86-64, aarch64 and riscv64 (cross-built and
   run under QEMU), with the MSRV and stable (`scripts/ci/alpine.sh`,
