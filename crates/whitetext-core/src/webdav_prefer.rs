@@ -18,8 +18,9 @@
 //!   resource out of a method that takes a `Depth` of `1` or `infinity`
 //!   ([`applies_noroot`]).
 //!
-//! A server that applies these should answer with `Vary: Prefer` and may
-//! report them in `Preference-Applied` (RFC 7240 §2, §3). If a request
+//! A server that may apply these must list `Prefer` in `Vary` of the
+//! responses they can change (RFC 7240 §2), and may report what it
+//! applied in `Preference-Applied` (§3). If a request
 //! carries both the non-standard `Brief` field and `Prefer`, only
 //! `Prefer` counts (RFC 8144 Appendix A); this module ignores `Brief`.
 
@@ -53,7 +54,9 @@ pub fn applies_noroot(prefer: &Prefer, depth: Depth) -> bool {
 /// Makes a `PROPFIND` or `REPORT` answer minimal (RFC 8144 §2.1): removes
 /// every `DAV:propstat` with the status 404 (Not Found), and gives a
 /// response left without one a `DAV:propstat` with an empty `DAV:prop`
-/// and 200 (OK) instead.
+/// and 200 (OK) instead. Only the top-level responses change: the
+/// responses nested in property values by an expand-property report
+/// (RFC 3253 §3.8) are kept as they are.
 pub fn minimize(answer: &mut MultiStatus) {
     for response in &mut answer.responses {
         if let Outcome::PropStat(propstats) = &mut response.outcome {
@@ -67,18 +70,26 @@ pub fn minimize(answer: &mut MultiStatus) {
 
 /// Whether every instruction of a `PROPPATCH` answer succeeded, so that
 /// a request that prefers `return=minimal` gets 204 (No Content) instead
-/// of the 207 answer (RFC 8144 §2.2): every response has properties, all
-/// with 200 (OK), and no error.
+/// of the 207 answer (RFC 8144 §2.2): the answer has responses, each with
+/// at least one `DAV:propstat`, every `DAV:propstat` names properties
+/// with 200 (OK), and nothing carries an error. An answer that does not
+/// say which properties were set does not count as a success.
 pub fn proppatch_succeeded(answer: &MultiStatus) -> bool {
-    answer.responses.iter().all(|response| {
-        response.error.is_empty()
-            && match &response.outcome {
-                Outcome::PropStat(propstats) => propstats
-                    .iter()
-                    .all(|p| p.status == StatusCode::OK && p.error.is_empty()),
-                Outcome::Status(status) => *status == StatusCode::OK,
-            }
-    })
+    !answer.responses.is_empty()
+        && answer.responses.iter().all(|response| {
+            response.error.is_empty()
+                && match &response.outcome {
+                    Outcome::PropStat(propstats) => {
+                        !propstats.is_empty()
+                            && propstats.iter().all(|p| {
+                                p.status == StatusCode::OK
+                                    && p.error.is_empty()
+                                    && !p.properties.is_empty()
+                            })
+                    }
+                    Outcome::Status(_) => false,
+                }
+        })
 }
 
 #[cfg(test)]
@@ -164,8 +175,19 @@ mod tests {
             PropStat::new(vec![prop("y")], StatusCode::FORBIDDEN),
         ]);
         assert!(!proppatch_succeeded(&failed));
-        let mut errored = ok;
+        let mut errored = ok.clone();
         errored.responses[0].error = vec![crate::webdav::Condition::new(Name::dav("z"))];
         assert!(!proppatch_succeeded(&errored));
+        // Answers that do not name the properties set are no success.
+        assert!(!proppatch_succeeded(&MultiStatus::default()));
+        for outcome in [
+            Outcome::PropStat(vec![]),
+            Outcome::PropStat(vec![PropStat::new(vec![], StatusCode::OK)]),
+            Outcome::Status(StatusCode::OK),
+        ] {
+            let mut empty = ok.clone();
+            empty.responses[0].outcome = outcome;
+            assert!(!proppatch_succeeded(&empty));
+        }
     }
 }

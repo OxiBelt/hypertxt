@@ -110,6 +110,15 @@
 //! binary HTTP messages (RFC 9292) and their conversions from and to
 //! requests and responses, and with `h1` `client::Client::send_binary`.
 //!
+//! Preferences and the WebDAV extensions are features too; so far each
+//! brings its sans-I/O module, re-exported from `whitetext-core`:
+//!
+//! | Feature | Module | Specification |
+//! |---|---|---|
+//! | `prefer` | `whitetext::prefer` | Preferences: `Prefer`, `Preference-Applied` (RFC 7240) |
+//! | `webdav-prefer` | `whitetext::webdav_prefer` | The `Prefer` field in WebDAV (RFC 8144) |
+//! | `webdav-mkcol` | `whitetext::webdav_mkcol` | Extended `MKCOL` (RFC 5689) |
+//!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
 //! provider of the `rustcrypto` feature (on by default). Each mechanism is

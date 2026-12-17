@@ -40,6 +40,10 @@ pub const HANDLING: &str = "handling";
 /// as a server may ignore any preference.
 pub const MAX_PREFERENCES: usize = 64;
 
+/// The most parameters [`Preference::parse`] accepts on one preference; a
+/// preference with more does not parse, so [`Prefer::parse`] skips it.
+pub const MAX_PARAMETERS: usize = 64;
+
 /// A name in lowercase and an optional value, without quotes: a
 /// preference parameter or an applied preference. An empty value is
 /// `None`.
@@ -77,7 +81,8 @@ impl Preference {
     }
 
     /// Parses one element of a `Prefer` list:
-    /// `token [ BWS "=" BWS word ] *( OWS ";" [ OWS parameter ] )`.
+    /// `token [ BWS "=" BWS word ] *( OWS ";" [ OWS parameter ] )`, with
+    /// at most [`MAX_PARAMETERS`] parameters.
     pub fn parse(element: &[u8]) -> Result<Self, InvalidField> {
         let mut cursor = Cursor::new(element);
         let (name, value) = name_value(&mut cursor)?;
@@ -93,6 +98,9 @@ impl Preference {
             cursor.skip_ows();
             if cursor.is_empty() || cursor.peek() == Some(b';') {
                 continue;
+            }
+            if parameters.len() == MAX_PARAMETERS {
+                return Err(InvalidField);
             }
             parameters.push(name_value(&mut cursor)?);
         }
@@ -119,9 +127,9 @@ impl Preference {
             .map(|(_, v)| v.as_deref())
     }
 
-    /// Appends the preference to `out` as `name[=value][; param[=value]]`.
-    /// Fails, leaving `out` unchanged, on a name that is not a token or a
-    /// value a quoted string cannot carry.
+    /// Appends the preference to `out` as `name[=value][; param[=value]]`,
+    /// with names in lowercase. Fails, leaving `out` unchanged, on a name
+    /// that is not a token or a value a quoted string cannot carry.
     pub fn write_to(&self, out: &mut Vec<u8>) -> Result<(), InvalidField> {
         let start = out.len();
         let result = write_name_value(&self.name, self.value.as_deref(), out).and_then(|()| {
@@ -238,8 +246,12 @@ impl Prefer {
         }
     }
 
-    /// The field value, preferences separated by commas.
+    /// The field value, preferences separated by commas. Fails on an
+    /// empty list, which the field cannot carry (`1#preference`).
     pub fn to_value(&self) -> Result<Vec<u8>, InvalidField> {
+        if self.0.is_empty() {
+            return Err(InvalidField);
+        }
         let mut out = Vec::new();
         for (i, preference) in self.0.iter().enumerate() {
             if i > 0 {
@@ -272,8 +284,12 @@ pub fn parse_applied<'a>(
 }
 
 /// The `Preference-Applied` value for `applied`, such as
-/// `return=minimal` from `[("return", Some("minimal"))]`.
+/// `return=minimal` from `[("return", Some("minimal"))]`. Fails on an
+/// empty list, which the field cannot carry (`1#applied-pref`).
 pub fn applied_value(applied: &[(&str, Option<&str>)]) -> Result<Vec<u8>, InvalidField> {
+    if applied.is_empty() {
+        return Err(InvalidField);
+    }
     let mut out = Vec::new();
     for (i, (name, value)) in applied.iter().enumerate() {
         if i > 0 {
@@ -309,7 +325,9 @@ fn write_name_value(
         return Err(InvalidField);
     }
     let start = out.len();
-    out.extend_from_slice(name.as_bytes());
+    // Names compare without regard to case; lowercase keeps a round
+    // trip through `Preference::parse` equal.
+    out.extend(name.bytes().map(|b| b.to_ascii_lowercase()));
     if let Some(value) = value.filter(|v| !v.is_empty()) {
         out.push(b'=');
         if let Err(error) = field::write_token_or_quoted(value, out) {
