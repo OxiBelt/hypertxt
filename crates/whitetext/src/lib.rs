@@ -89,7 +89,8 @@
 //! collection synchronization (RFC 6578); `icalendar` adds
 //! `whitetext::icalendar`, the iCalendar format (RFC 5545);
 //! `caldav` adds `whitetext::caldav`, the protocol elements of
-//! CalDAV (RFC 4791), with `webdav` and `icalendar`; `vcard` adds
+//! CalDAV (RFC 4791) and the evaluation of its queries, calendar data
+//! and free busy time, with `webdav` and `icalendar`; `vcard` adds
 //! `whitetext::vcard`, the vCard format (RFC 6350, RFC 2426);
 //! `carddav` adds `whitetext::carddav`, the protocol elements of
 //! CardDAV (RFC 6352), with `webdav` and `vcard`; `patch` adds

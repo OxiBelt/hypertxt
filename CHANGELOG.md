@@ -37,7 +37,18 @@ published crate of the workspace (docs/Maintenance.md#releases).
   the `calendar-data` a request asks for, query `Filter`s whose invalid
   forms are reported as `valid-filter` apart from malformed XML, the
   calendar data of responses, and `validate_object` for the rules of
-  §4.1. Filter evaluation and calendar data shaping are not there yet.
+  §4.1. On calendar data: `Filter::matches` evaluates filters (§9.7, the
+  time ranges of §9.9 on every recurrence instance, `VTODO` without dates,
+  `VFREEBUSY` periods, `VALARM` triggers with repetitions, substring text
+  matches with `i;ascii-casemap` and `i;octet`, and
+  `Filter::unsupported_collation` for the `supported-collation`
+  precondition), `CalendarDataRequest::shape` returns the parts a request
+  asks for (`comp` selection with `novalue`, `expand` into UTC instances,
+  `limit-recurrence-set`, `limit-freebusy-set`) and `FreeBusy` computes the
+  `VFREEBUSY` of a `free-busy-query` (busy types from `TRANSP` and
+  `STATUS`, stored `FREEBUSY` periods, coalesced and clipped), all within
+  one `EvalBudget` of steps and instances that charges the bytes read,
+  compared and written, output included (`EvalError::Exhausted` past it).
 - `whitetext-core`: the iCalendar data format (RFC 5545) in the `icalendar`
   module and the `icalendar` feature (passed on by `whitetext`): components
   and properties parsed from content lines (unfolding, also inside UTF-8
