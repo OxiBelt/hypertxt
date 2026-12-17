@@ -85,10 +85,11 @@
 //!
 //! Extensions are features as well: `webdav` adds `whitetext::webdav`,
 //! WebDAV (RFC 4918, RFC 5842), with a client on `client::Client` and a
-//! file system server; `patch` adds `whitetext::patch` (RFC 5789);
-//! `early-data` adds `whitetext::early_data` (RFC 8470) and a server
-//! wrapper that answers 425 (Too Early); `delta` adds `whitetext::delta`,
-//! the negotiation of delta encoding (RFC 3229); `tcn` adds
+//! file system server; `webdav-sync` adds `whitetext::webdav_sync`,
+//! collection synchronization (RFC 6578); `patch` adds `whitetext::patch`
+//! (RFC 5789); `early-data` adds `whitetext::early_data` (RFC 8470) and a
+//! server wrapper that answers 425 (Too Early); `delta` adds
+//! `whitetext::delta`, the negotiation of delta encoding (RFC 3229); `tcn` adds
 //! `whitetext::tcn`, transparent content negotiation (RFC 2295);
 //! `forwarded` adds `whitetext::forwarded`, the `Forwarded` field of
 //! proxies (RFC 7239), and with `h1` `server::Builder::forwarded`, which

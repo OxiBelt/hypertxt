@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: collection synchronization for WebDAV (RFC 6578) in the
+  `webdav_sync` module and the `webdav-sync` feature (passed on by
+  `whitetext`, enables `webdav`): the `DAV:sync-collection` report body
+  (`SyncCollection`, `SyncLevel`, `DAV:limit`), its response with a
+  `DAV:sync-token` (`SyncResponse`), the property and condition names, and
+  `SyncLog`, a server's bounded record of member changes that answers
+  reports and collection tokens.
 - CI: the unit tests, with every feature set, also run against musl libc in
   Alpine Linux containers on x86-64, aarch64 and riscv64 (cross-built and
   run under QEMU), with the MSRV and stable (`scripts/ci/alpine.sh`,

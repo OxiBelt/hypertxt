@@ -21,7 +21,7 @@
 //! not implemented separately.
 
 mod bind;
-mod body;
+pub(crate) mod body;
 pub mod condition;
 mod header;
 mod if_header;
