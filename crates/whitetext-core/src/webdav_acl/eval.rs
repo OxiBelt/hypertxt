@@ -224,6 +224,14 @@ impl Acl {
     /// grants to `user`, aggregates and what they contain alike. The
     /// server combines it with the ACLs of `DAV:inherited-acl-set`
     /// (§5.7), which this ACL does not hold.
+    ///
+    /// The §6 evaluation of a set of leaf privileges succeeds exactly
+    /// when each leaf is granted by an applying ACE before any applying
+    /// ACE denies it (a deny of `DAV:all` denies every leaf). So one pass
+    /// over the ACL finds, for each leaf, whether that holds, and a
+    /// privilege is granted when it holds for all its leaves: the work
+    /// grows with the ACL plus the size of the privilege trees, not with
+    /// their product.
     pub fn current_user_privileges<U: User + ?Sized, T: AclTarget + ?Sized>(
         &self,
         supported: &SupportedPrivilegeSet,
@@ -231,17 +239,42 @@ impl Acl {
         target: &T,
     ) -> Vec<Name> {
         let index = supported.index();
+        // `None` until decided; then whether the leaf was granted first.
+        let mut decided: Vec<Option<bool>> = alloc::vec![None; index.leaf_count()];
+        let mut done: BTreeSet<(bool, &Name)> = BTreeSet::new();
+        'aces: for ace in self.0.iter().filter(|ace| ace.applies(user, target)) {
+            let grant = ace.kind == AceKind::Grant;
+            for privilege in &ace.privileges {
+                if !grant && *privilege == ALL {
+                    // Every leaf not granted yet is denied.
+                    for leaf in decided.iter_mut().filter(|leaf| leaf.is_none()) {
+                        *leaf = Some(false);
+                    }
+                    break 'aces;
+                }
+                // A name seen with the same kind decides nothing new.
+                if !done.insert((grant, privilege)) {
+                    continue;
+                }
+                if let Some(ids) = index.leaf_ids(privilege) {
+                    for &id in ids {
+                        decided[id].get_or_insert(grant);
+                    }
+                }
+            }
+        }
         let mut seen = BTreeSet::new();
         let mut privileges: Vec<Name> = Vec::new();
         for privilege in supported.privileges() {
-            if !seen.insert(&privilege.privilege)
-                || index.is_abstract(&privilege.privilege) == Some(true)
-            {
+            let name = &privilege.privilege;
+            if !seen.insert(name) || index.is_abstract(name) == Some(true) {
                 continue;
             }
-            let required = core::slice::from_ref(&privilege.privilege);
-            if self.check_indexed(required, &index, user, target) == Access::Granted {
-                privileges.push(privilege.privilege.clone());
+            let granted = index
+                .leaf_ids(name)
+                .is_some_and(|ids| ids.iter().all(|&id| decided[id] == Some(true)));
+            if granted {
+                privileges.push(name.clone());
             }
         }
         privileges

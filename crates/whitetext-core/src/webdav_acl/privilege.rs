@@ -92,6 +92,13 @@ impl SupportedPrivilege {
     /// leaves of the node. Recursion is bounded by the depth of the
     /// tree, which the reader limits to `MAX_DEPTH`.
     fn index<'s>(&'s self, index: &mut PrivilegeIndex<'s>) -> Vec<usize> {
+        // The entry is made before the children are read, so the first
+        // node in tree order is the one `find` returns.
+        index.names.entry(&self.privilege).or_insert_with(|| Entry {
+            node: self,
+            is_abstract: false,
+            leaves: Vec::new(),
+        });
         let mut leaves = Vec::new();
         if self.contains.is_empty() {
             let next = index.leaves.len();
@@ -105,11 +112,9 @@ impl SupportedPrivilege {
                 leaves.extend(contained.index(index));
             }
         }
-        let entry = index.names.entry(&self.privilege).or_insert_with(|| Entry {
-            node: self,
-            is_abstract: false,
-            leaves: Vec::new(),
-        });
+        let Some(entry) = index.names.get_mut(&self.privilege) else {
+            return leaves;
+        };
         entry.is_abstract |= self.is_abstract;
         entry.leaves.extend_from_slice(&leaves);
         leaves
@@ -168,6 +173,11 @@ impl<'a> PrivilegeIndex<'a> {
     /// The first node of `privilege` in tree order, if it is supported.
     pub fn find(&self, privilege: &Name) -> Option<&'a SupportedPrivilege> {
         self.names.get(privilege).map(|entry| entry.node)
+    }
+
+    /// The number of distinct leaf privileges.
+    pub(super) fn leaf_count(&self) -> usize {
+        self.leaves.len()
     }
 
     /// Whether `privilege` is supported and abstract (any of its nodes),
