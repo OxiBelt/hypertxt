@@ -191,7 +191,7 @@ locally for a few minutes, and new modules should add or extend a target;
 see [Fuzz targets](fuzz/README.md):
 
 ```sh
-FUZZ_TOOLCHAIN=nightly-2026-11-30 scripts/fuzz/run-targets.sh 120 h1_server_conn
+FUZZ_TOOLCHAIN=nightly-2026-12-16 scripts/fuzz/run-targets.sh 120 h1_server_conn
 ```
 
 A fuzz crash is a potential vulnerability: handle it under
