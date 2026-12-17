@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the iCalendar data format (RFC 5545) in the `icalendar`
+  module and the `icalendar` feature (passed on by `whitetext`): components
+  and properties parsed from content lines (unfolding, also inside UTF-8
+  sequences and after bare LF breaks; RFC 6868 parameter escapes; `BEGIN`
+  and `END` matched without recursion, within `Limits`) and written with
+  CRLF and 75-octet folding; the value types `Date`, `DateTime` (floating,
+  UTC, `TZID`), `Duration`, `Period`, `UtcOffset`, text escapes and lists.
 - `whitetext-core`: collection synchronization for WebDAV (RFC 6578) in the
   `webdav_sync` module and the `webdav-sync` feature (passed on by
   `whitetext`, enables `webdav`): the `DAV:sync-collection` report body
