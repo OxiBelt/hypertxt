@@ -240,9 +240,13 @@ routes.
   `whitetext-proxy-http1` over HTTP/1.1, adding a `Forwarded` element
   (RFC 7239: `for` the client's address, `by` an obfuscated `_nginx` or
   `_httpd`, `proto`) and passing `Upgrade: connect-udp` and `connect-tcp`
-  on (nginx with `$http_upgrade`, httpd with
-  `upgrade=connect-udp,connect-tcp`), as a CONNECT-TCP gateway must
-  (§5.3). curl's `GET /forwarded` gets the element as whitetext parsed and
+  on (nginx with `$http_upgrade`, httpd with `upgrade=connect-udp` and
+  `upgrade=connect-tcp` on the templates' paths), as a CONNECT-TCP
+  gateway must (§5.3). nginx takes the 100 (Continue) that the peer sends
+  before its 101 for the final response and then never passes the upgrade
+  on, so it sends CONNECT-TCP requests to `/no-continue` and the
+  template's path, where the peer's `TcpProxy` has `send_continue(false)`.
+  curl's `GET /forwarded` gets the element as whitetext parsed and
   wrote it, and the whitetext UDP and TCP clients tunnel through them.
   Neither proxy forwards an HTTP/2 extended `CONNECT`, so `h2c` tunnels
   reach the peer directly.

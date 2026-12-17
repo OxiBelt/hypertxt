@@ -31,8 +31,11 @@ reachable as `whitetext-proxy-<protocol>` on port `WHITETEXT_PORT`:
 
 `connect-udp` and `connect-tcp` also run through the suite's proxy with
 HTTP/1.1, which passes the `Upgrade` on (nginx with `$http_upgrade`,
-httpd with `upgrade=connect-udp,connect-tcp`), as a CONNECT-TCP gateway
-must (§5.3). Neither proxy speaks the extended `CONNECT` of HTTP/2 to a
+httpd with `upgrade=connect-udp` and `upgrade=connect-tcp` on the
+templates' paths), as a CONNECT-TCP gateway must (§5.3). nginx takes a
+100 (Continue) for the final response, so it sends CONNECT-TCP requests
+to the peer's proxy under `/no-continue`, which sends none. Neither proxy
+speaks the extended `CONNECT` of HTTP/2 to a
 backend, so `h2c` tunnels go to the peer directly.
 
 This module builds commands and checks outputs; `e2e.py` runs them.

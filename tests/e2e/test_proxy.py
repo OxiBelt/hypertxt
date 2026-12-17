@@ -241,9 +241,19 @@ class PeerTest(unittest.TestCase):
         self.assertIn(f"by={proxy.SUITE_BY['nginx']};", nginx)
         httpd = (e2e.PEER_DIR / "httpd.conf").read_text()
         self.assertIn(f"Listen {proxy.SUITE_PROXY_PORT}", httpd)
-        self.assertIn(
-            f"ProxyPass / http://{backend}/ upgrade=connect-udp,connect-tcp", httpd
-        )
+        for path, token in (
+            (proxy.TEMPLATE_PATH, "connect-udp"), (proxy.TCP_TEMPLATE_PATH, "connect-tcp"),
+        ):
+            prefix = path.split("{", 1)[0]
+            self.assertIn(
+                f"ProxyPass {prefix} http://{backend}{prefix} upgrade={token}\n", httpd
+            )
+        # nginx sends CONNECT-TCP requests to the proxy without 100 (Continue).
+        prefix = proxy.TCP_TEMPLATE_PATH.split("{", 1)[0]
+        self.assertIn(f"location {prefix} {{", nginx)
+        self.assertIn("proxy_pass http://$backend/no-continue$request_uri;", nginx)
+        source = (e2e.ROOT / "crates/whitetext-e2e/src/proxy.rs").read_text()
+        self.assertIn('const NO_CONTINUE: &str = "/no-continue";', source)
         self.assertIn(f"by={proxy.SUITE_BY['httpd']};", httpd)
 
 

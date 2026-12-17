@@ -17,7 +17,9 @@
 //!   default template: TCP tunnels to the echo peer of the container,
 //!   `127.0.0.1:`[`TCP_ECHO_PORT`], which sends `echo:` and then every
 //!   byte back, and closes its side once the client closed its own; other
-//!   destinations are prohibited (403);
+//!   destinations are prohibited (403). Under [`NO_CONTINUE`] the same
+//!   template gets no 100 (Continue), for nginx, which takes it for the
+//!   final response (`peer/nginx.conf`);
 //! - the routes of [`answer`]: `GET /forwarded` answers with the
 //!   `Forwarded` field it got (RFC 7239), parsed and written back, one
 //!   element per line; `GET /unreachable` forwards the request to a host
@@ -39,6 +41,7 @@
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -67,6 +70,8 @@ pub(crate) const WELL_KNOWN_BODY: &str = "whitetext-e2e well-known\n";
 pub(crate) const UDP_ECHO_PORT: u16 = 9000;
 /// The port of the TCP echo peer on the proxy's loopback.
 pub(crate) const TCP_ECHO_PORT: u16 = 9001;
+/// The path prefix of the TCP proxy that sends no 100 (Continue).
+const NO_CONTINUE: &str = "/no-continue";
 /// A destination the TCP proxy refuses.
 const PROHIBITED: &str = "127.0.0.1:9";
 /// A host that never resolves (RFC 6761 §6.4).
@@ -130,13 +135,35 @@ fn service(port: u16) -> Result<impl Service, String> {
         "http://whitetext-proxy:{port}/.well-known/masque/udp/{{target_host}}/{{target_port}}/"
     ))
     .map_err(|error| error.to_string())?;
-    let tcp_template = connect_tcp::Template::parse(&format!(
-        "http://whitetext-proxy:{port}/.well-known/masque/tcp/{{target_host}}/{{target_port}}/"
-    ))
-    .map_err(|error| error.to_string())?;
-    let tcp = TcpProxy::new(tcp_template, answer)
-        .name(ID)
-        .allow(|addr: SocketAddr| addr.ip().is_loopback() && addr.port() == TCP_ECHO_PORT);
+    let tcp_proxy = |prefix: &str| {
+        let template = connect_tcp::Template::parse(&format!(
+            "http://whitetext-proxy:{port}{prefix}/.well-known/masque/tcp/{{target_host}}/{{target_port}}/"
+        ))
+        .map_err(|error| error.to_string())?;
+        Ok::<_, String>(
+            TcpProxy::new(template, answer)
+                .name(ID)
+                .allow(|addr: SocketAddr| addr.ip().is_loopback() && addr.port() == TCP_ECHO_PORT),
+        )
+    };
+    let proxies = Arc::new((tcp_proxy("")?, tcp_proxy(NO_CONTINUE)?.send_continue(false)));
+    // A CONNECT-TCP request outside a proxy's template gets 404 from it,
+    // so the path picks the proxy.
+    let tcp = move |request: Request<Body>| {
+        let proxies = Arc::clone(&proxies);
+        async move {
+            let quiet = request
+                .head
+                .path
+                .as_ref()
+                .is_some_and(|path| path.path().starts_with(NO_CONTINUE));
+            if quiet {
+                proxies.1.call(request).await
+            } else {
+                proxies.0.call(request).await
+            }
+        }
+    };
     let udp = UdpProxy::new(template, tcp)
         .name(ID)
         .allow(|addr: SocketAddr| addr.ip().is_loopback() && addr.port() == UDP_ECHO_PORT);
