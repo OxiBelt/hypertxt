@@ -21,6 +21,19 @@ fn fields() {
     );
     assert_eq!(parse_ordering_type(b"DAV:custom").as_deref(), Ok(CUSTOM));
     assert!(is_ordered(CUSTOM) && !is_ordered(UNORDERED));
+    // URI schemes compare without regard to case.
+    assert!(!is_ordered("dav:unordered") && is_ordered("DAV:Unordered"));
+    assert_eq!(
+        parse_ordering_type(b"dav:unordered").as_deref(),
+        Ok(UNORDERED)
+    );
+    assert!(same_ordering_type("HTTP://x/o", "http://x/o"));
+    assert!(!same_ordering_type("http://x/O", "http://x/o"));
+    // Percent-encodings in segments are normalized to uppercase.
+    assert_eq!(
+        Position::parse(b"before a%2fb%c3%A9"),
+        Ok(Position::Before(String::from("a%2Fb%C3%A9")))
+    );
     for bad in [&b""[..], b"/relative", b"no scheme", b"http://x/#frag"] {
         assert!(parse_ordering_type(bad).is_err(), "{bad:?}");
     }
@@ -225,6 +238,83 @@ fn patch_rules() {
     };
     order.apply(&patch).unwrap();
     assert_eq!(order.members, ["a", "b", "d", "c"]);
+    // A new ordering type keeps a relative move: the anchor counts as
+    // positioned by the client too.
+    let mut order = ordering(CUSTOM, &["a", "b", "c", "d"]);
+    let patch = OrderPatch {
+        ordering_type: Some(String::from("urn:x:new")),
+        members: vec![OrderMember {
+            segment: String::from("a"),
+            position: Position::After(String::from("c")),
+        }],
+    };
+    order.apply(&patch).unwrap();
+    assert_eq!(order.members, ["c", "a", "b", "d"]);
+    assert_eq!(order.ordering_type, "urn:x:new");
+    // A type that differs only in the case of its scheme is no change.
+    let patch = OrderPatch {
+        ordering_type: Some(String::from("URN:x:new")),
+        members: vec![OrderMember {
+            segment: String::from("d"),
+            position: Position::Before(String::from("b")),
+        }],
+    };
+    order.apply(&patch).unwrap();
+    assert_eq!(order.members, ["c", "a", "d", "b"]);
+    // Moving a member before itself fails, and the order is unchanged.
+    let patch = OrderPatch {
+        ordering_type: None,
+        members: vec![
+            OrderMember {
+                segment: String::from("b"),
+                position: Position::First,
+            },
+            OrderMember {
+                segment: String::from("a"),
+                position: Position::Before(String::from("a")),
+            },
+        ],
+    };
+    assert_eq!(
+        order.apply(&patch),
+        Err(vec![(
+            Some(String::from("a")),
+            PositionError::SegmentMustIdentifyMember
+        )])
+    );
+    assert_eq!(order.members, ["c", "a", "d", "b"]);
+}
+
+#[test]
+fn large_collections_stay_fast() {
+    // Linear scans per move or per item would make these quadratic.
+    const N: usize = 25_000;
+    let names: Vec<String> = (0..N).map(|i| alloc::format!("m{i}")).collect();
+    let mut order = Ordering {
+        ordering_type: String::from(CUSTOM),
+        members: names.clone(),
+    };
+    let patch = OrderPatch {
+        ordering_type: Some(String::from("urn:x:other")),
+        members: names[..N - 1000]
+            .iter()
+            .map(|segment| OrderMember {
+                segment: segment.clone(),
+                position: Position::First,
+            })
+            .collect(),
+    };
+    order.apply(&patch).unwrap();
+    assert_eq!(order.members.len(), N);
+    assert_eq!(order.members[0], names[N - 1001]);
+    assert_eq!(order.members[N - 1000], names[N - 1000]);
+    let mut listing: Vec<&str> = names.iter().map(String::as_str).collect();
+    order.sort_by_order(&mut listing, |item| item);
+    assert_eq!(listing[0], names[N - 1001]);
+    let mut actual = names.clone();
+    actual.push(String::from("new"));
+    order.sync(&actual);
+    assert_eq!(order.members.len(), N + 1);
 }
 
 #[test]
@@ -265,6 +355,16 @@ fn bodies() {
         ),
         (
             "<orderpatch xmlns='DAV:'><ordering-type><href/></ordering-type></orderpatch>",
+            false,
+        ),
+        (
+            "<orderpatch xmlns='DAV:'><ordering-type><href>not a uri</href>\
+             </ordering-type></orderpatch>",
+            false,
+        ),
+        (
+            "<orderpatch xmlns='DAV:'><ordering-type><href>/relative</href>\
+             </ordering-type></orderpatch>",
             false,
         ),
         (

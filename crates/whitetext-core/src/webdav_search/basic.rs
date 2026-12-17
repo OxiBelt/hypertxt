@@ -88,7 +88,8 @@ pub enum Expr {
     Like {
         /// The property.
         property: Name,
-        /// The pattern, with `%`, `_` and `\` escapes.
+        /// The pattern, with `%`, `_` and `\` escapes. The reader refuses
+        /// a malformed one (a `\` before anything but `%`, `_` or `\`).
         pattern: String,
         /// The `caseless` attribute, if given.
         caseless: Option<bool>,
@@ -137,7 +138,9 @@ pub enum Literal {
     /// `DAV:literal`: text, whitespace included.
     Text(String),
     /// `DAV:typed-literal`: text and its `xsi:type` as written, a
-    /// qualified name such as `xs:integer`, if given.
+    /// qualified name such as `xs:integer`, if given. Its prefix refers
+    /// to the namespace declarations of the request it came from, which
+    /// [`BasicSearch::to_element`] does not write.
     Typed(String, Option<String>),
 }
 
@@ -171,29 +174,25 @@ pub enum OrderKey {
 }
 
 impl BasicSearch {
-    /// Reads a `DAV:basicsearch` element.
+    /// Reads the `DAV:basicsearch` of a `DAV:query-schema-discovery`
+    /// request (RFC 5323 §4.1.1), which names only the scopes: its
+    /// `DAV:from`. Other children are ignored.
+    pub fn discovery_scopes(element: &Element) -> Result<Vec<Scope>, BodyError> {
+        expect(element, "basicsearch")?;
+        scopes(element)
+    }
+
+    /// Reads a `DAV:basicsearch` element. A `DAV:select` must hold one of
+    /// `DAV:allprop` and `DAV:prop`.
     pub fn from_element(element: &Element) -> Result<Self, BodyError> {
         expect(element, "basicsearch")?;
         let select = required(element, "select")?;
-        let select = if select.dav_child("allprop").is_some() {
-            Select::AllProp
-        } else {
-            Select::Prop(
-                required(select, "prop")?
-                    .elements()
-                    .map(|e| e.name.clone())
-                    .collect(),
-            )
+        let select = match (single(select, "allprop")?, single(select, "prop")?) {
+            (Some(_), None) => Select::AllProp,
+            (None, Some(prop)) => Select::Prop(prop.elements().map(|e| e.name.clone()).collect()),
+            _ => return Err(BodyError::Invalid("select")),
         };
-        let from = required(element, "from")?;
-        let scopes: Vec<Scope> = from
-            .elements()
-            .filter(|e| e.name.is_dav("scope"))
-            .map(Scope::from_element)
-            .collect::<Result<_, _>>()?;
-        if scopes.is_empty() {
-            return Err(BodyError::Invalid("from"));
-        }
+        let scopes = scopes(element)?;
         let condition = match single(element, "where")? {
             Some(condition) => Some(Expr::from_element(only_child(condition, "where")?, 0)?),
             None => None,
@@ -317,13 +316,19 @@ impl Expr {
             "is-defined" => Self::IsDefined(property(element)?),
             "language-defined" => Self::LanguageDefined(property(element)?),
             "language-matches" => {
-                Self::LanguageMatches(property(element)?, required(element, "literal")?.text())
+                Self::LanguageMatches(property(element)?, pcdata(required(element, "literal")?)?)
             }
-            "like" => Self::Like {
-                property: property(element)?,
-                pattern: required(element, "literal")?.text(),
-                caseless: caseless(element)?,
-            },
+            "like" => {
+                let pattern = pcdata(required(element, "literal")?)?;
+                if !is_like_pattern(&pattern) {
+                    return Err(BodyError::Invalid("like"));
+                }
+                Self::Like {
+                    property: property(element)?,
+                    pattern,
+                    caseless: caseless(element)?,
+                }
+            }
             "contains" => Self::Contains(element.text()),
             local => match Compare::ALL.iter().find(|(_, l)| *l == local) {
                 Some(&(op, _)) => Self::Compare {
@@ -465,13 +470,48 @@ fn literal(element: &Element) -> Result<Literal, BodyError> {
         single(element, "literal")?,
         single(element, "typed-literal")?,
     ) {
-        (Some(text), None) => Ok(Literal::Text(text.text())),
+        (Some(text), None) => Ok(Literal::Text(pcdata(text)?)),
         (None, Some(typed)) => Ok(Literal::Typed(
-            typed.text(),
+            pcdata(typed)?,
             typed.attribute(&xsi_type()).map(String::from),
         )),
         _ => Err(BodyError::Invalid("literal")),
     }
+}
+
+/// The text of a `#PCDATA` element such as `DAV:literal`; one with
+/// element children is refused.
+fn pcdata(element: &Element) -> Result<String, BodyError> {
+    if element.elements().next().is_some() {
+        return Err(BodyError::Invalid("literal"));
+    }
+    Ok(element.text())
+}
+
+/// Whether a `DAV:like` pattern is well formed: every `\` escapes `%`,
+/// `_` or `\` (RFC 5323 §5.15.1).
+pub(super) fn is_like_pattern(pattern: &str) -> bool {
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' && !matches!(chars.next(), Some('%' | '_' | '\\')) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The `DAV:scope`s of the `DAV:from` of a `DAV:basicsearch`: at least
+/// one.
+fn scopes(element: &Element) -> Result<Vec<Scope>, BodyError> {
+    let scopes: Vec<Scope> = required(element, "from")?
+        .elements()
+        .filter(|e| e.name.is_dav("scope"))
+        .map(Scope::from_element)
+        .collect::<Result<_, _>>()?;
+    if scopes.is_empty() {
+        return Err(BodyError::Invalid("from"));
+    }
+    Ok(scopes)
 }
 
 /// The `caseless` attribute: `yes`, `no` or absent (§5.18).
