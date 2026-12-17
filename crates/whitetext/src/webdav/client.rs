@@ -3,6 +3,8 @@
 //! The methods of the WebDAV extensions live in submodules, each behind
 //! the feature of its extension; they share the private helpers here.
 
+#[cfg(feature = "webdav-prefer")]
+mod prefer;
 mod report;
 
 use std::fmt;
@@ -268,17 +270,7 @@ impl DavClient {
             .send(Method::PROPPATCH, uri, headers, Some(body))
             .await?;
         let answer = self.multistatus(response).await?;
-        let failed = answer
-            .responses
-            .iter()
-            .any(|response| match &response.outcome {
-                Outcome::PropStat(propstats) => propstats.iter().any(|p| !p.status.is_success()),
-                Outcome::Status(status) => !status.is_success(),
-            });
-        if failed {
-            return Err(DavError::Partial(answer));
-        }
-        Ok(answer)
+        proppatch_answer(answer)
     }
 
     /// `MKCOL` (RFC 4918 §9.3): creates a collection.
@@ -576,6 +568,22 @@ fn if_headers(condition: Option<&IfHeader>) -> Result<HeaderMap, DavError> {
         headers.insert(HeaderName::IF, header_value(condition.to_string())?);
     }
     Ok(headers)
+}
+
+/// A `PROPPATCH` answer, or [`DavError::Partial`] if some property
+/// failed.
+fn proppatch_answer(answer: MultiStatus) -> Result<MultiStatus, DavError> {
+    let failed = answer
+        .responses
+        .iter()
+        .any(|response| match &response.outcome {
+            Outcome::PropStat(propstats) => propstats.iter().any(|p| !p.status.is_success()),
+            Outcome::Status(status) => !status.is_success(),
+        });
+    if failed {
+        return Err(DavError::Partial(answer));
+    }
+    Ok(answer)
 }
 
 fn created_or_replaced(response: &Response<Body>) -> Transfer {

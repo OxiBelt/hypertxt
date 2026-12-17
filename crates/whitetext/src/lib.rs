@@ -129,7 +129,8 @@
 //! With `h1`, `webdav::DavClient` sends the requests of the extensions:
 //! any `REPORT` (`report`, `report_document`), the expand-property report
 //! and `DAV:supported-report-set` with `webdav`, and the named properties
-//! of a resource (`properties`).
+//! of a resource (`properties`); minimal `PROPFIND`, `REPORT` and
+//! `PROPPATCH` answers with `webdav-prefer`.
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
