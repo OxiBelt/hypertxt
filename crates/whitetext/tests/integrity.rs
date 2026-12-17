@@ -243,7 +243,8 @@ async fn partial_and_head_responses_carry_content_digests_only() {
             .headers()
             .contains(IntegrityField::Unencoded.name())
     );
-    let response = Response::new(ResponseHead::new(StatusCode::OK), Body::empty());
+    // A service may answer HEAD with its GET body, which is never sent.
+    let response = head_response(StatusCode::OK);
     let response = integrity().add_to_response(&Method::HEAD, response, &IntegrityField::ALL);
     // The digest of no content (RFC 9530 Appendix B.2).
     assert_eq!(

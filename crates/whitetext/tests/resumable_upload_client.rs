@@ -12,6 +12,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use whitetext::client::{Client, UploadError, UploadOptions};
+use whitetext::resumable_upload::client::Failure;
 use whitetext::resumable_upload::{Limits, upload_complete};
 use whitetext::server::{Informational, ResumableUploads, Server};
 use whitetext::{
@@ -127,6 +128,16 @@ async fn conventional_server() {
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(upload_complete(response.headers()), None);
     assert_eq!(received.lock().unwrap().as_slice(), &[data(64)]);
+    // A careful upload's empty creation request is a whole (empty)
+    // representation to it: its 201 announces no upload resource (§6.1).
+    let error = Client::new()
+        .upload(head(addr, Method::POST), data(64), &fast().careful(true))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        ErrorKind::Upload(UploadError::Failed(Failure::NoResource))
+    ));
 }
 
 /// A proxy that cuts its first connection after `limit` bytes from the
