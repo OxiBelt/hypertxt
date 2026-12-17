@@ -9,6 +9,7 @@ use super::super::fixtures::*;
 use super::super::*;
 use super::{parse, utc};
 use crate::caldav::EvalBudget;
+use crate::caldav::condition::VALID_CALENDAR_OBJECT_RESOURCE;
 use crate::icalendar::Component;
 use crate::webdav::xml::Name;
 
@@ -136,7 +137,8 @@ fn attendee_overrides_in_either_form() {
         refused(put(BERNARD, &old, &object(&in_utc(b7_master("")), &off))),
         Some(ALLOWED_ATTENDEE_SCHEDULING_OBJECT_CHANGE)
     );
-    // The same instance overridden twice, in two forms, is refused.
+    // The same instance overridden twice, in two forms, is refused: the
+    // object names an instance twice.
     let twice = alloc::format!(
         "{}{}",
         instance(
@@ -149,7 +151,7 @@ fn attendee_overrides_in_either_form() {
     let old = object(&b7_master(""), "");
     assert_eq!(
         refused(put(BERNARD, &old, &object(&b7_master(""), &twice))),
-        Some(ALLOWED_ATTENDEE_SCHEDULING_OBJECT_CHANGE)
+        Some(VALID_CALENDAR_OBJECT_RESOURCE)
     );
 }
 
@@ -210,15 +212,22 @@ fn replies_in_utc_reach_zoned_instances() {
     assert_eq!(written(&again).components.len(), 3);
     let again = deliver(stored, &reply(&[":20090604T190000Z"]));
     assert_eq!(written(&again).components.len(), 3);
-    // One reply naming an instance in both forms makes one override.
-    let both = deliver(
-        &copy,
-        &reply(&[
-            ":20090605T190000Z",
-            ";TZID=America/Montreal:20090605T150000",
-        ]),
+    // A reply naming an instance in both forms names it twice.
+    let owner = Addresses::new([CYRUS]);
+    let scheduler = Scheduler::new(&owner, utc("20090603T000000Z"), "p");
+    let both = reply(&[
+        ":20090605T190000Z",
+        ";TZID=America/Montreal:20090605T150000",
+    ]);
+    assert_eq!(
+        refused(scheduler.deliver(
+            Some(&copy),
+            &both,
+            &mut delivered,
+            &mut EvalBudget::default()
+        )),
+        Some(VALID_CALENDAR_OBJECT_RESOURCE)
     );
-    assert_eq!(written(&both).components.len(), 3);
     // A master in UTC, a reply with a TZID: the override in UTC.
     let copy = object(&in_utc(b7_master("")), "");
     let outcome = deliver(&copy, &reply(&[";TZID=America/Montreal:20090602T150000"]));

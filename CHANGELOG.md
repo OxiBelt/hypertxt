@@ -17,39 +17,47 @@ published crate of the workspace (docs/Maintenance.md#releases).
   (with `check_if_schedule_tag_match`, 412 when no tag matches, and
   `merge_attendee_changes`), the `SCHEDULE-AGENT`, `SCHEDULE-FORCE-SEND`
   and `SCHEDULE-STATUS` parameters with `ItipStatus` codes, and
-  `classify` for scheduling object resources. `Scheduler` computes
+  `classify` for scheduling object resources (charged to an
+  `EvalBudget`). `Scheduler` computes
   implicit scheduling on the same server only (no iMIP; unknown
   recipients get 3.7 through a caller's `Resolver`): the `REQUEST`s and
   `CANCEL`s of an organizer's create, change or removal per attendee view
   (overrides that list only some attendees, `EXDATE`s as instance
   `CANCEL`s), `PARTSTAT` reset on a reschedule (§3.2.8, rules compared as
   written), `SEQUENCE` raised as RFC 5546 §2.1.4 wants and never below
-  the stored one (a new override's not below the old master's),
+  the stored one (a new override's not below the old master's, a master
+  that cancels overrides not below theirs),
   `SCHEDULE-STATUS` per delivery (a client's dropped); an attendee's
   `REPLY`s for `PARTSTAT` changes, added `EXDATE`s (only for instances,
   each counted once) and removal (`Schedule-Reply: F` honoured), with a
   change of `ORGANIZER` (whatever its `SCHEDULE-AGENT`) and new overrides
   of no instance refused, and the stored `SEQUENCE` and `DTSTAMP` kept
-  over the client's; and the processing of `REQUEST`, `CANCEL` and
-  `REPLY` messages into the owner's copy, ordered by `SEQUENCE` and
-  `DTSTAMP` (RFC 5546 §2.1.5), keeping the attendee's alarms, `TRANSP`
-  and status, making overrides from replies only for instances of the
-  master, and forwarding replies to the other attendees without a new
-  schedule tag. A `RECURRENCE-ID` or `EXDATE` value names an instance as
-  RFC 5545 §3.8.4.4 has it (a `DATE` by its day, a floating time by its
-  reading, one in UTC or with a `TZID` by its instant), checked by
-  expanding the master in a window around each value. `FreeBusyRequest`
+  over the client's (so a `PUT` answers with no strong `ETag`); and the
+  processing of `REQUEST`, `CANCEL` and `REPLY` messages into the owner's
+  copy, ordered by `SEQUENCE` and `DTSTAMP` (RFC 5546 §2.1.5), keeping
+  the attendee's alarms, `TRANSP` and status, raising the copy's
+  `SEQUENCE` to a `CANCEL`'s, making overrides from replies only for
+  instances of the master, and forwarding replies to the other attendees
+  without a new schedule tag. Instances are keyed, in every copy, by
+  what names them as RFC 5545 §3.8.4.4 has it (a `DATE` by its day, a
+  floating time by its reading, one in UTC or with a `TZID` by its
+  instant), whatever form each `RECURRENCE-ID`, `EXDATE` or `RDATE`
+  value is written in, so that copies converge; two components naming
+  one instance are refused; values are checked against the master by
+  expanding its rules in a window around each value, its `RDATE`s read
+  once. `FreeBusyRequest`
   validates a busy time `POST` to an Outbox (RFC 5546 §3.3.2), each
   attendee once, and answers each recipient from `caldav::FreeBusy`,
   leaving out transparent calendars, in a `ScheduleResponse` that is also
   parsed. Objects are bounded by `Limits` (1000 attendees per component,
   1000 components and 100 instances cancelled or declined per change by
   default) and the work and messages by an `EvalBudget`, charged before
-  each component, override or copy is made with what it takes in memory
-  (an overhead for each component, property and parameter besides their
-  text). Objects near the limits (1000 attendees, 10 000 `EXDATE` values,
-  100 instances cancelled) take up to about 5 700 000 steps and 113 MB,
-  more than `EvalBudget::DEFAULT`.
+  each component, override, copy, index or set of keys is made with what
+  it takes in memory (an overhead for each component, property and
+  parameter besides their text; what is held only to compare given back
+  once compared). Objects near the limits (1000 attendees, 10 000
+  `EXDATE` values, 100 instances cancelled) take up to about 2 900 000
+  steps and 20 MB, more than `EvalBudget::DEFAULT`.
 - `whitetext-core`: CardDAV (RFC 6352) in the `carddav` module and the
   `carddav` feature (passed on by `whitetext`, enables `webdav` and
   `vcard`), its protocol elements without I/O: the `CARDDAV:` names, the

@@ -13,6 +13,7 @@ use crate::webdav::xml::{self, Element, Limits as XmlLimits};
 use crate::webdav::{ComplianceClass, parse_dav};
 
 mod bounds;
+mod convergence;
 mod flows;
 mod zones;
 
@@ -356,19 +357,29 @@ fn classifies_objects() {
     let other = Addresses::new(["mailto:someone@example.com"]);
     let b1 = parse(B1_CREATE);
     let limits = Limits::DEFAULT;
-    let found = classify(&b1, &cyrus, &limits).unwrap().unwrap();
+    let found = classify(&b1, &cyrus, &limits, &mut EvalBudget::default())
+        .unwrap()
+        .unwrap();
     assert_eq!(found.role, Role::Organizer);
     assert_eq!(found.uid, "9263504FD3AD");
     assert_eq!(found.organizer, "mailto:cyrus@example.com");
     assert_eq!(found.organizer_agent, ScheduleAgent::Server);
-    let found = classify(&b1, &wilfredo, &limits).unwrap().unwrap();
+    let found = classify(&b1, &wilfredo, &limits, &mut EvalBudget::default())
+        .unwrap()
+        .unwrap();
     assert_eq!(
         found.role,
         Role::Attendee(String::from("mailto:wilfredo@example.com"))
     );
-    assert_eq!(classify(&b1, &other, &limits), Ok(None));
+    assert_eq!(
+        classify(&b1, &other, &limits, &mut EvalBudget::default()),
+        Ok(None)
+    );
     let plain = parse(&busy_event("x", "20090602T110000Z", "20090602T120000Z", ""));
-    assert_eq!(classify(&plain, &cyrus, &limits), Ok(None));
+    assert_eq!(
+        classify(&plain, &cyrus, &limits, &mut EvalBudget::default()),
+        Ok(None)
+    );
 
     // §3.2.4.2.
     let master = b7_master("");
@@ -379,7 +390,7 @@ fn classifies_objects() {
     let moved = moved.replacen("mailto:cyrus@example.com", "mailto:boss@example.com", 1);
     let two = parse(&calendar(&alloc::format!("{MONTREAL}{master}{moved}")));
     assert_eq!(
-        classify(&two, &cyrus, &limits),
+        classify(&two, &cyrus, &limits, &mut EvalBudget::default()),
         Err(SchedulingError::Precondition(
             SAME_ORGANIZER_IN_ALL_COMPONENTS
         ))
@@ -387,24 +398,24 @@ fn classifies_objects() {
     let agent = b7_override("DECLINED").replace("ORGANIZER;", "ORGANIZER;SCHEDULE-AGENT=CLIENT;");
     let two = parse(&calendar(&alloc::format!("{MONTREAL}{master}{agent}")));
     assert_eq!(
-        classify(&two, &cyrus, &limits),
+        classify(&two, &cyrus, &limits, &mut EvalBudget::default()),
         Err(SchedulingError::Precondition(
             SAME_ORGANIZER_IN_ALL_COMPONENTS
         ))
     );
     let missing = b7_override("DECLINED").replace("ORGANIZER;", "X-ORGANIZER;");
     let two = parse(&calendar(&alloc::format!("{MONTREAL}{master}{missing}")));
-    assert!(classify(&two, &cyrus, &limits).is_err());
+    assert!(classify(&two, &cyrus, &limits, &mut EvalBudget::default()).is_err());
     let same = parse(&calendar(&alloc::format!("{master}{master}")));
     assert_eq!(
-        classify(&same, &cyrus, &limits),
+        classify(&same, &cyrus, &limits, &mut EvalBudget::default()),
         Err(SchedulingError::Precondition(
             crate::caldav::condition::VALID_CALENDAR_OBJECT_RESOURCE
         ))
     );
     let small = Limits::DEFAULT.with_max_attendees(3);
     assert_eq!(
-        classify(&b1, &cyrus, &small),
+        classify(&b1, &cyrus, &small, &mut EvalBudget::default()),
         Err(SchedulingError::Precondition(
             crate::caldav::condition::MAX_ATTENDEES_PER_INSTANCE
         ))
@@ -414,7 +425,12 @@ fn classifies_objects() {
         b7_override("DECLINED")
     )));
     assert_eq!(
-        classify(&both, &cyrus, &Limits::DEFAULT.with_max_components(1)),
+        classify(
+            &both,
+            &cyrus,
+            &Limits::DEFAULT.with_max_components(1),
+            &mut EvalBudget::default()
+        ),
         Err(SchedulingError::Precondition(
             crate::caldav::condition::MAX_INSTANCES
         ))

@@ -176,7 +176,7 @@ fn exdates_are_charged_once_for_all_attendees() {
     assert_eq!(outcome.messages.len(), 1);
     assert_eq!(outcome.messages[0].method, ItipMethod::Request);
     let spent = EvalBudget::DEFAULT.remaining().max_steps - budget.remaining().max_steps;
-    assert!(spent < 600_000, "{spent}");
+    assert!(spent < 800_000, "{spent}");
     // Many more values exhaust the budget of one object.
     let ex = exdates(0, 30_000);
     let old = object(&hourly(10, &alloc::format!("{ex}SUMMARY:a\r\n")));
@@ -646,7 +646,8 @@ fn schedule_status_and_agents() {
         classify(
             &object(&split),
             &Addresses::new([ORGANIZER]),
-            &Limits::DEFAULT
+            &Limits::DEFAULT,
+            &mut fresh(),
         ),
         Err(SchedulingError::Precondition(
             VALID_CALENDAR_OBJECT_RESOURCE
@@ -665,7 +666,7 @@ fn merges_only_participation() {
         "ATTENDEE:mailto:u1@x.com",
         "ATTENDEE;CN=New;PARTSTAT=NEEDS-ACTION;ROLE=CHAIR:mailto:u1@x.com",
     ));
-    let merged = merge_attendee_changes(&stored, &new, &owner);
+    let merged = merge_attendee_changes(&stored, &new, &owner, &mut fresh()).unwrap();
     let attendee = merged.components[0]
         .properties_named("ATTENDEE")
         .find(|p| p.value == "mailto:u1@x.com")

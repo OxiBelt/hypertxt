@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use super::itip::{charge_bytes, size};
 use super::object::{Addresses, Object, Role};
 use super::param::{ItipMethod, ItipStatus};
 use super::{attendee, inbox, organizer};
@@ -208,8 +209,9 @@ pub enum Store {
     /// Nothing: the resource stays as it is (or absent).
     Keep,
     /// Store this calendar object, which may differ from the one of the
-    /// request (`SCHEDULE-STATUS`, `PARTSTAT`, `SEQUENCE`); clients may
-    /// fetch it again.
+    /// request (`SCHEDULE-STATUS`, `PARTSTAT`, `SEQUENCE`, `DTSTAMP`), so
+    /// that the response to the request carries no strong `ETag` of its
+    /// body ([`Scheduler::put`]); clients fetch it again.
     Write(Component),
     /// Delete the resource.
     Delete,
@@ -250,10 +252,11 @@ pub struct Outcome {
 /// made), past which they fail with [`SchedulingError::Exhausted`].
 /// Objects near the limits need more than [`EvalBudget::DEFAULT`]
 /// ([Limits](super#limits)). Nothing recurses on the data: instances
-/// are the components of an object and the values of `EXDATE`, keyed by
-/// `RECURRENCE-ID` as written, and checked against the master by date,
-/// reading or instant (RFC 5545 §3.8.4.4); a master is expanded only to
-/// check that a `RECURRENCE-ID` names one of its instances.
+/// are the components of an object and the values of `EXDATE` and
+/// `RDATE`, keyed by what names them, whatever the form they are written
+/// in (a date, a floating reading or an instant, RFC 5545 §3.8.4.4); a
+/// master is expanded only to check that a value names one of its
+/// instances.
 #[derive(Clone, Debug)]
 pub struct Scheduler<'a> {
     /// The calendar user addresses of the owner.
@@ -296,6 +299,14 @@ impl<'a> Scheduler<'a> {
     /// [`validate_object`](crate::caldav::validate_object); a PUT with a
     /// matching `If-Schedule-Tag-Match` passes `new` through
     /// [`merge_attendee_changes`](super::merge_attendee_changes) first.
+    ///
+    /// What is stored may differ from `new`, for an organizer
+    /// (`PARTSTAT`, `SEQUENCE`, `SCHEDULE-STATUS`) as for an attendee
+    /// (the stored `SEQUENCE` and `DTSTAMP` kept over the client's,
+    /// `SCHEDULE-STATUS`): the caller must not answer the `PUT` with a
+    /// strong `ETag` of the body (RFC 4791 §5.3.4), but with the new
+    /// `Schedule-Tag` (RFC 6638 §3.2.10), and without an `ETag` or with
+    /// that of what it stores; the client fetches the object again.
     pub fn put(
         &self,
         old: Option<&Component>,
@@ -303,20 +314,22 @@ impl<'a> Scheduler<'a> {
         resolver: &mut dyn Resolver,
         budget: &mut EvalBudget,
     ) -> Result<Outcome, SchedulingError> {
-        let old_object = old.map(|o| Object::index(o, &self.limits)).transpose()?;
-        let new_object = Object::index(new, &self.limits)?;
+        let old_object = old
+            .map(|o| Object::index(o, &self.limits, budget))
+            .transpose()?;
+        let new_object = Object::index(new, &self.limits, budget)?;
         let old_role = old_object.as_ref().and_then(|o| o.classify(self.owner));
         let new_role = new_object.classify(self.owner);
-        drop(new_object);
+        let new_index = Some(&new_object);
         let mut messages = Vec::new();
         let stored = match (&old_role, &new_role) {
             (Some(o), Some(n)) if o.role == Role::Organizer && n.role == Role::Organizer => {
-                organizer::change(self, old_object.as_ref(), Some(new), resolver, budget)?
+                organizer::change(self, old_object.as_ref(), new_index, resolver, budget)?
             }
             (Some(o), Some(n))
                 if matches!(o.role, Role::Attendee(_)) && matches!(n.role, Role::Attendee(_)) =>
             {
-                attendee::change(self, old_object.as_ref(), Some(new), true, resolver, budget)?
+                attendee::change(self, old_object.as_ref(), new_index, true, resolver, budget)?
             }
             // An attendee does not make themselves the organizer (§3.2.2.1).
             (Some(o), Some(n))
@@ -342,12 +355,15 @@ impl<'a> Scheduler<'a> {
                 }
                 match new_role.map(|r| r.role) {
                     Some(Role::Organizer) => {
-                        organizer::change(self, None, Some(new), resolver, budget)?
+                        organizer::change(self, None, new_index, resolver, budget)?
                     }
                     Some(Role::Attendee(_)) => {
-                        attendee::change(self, None, Some(new), true, resolver, budget)?
+                        attendee::change(self, None, new_index, true, resolver, budget)?
                     }
-                    None => (Some(new.clone()), Vec::new()),
+                    None => {
+                        charge_bytes(budget, size(new))?;
+                        (Some(new.clone()), Vec::new())
+                    }
                 }
             }
         };
@@ -370,7 +386,7 @@ impl<'a> Scheduler<'a> {
         resolver: &mut dyn Resolver,
         budget: &mut EvalBudget,
     ) -> Result<Outcome, SchedulingError> {
-        let object = Object::index(old, &self.limits)?;
+        let object = Object::index(old, &self.limits, budget)?;
         let (_, messages) = match object.classify(self.owner).map(|o| o.role) {
             Some(Role::Organizer) => {
                 organizer::change(self, Some(&object), None, resolver, budget)?

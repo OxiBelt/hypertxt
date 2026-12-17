@@ -222,6 +222,15 @@ impl EvalBudget {
         }
     }
 
+    /// Gives back `output` bytes that a [`charge`](Self::charge) took
+    /// for memory that is freed again, such as the keys and texts that
+    /// implicit scheduling compares, so that the output bytes bound what
+    /// is held at once. The sum saturates at `usize::MAX`.
+    #[cfg(feature = "caldav-scheduling")]
+    pub(crate) fn release(&mut self, output: usize) {
+        self.output = self.output.saturating_add(output);
+    }
+
     /// Charges `instances` instances, such as those that implicit
     /// scheduling expands to check a `RECURRENCE-ID`; past the budget, the
     /// instances are spent and the charge fails.

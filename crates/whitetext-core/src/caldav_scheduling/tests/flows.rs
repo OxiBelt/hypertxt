@@ -718,7 +718,9 @@ fn schedule_tag_merge_and_attendee_rules() {
     let replied = parse(&replied);
     // A client with the copy of B.1 changes the summary (§3.2.10.1).
     let stale = B1_CREATE.replace("SUMMARY:Lunch", "SUMMARY:Lunch at noon");
-    let merged = merge_attendee_changes(&replied, &parse(&stale), &cyrus);
+    let merged =
+        merge_attendee_changes(&replied, &parse(&stale), &cyrus, &mut EvalBudget::default())
+            .unwrap();
     let w = attendee(&merged, 0, "mailto:wilfredo@example.com");
     assert_eq!(w.parameter_value("PARTSTAT"), Some("ACCEPTED"));
     assert_eq!(

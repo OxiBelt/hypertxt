@@ -7,8 +7,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::condition::SAME_ORGANIZER_IN_ALL_COMPONENTS;
+use super::itip::{ALLOCATION, charge, charge_bytes, property_size};
+use super::key::{ENTRY, Key, Zones};
 use super::param::ScheduleAgent;
 use super::scheduler::{Limits, SchedulingError};
+use crate::caldav::EvalBudget;
 use crate::caldav::condition::{
     MAX_ATTENDEES_PER_INSTANCE, MAX_INSTANCES, VALID_CALENDAR_DATA, VALID_CALENDAR_OBJECT_RESOURCE,
 };
@@ -135,7 +138,14 @@ pub struct SchedulingObject {
 ///   differ (§7.1) (`CALDAV:same-organizer-in-all-components`);
 /// - two `ATTENDEE`s of one address have different `SCHEDULE-AGENT`s
 ///   (§7.1, which names no precondition:
-///   `CALDAV:valid-calendar-object-resource`).
+///   `CALDAV:valid-calendar-object-resource`);
+/// - two components name the same instance, even in two forms (a
+///   `RECURRENCE-ID` in UTC and one with a `TZID` at the same instant, RFC
+///   5545 §3.8.4.4) (`CALDAV:valid-calendar-object-resource`), or a
+///   `RECURRENCE-ID` cannot be read (`CALDAV:valid-calendar-data`).
+///
+/// The work is charged to `budget`: the zones and the `RECURRENCE-ID`s
+/// read, and the memory of the index, before it is made.
 ///
 /// The caller still checks the object with
 /// [`validate_object`](crate::caldav::validate_object), and the `UID`
@@ -146,19 +156,23 @@ pub fn classify(
     calendar: &Component,
     owner: &Addresses,
     limits: &Limits,
+    budget: &mut EvalBudget,
 ) -> Result<Option<SchedulingObject>, SchedulingError> {
-    let object = Object::index(calendar, limits)?;
+    let object = Object::index(calendar, limits, budget)?;
     Ok(object.classify(owner))
 }
 
 /// A calendar object indexed for scheduling: its components other than
-/// `VTIMEZONE`, by recurrence key, with their organizer and attendees.
+/// `VTIMEZONE`, by recurrence key, with their organizer and attendees,
+/// and its zones.
 #[derive(Debug)]
 pub(super) struct Object<'c> {
     pub(super) calendar: &'c Component,
+    /// The zones of its `VTIMEZONE`s, in which its values are read.
+    pub(super) zones: Zones,
     pub(super) items: Vec<Item<'c>>,
     /// Item positions by recurrence key.
-    pub(super) by_key: BTreeMap<Option<String>, usize>,
+    pub(super) by_key: BTreeMap<Key, usize>,
     pub(super) organizer: Option<(&'c Property, String)>,
 }
 
@@ -167,24 +181,35 @@ pub(super) struct Object<'c> {
 pub(super) struct Item<'c> {
     /// Its index among the calendar's components.
     pub(super) index: usize,
-    /// Its `RECURRENCE-ID` key, `None` for the master.
-    pub(super) key: Option<String>,
+    /// The instance that its `RECURRENCE-ID` names, `None` for the master.
+    pub(super) key: Key,
     pub(super) component: &'c Component,
     /// Its attendees by [`address_key`], with the agent and the property.
     pub(super) attendees: BTreeMap<String, (&'c Property, ScheduleAgent)>,
 }
 
+/// About the memory of an attendee in the index, besides its address:
+/// the key's allocation and the entries of the attendee and its agent.
+const ATTENDEE_MEMORY: usize = ALLOCATION + 2 * ENTRY + size_of::<ScheduleAgent>();
+
 impl<'c> Object<'c> {
-    /// Indexes `calendar`, refusing the objects that [`classify`] refuses.
-    pub(super) fn index(calendar: &'c Component, limits: &Limits) -> Result<Self, SchedulingError> {
+    /// Indexes `calendar`, refusing the objects that [`classify`] refuses,
+    /// charged as it says.
+    pub(super) fn index(
+        calendar: &'c Component,
+        limits: &Limits,
+        budget: &mut EvalBudget,
+    ) -> Result<Self, SchedulingError> {
         let refuse = |name| Err(SchedulingError::Precondition(name));
         let components = calendar
             .components
             .iter()
             .enumerate()
             .filter(|(_, c)| c.name != "VTIMEZONE");
+        let zones = Zones::of(calendar, budget)?;
         let mut object = Self {
             calendar,
+            zones,
             items: Vec::new(),
             by_key: BTreeMap::new(),
             organizer: None,
@@ -197,11 +222,23 @@ impl<'c> Object<'c> {
             if object.items.len() >= limits.max_components {
                 return refuse(MAX_INSTANCES);
             }
+            // The walks of the component, and its own memory.
+            charge(budget, component.properties.len())?;
+            charge_bytes(budget, size_of::<Item<'_>>().saturating_add(ENTRY))?;
             let this_uid = only(component, "UID")?.ok_or(not_valid())?;
             if *uid.get_or_insert(this_uid.value.as_str()) != this_uid.value {
                 return refuse(VALID_CALENDAR_OBJECT_RESOURCE);
             }
-            let key = only(component, "RECURRENCE-ID")?.map(instance_key);
+            let key = match only(component, "RECURRENCE-ID")? {
+                None => None,
+                Some(id) => {
+                    charge(budget, property_size(id))?;
+                    let mut reader = object.zones.reader(budget);
+                    let key = reader.key_of(id)?.ok_or(not_valid())?;
+                    reader.done(budget)?;
+                    Some(key)
+                }
+            };
             if let Some(organizer) = only(component, "ORGANIZER")? {
                 organizers += 1;
                 let agent = ScheduleAgent::of(organizer);
@@ -221,6 +258,14 @@ impl<'c> Object<'c> {
                 if count >= limits.max_attendees {
                     return refuse(MAX_ATTENDEES_PER_INSTANCE);
                 }
+                charge_bytes(
+                    budget,
+                    attendee
+                        .value
+                        .len()
+                        .saturating_mul(2)
+                        .saturating_add(ATTENDEE_MEMORY),
+                )?;
                 let agent = ScheduleAgent::of(attendee);
                 let key = address_key(&attendee.value);
                 if *agents.entry(key.clone()).or_insert_with(|| agent.clone()) != agent {
@@ -228,11 +273,7 @@ impl<'c> Object<'c> {
                 }
                 attendees.entry(key).or_insert((attendee, agent));
             }
-            if object
-                .by_key
-                .insert(key.clone(), object.items.len())
-                .is_some()
-            {
+            if object.by_key.insert(key, object.items.len()).is_some() {
                 return refuse(VALID_CALENDAR_OBJECT_RESOURCE);
             }
             object.items.push(Item {
@@ -276,7 +317,7 @@ impl<'c> Object<'c> {
     }
 
     /// The item with the recurrence key `key`.
-    pub(super) fn get(&self, key: &Option<String>) -> Option<&Item<'c>> {
+    pub(super) fn get(&self, key: &Key) -> Option<&Item<'c>> {
         self.by_key.get(key).and_then(|&i| self.items.get(i))
     }
 }
@@ -297,27 +338,4 @@ fn only<'c>(
         return Err(not_valid());
     }
     Ok(first)
-}
-
-/// The key of a date or date-time value of `property` (a `RECURRENCE-ID`,
-/// or an item of `EXDATE` or `RDATE`): its `TZID` and the value as
-/// written, in upper case. Instances are matched by it, without
-/// converting zones.
-pub(super) fn value_key(property: &Property, value: &str) -> String {
-    let tzid = property.parameter_value("TZID").unwrap_or("");
-    alloc::format!("{tzid}|{}", value.trim().to_ascii_uppercase())
-}
-
-/// The key of a `RECURRENCE-ID` property.
-pub(super) fn instance_key(property: &Property) -> String {
-    value_key(property, &property.value)
-}
-
-/// The keys of the values of the properties `name` of `component`, such as
-/// `EXDATE`.
-pub(super) fn date_keys(component: &Component, name: &str) -> BTreeSet<String> {
-    component
-        .properties_named(name)
-        .flat_map(|p| p.value.split(',').map(move |v| value_key(p, v)))
-        .collect()
 }

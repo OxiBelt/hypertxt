@@ -8,35 +8,32 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::condition::ALLOWED_ORGANIZER_SCHEDULING_OBJECT_CHANGE;
-use super::instance::Zones;
 use super::itip::{
-    COMPONENT_OVERHEAD, Ignore, PROPERTY_OVERHEAD, charge, charge_bytes, charged_date_keys, clean,
-    date_change, message_calendar, message_calendar_size, property_memory, property_size,
-    recurrence_id, same_content, sequence, set_property, size,
+    ALLOCATION, Ignore, charge, charge_bytes, date_change, property_size, release, same_content,
+    sequence, set_property, size,
 };
-use super::object::{Item, Object, address_key, instance_key, value_key};
+use super::key::{InstanceKey, Key, KeySet, Zones, instance_keys};
+use super::message::{RequestCost, cancel_messages};
+use super::object::{Item, Object, address_key};
 use super::param::{
     ItipMethod, ItipStatus, SCHEDULE_FORCE_SEND, SCHEDULE_STATUS, ScheduleAgent, ScheduleForceSend,
-    partstat, remove_parameter, set_parameter, set_schedule_status, strip_schedule_parameters,
+    partstat, remove_parameter, set_parameter, set_schedule_status,
 };
 use super::scheduler::{Resolver, Scheduler, SchedulingError, SchedulingMessage};
 use crate::caldav::EvalBudget;
-use crate::icalendar::{Component, Parameter, Property};
+use crate::icalendar::{Component, Parameter};
 
 /// The object to store, if any, and the messages to send.
 pub(super) type Change = (Option<Component>, Vec<SchedulingMessage>);
 
-/// A recurrence key: `None` for the master.
-type Key = Option<String>;
-
 /// What an attendee is sent.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Action {
+pub(super) enum Action {
     /// A `REQUEST` with the components of these keys.
     Request(Vec<Key>),
     /// A `CANCEL` of the instances with these keys, which the master now
     /// excludes for the attendee.
-    CancelInstances(Vec<String>),
+    CancelInstances(Vec<InstanceKey>),
     /// A `CANCEL` of the components of these keys of the old object: the
     /// attendee is no longer invited, or the object is removed.
     CancelAll(Vec<Key>),
@@ -48,6 +45,15 @@ impl Action {
             Self::Request(_) => ItipMethod::Request,
             Self::CancelInstances(_) | Self::CancelAll(_) => ItipMethod::Cancel,
         }
+    }
+
+    /// About the memory of the action, besides itself.
+    fn memory(&self) -> usize {
+        let keys = match self {
+            Self::Request(keys) | Self::CancelAll(keys) => keys.len() * size_of::<Key>(),
+            Self::CancelInstances(keys) => keys.len() * size_of::<InstanceKey>(),
+        };
+        keys.saturating_add(ALLOCATION)
     }
 }
 
@@ -72,45 +78,34 @@ struct Inclusion {
 }
 
 /// Processes the change of an organizer's object from `old` to `new`
-/// (either may be absent: a create or a removal).
+/// (either may be absent: a create or a removal). The plan is worked out
+/// on `new` as the client sent it; the object stored is a copy, which is
+/// indexed again for the messages, as they carry the server's changes.
 pub(super) fn change(
     s: &Scheduler<'_>,
     old: Option<&Object<'_>>,
-    new: Option<&Component>,
+    new: Option<&Object<'_>>,
     resolver: &mut dyn Resolver,
     budget: &mut EvalBudget,
 ) -> Result<Change, SchedulingError> {
     // The server keeps no SCHEDULE-FORCE-SEND (§7.2).
-    if let Some(new) = new {
-        charge_bytes(budget, size(new))?;
-    }
-    let mut stored = new.cloned();
     let mut forced = BTreeSet::new();
     let mut ignored = BTreeSet::new();
-    if let Some(stored) = &mut stored {
-        for component in &mut stored.components {
-            for property in &mut component.properties {
-                let Some(force) = ScheduleForceSend::of(property) else {
-                    continue;
+    if let Some(new) = new {
+        for component in &new.calendar.components {
+            charge(budget, component.properties.len())?;
+            for property in component.properties_named("ATTENDEE") {
+                match ScheduleForceSend::of(property) {
+                    Some(ScheduleForceSend::Request) => forced.insert(address_key(&property.value)),
+                    Some(ScheduleForceSend::Other(_)) => {
+                        ignored.insert(address_key(&property.value))
+                    }
+                    _ => false,
                 };
-                remove_parameter(property, SCHEDULE_FORCE_SEND);
-                if property.name == "ATTENDEE" {
-                    match force {
-                        ScheduleForceSend::Request => forced.insert(address_key(&property.value)),
-                        ScheduleForceSend::Other(_) => ignored.insert(address_key(&property.value)),
-                        ScheduleForceSend::Reply => false,
-                    };
-                }
             }
         }
     }
-    let plan = {
-        let new = stored
-            .as_ref()
-            .map(|c| Object::index(c, &s.limits))
-            .transpose()?;
-        plan(s, old, new.as_ref(), &forced, budget)?
-    };
+    let plan = plan(s, old, new, &forced, budget)?;
     // Deliveries, once for each recipient.
     let mut statuses = BTreeMap::new();
     let mut sent: BTreeMap<&Action, Vec<(String, String)>> = BTreeMap::new();
@@ -123,12 +118,19 @@ pub(super) fn change(
                 .push((address.clone(), key.clone()));
         }
     }
-    let Some(mut stored) = stored else {
+    let Some(new) = new else {
         let messages = cancel_messages(s, old, None, &plan.organizer, &sent, budget)?;
         return Ok((None, messages));
     };
+    charge_bytes(budget, size(new.calendar))?;
+    let mut stored = new.calendar.clone();
+    for component in &mut stored.components {
+        for property in &mut component.properties {
+            remove_parameter(property, SCHEDULE_FORCE_SEND);
+        }
+    }
     apply(&mut stored, &plan, &statuses, &ignored, s);
-    let object = Object::index(&stored, &s.limits)?;
+    let object = Object::index(&stored, &s.limits, budget)?;
     let mut messages = Vec::new();
     let requests = RequestCost::of(s, &object, budget)?;
     for (action, recipients) in &sent {
@@ -194,33 +196,32 @@ fn plan(
         inclusion.entry(key).or_default().new = positions;
     }
     let Some(new) = new else {
+        let items = old.map_or(&[][..], |o| &o.items);
         for (key, inc) in inclusion {
-            let old = old.map_or(&[][..], |o| &o.items);
-            let keys = inc
-                .old
-                .iter()
-                .filter_map(|&i| old.get(i))
-                .map(|i| i.key.clone());
-            let address = address_of(old, &inc.old, &key);
-            plan.actions
-                .insert(key, (Action::CancelAll(keys.collect()), address));
+            let action = Action::CancelAll(keys(items, &inc.old));
+            charge_bytes(budget, action.memory())?;
+            let address = address_of(items, &inc.old, &key);
+            plan.actions.insert(key, (action, address));
         }
         return Ok(plan);
     };
     check_partstat(old, new, &skip)?;
+    // The STATUS and SEQUENCE of the old master, read once for all the
+    // new overrides, which compare with them.
+    let old_master = old.and_then(Object::master).map(|m| m.component);
+    if let Some(master) = old_master {
+        charge(budget, master.properties.len().saturating_mul(2))?;
+    }
+    let master_status = old_master.map(status);
+    let master_sequence = old_master.map(sequence);
     // How each component changed.
     let mut changes = Vec::with_capacity(new.items.len());
-    let mut zones = None;
     for item in &new.items {
-        let change = match old.and_then(|o| o.get(&item.key)) {
-            Some(before) => compare(before.component, item.component, budget)?,
+        let change = match old.and_then(|o| o.get(&item.key).map(|i| (o, i))) {
+            Some((o, before)) => compare(before.component, &o.zones, item, &new.zones, budget)?,
             None if item.key.is_some() => {
-                let zones = match &mut zones {
-                    Some(zones) => zones,
-                    None => zones.insert(Zones::of(new.calendar, budget)?),
-                };
-                let master = old.and_then(Object::master).map(|m| m.component);
-                new_override(item.component, master, zones, budget)?
+                let master = old_master.map(|_| master_status.clone().flatten());
+                new_override(item.component, master, &new.zones, budget)?
             }
             None => Changed {
                 any: true,
@@ -236,6 +237,7 @@ fn plan(
     // What each attendee is sent.
     let masters = MasterExdates::of(old, new, budget)?;
     let mut bump_master = false;
+    let mut cancelled = i64::MIN;
     let mut bump = BTreeSet::new();
     for (key, inc) in &inclusion {
         let action = if inc.new.is_empty() {
@@ -261,7 +263,20 @@ fn plan(
             )?
         };
         if let Some(action) = action {
-            bump_master |= matches!(action, Action::CancelInstances(_));
+            charge_bytes(budget, action.memory())?;
+            if let Action::CancelInstances(ids) = &action {
+                bump_master = true;
+                // The master's SEQUENCE goes at least to that of the
+                // overrides cancelled, so that the CANCEL, which carries
+                // it, is not older than them, and an attendee's copy,
+                // which takes it, does not order the organizer's next
+                // REQUEST before the CANCEL (RFC 5546 §2.1.5).
+                for id in ids {
+                    if let Some(item) = old.and_then(|o| o.get(&Some(*id))) {
+                        cancelled = cancelled.max(sequence(item.component));
+                    }
+                }
+            }
             let address = if inc.new.is_empty() {
                 address_of(old.map_or(&[][..], |o| &o.items), &inc.old, key)
             } else {
@@ -278,22 +293,27 @@ fn plan(
     for (at, (item, change)) in new.items.iter().zip(&changes).enumerate() {
         let raise = change.significant || bump.contains(&at) || (bump_master && item.key.is_none());
         let stored = old.and_then(|o| match o.get(&item.key) {
-            Some(before) => Some(before),
-            None if item.key.is_some() => o.master(),
+            Some(before) => Some(sequence(before.component)),
+            None if item.key.is_some() => master_sequence,
             None => None,
         });
-        let Some(before) = stored.map(|i| sequence(i.component)) else {
+        let Some(before) = stored else {
             continue;
         };
         let now = sequence(item.component);
-        let value = if raise && now <= before {
+        let mut value = if raise && now <= before {
             before.saturating_add(1)
         } else if now < before {
             before
         } else {
-            continue;
+            now
         };
-        plan.sequences.push((item.index, value));
+        if bump_master && item.key.is_none() {
+            value = value.max(cancelled);
+        }
+        if value != now {
+            plan.sequences.push((item.index, value));
+        }
     }
     // The SCHEDULE-STATUS of the attendees not sent anything stays.
     for item in &new.items {
@@ -341,7 +361,7 @@ fn keys(items: &[Item<'_>], positions: &[usize]) -> Vec<Key> {
     positions
         .iter()
         .filter_map(|&i| items.get(i))
-        .map(|i| i.key.clone())
+        .map(|i| i.key)
         .collect()
 }
 
@@ -390,11 +410,11 @@ fn check_partstat(
 /// rescheduled when it moves the instance (its `DTSTART` names another
 /// instant than its `RECURRENCE-ID`, compared as instances are, so that a
 /// `RECURRENCE-ID` in UTC names the instance of a `DTSTART` with a
-/// `TZID`), and significant then or when its `STATUS` is not that of
-/// `master`, the old master.
+/// `TZID`), and significant then or when its `STATUS` is not
+/// `master_status`, that of the old master if there is one.
 fn new_override(
     component: &Component,
-    master: Option<&Component>,
+    master_status: Option<Option<String>>,
     zones: &Zones,
     budget: &mut EvalBudget,
 ) -> Result<Changed, SchedulingError> {
@@ -402,14 +422,27 @@ fn new_override(
         component.property("RECURRENCE-ID"),
         component.property("DTSTART"),
     ) {
-        (Some(id), Some(start)) => match zones.same_instance(id, start, budget)? {
-            Some(same) => !same,
-            None => value_key(start, &start.value) != value_key(id, &id.value),
-        },
+        (Some(id), Some(start)) => {
+            charge(
+                budget,
+                property_size(id).saturating_add(property_size(start)),
+            )?;
+            let mut reader = zones.reader(budget);
+            let keys = (reader.key_of(id)?, reader.key_of(start)?);
+            reader.done(budget)?;
+            match keys {
+                (Some(a), Some(b)) => a != b,
+                // As written, when either cannot be read.
+                _ => {
+                    id.value.trim() != start.value.trim()
+                        || id.parameter_value("TZID") != start.parameter_value("TZID")
+                }
+            }
+        }
         _ => true,
     };
-    let status = |c: &Component| c.property("STATUS").map(|p| p.value.to_ascii_uppercase());
-    let status_changed = master.is_some_and(|m| status(m) != status(component));
+    charge(budget, component.properties.len())?;
+    let status_changed = master_status.is_some_and(|m| m != status(component));
     Ok(Changed {
         any: true,
         beyond_exdates: true,
@@ -418,12 +451,23 @@ fn new_override(
     })
 }
 
+/// How `new`, in the zones `new_zones`, changed `old`, in `old_zones`.
+/// The `STATUS` of `component`, in upper case.
+fn status(component: &Component) -> Option<String> {
+    component
+        .property("STATUS")
+        .map(|p| p.value.to_ascii_uppercase())
+}
+
 fn compare(
     old: &Component,
-    new: &Component,
+    old_zones: &Zones,
+    new: &Item<'_>,
+    new_zones: &Zones,
     budget: &mut EvalBudget,
 ) -> Result<Changed, SchedulingError> {
-    let dates = date_change(old, new, budget)?;
+    let new = new.component;
+    let dates = date_change(old, old_zones, new, new_zones, budget)?;
     let beyond_exdates = !same_content(
         old,
         new,
@@ -441,16 +485,17 @@ fn compare(
     })
 }
 
-/// The `EXDATE` values of the masters of the old and the new object, and
-/// how they differ, worked out once for all the attendees.
+/// The `EXDATE` values of the masters of the old and the new object, by
+/// the instance they name, and how they differ, worked out once for all
+/// the attendees. The memory of the sets is charged before they are made.
 #[derive(Debug, Default)]
 struct MasterExdates {
-    old: BTreeSet<String>,
-    new: BTreeSet<String>,
+    old: KeySet<InstanceKey>,
+    new: KeySet<InstanceKey>,
     /// In `new` but not `old`, in order.
-    added: Vec<String>,
+    added: Vec<InstanceKey>,
     /// In `old` but not `new`, in order.
-    removed: Vec<String>,
+    removed: Vec<InstanceKey>,
 }
 
 impl MasterExdates {
@@ -459,15 +504,25 @@ impl MasterExdates {
         new: &Object<'_>,
         budget: &mut EvalBudget,
     ) -> Result<Self, SchedulingError> {
-        let mut keys = |item: Option<&Item<'_>>| match item {
-            Some(item) => charged_date_keys(budget, item.component, "EXDATE"),
-            None => Ok(BTreeSet::new()),
+        let old = match old.and_then(|o| o.master().map(|m| (o, m))) {
+            Some((o, m)) => instance_keys(m.component, "EXDATE", &o.zones, budget)?,
+            None => KeySet::default(),
         };
-        let old = keys(old.and_then(Object::master))?;
-        let new = keys(new.master())?;
-        charge(budget, old.len().saturating_add(new.len()))?;
-        let added = new.difference(&old).cloned().collect();
-        let removed = old.difference(&new).cloned().collect();
+        let new = match new.master() {
+            Some(m) => instance_keys(m.component, "EXDATE", &new.zones, budget)?,
+            None => KeySet::default(),
+        };
+        let (a, b) = (old.as_slice(), new.as_slice());
+        charge(budget, a.len().saturating_add(b.len()))?;
+        // At most all of them, in either.
+        charge_bytes(
+            budget,
+            a.len()
+                .saturating_add(b.len())
+                .saturating_mul(size_of::<InstanceKey>()),
+        )?;
+        let added = b.iter().filter(|k| !old.contains(k)).copied().collect();
+        let removed = a.iter().filter(|k| !new.contains(k)).copied().collect();
         Ok(Self {
             old,
             new,
@@ -506,6 +561,12 @@ fn decide(
     // master's EXDATEs and the overrides that do not include the
     // attendee: these are `a` before and `b` after.
     charge(budget, old.len().saturating_add(new.items.len()))?;
+    // The sets of the attendee, given back once decided.
+    let held = old
+        .len()
+        .saturating_add(new.items.len())
+        .saturating_mul(2 * (size_of::<Key>() + super::key::ENTRY));
+    charge_bytes(budget, held)?;
     let a = excluded(old, &old_keys);
     let b = excluded(&new.items, &new_keys);
     // The instances excluded now and not before, up to one past the
@@ -522,18 +583,18 @@ fn decide(
         budget,
         reads.iter().fold(0, |sum, n| sum.saturating_add(*n)),
     )?;
-    let mut added: BTreeSet<&String> = BTreeSet::new();
+    let mut added: BTreeSet<InstanceKey> = BTreeSet::new();
     for key in &masters.added {
         if added.len() >= most {
             break;
         }
         if !a.contains(key) {
-            added.insert(key);
+            added.insert(*key);
         }
     }
     for key in &b {
-        if !masters.old.contains(*key) && !a.contains(key) {
-            added.insert(key);
+        if !masters.old.contains(key) && !a.contains(key) {
+            added.insert(*key);
         }
     }
     // More removed master EXDATEs than `b` holds means one that is not.
@@ -542,52 +603,51 @@ fn decide(
         .iter()
         .take(b.len().saturating_add(1))
         .any(|k| !b.contains(k))
-        || a.iter()
-            .any(|k| !masters.new.contains(*k) && !b.contains(k));
+        || a.iter().any(|k| !masters.new.contains(k) && !b.contains(k));
     let master_core = new
         .by_key
         .get(&None)
         .and_then(|&i| changes.get(i))
         .is_none_or(|c| !c.beyond_exdates);
-    let overrides_unchanged = new_keys
-        .iter()
-        .flatten()
-        .all(|k| unchanged(&Some(k.clone())));
-    let old_overrides: BTreeSet<&String> = old_keys.iter().flatten().collect();
-    let new_overrides: BTreeSet<&String> = new_keys.iter().flatten().collect();
-    if master_core
+    let overrides_unchanged = new_keys.iter().flatten().all(|k| unchanged(&Some(*k)));
+    let old_overrides: BTreeSet<InstanceKey> = old_keys.iter().flatten().copied().collect();
+    let new_overrides: BTreeSet<InstanceKey> = new_keys.iter().flatten().copied().collect();
+    let action = if master_core
         && added.is_empty()
         && !removed
         && old_overrides == new_overrides
         && overrides_unchanged
     {
-        return Ok(None);
-    }
-    let remaining: BTreeSet<&String> = old_overrides
-        .iter()
-        .filter(|k| !added.contains(*k))
-        .copied()
-        .collect();
-    if master_core
-        && !added.is_empty()
-        && added.len() <= limit
-        && !removed
-        && remaining == new_overrides
-        && overrides_unchanged
-    {
-        let added = added.into_iter().cloned().collect();
-        return Ok(Some(Action::CancelInstances(added)));
-    }
-    Ok(Some(Action::Request(keys(&new.items, &inc.new))))
+        None
+    } else {
+        let remaining: BTreeSet<InstanceKey> = old_overrides
+            .iter()
+            .filter(|k| !added.contains(*k))
+            .copied()
+            .collect();
+        if master_core
+            && !added.is_empty()
+            && added.len() <= limit
+            && !removed
+            && remaining == new_overrides
+            && overrides_unchanged
+        {
+            Some(Action::CancelInstances(added.into_iter().collect()))
+        } else {
+            Some(Action::Request(keys(&new.items, &inc.new)))
+        }
+    };
+    release(budget, held);
+    Ok(action)
 }
 
 /// The keys of the overrides among `items` that do not include an
 /// attendee, whose components have the keys `own` (§3.2.6).
-fn excluded<'i>(items: &'i [Item<'_>], own: &BTreeSet<Key>) -> BTreeSet<&'i String> {
+fn excluded(items: &[Item<'_>], own: &BTreeSet<Key>) -> BTreeSet<InstanceKey> {
     items
         .iter()
         .filter(|i| !own.contains(&i.key))
-        .filter_map(|i| i.key.as_ref())
+        .filter_map(|i| i.key)
         .collect()
 }
 
@@ -639,308 +699,4 @@ fn apply(
             }
         }
     }
-}
-
-/// What the `REQUEST`s of an object take in memory, worked out once
-/// so that each is charged before it is made: the `VCALENDAR` around
-/// them, and, for each component, its size and that of its
-/// `RECURRENCE-ID` as the master's `EXDATE`.
-pub(super) struct RequestCost {
-    calendar: usize,
-    items: Vec<(usize, usize)>,
-    /// The sum of the second of `items`.
-    ids: usize,
-}
-
-impl RequestCost {
-    /// The costs of the `REQUEST`s of `object`, charged a step for each
-    /// property that it walks.
-    pub(super) fn of(
-        s: &Scheduler<'_>,
-        object: &Object<'_>,
-        budget: &mut EvalBudget,
-    ) -> Result<Self, SchedulingError> {
-        charge(budget, object.items.len())?;
-        let calendar = message_calendar_size(object.calendar, s.prodid);
-        let items: Vec<(usize, usize)> = object
-            .items
-            .iter()
-            .map(|i| {
-                let id = i.component.property("RECURRENCE-ID");
-                (size(i.component), id.map_or(0, property_memory))
-            })
-            .collect();
-        let walked = items
-            .iter()
-            .map(|i| i.0)
-            .fold(calendar, usize::saturating_add);
-        charge(budget, walked / PROPERTY_OVERHEAD)?;
-        let ids = items.iter().map(|i| i.1).fold(0, usize::saturating_add);
-        Ok(Self {
-            calendar,
-            items,
-            ids,
-        })
-    }
-
-    /// The `REQUEST` with the components of `keys` ([`request`]),
-    /// charged before it is made: the steps of the keys, and of the
-    /// components when it has the master.
-    pub(super) fn request(
-        &self,
-        s: &Scheduler<'_>,
-        object: &Object<'_>,
-        keys: &[Key],
-        budget: &mut EvalBudget,
-    ) -> Result<Component, SchedulingError> {
-        charge(budget, keys.len())?;
-        let wanted: BTreeSet<&Key> = keys.iter().collect();
-        if wanted.contains(&None) {
-            charge(budget, object.items.len())?;
-        }
-        // Each component gets a DTSTAMP (clean); the master an EXDATE for
-        // each override that the attendee does not see.
-        let stamp = PROPERTY_OVERHEAD.saturating_add(32);
-        let mut bytes = self.calendar;
-        let mut exdates = self.ids;
-        for &key in &wanted {
-            let Some(&(size, id)) = object.by_key.get(key).and_then(|&i| self.items.get(i)) else {
-                continue;
-            };
-            bytes = bytes.saturating_add(size).saturating_add(stamp);
-            exdates = exdates.saturating_sub(id);
-        }
-        if wanted.contains(&None) {
-            bytes = bytes.saturating_add(exdates);
-        }
-        charge_bytes(budget, bytes)?;
-        Ok(request(s, object, keys))
-    }
-}
-
-/// The `REQUEST` with the components of `keys` (§3.2.6), in their order,
-/// each once: when it has the master, an `EXDATE` excludes the
-/// overrides it lacks.
-fn request(s: &Scheduler<'_>, object: &Object<'_>, keys: &[Key]) -> Component {
-    let wanted: BTreeSet<&Key> = keys.iter().collect();
-    let mut calendar = message_calendar(object.calendar, ItipMethod::Request, s.prodid);
-    let mut seen = BTreeSet::new();
-    for item in keys.iter().filter_map(|k| object.get(k)) {
-        if !seen.insert(&item.key) {
-            continue;
-        }
-        let mut component = clean(item.component, s.now);
-        if item.key.is_none() {
-            for other in object.items.iter().filter(|i| !wanted.contains(&i.key)) {
-                if let Some(id) = other.component.property("RECURRENCE-ID") {
-                    let mut exdate = id.clone();
-                    exdate.name = String::from("EXDATE");
-                    exdate
-                        .parameters
-                        .retain(|p| p.name == "TZID" || p.name == "VALUE");
-                    component.properties.push(exdate);
-                }
-            }
-        }
-        calendar.components.push(component);
-    }
-    calendar
-}
-
-/// The `CANCEL` messages of `sent`: of instances, from the new master,
-/// and of whole components, from the old object (`STATUS:CANCELLED` when
-/// the object is removed). Each component is charged before it is made:
-/// it holds the recipients' `ATTENDEE`s.
-fn cancel_messages(
-    s: &Scheduler<'_>,
-    old: Option<&Object<'_>>,
-    new: Option<&Object<'_>>,
-    organizer: &str,
-    sent: &BTreeMap<&Action, Vec<(String, String)>>,
-    budget: &mut EvalBudget,
-) -> Result<Vec<SchedulingMessage>, SchedulingError> {
-    let wanted: BTreeSet<&String> = sent
-        .keys()
-        .filter_map(|action| match action {
-            Action::CancelInstances(ids) => Some(ids),
-            _ => None,
-        })
-        .flatten()
-        .collect();
-    let ids_by_key = match new {
-        Some(new) if !wanted.is_empty() => instance_ids(new, &wanted, budget)?,
-        _ => BTreeMap::new(),
-    };
-    let mut messages = Vec::new();
-    for (action, recipients) in sent {
-        let source = match action {
-            Action::Request(_) => continue,
-            Action::CancelInstances(_) => new,
-            Action::CancelAll(_) => old,
-        };
-        let Some(source) = source else { continue };
-        charge_bytes(budget, message_calendar_size(source.calendar, s.prodid))?;
-        let mut calendar = message_calendar(source.calendar, ItipMethod::Cancel, s.prodid);
-        let recipient_keys: BTreeSet<&String> = recipients.iter().map(|r| &r.1).collect();
-        match action {
-            Action::Request(_) => {}
-            Action::CancelInstances(ids) => {
-                let Some(master) = source.master() else {
-                    continue;
-                };
-                let seq = sequence(master.component);
-                charge_cancel(master, &recipient_keys, budget)?;
-                let template = cancel(s, master, seq, None, &recipient_keys, false);
-                let template_size = size(&template);
-                for (key, id) in ids.iter().filter_map(|k| Some((k, ids_by_key.get(k)?))) {
-                    charge_bytes(budget, template_size.saturating_add(property_memory(id)))?;
-                    let mut component = template.clone();
-                    // Not below the override it cancels, if there was one.
-                    let before = old
-                        .and_then(|o| o.get(&Some(key.clone())))
-                        .map(|i| sequence(i.component));
-                    if let Some(before) = before.filter(|&b| b > seq) {
-                        set_property(&mut component, "SEQUENCE", alloc::format!("{before}"));
-                    }
-                    component.properties.push(id.clone());
-                    calendar.components.push(component);
-                }
-            }
-            Action::CancelAll(keys) => {
-                for item in keys.iter().filter_map(|k| source.get(k)) {
-                    charge_cancel(item, &recipient_keys, budget)?;
-                    let after = new
-                        .and_then(|n| n.get(&item.key))
-                        .map(|i| sequence(i.component));
-                    let seq = after.unwrap_or_else(|| sequence(item.component).saturating_add(1));
-                    let id = item.component.property("RECURRENCE-ID").cloned();
-                    let mut component = cancel(s, item, seq, id, &recipient_keys, new.is_none());
-                    for name in ["DTSTART", "DTEND", "DURATION", "DUE"] {
-                        component
-                            .properties
-                            .extend(item.component.properties_named(name).cloned());
-                    }
-                    calendar.components.push(component);
-                }
-            }
-        }
-        messages.push(SchedulingMessage {
-            method: ItipMethod::Cancel,
-            originator: String::from(organizer),
-            recipients: recipients.iter().map(|r| r.0.clone()).collect(),
-            calendar,
-        });
-    }
-    Ok(messages)
-}
-
-/// Charges a `CANCEL` component that [`cancel`] makes of `item` for
-/// `recipients`, with its times: about its bytes, and first the steps of
-/// counting them.
-fn charge_cancel(
-    item: &Item<'_>,
-    recipients: &BTreeSet<&String>,
-    budget: &mut EvalBudget,
-) -> Result<(), SchedulingError> {
-    charge(budget, item.attendees.len())?;
-    let attendees = item
-        .attendees
-        .iter()
-        .filter(|(k, _)| recipients.contains(k))
-        .map(|(_, (p, _))| property_memory(p))
-        .fold(0, usize::saturating_add);
-    const OWN: [&str; 8] = [
-        "UID",
-        "ORGANIZER",
-        "SUMMARY",
-        "RECURRENCE-ID",
-        "DTSTART",
-        "DTEND",
-        "DURATION",
-        "DUE",
-    ];
-    let own = OWN
-        .iter()
-        .flat_map(|name| item.component.properties_named(name))
-        .map(property_memory)
-        .fold(0, usize::saturating_add);
-    // SEQUENCE, DTSTAMP, STATUS and the component.
-    let rest = PROPERTY_OVERHEAD
-        .saturating_add(32)
-        .saturating_mul(3)
-        .saturating_add(COMPONENT_OVERHEAD);
-    charge_bytes(budget, attendees.saturating_add(own).saturating_add(rest))
-}
-
-/// The `RECURRENCE-ID`s of the instances with the keys `wanted` that
-/// `object`'s master excludes or overrides, by key. The values read are
-/// charged.
-fn instance_ids(
-    object: &Object<'_>,
-    wanted: &BTreeSet<&String>,
-    budget: &mut EvalBudget,
-) -> Result<BTreeMap<String, Property>, SchedulingError> {
-    let mut ids = BTreeMap::new();
-    if let Some(master) = object.master() {
-        for exdate in master.component.properties_named("EXDATE") {
-            charge(budget, property_size(exdate))?;
-            for value in exdate.value.split(',') {
-                let key = value_key(exdate, value);
-                if wanted.contains(&key) {
-                    ids.insert(key, recurrence_id(exdate, value));
-                }
-            }
-        }
-    }
-    charge(budget, object.items.len())?;
-    for item in &object.items {
-        if let (Some(id), Some(key)) = (item.component.property("RECURRENCE-ID"), &item.key)
-            && wanted.contains(key)
-        {
-            let mut id = id.clone();
-            id.parameters
-                .retain(|p| p.name == "TZID" || p.name == "VALUE");
-            ids.insert(instance_key(&id), id);
-        }
-    }
-    Ok(ids)
-}
-
-/// A `CANCEL` component for `item` (RFC 5546 §3.2.5): its `UID`,
-/// `SEQUENCE`, `ORGANIZER` and `SUMMARY`, the `RECURRENCE-ID` `id` of an
-/// instance, and the attendees whose keys are `recipients`.
-fn cancel(
-    s: &Scheduler<'_>,
-    item: &Item<'_>,
-    seq: i64,
-    id: Option<Property>,
-    recipients: &BTreeSet<&String>,
-    whole: bool,
-) -> Component {
-    let source = item.component;
-    let mut out = Component::new(&source.name);
-    out.properties.extend(source.property("UID").cloned());
-    out.properties
-        .push(Property::new("SEQUENCE", alloc::format!("{seq}")));
-    out.properties
-        .push(Property::new("DTSTAMP", super::itip::utc_text(s.now)));
-    if let Some(mut organizer) = source.property("ORGANIZER").cloned() {
-        strip_schedule_parameters(&mut organizer);
-        out.properties.push(organizer);
-    }
-    for (_, (attendee, _)) in item
-        .attendees
-        .iter()
-        .filter(|(k, _)| recipients.contains(k))
-    {
-        let mut attendee = Property::clone(attendee);
-        strip_schedule_parameters(&mut attendee);
-        out.properties.push(attendee);
-    }
-    out.properties.extend(id);
-    out.properties.extend(source.property("SUMMARY").cloned());
-    if whole {
-        out.properties.push(Property::new("STATUS", "CANCELLED"));
-    }
-    out
 }
