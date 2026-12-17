@@ -52,11 +52,12 @@ async fn get(addr: SocketAddr) -> Response<Body> {
 
 #[tokio::test]
 async fn a_refused_connection_is_reported() {
-    // A port that nothing listens on.
-    let closed = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap()
-    };
+    // A port that is bound but not listening, so connecting to it is
+    // refused. The socket stays bound for the whole test: a port freed
+    // here could be taken by a server of a test running in parallel.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let closed = socket.local_addr().unwrap();
     let response = get(gateway(closed).await).await;
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
     let field = ProxyStatus::from_headers(response.headers()).unwrap();
@@ -66,6 +67,7 @@ async fn a_refused_connection_is_reported() {
         field.members()[0].error(),
         Some(ErrorType::ConnectionRefused)
     );
+    drop(socket);
 }
 
 #[tokio::test]
