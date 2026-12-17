@@ -119,6 +119,10 @@ connect-udp = ["capsule", "uri-template"]
 # of IP proxies, request scopes, the address and route capsules, and IP
 # packets in HTTP Datagrams.
 connect-ip = ["capsule", "uri-template"]
+# Template-driven TCP proxying (draft-ietf-httpbis-connect-tcp-18):
+# `whitetext_core::connect_tcp`, URI templates of TCP proxies, targets and
+# TCP payloads in the `DATA` and `FINAL_DATA` capsules.
+connect-tcp = ["capsule", "uri-template"]
 # Binary Representation of HTTP Messages (RFC 9292): `whitetext_core::bhttp`.
 bhttp = []
 

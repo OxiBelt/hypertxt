@@ -6,6 +6,18 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: template-driven TCP proxying (CONNECT-TCP,
+  draft-ietf-httpbis-connect-tcp-18) in the `connect_tcp` module and the
+  `connect-tcp` feature (needs `capsule` and `uri-template`; off by
+  default): TCP proxy URI `Template`s with the registered default
+  template, the `connect-tcp` and `connect-tcp-12` (interoperability)
+  upgrade tokens (`Token`, `Protocol::CONNECT_TCP`), `check_request` and
+  `check_response` for HTTP/1.1 and HTTP/2, the `DATA` and `FINAL_DATA`
+  capsules with a streaming `Decoder` and an `Encoder`, `prepare_response`
+  (no caching of HTTP/1.1 refusals), `classic_connect_refusal` and
+  `suggests_connect_tcp`. `Target`, `TargetHost` and `TargetError` moved
+  to the crate-private module shared with `connect_udp`, which re-exports
+  them unchanged.
 - CI: the unit tests, with every feature set, also run against musl libc in
   Alpine Linux containers on x86-64, aarch64 and riscv64 (cross-built and
   run under QEMU), with the MSRV and stable (`scripts/ci/alpine.sh`,
