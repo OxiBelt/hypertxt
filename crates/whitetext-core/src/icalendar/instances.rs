@@ -22,6 +22,13 @@
 //! forward by the gap, and one that it repeats is the first. Starts that
 //! land on the same instant count once.
 //!
+//! The instances returned are those that touch the range taken as closed
+//! ([`Instance::touches`]): a superset of those that the time-range tests
+//! of RFC 4791 §9.9 match, which differ at the edges of the range between
+//! `VEVENT` and `VTODO`. The caller applies the exact test to them:
+//! [`Instance::overlaps`] for a `VEVENT`, those of the §9.9 table for a
+//! `VTODO`.
+//!
 //! A negative duration counts as none. A `VTODO` without `DTSTART` is
 //! anchored on `DUE`, with no time; one with neither has no instances,
 //! which [`Expansion::undated`] tells.
@@ -59,7 +66,7 @@ use core::fmt;
 use core::ops::Range;
 
 use super::recur::{Budget, Recur};
-use super::tz::{Converter, Exhausted, Fail, Timezones, clamp_local};
+use super::tz::{Converter, Exhausted, Timezones, TzError, clamp_local};
 use super::value::{
     DAY, DateOrDateTime, DateTime, Duration, InvalidValue, LocalDateTime, PeriodEnd, Zone,
 };
@@ -102,8 +109,13 @@ impl Instance {
     /// RFC 4791 §9.9 has it: it starts before the end of the range and
     /// ends after its start; or, when it takes no time and its end is
     /// not [explicit](Self::explicit_end) (a zero `DURATION`, or no end),
-    /// it starts within the range. The `VTODO` tests differ at the edges
-    /// of the range; callers can apply them to the instances.
+    /// it starts within the range.
+    ///
+    /// [`expand`] returns the instances that [touch](Self::touches) the
+    /// range, a superset: callers apply this test to the instances of a
+    /// `VEVENT`, and the tests of §9.9 for a `VTODO` (which differ at the
+    /// edges of the range and look at which properties the component
+    /// has) to those of a `VTODO`.
     pub fn overlaps(&self, range: &Range<i64>) -> bool {
         if self.end > self.start || self.explicit_end {
             self.start < range.end && self.end > range.start
@@ -111,12 +123,22 @@ impl Instance {
             self.start >= range.start && self.start < range.end
         }
     }
+
+    /// Whether the instance touches the range taken as closed: it starts
+    /// at or before the end of the range and ends at or after its start.
+    /// Every instance that a test of RFC 4791 §9.9 on its start and end
+    /// matches touches it.
+    pub fn touches(&self, range: &Range<i64>) -> bool {
+        self.start <= range.end && self.end >= range.start
+    }
 }
 
 /// The instances that [`expand`] found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Expansion {
-    /// The instances overlapping the range, by start and then end.
+    /// The instances that [touch](Instance::touches) the range, edges
+    /// included, by start and then end; apply [`Instance::overlaps`] or
+    /// the `VTODO` tests of RFC 4791 §9.9 to them.
     pub instances: Vec<Instance>,
     /// The index of the master, if any.
     pub master: Option<usize>,
@@ -206,11 +228,12 @@ impl From<InvalidValue> for Stop {
     }
 }
 
-impl From<Fail> for Stop {
-    fn from(fail: Fail) -> Self {
-        match fail {
-            Fail::Unknown => Self::Error(InstanceError::UnknownTimeZone),
-            Fail::Exhausted => Self::Exhausted,
+impl From<TzError> for Stop {
+    fn from(error: TzError) -> Self {
+        match error {
+            TzError::UnknownTimeZone => Self::Error(InstanceError::UnknownTimeZone),
+            TzError::Exhausted => Self::Exhausted,
+            TzError::OutOfRange => Self::Error(InstanceError::InvalidValue),
         }
     }
 }
@@ -384,15 +407,16 @@ impl Collector<'_> {
             recurrence_id,
             source,
         };
-        if instance.overlaps(&self.range) {
+        if instance.touches(&self.range) {
             self.kept.push(instance);
         }
     }
 }
 
 /// The instances of `components`, the master and overrides of one `UID`,
-/// that overlap `range` (see [`Instance::overlaps`]), with the zones of
-/// `zones`, within `budget` (see the [module](self)).
+/// that touch `range`, edges included (see [`Instance::touches`]), with
+/// the zones of `zones`, within `budget` (see the [module](self)). The
+/// caller applies the exact test of RFC 4791 §9.9 to them.
 pub fn expand(
     components: &[&Component],
     zones: &Timezones,
@@ -487,7 +511,7 @@ fn collect(
             recurrence_id: o.recurrence_id.clone(),
             source: Source::Override(o.index),
         };
-        if instance.overlaps(range) {
+        if instance.touches(range) {
             out.instances.push(instance);
         }
     }
@@ -512,10 +536,7 @@ impl<'o> Generator<'o> {
     ) -> Result<Self, Stop> {
         let dates = matches!(timing.start, DateOrDateTime::Date(_));
         let (_, clock) = clock_of(&timing.start);
-        let spread = tz
-            .zones()
-            .spread(&clock)
-            .ok_or(InstanceError::UnknownTimeZone)?;
+        let spread = tz.zones().spread(&clock)?;
         let mut futures: Vec<&Override> = overrides.iter().filter(|o| o.future).collect();
         futures.sort_by_key(|f| f.key);
         let mut collector = Collector {

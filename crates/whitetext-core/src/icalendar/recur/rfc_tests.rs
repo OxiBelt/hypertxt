@@ -19,7 +19,7 @@ fn expand(start: &str, rule: &str, n: usize) -> Vec<String> {
     if let Some(DateOrDateTime::DateTime(until)) = &rule.until
         && until.zone == Zone::Utc
     {
-        let local = new_york().to_local(until.local.seconds());
+        let local = new_york().to_local(until.local.seconds()).ok();
         occurrences = occurrences.with_until(local);
     }
     occurrences.take(n).map(|at| at.to_string()).collect()

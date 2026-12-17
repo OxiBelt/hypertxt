@@ -56,7 +56,7 @@ fn offsets_follow_rules() {
         ("25000701T000000", EDT),
         ("99991231T235959", EST),
     ] {
-        assert_eq!(ny.offset_at(utc(instant)), Some(offset), "{instant}");
+        assert_eq!(ny.offset_at(utc(instant)), Ok(offset), "{instant}");
     }
 }
 
@@ -79,15 +79,15 @@ fn local_times_in_gaps_and_overlaps() {
         // The 1975 onset from an RDATE.
         ("19750223T023000", "19750223T073000"),
     ] {
-        assert_eq!(ny.to_utc(local(wall)), Some(utc(instant)), "{wall}");
+        assert_eq!(ny.to_utc(local(wall)), Ok(utc(instant)), "{wall}");
     }
     assert_eq!(
         ny.to_local(utc("20070311T070000")),
-        Some(local("20070311T030000"))
+        Ok(local("20070311T030000"))
     );
     assert_eq!(
         ny.to_local(utc("20071104T060000")),
-        Some(local("20071104T010000"))
+        Ok(local("20071104T010000"))
     );
 }
 
@@ -105,15 +105,11 @@ fn rdate_observances() {
         ("19691026T060000", EST),
         ("20240701T000000", EST),
     ] {
-        assert_eq!(
-            fictitious.offset_at(utc(instant)),
-            Some(offset),
-            "{instant}"
-        );
+        assert_eq!(fictitious.offset_at(utc(instant)), Ok(offset), "{instant}");
     }
     assert_eq!(
         fictitious.to_utc(local("19690427T023000")),
-        Some(utc("19690427T073000"))
+        Ok(utc("19690427T073000"))
     );
     // UTC RDATE values are moved to the clock before the onset.
     let text = RDATES.replace("RDATE:19690427T020000", "RDATE:19690427T070000Z");
@@ -123,11 +119,11 @@ fn rdate_observances() {
 #[test]
 fn fixed_zones() {
     let tokyo = TimeZone::fixed("Asia/Tokyo", UtcOffset(9 * 3600));
-    assert_eq!(tokyo.offset_at(i64::MIN), Some(UtcOffset(9 * 3600)));
-    assert_eq!(tokyo.offset_at(i64::MAX), Some(UtcOffset(9 * 3600)));
+    assert_eq!(tokyo.offset_at(i64::MIN), Ok(UtcOffset(9 * 3600)));
+    assert_eq!(tokyo.offset_at(i64::MAX), Ok(UtcOffset(9 * 3600)));
     assert_eq!(
         tokyo.to_utc(local("20240101T090000")),
-        Some(utc("20240101T000000"))
+        Ok(utc("20240101T000000"))
     );
     assert_eq!(tokyo.spread(), 0);
 }
@@ -213,28 +209,28 @@ fn resolves_values() {
     let ny = Some("America/New_York");
     assert_eq!(
         zones.to_utc(&date_time("20240101T090000", ny)),
-        Some(utc("20240101T140000"))
+        Ok(utc("20240101T140000"))
     );
     assert_eq!(
         zones.to_utc(&date_time("20240101T090000Z", None)),
-        Some(utc("20240101T090000"))
+        Ok(utc("20240101T090000"))
     );
     assert_eq!(
         zones.to_utc(&date_time("20240101T090000", Some("Mars/Olympus"))),
-        None
+        Err(TzError::UnknownTimeZone)
     );
     // Floating times and dates in UTC without a default zone.
     assert_eq!(
         zones.to_utc(&date_time("20240101T090000", None)),
-        Some(utc("20240101T090000"))
+        Ok(utc("20240101T090000"))
     );
     let date = DateOrDateTime::Date(Date::new(2024, 7, 1).unwrap());
-    assert_eq!(zones.to_utc(&date), Some(utc("20240701T000000")));
+    assert_eq!(zones.to_utc(&date), Ok(utc("20240701T000000")));
     let zones = zones.with_floating(Some(new_york()));
-    assert_eq!(zones.to_utc(&date), Some(utc("20240701T040000")));
+    assert_eq!(zones.to_utc(&date), Ok(utc("20240701T040000")));
     assert_eq!(
         zones.to_utc(&date_time("20240101T090000", None)),
-        Some(utc("20240101T140000"))
+        Ok(utc("20240101T140000"))
     );
     assert_eq!(
         zones.floating().map(TimeZone::tzid),
@@ -242,17 +238,20 @@ fn resolves_values() {
     );
     assert_eq!(
         zones.utc_to_local(&Zone::Floating, utc("20240101T140000")),
-        Some(local("20240101T090000"))
+        Ok(local("20240101T090000"))
     );
     assert_eq!(
         zones.offset_at(&Zone::Tzid("Fictitious".to_string()), 0),
-        Some(EST)
+        Ok(EST)
     );
-    assert_eq!(zones.spread(&Zone::Utc), Some(0));
-    assert_eq!(zones.spread(&Zone::Tzid("X".to_string())), None);
+    assert_eq!(zones.spread(&Zone::Utc), Ok(0));
+    assert_eq!(
+        zones.spread(&Zone::Tzid("X".to_string())),
+        Err(TzError::UnknownTimeZone)
+    );
     assert_eq!(
         zones.local_to_utc(&Zone::Tzid("X".to_string()), local("20240101T000000")),
-        None
+        Err(TzError::UnknownTimeZone)
     );
 }
 
@@ -289,6 +288,13 @@ fn refuses_hostile_zones() {
     ));
     refused(&observance("RRULE:FREQ=HOURLY\r\n"));
     zone(&observance("RRULE:FREQ=DAILY\r\n"));
+    // Several times a day: onsets every second.
+    for times in ["BYHOUR=0,1", "BYMINUTE=0,1", "BYSECOND=0,1"] {
+        refused(&observance(&format!("RRULE:FREQ=DAILY;{times}\r\n")));
+    }
+    zone(&observance(
+        "RRULE:FREQ=DAILY;BYHOUR=2;BYMINUTE=0;BYSECOND=0\r\n",
+    ));
     // More than one RRULE in an observance.
     let until = "RRULE:FREQ=YEARLY;UNTIL=99991231T000000\r\n";
     refused(&observance(&until.repeat(2)));
@@ -320,14 +326,23 @@ fn refuses_hostile_zones() {
     ));
 }
 
-/// The steps of the offset lookups at `instants`, with one cache.
-fn steps(tz: &TimeZone, instants: impl IntoIterator<Item = i64>) -> usize {
+/// The steps and the iterations of the year walk of the lookups that
+/// `lookups` makes, with one cache.
+fn work(mut lookups: impl FnMut(&mut Onsets, &mut Meter)) -> (usize, usize) {
     let mut onsets = Onsets::default();
     let mut meter = Meter::new(usize::MAX);
-    for instant in instants {
-        tz.offset_with(&mut onsets, &mut meter, instant).unwrap();
-    }
-    meter.used
+    lookups(&mut onsets, &mut meter);
+    (meter.used, onsets.visits)
+}
+
+/// The steps of the offset lookups at `instants`, with one cache.
+fn steps(tz: &TimeZone, instants: impl IntoIterator<Item = i64> + Clone) -> usize {
+    work(|onsets, meter| {
+        for instant in instants.clone() {
+            tz.offset_with(onsets, meter, instant).unwrap();
+        }
+    })
+    .0
 }
 
 #[test]
@@ -335,22 +350,23 @@ fn lookups_are_bounded() {
     let hostile = zone(&never_matching(1));
     let now = utc("20240701T000000");
     // The lookup goes back to year 1, a year at a time, and finds only
-    // DTSTART; a second lookup reuses the years computed.
+    // DTSTART; a second lookup passes the years computed with one query.
     let once = steps(&hostile, [now]);
     assert!(once > 2024 && once < TimeZone::LOOKUP_STEPS, "{once}");
     assert_eq!(steps(&hostile, [now, now + 86_400]), once + 1);
-    assert_eq!(hostile.offset_at(now), Some(UtcOffset(-11 * 3600)));
+    assert_eq!(hostile.offset_at(now), Ok(UtcOffset(-11 * 3600)));
     // Eight such observances need more than LOOKUP_STEPS: the lookups
     // fail rather than give an offset found with part of the onsets.
     let eight = zone(&never_matching(8));
     assert!(steps(&eight, [now]) > TimeZone::LOOKUP_STEPS);
-    assert_eq!(eight.offset_at(now), None);
-    assert_eq!(eight.to_utc(local("20240701T000000")), None);
-    assert_eq!(eight.to_local(now), None);
+    let exhausted = TzError::Exhausted;
+    assert_eq!(eight.offset_at(now), Err(exhausted));
+    assert_eq!(eight.to_utc(local("20240701T000000")), Err(exhausted));
+    assert_eq!(eight.to_local(now), Err(exhausted));
     let mut zones = Timezones::new();
     zones.insert(eight);
     let h = DateOrDateTime::DateTime(DateTime::parse("20240701T000000", Some("H")).unwrap());
-    assert_eq!(zones.to_utc(&h), None);
+    assert_eq!(zones.to_utc(&h), Err(exhausted));
     // A year of daily lookups in New York computes about two years of
     // its rules.
     let ny = new_york();
@@ -358,7 +374,86 @@ fn lookups_are_bounded() {
     let year = steps(&ny, days);
     assert!(year < 366 + 400, "{year}");
     // A daily rule, so far from DTSTART, costs its year only.
-    let daily = zone(&observance("RRULE:FREQ=DAILY\r\n"));
-    assert_eq!(daily.offset_at(now), Some(UtcOffset(3600)));
+    let daily = zone(&observance("RRULE:FREQ=DAILY;BYMONTH=3;BYDAY=SU\r\n"));
+    assert_eq!(daily.offset_at(now), Ok(UtcOffset(3600)));
     assert!(steps(&daily, [now]) < 4 * 366, "{}", steps(&daily, [now]));
+}
+
+#[test]
+fn work_is_bounded_by_the_steps() {
+    // Lookups a minute apart in a zone whose rule has no onsets, from
+    // year 1: each walks back to year 1, past the years computed.
+    let hostile = zone(&never_matching(1));
+    for start in ["20240701T000000", "99900701T000000"] {
+        let start = utc(start);
+        let once = steps(&hostile, [start]);
+        let minutes = (0..10_000).map(|minute| start + minute * 60);
+        let (used, visits) = work(|onsets, meter| {
+            for instant in minutes.clone() {
+                hostile.offset_with(onsets, meter, instant).unwrap();
+            }
+        });
+        assert_eq!(used, once + 9_999);
+        assert!(visits <= 2 * used, "{visits} {used}");
+    }
+    // 255 observances without rules, at distinct offsets, so that each
+    // conversion of a local time looks the offset up 256 times, and one
+    // with a rule without onsets.
+    let mut text = String::from("BEGIN:VTIMEZONE\r\nTZID:W\r\n");
+    for i in 0..255 {
+        let minutes: i32 = -720 + i * 5;
+        let sign = if minutes < 0 { '-' } else { '+' };
+        let offset = format!("{sign}{:02}{:02}", minutes.abs() / 60, minutes.abs() % 60);
+        text.push_str(&format!(
+            "BEGIN:STANDARD\r\nDTSTART:00010101T000000\r\n\
+             TZOFFSETFROM:{offset}\r\nTZOFFSETTO:{offset}\r\nEND:STANDARD\r\n"
+        ));
+    }
+    text.push_str(
+        "BEGIN:STANDARD\r\nDTSTART:00010102T000000\r\n\
+         RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30\r\n\
+         TZOFFSETFROM:-1200\r\nTZOFFSETTO:-1200\r\nEND:STANDARD\r\n\
+         END:VTIMEZONE\r\n",
+    );
+    let wide = zone(&text);
+    let start = utc("99900101T000000");
+    let (used, visits) = work(|onsets, meter| {
+        for hour in 0..100 {
+            let reading = clamp_local(start + hour * 3600);
+            wide.utc_with(onsets, meter, reading).unwrap();
+        }
+    });
+    assert!(used > 100 * 256, "{used}");
+    assert!(visits <= 2 * used, "{visits} {used}");
+}
+
+#[test]
+fn years_with_too_many_onsets_fail() {
+    // A daily rule over two months of 2024 gives 60 onsets that year;
+    // over three, 91.
+    let months = |list: &str| zone(&observance(&format!("RRULE:FREQ=DAILY;BYMONTH={list}\r\n")));
+    let now = utc("20240701T000000");
+    assert_eq!(months("1,2").offset_at(now), Ok(UtcOffset(3600)));
+    assert_eq!(months("1,2,3").offset_at(now), Err(TzError::Exhausted));
+    let daily = zone(&observance("RRULE:FREQ=DAILY\r\n"));
+    assert_eq!(daily.offset_at(now), Err(TzError::Exhausted));
+    // Not before the rule starts.
+    assert_eq!(daily.offset_at(-1), Ok(UtcOffset(0)));
+}
+
+#[test]
+fn readings_outside_the_years_0_to_9999() {
+    let east = TimeZone::fixed("East", UtcOffset(3600));
+    let last = utc("99991231T225959");
+    assert_eq!(east.to_local(last), Ok(local("99991231T235959")));
+    assert_eq!(east.to_local(last + 1), Err(TzError::OutOfRange));
+    let zones = Timezones::new();
+    assert_eq!(
+        zones.utc_to_local(&Zone::Utc, last + 3601),
+        Err(TzError::OutOfRange)
+    );
+    assert_eq!(
+        TzError::Exhausted.to_string(),
+        "time zone lookup past its budget"
+    );
 }

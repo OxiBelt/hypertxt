@@ -16,30 +16,40 @@
 //! refuses ([`InvalidValue`]) more than [`TimeZone::MAX_OBSERVANCES`]
 //! observances, more than one `RRULE` in an observance (§3.6.5 says it
 //! SHOULD NOT occur more than once), an `RRULE` more frequent than
-//! `DAILY` (real zones use `YEARLY`), more than
-//! [`TimeZone::MAX_LISTED_ONSETS`] onsets given by `DTSTART`, `RDATE`
-//! and `RRULE`s with `COUNT` (expanded when the zone is read, within
-//! [`TimeZone::BUILD_STEPS`] steps). The onsets of the other rules are
-//! computed one calendar year at a time, only for the years that a lookup
-//! needs, each year at most once per conversion or per instance
-//! expansion, and every year and lookup counts against a step budget:
-//! [`TimeZone::LOOKUP_STEPS`] for one conversion through the methods
-//! here, the expansion's [`Budget`] in
-//! [`expand_instances`](crate::icalendar::expand_instances). A conversion
-//! whose budget runs out gives `None` (and the expansion is truncated),
+//! `DAILY` (real zones use `YEARLY`) or with more than one `BYHOUR`,
+//! `BYMINUTE` or `BYSECOND` value, so that a rule gives at most one onset
+//! a day, and more than [`TimeZone::MAX_LISTED_ONSETS`] onsets given by
+//! `DTSTART`, `RDATE` and `RRULE`s with `COUNT` (expanded when the zone
+//! is read, within [`TimeZone::BUILD_STEPS`] steps).
+//!
+//! The onsets of the other rules are computed one calendar year at a
+//! time, only for the years that a lookup needs, each year at most once
+//! per conversion or per instance expansion, and every year and lookup
+//! counts against a step budget: [`TimeZone::LOOKUP_STEPS`] for one
+//! conversion through the methods here, the expansion's [`Budget`] in
+//! [`expand_instances`](crate::icalendar::expand_instances). A year costs
+//! one step and those of its rules, a lookup one step, and a lookup
+//! passes the years computed already with one query per run of them, so
+//! that the time spent is at most proportional to the steps (times a
+//! logarithm). A year in which one observance's rule gives more than
+//! [`TimeZone::MAX_YEAR_ONSETS`] onsets fails the lookups that need it, so
+//! that the onsets kept are at most that many times the observances for
+//! each year computed. A conversion that fails so, or whose budget runs
+//! out, gives [`TzError::Exhausted`] (and the expansion is truncated),
 //! never an offset found with part of the onsets.
 //!
 //! [`Timezones`] resolves the three forms of date-time values: UTC, local
 //! time with a `TZID` (looked up among the zones it holds; an unknown
-//! `TZID` gives `None`) and floating time (in a default zone that the
-//! caller sets, such as the `CALDAV:calendar-timezone` of RFC 4791 §5.2.2,
-//! and in UTC without one). Dates are read as midnight in floating time.
-//! Instants are seconds since 1970-01-01T00:00:00Z, leap seconds not
-//! counted.
+//! `TZID` gives [`TzError::UnknownTimeZone`]) and floating time (in a
+//! default zone that the caller sets, such as the
+//! `CALDAV:calendar-timezone` of RFC 4791 §5.2.2, and in UTC without
+//! one). Dates are read as midnight in floating time. Instants are
+//! seconds since 1970-01-01T00:00:00Z, leap seconds not counted.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
 use super::recur::{Budget, Frequency, Recur};
 use super::value::{
@@ -99,12 +109,34 @@ impl Meter {
     }
 }
 
-/// The rule onsets of one zone found so far: the years computed, and the
-/// onsets by instant and observance index.
+/// The rule onsets of one zone found so far: the years computed, as runs
+/// of consecutive years, and the onsets by instant and observance index.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Onsets {
-    years: BTreeSet<i64>,
+    /// The first year of each run, by its last year.
+    runs: BTreeMap<i64, i64>,
     found: BTreeSet<(i64, usize)>,
+    /// The iterations of [`TimeZone::latest`], which the steps bound.
+    #[cfg(test)]
+    visits: usize,
+}
+
+impl Onsets {
+    /// The first year of the run of computed years that holds `year`.
+    fn computed_from(&self, year: i64) -> Option<i64> {
+        let (_, &first) = self.runs.range(year..).next()?;
+        (first <= year).then_some(first)
+    }
+
+    /// Records `year` as computed, joining the runs next to it.
+    fn insert_year(&mut self, year: i64) {
+        let first = self.runs.remove(&(year - 1)).unwrap_or(year);
+        let last = match self.runs.range(year + 1..).next() {
+            Some((&last, &next)) if next == year + 1 => last,
+            _ => year,
+        };
+        self.runs.insert(last, first);
+    }
 }
 
 /// Whether an observance is standard or daylight saving time.
@@ -151,7 +183,8 @@ impl Observance {
     /// `TZOFFSETFROM` and `TZOFFSETTO` are required once each; `DTSTART`
     /// and `RDATE` must be local times (or dates), and `RDATE` values in
     /// UTC are converted with `TZOFFSETFROM`. At most one `RRULE` is
-    /// accepted, `DAILY` or less frequent.
+    /// accepted, `DAILY` or less frequent and with at most one `BYHOUR`,
+    /// `BYMINUTE` and `BYSECOND` value each, so at most one onset a day.
     pub fn from_component(component: &Component) -> Result<Self, InvalidValue> {
         let kind = match component.name.as_str() {
             "STANDARD" => ObservanceKind::Standard,
@@ -169,11 +202,13 @@ impl Observance {
         let offset_to = single(component, "TZOFFSETTO")?.utc_offset()?;
         let mut rules = component.properties_named("RRULE");
         let rule = rules.next().map(|p| Recur::parse(&p.value)).transpose()?;
-        if rules.next().is_some()
-            || rule
-                .as_ref()
-                .is_some_and(|r| r.frequency < Frequency::Daily)
-        {
+        let hostile = |r: &Recur| {
+            r.frequency < Frequency::Daily
+                || r.by_hour.len() > 1
+                || r.by_minute.len() > 1
+                || r.by_second.len() > 1
+        };
+        if rules.next().is_some() || rule.as_ref().is_some_and(hostile) {
             return Err(InvalidValue);
         }
         let mut dates = Vec::new();
@@ -273,6 +308,10 @@ impl TimeZone {
     /// The most steps (see [`Budget`]) to expand the `RRULE`s with `COUNT`
     /// of a zone when it is read.
     pub const BUILD_STEPS: usize = 200_000;
+    /// The most onsets that the `RRULE` without `COUNT` of one observance
+    /// gives in one calendar year; a lookup that needs a year with more
+    /// fails as one past its budget does ([`TzError::Exhausted`]).
+    pub const MAX_YEAR_ONSETS: usize = 64;
     /// The most steps of one conversion through [`offset_at`],
     /// [`to_local`], [`to_utc`] or the [`Timezones`] methods; a year of
     /// rule onsets costs its rules' steps and one more, a lookup one.
@@ -402,9 +441,11 @@ impl TimeZone {
         &self.observances
     }
 
-    /// Computes the rule onsets of `year`, unless done.
+    /// Computes the rule onsets of `year`, unless done. More than
+    /// [`MAX_YEAR_ONSETS`](Self::MAX_YEAR_ONSETS) onsets of one
+    /// observance fail as the budget does, and nothing is kept.
     fn fill(&self, onsets: &mut Onsets, meter: &mut Meter, year: i64) -> Result<(), Exhausted> {
-        if onsets.years.contains(&year) {
+        if onsets.computed_from(year).is_some() {
             return Ok(());
         }
         meter.charge(1)?;
@@ -413,6 +454,7 @@ impl TimeZone {
             date: Date::new(first.date.year(), 12, 31).unwrap_or(first.date),
             time: Time::new(23, 59, 60).unwrap_or(Time::MIDNIGHT),
         };
+        let mut new = Vec::new();
         for ruled in &self.ruled {
             if year < ruled.first || year > ruled.last {
                 continue;
@@ -427,23 +469,31 @@ impl TimeZone {
                 .starting_at(first)
                 .ending_at(last)
                 .with_budget(Budget {
-                    max_instances: usize::MAX,
+                    max_instances: Self::MAX_YEAR_ONSETS + 1,
                     max_steps: meter.remaining(),
                 });
-            for onset in occurrences.by_ref() {
-                onsets.found.insert((o.instant(onset), ruled.index));
-            }
+            let before = new.len();
+            new.extend(
+                occurrences
+                    .by_ref()
+                    .map(|onset| (o.instant(onset), ruled.index)),
+            );
             meter.charge(occurrences.steps())?;
-            if occurrences.truncated() {
+            if occurrences.truncated() || new.len() - before > Self::MAX_YEAR_ONSETS {
                 return Err(Exhausted);
             }
         }
-        onsets.years.insert(year);
+        onsets.found.extend(new);
+        onsets.insert_year(year);
         Ok(())
     }
 
     /// The latest onset at or before the instant `utc`: its instant and
     /// observance index.
+    ///
+    /// A run of years computed already is passed with one query, so that
+    /// the iterations are at most twice the steps charged: one for the
+    /// lookup and at least one for each year computed.
     fn latest(
         &self,
         onsets: &mut Onsets,
@@ -469,14 +519,22 @@ impl TimeZone {
         let last = self.ruled.iter().map(|r| r.last).max().unwrap_or(bottom);
         let mut year = i64::from(clamp_local(clock).date.year()).min(last);
         while year >= bottom {
-            self.fill(onsets, meter, year)?;
+            #[cfg(test)]
+            {
+                onsets.visits += 1;
+            }
+            let Some(first) = onsets.computed_from(year) else {
+                self.fill(onsets, meter, year)?;
+                continue;
+            };
+            // The onsets of the years `first` to `year` are all known.
             let found = onsets.found.range(..=(utc, usize::MAX)).next_back();
             best = best.max(found.copied());
-            let floor = new_year(year).seconds() - self.from_low;
+            let floor = new_year(first).seconds() - self.from_low;
             if best.is_some_and(|(at, _)| at >= floor) {
                 break;
             }
-            year -= 1;
+            year = first - 1;
         }
         Ok(best)
     }
@@ -521,29 +579,29 @@ impl TimeZone {
         Ok(seconds - i64::from(before.0))
     }
 
-    /// The offset from UTC in effect at the instant `utc`; `None` if the
-    /// lookup needs more than [`LOOKUP_STEPS`](Self::LOOKUP_STEPS) steps.
-    pub fn offset_at(&self, utc: i64) -> Option<UtcOffset> {
+    /// The offset from UTC in effect at the instant `utc`;
+    /// [`TzError::Exhausted`] if the lookup needs more than
+    /// [`LOOKUP_STEPS`](Self::LOOKUP_STEPS) steps.
+    pub fn offset_at(&self, utc: i64) -> Result<UtcOffset, TzError> {
         let mut meter = Meter::new(Self::LOOKUP_STEPS);
-        self.offset_with(&mut Onsets::default(), &mut meter, utc)
-            .ok()
+        Ok(self.offset_with(&mut Onsets::default(), &mut meter, utc)?)
     }
 
-    /// The wall clock reading at the instant `utc`; `None` if its year is
-    /// not 0 to 9999 or the lookup needs more than
-    /// [`LOOKUP_STEPS`](Self::LOOKUP_STEPS) steps.
-    pub fn to_local(&self, utc: i64) -> Option<LocalDateTime> {
-        LocalDateTime::from_seconds(utc.checked_add(i64::from(self.offset_at(utc)?.0))?)
+    /// The wall clock reading at the instant `utc`; [`TzError::OutOfRange`]
+    /// if its year is not 0 to 9999, [`TzError::Exhausted`] if the lookup
+    /// needs more than [`LOOKUP_STEPS`](Self::LOOKUP_STEPS) steps.
+    pub fn to_local(&self, utc: i64) -> Result<LocalDateTime, TzError> {
+        local_at(utc, self.offset_at(utc)?)
     }
 
     /// The instant of the wall clock reading `local` (RFC 5545 §3.3.5): of
     /// two instants, the earlier; in a gap, the reading taken with the
-    /// offset before the gap (see the [module](self)). `None` if the
-    /// lookups need more than [`LOOKUP_STEPS`](Self::LOOKUP_STEPS) steps.
-    pub fn to_utc(&self, local: LocalDateTime) -> Option<i64> {
+    /// offset before the gap (see the [module](self)).
+    /// [`TzError::Exhausted`] if the lookups need more than
+    /// [`LOOKUP_STEPS`](Self::LOOKUP_STEPS) steps.
+    pub fn to_utc(&self, local: LocalDateTime) -> Result<i64, TzError> {
         let mut meter = Meter::new(Self::LOOKUP_STEPS);
-        self.utc_with(&mut Onsets::default(), &mut meter, local)
-            .ok()
+        Ok(self.utc_with(&mut Onsets::default(), &mut meter, local)?)
     }
 
     /// The largest offset less the smallest, in seconds.
@@ -555,7 +613,49 @@ impl TimeZone {
     }
 }
 
+/// The reading `utc` plus `offset`, within the years 0 to 9999.
+fn local_at(utc: i64, offset: UtcOffset) -> Result<LocalDateTime, TzError> {
+    utc.checked_add(i64::from(offset.0))
+        .and_then(LocalDateTime::from_seconds)
+        .ok_or(TzError::OutOfRange)
+}
+
+/// Why a time zone conversion failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TzError {
+    /// A `TZID` that the [`Timezones`] do not hold.
+    UnknownTimeZone,
+    /// The step budget ran out ([`TimeZone::LOOKUP_STEPS`] for one
+    /// conversion), or a year of a zone's rules has more than
+    /// [`TimeZone::MAX_YEAR_ONSETS`] onsets of one observance.
+    Exhausted,
+    /// A wall clock reading outside the years 0 to 9999.
+    OutOfRange,
+}
+
+impl fmt::Display for TzError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::UnknownTimeZone => "unknown time zone",
+            Self::Exhausted => "time zone lookup past its budget",
+            Self::OutOfRange => "date-time outside the years 0 to 9999",
+        })
+    }
+}
+
+impl core::error::Error for TzError {}
+
+impl From<Exhausted> for TzError {
+    fn from(_: Exhausted) -> Self {
+        Self::Exhausted
+    }
+}
+
 /// The time zones of a calendar, by `TZID`, and the zone of floating time.
+///
+/// Each conversion has a budget of [`TimeZone::LOOKUP_STEPS`] and fails
+/// with a [`TzError`]: for an unknown `TZID`, past the budget, or for a
+/// wall clock reading outside the years 0 to 9999.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Timezones {
     zones: BTreeMap<String, TimeZone>,
@@ -603,13 +703,16 @@ impl Timezones {
         self.floating.as_ref()
     }
 
-    /// The zone that `zone` names: `Ok(None)` for UTC, `Err` for an
-    /// unknown `TZID`.
-    fn resolve(&self, zone: &Zone) -> Result<Option<&TimeZone>, ()> {
+    /// The zone that `zone` names: `None` for UTC.
+    fn resolve(&self, zone: &Zone) -> Result<Option<&TimeZone>, TzError> {
         match zone {
             Zone::Utc => Ok(None),
             Zone::Floating => Ok(self.floating.as_ref()),
-            Zone::Tzid(tzid) => self.zones.get(tzid).map(Some).ok_or(()),
+            Zone::Tzid(tzid) => self
+                .zones
+                .get(tzid)
+                .map(Some)
+                .ok_or(TzError::UnknownTimeZone),
         }
     }
 
@@ -618,51 +721,29 @@ impl Timezones {
         Converter::new(self, TimeZone::LOOKUP_STEPS)
     }
 
-    /// The offset of `zone` at the instant `utc`; `None` for an unknown
-    /// `TZID` or past [`TimeZone::LOOKUP_STEPS`].
-    pub fn offset_at(&self, zone: &Zone, utc: i64) -> Option<UtcOffset> {
-        self.once().offset_at(zone, utc).ok()
+    /// The offset of `zone` at the instant `utc`.
+    pub fn offset_at(&self, zone: &Zone, utc: i64) -> Result<UtcOffset, TzError> {
+        self.once().offset_at(zone, utc)
     }
 
-    /// The instant of a wall clock reading in `zone`; `None` for an
-    /// unknown `TZID` or past [`TimeZone::LOOKUP_STEPS`].
-    pub fn local_to_utc(&self, zone: &Zone, local: LocalDateTime) -> Option<i64> {
-        self.once().local_to_utc(zone, local).ok()
+    /// The instant of a wall clock reading in `zone`.
+    pub fn local_to_utc(&self, zone: &Zone, local: LocalDateTime) -> Result<i64, TzError> {
+        self.once().local_to_utc(zone, local)
     }
 
-    /// The wall clock reading in `zone` at the instant `utc`; `None` for
-    /// an unknown `TZID`, past [`TimeZone::LOOKUP_STEPS`] or a year past
-    /// 9999.
-    pub fn utc_to_local(&self, zone: &Zone, utc: i64) -> Option<LocalDateTime> {
-        let offset = self.offset_at(zone, utc)?;
-        LocalDateTime::from_seconds(utc.checked_add(i64::from(offset.0))?)
+    /// The wall clock reading in `zone` at the instant `utc`.
+    pub fn utc_to_local(&self, zone: &Zone, utc: i64) -> Result<LocalDateTime, TzError> {
+        local_at(utc, self.offset_at(zone, utc)?)
     }
 
-    /// The instant of a `DATE` (midnight, floating) or `DATE-TIME` value;
-    /// `None` for an unknown `TZID` or past [`TimeZone::LOOKUP_STEPS`].
-    pub fn to_utc(&self, value: &DateOrDateTime) -> Option<i64> {
-        self.once().instant(value).ok()
+    /// The instant of a `DATE` (midnight, floating) or `DATE-TIME` value.
+    pub fn to_utc(&self, value: &DateOrDateTime) -> Result<i64, TzError> {
+        self.once().instant(value)
     }
 
-    /// The [`TimeZone::spread`] of `zone`, 0 for UTC; `None` for an
-    /// unknown `TZID`.
-    pub fn spread(&self, zone: &Zone) -> Option<i64> {
-        Some(self.resolve(zone).ok()?.map_or(0, TimeZone::spread))
-    }
-}
-
-/// Why a conversion failed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Fail {
-    /// A `TZID` that the zones do not hold.
-    Unknown,
-    /// The step budget ran out.
-    Exhausted,
-}
-
-impl From<Exhausted> for Fail {
-    fn from(_: Exhausted) -> Self {
-        Self::Exhausted
+    /// The [`TimeZone::spread`] of `zone`, 0 for UTC.
+    pub fn spread(&self, zone: &Zone) -> Result<i64, TzError> {
+        Ok(self.resolve(zone)?.map_or(0, TimeZone::spread))
     }
 }
 
@@ -692,7 +773,7 @@ impl<'a> Converter<'a> {
     }
 
     /// The zone of `zone` and its onsets; `None` for UTC.
-    fn zone(&mut self, zone: &Zone) -> Result<Option<(&'a TimeZone, &mut Onsets)>, Fail> {
+    fn zone(&mut self, zone: &Zone) -> Result<Option<(&'a TimeZone, &mut Onsets)>, TzError> {
         match zone {
             Zone::Utc => Ok(None),
             Zone::Floating => Ok(self
@@ -701,14 +782,18 @@ impl<'a> Converter<'a> {
                 .as_ref()
                 .map(|tz| (tz, &mut self.floating))),
             Zone::Tzid(tzid) => {
-                let (key, tz) = self.zones.zones.get_key_value(tzid).ok_or(Fail::Unknown)?;
+                let (key, tz) = self
+                    .zones
+                    .zones
+                    .get_key_value(tzid)
+                    .ok_or(TzError::UnknownTimeZone)?;
                 Ok(Some((tz, self.named.entry(key.as_str()).or_default())))
             }
         }
     }
 
     /// The offset of `zone` at the instant `utc`.
-    pub(crate) fn offset_at(&mut self, zone: &Zone, utc: i64) -> Result<UtcOffset, Fail> {
+    pub(crate) fn offset_at(&mut self, zone: &Zone, utc: i64) -> Result<UtcOffset, TzError> {
         let mut meter = self.meter;
         let result = match self.zone(zone)? {
             None => Ok(UtcOffset(0)),
@@ -719,7 +804,11 @@ impl<'a> Converter<'a> {
     }
 
     /// The instant of a wall clock reading in `zone`.
-    pub(crate) fn local_to_utc(&mut self, zone: &Zone, local: LocalDateTime) -> Result<i64, Fail> {
+    pub(crate) fn local_to_utc(
+        &mut self,
+        zone: &Zone,
+        local: LocalDateTime,
+    ) -> Result<i64, TzError> {
         let mut meter = self.meter;
         let result = match self.zone(zone)? {
             None => Ok(local.seconds()),
@@ -730,7 +819,7 @@ impl<'a> Converter<'a> {
     }
 
     /// The instant of a `DATE` (midnight, floating) or `DATE-TIME` value.
-    pub(crate) fn instant(&mut self, value: &DateOrDateTime) -> Result<i64, Fail> {
+    pub(crate) fn instant(&mut self, value: &DateOrDateTime) -> Result<i64, TzError> {
         match value {
             DateOrDateTime::Date(date) => {
                 self.local_to_utc(&Zone::Floating, LocalDateTime::midnight(*date))
