@@ -14,9 +14,9 @@ impl Inner {
     /// body. A body that is declared as something other than XML, or
     /// declares no type and does not parse, or whose root is not
     /// `DAV:mkcol`, gets 415 (Unsupported Media Type), malformed XML
-    /// declared as XML 400 (Bad Request), one that sets a resource type other than a plain
-    /// collection or a live property 403 (Forbidden) with a
-    /// `DAV:mkcol-response` body (RFC 5689 §3).
+    /// declared as XML 400 (Bad Request), and a body that sets a resource
+    /// type other than a plain collection, or a live property, 403
+    /// (Forbidden) with a `DAV:mkcol-response` body (RFC 5689 §3).
     pub(super) async fn extended_mkcol(
         &self,
         head: &RequestHead,
