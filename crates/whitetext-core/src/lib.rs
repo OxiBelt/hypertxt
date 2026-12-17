@@ -65,6 +65,7 @@
 //! | `webdav-add-member` | [`webdav_add_member`] | `POST` to add collection members (RFC 5995); enables `webdav` |
 //! | `webdav-quota` | [`webdav_quota`] | Quota and size properties (RFC 4331); enables `webdav` |
 //! | `webdav-ordering` | [`webdav_ordering`] | Ordered collections (RFC 3648); enables `webdav` |
+//! | `webdav-redirectref` | [`webdav_redirectref`] | Redirect reference resources (RFC 4437); enables `webdav` |
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
@@ -230,6 +231,8 @@ pub mod webdav_ordering;
 pub mod webdav_prefer;
 #[cfg(feature = "webdav-quota")]
 pub mod webdav_quota;
+#[cfg(feature = "webdav-redirectref")]
+pub mod webdav_redirectref;
 #[cfg(feature = "well-known")]
 pub mod well_known;
 

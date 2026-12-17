@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the `webdav-redirectref` feature (passed on by
+  `whitetext`), `webdav_redirectref`: redirect reference resources (RFC
+  4437): `MKREDIRECTREF` and `UPDATEREDIRECTREF` bodies, their properties,
+  `Apply-To-Redirect-Ref`, and the redirections a reference answers with.
 - `whitetext-core`: the `webdav-ordering` feature (passed on by
   `whitetext`), `webdav_ordering`: ordered collections (RFC 3648), with the
   `Ordering-Type` and `Position` fields, `ORDERPATCH` bodies and

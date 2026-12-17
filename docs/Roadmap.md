@@ -193,7 +193,7 @@ idempotence of the methods).
 | `POST` to collections | RFC 5995 | Sans-I/O done |
 | Quotas | RFC 4331 | Sans-I/O done |
 | Ordered collections | RFC 3648 | Sans-I/O done |
-| Redirect references | RFC 4437 | Planned |
+| Redirect references | RFC 4437 | Sans-I/O done |
 | `SEARCH` | RFC 5323 | Planned |
 | Access control | RFC 3744 | Planned |
 | Versioning | RFC 3253 | Planned |
