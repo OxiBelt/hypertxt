@@ -43,6 +43,7 @@ run -p whitetext-security --no-default-features --features basic --locked
 run -p whitetext-security --no-default-features --features bearer --locked
 run -p whitetext-security --no-default-features --features digest-auth --locked
 run -p whitetext-security --no-default-features --features digest-fields --locked
+run -p whitetext-security --no-default-features --features unencoded-digest,rustcrypto --locked
 run -p whitetext-security --no-default-features --features ece --locked
 run -p whitetext-security --no-default-features --features precis --locked
 run -p whitetext-security --no-default-features --features signatures --locked

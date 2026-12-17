@@ -133,6 +133,7 @@ cargo clippy -p whitetext --all-targets --no-default-features --features h1,bhtt
 cargo clippy -p whitetext --all-targets --no-default-features --features h1,pre-denied --locked -- -D warnings
 cargo clippy -p whitetext-security --all-targets --no-default-features --features digest-auth --locked -- -D warnings
 cargo clippy -p whitetext-security --all-targets --no-default-features --features digest-fields --locked -- -D warnings
+cargo clippy -p whitetext-security --all-targets --no-default-features --features unencoded-digest --locked -- -D warnings
 cargo clippy -p whitetext-security --all-targets --no-default-features --features ece --locked -- -D warnings
 cargo clippy -p whitetext-security --all-targets --no-default-features --features precis --locked -- -D warnings
 cargo clippy -p whitetext-security --all-targets --no-default-features --features signatures --locked -- -D warnings

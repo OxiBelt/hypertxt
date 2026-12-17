@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-security`: the new `unencoded-digest` feature (passed through by
+  `whitetext`) adds `Unencoded-Digest` and `Want-Unencoded-Digest`
+  (draft-ietf-httpbis-unencoded-digest-05) to `digest_fields`:
+  `IntegrityField` reads any of the three integrity fields or their
+  preference fields from a header or trailer section, and `content_codings`,
+  `is_unencoded` and `unencoded_digest_is_sensitive` tell which bytes the
+  field covers and when it must be left out (`aes128gcm`).
 - `whitetext-core`: the 419 (Purpose Declined) status code of
   draft-ietf-httpbis-pre-denied-01 (`StatusCode::PURPOSE_DECLINED`) and, with
   the new `pre-denied` feature, `pre_denied`: the `Sec-Purpose` request field
