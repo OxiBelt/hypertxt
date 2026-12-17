@@ -39,8 +39,11 @@ impl Resource {
 }
 
 impl Candidate for Resource {
-    fn property(&self, name: &Name) -> Option<Element> {
-        self.properties.iter().find(|p| p.name == *name).cloned()
+    fn property(&self, name: &Name) -> Option<alloc::borrow::Cow<'_, Element>> {
+        self.properties
+            .iter()
+            .find(|p| p.name == *name)
+            .map(alloc::borrow::Cow::Borrowed)
     }
 
     fn is_collection(&self) -> bool {
@@ -142,6 +145,15 @@ fn bodies() {
         "<d:query-schema-discovery xmlns:d=\"DAV:\"><d:basicsearch/></d:query-schema-discovery>";
     let request = SearchRequest::parse(body.as_bytes(), &LIMITS).unwrap();
     assert!(matches!(request, SearchRequest::QuerySchemaDiscovery(ref g) if g.name == BASICSEARCH));
+    // The basicsearch of a discovery request names only its scopes.
+    let body = "<d:basicsearch xmlns:d=\"DAV:\"><d:from><d:scope><d:href>/a/</d:href>\
+        <d:depth>1</d:depth></d:scope></d:from></d:basicsearch>";
+    let element = xml::parse(body.as_bytes(), &LIMITS).unwrap();
+    assert!(BasicSearch::from_element(&element).is_err());
+    assert_eq!(
+        BasicSearch::discovery_scopes(&element).unwrap()[0].href,
+        "/a/"
+    );
     // A query that is not well formed.
     for xml in [
         "<d:basicsearch xmlns:d=\"DAV:\"><d:select><d:allprop/></d:select><d:from/></d:basicsearch>",
@@ -152,6 +164,8 @@ fn bodies() {
         "<d:basicsearch xmlns:d=\"DAV:\"><d:select><d:allprop/></d:select><d:from><d:scope>\
          <d:href>/</d:href><d:depth>0</d:depth></d:scope></d:from>\
          <d:limit><d:nresults>-1</d:nresults></d:limit></d:basicsearch>",
+        "<d:basicsearch xmlns:d=\"DAV:\"><d:select><d:allprop/><d:prop/></d:select><d:from>\
+         <d:scope><d:href>/</d:href><d:depth>1</d:depth></d:scope></d:from></d:basicsearch>",
     ] {
         let element = xml::parse(xml.as_bytes(), &LIMITS).unwrap();
         assert!(BasicSearch::from_element(&element).is_err(), "{xml}");
@@ -161,6 +175,9 @@ fn bodies() {
         "<d:eq><d:prop><d:a/><d:b/></d:prop><d:literal>x</d:literal></d:eq>",
         "<d:eq><d:prop><d:a/></d:prop></d:eq>",
         "<d:like caseless=\"maybe\"><d:prop><d:a/></d:prop><d:literal>x</d:literal></d:like>",
+        "<d:like><d:prop><d:a/></d:prop><d:literal>a\\b</d:literal></d:like>",
+        "<d:like><d:prop><d:a/></d:prop><d:literal>a\\</d:literal></d:like>",
+        "<d:eq><d:prop><d:a/></d:prop><d:literal>a<d:b/>c</d:literal></d:eq>",
         "<d:not><d:is-collection/><d:is-collection/></d:not>",
     ] {
         let body = alloc::format!(
@@ -366,6 +383,10 @@ fn dates_and_languages() {
     assert_eq!(truth(&a, &lang("DE-ch")), Truth::True);
     assert_eq!(truth(&a, &lang("d")), Truth::False);
     assert_eq!(truth(&a, &lang("en")), Truth::False);
+    // A defined property without a language does not match (§5.12.2).
+    let no_lang = "<d:not><d:language-matches><d:prop><d:creationdate/></d:prop>\
+        <d:literal>en</d:literal></d:language-matches></d:not>";
+    assert_eq!(truth(&a, no_lang), Truth::True);
     assert_eq!(
         truth(
             &a,
@@ -401,10 +422,21 @@ fn like_patterns() {
     assert_eq!(like("Hello World", "%WORLD", false), Some(false));
     assert_eq!(like("mississippi", "%iss%ppi", false), Some(true));
     assert_eq!(like("mississippi", "%iss%ppx", false), Some(false));
-    // Long patterns stay fast.
-    let text = "a".repeat(4000);
-    let pattern = alloc::format!("{}b", "%a".repeat(2000));
+    // Caseless matching folds text and pattern the same way as `eq`.
+    assert_eq!(like("\u{130}", "i", true), Some(false));
+    assert_eq!(like("\u{130}", "i_", true), Some(true));
+    // The worst case of the longest pattern stays linear in the text.
+    let text = "a".repeat(100_000);
+    let pattern = alloc::format!("%{}b", "a".repeat(MAX_LIKE_PATTERN - 2));
     assert_eq!(like(&text, &pattern, false), Some(false));
+    let long = alloc::format!("{pattern}b");
+    assert_eq!(like(&text, &long, false), None);
+    let query = condition(&alloc::format!(
+        "<d:like><d:prop><d:a/></d:prop><d:literal>{long}</d:literal></d:like>"
+    ));
+    assert_eq!(query.check(), Err(Unsupported(Name::dav("like"))));
+    let a = Resource::new("a", &[("a", "x")]);
+    assert_eq!(query.evaluate(&a), Err(Unsupported(Name::dav("like"))));
 }
 
 #[test]
