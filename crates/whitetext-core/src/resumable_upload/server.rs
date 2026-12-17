@@ -571,8 +571,9 @@ impl Upload {
     /// the bytes would pass the representation's length or `max-size`,
     /// the upload resource is deactivated (§8.2, §5.1.1); when they would
     /// pass `max-append-size`, the request is refused, the data appended
-    /// so far stays and `finish` takes the transfer for interrupted. Either way the bytes are not to be stored,
-    /// and the I/O layer sends the rejection and ends the request. A
+    /// so far stays and `finish` takes the transfer for interrupted.
+    /// Either way the bytes are not to be stored, and the I/O layer sends
+    /// the rejection and ends the request. A
     /// superseded transfer gets a 404-style deactivated rejection, which
     /// is not sent. The I/O layer frames the content: `n` counts bytes of
     /// the request's content only.
