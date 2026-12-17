@@ -61,7 +61,9 @@
 //! which no budget can compute; the instances that only touch the range
 //! count against `max_instances` too. When the steps run out, the expansion
 //! stops there and keeps the instances found, and an error in what it did
-//! not read is not reported.
+//! not read is not reported. The instances share the `TZID` of the value
+//! they come from ([`Zone::Tzid`] holds it shared), which is looked up
+//! among the zones once, rather than copied and compared per instance.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;

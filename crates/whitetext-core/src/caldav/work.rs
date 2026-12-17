@@ -4,6 +4,8 @@
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use core::cell::Cell;
+use core::cmp::Ordering;
 use core::fmt;
 use core::ops::Range;
 
@@ -23,53 +25,108 @@ pub(super) const DAY: i64 = 86_400;
 /// shaping of calendar data
 /// ([`CalendarDataRequest::shape`](super::CalendarDataRequest::shape)) or a
 /// free busy computation ([`FreeBusy::add`](super::FreeBusy::add)) may still
-/// do: steps and instances. Every piece of work that grows with the input or
-/// the output is charged, so that the time spent follows the budget:
+/// do: steps, instances and output bytes. Every piece of work that grows
+/// with the input or the output is charged, so that the time spent and
+/// the memory used follow the budget:
 ///
 /// - each filter, component, property and parameter examined costs a step,
 ///   and each byte of the names compared (those of the length sought);
 /// - each value read (a time, a list item, a text matched) costs a step and
-///   its bytes, a text match also the length of the text;
-/// - grouping components into recurrence sets costs the bytes of each
-///   `UID` for each level of the map that holds them;
+///   its bytes, a text match also the length of the text, and the `TZID`
+///   of a property its bytes once for all its values, which share it;
+/// - grouping components into recurrence sets by `UID` costs a step and
+///   the bytes that the comparisons of each lookup read;
+/// - finding the zone of a `TZID` costs the bytes of the `TZID` for each
+///   key that the lookup may compare (each level of the map, and each key
+///   of a node, up to 11), once for the values that share it, such as
+///   the instances of a recurrence set (a `TZID` is at most
+///   [`TimeZone::MAX_TZID`](crate::icalendar::TimeZone::MAX_TZID) bytes);
 /// - an expansion of recurring components costs the names of their
 ///   properties and the bytes of those that set their times, its own steps
 ///   (time zone work included) and a step and an instance for each
 ///   instance it returns;
 /// - copying the calendar object costs a step per property and component
-///   it holds, and each component that an expansion writes the bytes of
-///   its names, parameters and values, so that the output is bounded too;
+///   it holds; each component that `CALDAV:expand` writes costs a step per
+///   property and component and the bytes of its names, parameters and
+///   values from the output bytes, so that the output is bounded too;
 /// - a `CALDAV:comp` selection costs a step per property and component, the
 ///   bytes of the names requested for each level of a sort of them (once
 ///   per shaping), and each byte compared in looking a name up.
 ///
-/// Share one across a report, or give each calendar object its own.
+/// One budget bounds one report: share it among the calendar objects of
+/// the report, so that the work and the memory of the report (the
+/// responses, the busy periods of a [`FreeBusy`](super::FreeBusy)) are
+/// bounded. A budget per object bounds each object, not the report, as
+/// the objects can be many; to cap each object as well, give it a share
+/// of the report's with [`take`](Self::take), and what it leaves back
+/// with [`restore`](Self::restore).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EvalBudget {
     steps: usize,
     instances: usize,
+    output: usize,
 }
 
 impl EvalBudget {
+    /// The output bytes of [`new`](Self::new): 16 MiB.
+    pub const DEFAULT_OUTPUT: usize = 16 << 20;
+
     /// The budget of [`Budget::DEFAULT`]: 1 000 000 steps and 100 000
-    /// instances.
+    /// instances, and [`DEFAULT_OUTPUT`](Self::DEFAULT_OUTPUT) bytes.
     pub const DEFAULT: Self = Self::new(Budget::DEFAULT);
 
-    /// A budget of `budget.max_steps` steps and `budget.max_instances`
-    /// instances.
+    /// A budget of `budget.max_steps` steps, `budget.max_instances`
+    /// instances and [`DEFAULT_OUTPUT`](Self::DEFAULT_OUTPUT) output
+    /// bytes.
     pub const fn new(budget: Budget) -> Self {
         Self {
             steps: budget.max_steps,
             instances: budget.max_instances,
+            output: Self::DEFAULT_OUTPUT,
         }
     }
 
-    /// What is left.
+    /// The budget with `bytes` output bytes: the most that the components
+    /// written by `CALDAV:expand` may hold.
+    pub const fn with_output(mut self, bytes: usize) -> Self {
+        self.output = bytes;
+        self
+    }
+
+    /// The steps and instances left.
     pub fn remaining(&self) -> Budget {
         Budget {
             max_instances: self.instances,
             max_steps: self.steps,
         }
+    }
+
+    /// The output bytes left.
+    pub fn remaining_output(&self) -> usize {
+        self.output
+    }
+
+    /// Takes from this budget a share of at most `most` (each of steps,
+    /// instances and output bytes), for one calendar object of a report.
+    /// [`restore`](Self::restore) gives back what the object leaves.
+    pub fn take(&mut self, most: Self) -> Self {
+        let share = Self {
+            steps: self.steps.min(most.steps),
+            instances: self.instances.min(most.instances),
+            output: self.output.min(most.output),
+        };
+        self.steps -= share.steps;
+        self.instances -= share.instances;
+        self.output -= share.output;
+        share
+    }
+
+    /// Gives back `rest`, what is left of a share that
+    /// [`take`](Self::take) gave.
+    pub fn restore(&mut self, rest: Self) {
+        self.steps = self.steps.saturating_add(rest.steps);
+        self.instances = self.instances.saturating_add(rest.instances);
+        self.output = self.output.saturating_add(rest.output);
     }
 }
 
@@ -183,6 +240,7 @@ impl SetExpansion {
 pub(super) struct Work<'z> {
     tz: Converter<'z>,
     instances: usize,
+    output: usize,
 }
 
 impl<'z> Work<'z> {
@@ -190,6 +248,7 @@ impl<'z> Work<'z> {
         Self {
             tz: Converter::new(zones, budget.steps),
             instances: budget.instances,
+            output: budget.output,
         }
     }
 
@@ -197,6 +256,7 @@ impl<'z> Work<'z> {
     pub(super) fn finish(self, budget: &mut EvalBudget) {
         budget.steps = self.tz.meter.remaining();
         budget.instances = self.instances;
+        budget.output = self.output;
     }
 
     /// The date, on the clock of floating time, at the instant `utc`.
@@ -208,6 +268,13 @@ impl<'z> Work<'z> {
         };
         let local = utc.saturating_add(i64::from(offset.0));
         Ok(Date::from_days(local.div_euclid(DAY)))
+    }
+
+    /// Charges `bytes` of output.
+    pub(super) fn charge_output(&mut self, bytes: usize) -> Result<(), EvalError> {
+        let left = self.output.checked_sub(bytes);
+        self.output = left.unwrap_or(0);
+        left.map(|_| ()).ok_or(EvalError::Exhausted)
     }
 
     pub(super) fn charge(&mut self, steps: usize) -> Result<(), EvalError> {
@@ -347,13 +414,23 @@ impl<'z> Work<'z> {
         Ok(Some((start, end.max(start))))
     }
 
+    /// The zone of the date-times of `property`, its `TZID` read (and
+    /// charged) once for all its values, which share it.
+    pub(super) fn zone_of(&mut self, property: &Property) -> Result<Zone, EvalError> {
+        let tzid = self.parameter(property, "TZID")?;
+        if let Some(tzid) = tzid {
+            self.charge(tzid.len().saturating_add(1))?;
+        }
+        Ok(Zone::of_tzid(tzid))
+    }
+
     /// The periods of a `FREEBUSY` property that can be read.
     pub(super) fn periods(&mut self, property: &Property) -> Result<Vec<(i64, i64)>, EvalError> {
-        let tzid = self.parameter(property, "TZID")?;
+        let zone = self.zone_of(property)?;
         let mut spans = Vec::new();
         for item in property.value.split(',') {
             self.charge(item.len().saturating_add(1))?;
-            if let Ok(period) = Period::parse(item, tzid)
+            if let Ok(period) = Period::parse_in(item, &zone)
                 && let Some(span) = self.period_span(&period)?
             {
                 spans.push(span);
@@ -401,35 +478,40 @@ impl<'z> Work<'z> {
 
     /// Groups the `candidates` (indices of `siblings`) by name and `UID`:
     /// the sets, as sibling indices, and the set of each candidate. A
-    /// component without `UID` is a set of its own. Each lookup costs the
-    /// bytes of its key for each level of the map.
+    /// component without `UID` is a set of its own. Each lookup costs a
+    /// step and the bytes that its comparisons read.
     pub(super) fn recurrence_sets(
         &mut self,
         siblings: &[Component],
         candidates: &[usize],
     ) -> Result<(Vec<Vec<usize>>, Vec<usize>), EvalError> {
-        let mut by_uid: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+        let read = Cell::new(0usize);
+        // The counter that the keys share does not take part in their order.
+        #[allow(clippy::mutable_key_type)]
+        let mut by_uid: BTreeMap<SetKey<'_>, usize> = BTreeMap::new();
         let mut sets: Vec<Vec<usize>> = Vec::new();
         let mut set_of = Vec::with_capacity(candidates.len());
         for &index in candidates {
             let Some(component) = siblings.get(index) else {
                 continue;
             };
-            let uid = self.property(component, "UID")?.map(|p| p.value.as_str());
-            let levels = (usize::BITS - by_uid.len().leading_zeros()) as usize + 1;
-            let key = component.name.len() + uid.map_or(0, str::len) + 1;
-            self.charge(key.saturating_mul(levels))?;
-            let set = match uid.and_then(|u| by_uid.get(&(component.name.as_str(), u))) {
-                Some(&set) => set,
-                None => {
-                    sets.push(Vec::new());
-                    let set = sets.len() - 1;
-                    if let Some(uid) = uid {
-                        by_uid.insert((component.name.as_str(), uid), set);
-                    }
+            let fresh = sets.len();
+            let set = match self.property(component, "UID")? {
+                Some(uid) => {
+                    let key = SetKey {
+                        name: &component.name,
+                        uid: &uid.value,
+                        read: &read,
+                    };
+                    let set = *by_uid.entry(key).or_insert(fresh);
+                    self.charge(read.take().saturating_add(1))?;
                     set
                 }
+                None => fresh,
             };
+            if set == fresh {
+                sets.push(Vec::new());
+            }
             if let Some(members) = sets.get_mut(set) {
                 members.push(index);
             }
@@ -484,6 +566,48 @@ impl<'z> Work<'z> {
         }
         Ok(tests)
     }
+}
+
+/// A key of the recurrence sets, a component name and a `UID`, that
+/// counts in `read` the bytes that its comparisons read, so that a lookup
+/// is charged what it does, whatever the keys.
+struct SetKey<'a> {
+    name: &'a str,
+    uid: &'a str,
+    read: &'a Cell<usize>,
+}
+
+impl Ord for SetKey<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let mut read = 0usize;
+        let order = compare_counting(self.name, other.name, &mut read)
+            .then_with(|| compare_counting(self.uid, other.uid, &mut read));
+        self.read.set(self.read.get().saturating_add(read));
+        order
+    }
+}
+
+impl PartialOrd for SetKey<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for SetKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for SetKey<'_> {}
+
+/// Compares `a` and `b` byte by byte, adding the bytes read (the common
+/// prefix and one) to `read`.
+fn compare_counting(a: &str, b: &str, read: &mut usize) -> Ordering {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let common = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    *read = read.saturating_add(common).saturating_add(1);
+    a.get(common..).cmp(&b.get(common..))
 }
 
 /// The bytes of a property: its name, value and parameters.
@@ -559,3 +683,7 @@ impl InstanceTest {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "work_tests.rs"]
+mod tests;

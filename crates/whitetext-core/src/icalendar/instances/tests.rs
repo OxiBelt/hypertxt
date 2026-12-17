@@ -668,3 +668,35 @@ fn explicit_ends_are_tested_strictly() {
     let range = ("20240102T140000", "20240104T000000");
     assert_eq!(overlaps(&periods, range), [false, true]);
 }
+
+#[test]
+fn instances_share_their_zone() {
+    // The instances of a rule, and the values of an RDATE list, hold one
+    // copy of the TZID, however many they are.
+    let found = run(
+        &event(&[
+            "DTSTART;TZID=America/New_York:20240101T090000",
+            "RRULE:FREQ=DAILY;COUNT=5",
+            "RDATE;TZID=America/New_York:20240201T090000,20240202T090000",
+        ]),
+        YEAR_2024,
+    );
+    let zones: Vec<&alloc::sync::Arc<str>> = found
+        .instances
+        .iter()
+        .filter_map(|i| match &i.recurrence_id {
+            DateOrDateTime::DateTime(DateTime {
+                zone: Zone::Tzid(tzid),
+                ..
+            }) => Some(tzid),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(zones.len(), 7);
+    assert!(
+        zones[..5]
+            .iter()
+            .all(|z| alloc::sync::Arc::ptr_eq(z, zones[0]))
+    );
+    assert!(alloc::sync::Arc::ptr_eq(zones[5], zones[6]));
+}

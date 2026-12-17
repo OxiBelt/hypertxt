@@ -464,8 +464,8 @@ fn expand_converts_other_components() {
 
 #[test]
 fn expanded_output_is_bounded_by_the_budget() {
-    // Each copy costs its bytes: a big property copied per instance
-    // exhausts the budget before it fills memory.
+    // Each copy costs its bytes of output: a big property copied per
+    // instance exhausts the output bytes before it fills memory.
     let big = |count: usize| {
         object(&alloc::format!(
             "BEGIN:VEVENT\nUID:b\nDTSTART:20060101T000000Z\nRRULE:FREQ=HOURLY;COUNT={count}\n\
@@ -480,9 +480,15 @@ fn expanded_output_is_bounded_by_the_budget() {
         ))),
         ..CalendarDataRequest::default()
     };
-    assert_eq!(shape(&request, &big(100)), Err(EvalError::Exhausted));
+    let limited = EvalBudget::DEFAULT.with_output(100_000);
     let calendar = big(10);
-    let mut budget = EvalBudget::default();
+    assert_eq!(
+        request.shape(&calendar, &zones(&calendar), &mut limited.clone()),
+        Err(EvalError::Exhausted)
+    );
+    assert_eq!(shape(&request, &big(1000)), Err(EvalError::Exhausted));
+    let calendar = big(4);
+    let mut budget = limited;
     let out = request
         .shape(&calendar, &zones(&calendar), &mut budget)
         .unwrap();
@@ -492,8 +498,37 @@ fn expanded_output_is_bounded_by_the_budget() {
         .flat_map(|c| &c.properties)
         .map(|p| p.value.len())
         .sum();
-    assert_eq!(out.components.len(), 10);
-    assert!(written <= EvalBudget::DEFAULT.remaining().max_steps - budget.remaining().max_steps);
+    assert_eq!(out.components.len(), 4);
+    assert!(written <= 100_000 - budget.remaining_output());
+    // The steps do not grow with the bytes written: the description is
+    // read once, for the template of the instances.
+    let steps = EvalBudget::DEFAULT.remaining().max_steps - budget.remaining().max_steps;
+    assert!(steps < 25_000, "{steps}");
+}
+
+#[test]
+fn a_year_of_a_long_description_expands() {
+    // A daily event with a 4 KB description: the output bytes, not the
+    // steps, bound it.
+    let calendar = object(&alloc::format!(
+        "BEGIN:VEVENT\nUID:d\nDTSTART:20060102T090000Z\nDURATION:PT15M\n\
+         RRULE:FREQ=DAILY\nDESCRIPTION:{}\nEND:VEVENT\n",
+        "y".repeat(4000)
+    ));
+    let request = CalendarDataRequest {
+        recurrence: Some(Recurrence::Expand(interval(
+            "20060101T000000Z",
+            "20070101T000000Z",
+        ))),
+        ..CalendarDataRequest::default()
+    };
+    let mut budget = EvalBudget::default();
+    let out = request
+        .shape(&calendar, &zones(&calendar), &mut budget)
+        .unwrap();
+    assert_eq!(out.components.len(), 364);
+    assert!(budget.remaining_output() < EvalBudget::DEFAULT_OUTPUT - 364 * 4000);
+    assert!(EvalBudget::DEFAULT.remaining().max_steps - budget.remaining().max_steps < 200_000);
 }
 
 #[test]
@@ -541,4 +576,62 @@ fn selection_looks_names_up() {
         .unwrap();
     assert!(out.components[0].properties.is_empty());
     assert!(budget.remaining().max_steps > 500_000);
+}
+
+#[test]
+fn timed_instances_of_all_day_events_keep_their_times() {
+    // RDATE periods and date-times of a master that starts on a date:
+    // their start and end are written as UTC date-times.
+    let calendar = object(
+        "BEGIN:VEVENT\nUID:a\nDTSTART;VALUE=DATE:20060102\nDTEND;VALUE=DATE:20060103\n\
+         RDATE;VALUE=PERIOD:20060105T100000Z/PT3H\nRDATE:20060107T100000Z\nEND:VEVENT\n",
+    );
+    let request = CalendarDataRequest {
+        recurrence: Some(Recurrence::Expand(interval(
+            "20060101T000000Z",
+            "20060201T000000Z",
+        ))),
+        ..CalendarDataRequest::default()
+    };
+    let out = shape(&request, &calendar).unwrap();
+    let lines: Vec<Vec<String>> = out
+        .components
+        .iter()
+        .map(|c| {
+            c.properties
+                .iter()
+                .map(|p| {
+                    let parameters: String = p
+                        .parameters
+                        .iter()
+                        .map(|q| alloc::format!(";{}={}", q.name, q.value()))
+                        .collect();
+                    alloc::format!("{}{parameters}:{}", p.name, p.value)
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            [
+                "UID:a",
+                "DTSTART;VALUE=DATE:20060102",
+                "RECURRENCE-ID;VALUE=DATE:20060102",
+                "DTEND;VALUE=DATE:20060103"
+            ],
+            [
+                "UID:a",
+                "DTSTART:20060105T100000Z",
+                "RECURRENCE-ID:20060105T100000Z",
+                "DTEND:20060105T130000Z"
+            ],
+            [
+                "UID:a",
+                "DTSTART:20060107T100000Z",
+                "RECURRENCE-ID:20060107T100000Z",
+                "DTEND:20060108T100000Z"
+            ],
+        ]
+    );
 }

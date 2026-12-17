@@ -138,7 +138,7 @@ fn appendix_b_with_a_floating_zone() {
                 .with_time_range(range(Some("20060106T044500Z"), Some("20060106T045500Z"))),
         ),
     );
-    let new_york = TimeZone::fixed("NY", UtcOffset(-5 * 3600));
+    let new_york = TimeZone::fixed("NY", UtcOffset(-5 * 3600)).unwrap();
     let found: Vec<&str> = APPENDIX_B
         .iter()
         .filter(|(_, text)| {
@@ -212,7 +212,7 @@ fn floating_times_use_the_floating_zone() {
             .matches(&calendar, &utc_zones, &mut EvalBudget::default())
             .unwrap()
     );
-    let new_york = TimeZone::fixed("NY", UtcOffset(-5 * 3600));
+    let new_york = TimeZone::fixed("NY", UtcOffset(-5 * 3600)).unwrap();
     let zones = utc_zones.with_floating(Some(new_york));
     assert!(
         filter

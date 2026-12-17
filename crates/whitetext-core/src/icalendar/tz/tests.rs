@@ -118,7 +118,7 @@ fn rdate_observances() {
 
 #[test]
 fn fixed_zones() {
-    let tokyo = TimeZone::fixed("Asia/Tokyo", UtcOffset(9 * 3600));
+    let tokyo = TimeZone::fixed("Asia/Tokyo", UtcOffset(9 * 3600)).unwrap();
     assert_eq!(tokyo.offset_at(i64::MIN), Ok(UtcOffset(9 * 3600)));
     assert_eq!(tokyo.offset_at(i64::MAX), Ok(UtcOffset(9 * 3600)));
     assert_eq!(
@@ -138,6 +138,28 @@ fn tzid_escapes_are_decoded() {
     ))
     .unwrap();
     assert_eq!(zone.tzid(), "(UTC+01:00) Amsterdam, Berlin");
+}
+
+#[test]
+fn long_tzids_are_refused() {
+    let zone = |tzid: &str| {
+        TimeZone::from_component(&component(&format!(
+            "BEGIN:VTIMEZONE\r\nTZID:{tzid}\r\n\
+             BEGIN:STANDARD\r\nDTSTART:19700101T000000\r\n\
+             TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\n\
+             END:VTIMEZONE\r\n"
+        )))
+    };
+    let longest = "Z".repeat(TimeZone::MAX_TZID);
+    assert!(zone(&longest).is_ok());
+    assert_eq!(zone(&format!("{longest}Z")), Err(InvalidValue));
+    // Counted once decoded.
+    assert!(zone(&format!("{}\\,", "Z".repeat(TimeZone::MAX_TZID - 1))).is_ok());
+    assert!(TimeZone::fixed(&longest, UtcOffset(0)).is_ok());
+    assert_eq!(
+        TimeZone::fixed(&format!("{longest}Z"), UtcOffset(0)),
+        Err(InvalidValue)
+    );
 }
 
 fn refused(text: &str) {
@@ -253,16 +275,16 @@ fn resolves_values() {
         Ok(local("20240101T090000"))
     );
     assert_eq!(
-        zones.offset_at(&Zone::Tzid("Fictitious".to_string()), 0),
+        zones.offset_at(&Zone::Tzid("Fictitious".into()), 0),
         Ok(EST)
     );
     assert_eq!(zones.spread(&Zone::Utc), Ok(0));
     assert_eq!(
-        zones.spread(&Zone::Tzid("X".to_string())),
+        zones.spread(&Zone::Tzid("X".into())),
         Err(TzError::UnknownTimeZone)
     );
     assert_eq!(
-        zones.local_to_utc(&Zone::Tzid("X".to_string()), local("20240101T000000")),
+        zones.local_to_utc(&Zone::Tzid("X".into()), local("20240101T000000")),
         Err(TzError::UnknownTimeZone)
     );
 }
@@ -455,7 +477,7 @@ fn years_with_too_many_onsets_fail() {
 
 #[test]
 fn readings_outside_the_years_0_to_9999() {
-    let east = TimeZone::fixed("East", UtcOffset(3600));
+    let east = TimeZone::fixed("East", UtcOffset(3600)).unwrap();
     let last = utc("99991231T225959");
     assert_eq!(east.to_local(last), Ok(local("99991231T235959")));
     assert_eq!(east.to_local(last + 1), Err(TzError::OutOfRange));
