@@ -577,3 +577,97 @@ mod mkcol {
         assert_eq!(fx.put("/big/a", b"a").await, StatusCode::CONFLICT);
     }
 }
+
+#[cfg(feature = "webdav-quota")]
+mod quota {
+    use whitetext::webdav_quota::{QUOTA_AVAILABLE_BYTES, QUOTA_NOT_EXCEEDED, QUOTA_USED_BYTES};
+
+    use super::*;
+
+    fn refused_by_quota(answer: (StatusCode, HeaderMap, String)) -> bool {
+        answer.0 == StatusCode::INSUFFICIENT_STORAGE
+            && answer.2.contains(QUOTA_NOT_EXCEEDED.local.as_ref())
+    }
+
+    #[tokio::test]
+    async fn reports_usage_without_a_quota() {
+        let fx = start().await;
+        fx.dav.mkcol(&fx.url("/docs/"), None).await.unwrap();
+        assert_eq!(fx.put("/docs/a", b"12345").await, StatusCode::CREATED);
+        assert_eq!(fx.put("/b", b"123").await, StatusCode::CREATED);
+        let quota = fx.dav.quota(&fx.url("/docs/")).await.unwrap().unwrap();
+        assert_eq!((quota.available, quota.used), (None, 8));
+        // Files have no quota properties.
+        assert_eq!(fx.dav.quota(&fx.url("/b")).await.unwrap(), None);
+        let names = fx
+            .dav
+            .propfind(&fx.url("/"), Depth::Zero, &PropFind::PropName)
+            .await
+            .unwrap();
+        let found = properties(&names, "/", 200);
+        assert!(found.iter().any(|p| p.name == QUOTA_USED_BYTES));
+        assert!(found.iter().all(|p| p.name != QUOTA_AVAILABLE_BYTES));
+    }
+
+    #[tokio::test]
+    async fn enforces_the_quota() {
+        let fx = start_with(|fs| fs.with_quota(100)).await;
+        fx.dav.mkcol(&fx.url("/docs/"), None).await.unwrap();
+        assert_eq!(fx.put("/docs/a", &[b'a'; 60]).await, StatusCode::CREATED);
+        let quota = fx.dav.quota(&fx.url("/")).await.unwrap().unwrap();
+        assert_eq!((quota.available, quota.used), (Some(40), 60));
+
+        // Declared lengths and streamed bodies beyond the quota.
+        let too_much = "b".repeat(41);
+        assert!(refused_by_quota(
+            fx.send(Method::PUT, "/docs/b", &[], &too_much).await
+        ));
+        let uri = Uri::from_bytes(fx.url("/docs/b").as_bytes()).unwrap();
+        let (mut sender, body) = Body::channel(4);
+        let request = Request::new(RequestHead::from_uri(Method::PUT, uri), body);
+        let sent = tokio::spawn(async move {
+            for _ in 0..5 {
+                if sender.send_data(vec![b'b'; 10]).await.is_err() {
+                    return;
+                }
+            }
+            sender.finish();
+        });
+        let response = fx.client.request(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::INSUFFICIENT_STORAGE);
+        sent.await.unwrap();
+        assert_eq!(fx.dav.quota(&fx.url("/")).await.unwrap().unwrap().used, 60);
+
+        // Replacing counts the old content as freed.
+        assert_eq!(
+            fx.put("/docs/a", &[b'a'; 100]).await,
+            StatusCode::NO_CONTENT
+        );
+        assert!(refused_by_quota(
+            fx.send(Method::PUT, "/docs/c", &[], "c").await
+        ));
+        let fields = [("destination", "/copy")];
+        assert!(refused_by_quota(
+            fx.send(Method::COPY, "/docs/a", &fields, "").await
+        ));
+        let fields = [("destination", "/copy/")];
+        assert!(refused_by_quota(
+            fx.send(Method::COPY, "/docs/", &fields, "").await
+        ));
+        // A move adds nothing.
+        let fields = [("destination", "/moved")];
+        let (code, _, _) = fx.send(Method::MOVE, "/docs/a", &fields, "").await;
+        assert_eq!(code, StatusCode::CREATED);
+        let quota = fx.dav.quota(&fx.url("/docs/")).await.unwrap().unwrap();
+        assert_eq!((quota.available, quota.used), (Some(0), 100));
+
+        // The properties are protected.
+        let change = PropPatch::Set(Element::new(QUOTA_USED_BYTES).with_text("0"));
+        let refused = fx
+            .dav
+            .proppatch(&fx.url("/docs/"), &[change], None)
+            .await
+            .unwrap_err();
+        assert!(matches!(refused, DavError::Partial(_)));
+    }
+}

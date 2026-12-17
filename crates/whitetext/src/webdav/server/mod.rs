@@ -8,6 +8,8 @@ mod mkcol;
 mod path;
 mod prefer;
 mod props;
+#[cfg(feature = "webdav-quota")]
+mod quota;
 mod report;
 mod transfer;
 
@@ -107,6 +109,10 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// it creates plain collections only, so another resource type is refused
 /// with 403 (Forbidden) and `DAV:valid-resourcetype`.
 ///
+/// With the `webdav-quota` feature collections report the size of the
+/// tree's files in `DAV:quota-used-bytes` (RFC 4331), and a quota set
+/// with [`FileSystem::with_quota`] limits it.
+///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
 /// use whitetext::server::Server;
@@ -131,6 +137,9 @@ struct Inner {
     max_lock_timeout: u32,
     dead: Mutex<DeadProperties>,
     locks: Mutex<LockTable>,
+    /// The most bytes the files of the tree may hold together.
+    #[cfg(feature = "webdav-quota")]
+    quota: Option<u64>,
     /// The start of the lock clock, which only moves forward.
     epoch: Instant,
 }
@@ -148,6 +157,8 @@ impl FileSystem {
                 max_lock_timeout: 3600,
                 dead: Mutex::new(DeadProperties::new(16 * 1024 * 1024)),
                 locks: Mutex::new(LockTable::new(10_000)),
+                #[cfg(feature = "webdav-quota")]
+                quota: None,
                 epoch: Instant::now(),
             }),
         }
@@ -197,6 +208,24 @@ impl FileSystem {
     /// infinite one, gets this.
     pub fn with_max_lock_timeout(mut self, max: Duration) -> Self {
         self.inner_mut().max_lock_timeout = u32::try_from(max.as_secs()).unwrap_or(u32::MAX).max(1);
+        self
+    }
+
+    /// Sets a quota (RFC 4331): the most bytes the files of the tree may
+    /// hold together, none by default. A `PUT` or `COPY` that would go
+    /// beyond it gets 507 (Insufficient Storage) with
+    /// `DAV:quota-not-exceeded`, and collections report the space left in
+    /// `DAV:quota-available-bytes`.
+    ///
+    /// The usage is the size of the files under the root, counted anew
+    /// for each request that needs it, so it includes changes made
+    /// outside the server; a tree of more than a million entries cannot
+    /// be counted, and writes to it get 507. Writes that run at the same
+    /// time are each checked against the usage before them, so together
+    /// they can go beyond the quota by their sizes.
+    #[cfg(feature = "webdav-quota")]
+    pub fn with_quota(mut self, max: u64) -> Self {
+        self.inner_mut().quota = Some(max);
         self
     }
 

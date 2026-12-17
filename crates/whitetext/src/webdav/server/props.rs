@@ -16,7 +16,7 @@ use super::{Exchange, Found, Inner, error, etag, status, xml};
 use crate::{Body, HeaderName, Response, StatusCode};
 
 /// The live properties the server computes and clients cannot change,
-/// besides those of [`on_request`].
+/// besides those of [`Inner::on_request`].
 const PROTECTED: [Name; 9] = [
     property::RESOURCETYPE,
     property::GETCONTENTLENGTH,
@@ -55,16 +55,17 @@ impl Inner {
         let body = self.xml_body(exchange.body).await?;
         let request =
             PropFind::parse(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
+        let costly = self.costly(&request).await;
         let mut responses = Vec::new();
         if let Some(metadata) = found.metadata()
             && !wanted.noroot
         {
-            responses.push(self.describe(&exchange.path, metadata, &request));
+            responses.push(self.describe(&exchange.path, metadata, &request, &costly));
         }
         if depth == Depth::One && matches!(found, Found::Collection(_)) {
             for member in self.members(&exchange.path, true).await?.members {
                 let path = exchange.path.join(&member.name);
-                responses.push(self.describe(&path, &member.metadata, &request));
+                responses.push(self.describe(&path, &member.metadata, &request, &costly));
             }
         }
         let mut answer = MultiStatus {
@@ -77,12 +78,15 @@ impl Inner {
         Ok(response)
     }
 
-    /// The response for one resource.
+    /// The response for one resource. Properties of `costly` not yet
+    /// computed are computed here, blocking: an asynchronous caller
+    /// computes them first ([`Inner::costly`]).
     pub(super) fn describe(
         &self,
         path: &DavPath,
         metadata: &Metadata,
         request: &PropFind,
+        costly: &Costly,
     ) -> DavResponse {
         let mut live = live(metadata);
         live.extend(self.lock_properties(path));
@@ -93,18 +97,20 @@ impl Inner {
         match request {
             PropFind::PropName => {
                 found.extend(live.iter().map(|p| Element::new(p.name.clone())));
-                found.extend(on_request(path, metadata).map(|p| Element::new(p.name.clone())));
+                found.extend(
+                    self.on_request_names(metadata)
+                        .into_iter()
+                        .map(Element::new),
+                );
                 found.extend(dead.get(path).map(|p| Element::new(p.name.clone())));
             }
             PropFind::AllProp { include } => {
                 found.extend(live);
-                found.extend(on_request(path, metadata).filter(|p| include.contains(&p.name)));
+                found.extend(self.on_request(path, metadata, include, costly));
                 found.extend(dead.get(path).cloned());
             }
             PropFind::Prop(names) => {
-                let asked: Vec<Element> = on_request(path, metadata)
-                    .filter(|p| names.contains(&p.name))
-                    .collect();
+                let asked = self.on_request(path, metadata, names, costly);
                 for name in names {
                     let value = live
                         .iter()
@@ -226,22 +232,80 @@ pub(super) fn multistatus(answer: &MultiStatus) -> Result<Response<Body>, Respon
     }
 }
 
-/// The names of the live properties of [`on_request`].
-const ON_REQUEST: [Name; 1] = [SUPPORTED_REPORT_SET];
-
-/// Whether `name` is a live property of [`on_request`], which clients
-/// cannot change.
+/// Whether `name` is a live property of [`Inner::on_request`], which
+/// clients cannot change.
 fn is_on_request(name: &Name) -> bool {
-    ON_REQUEST.contains(name)
+    #[cfg(feature = "webdav-quota")]
+    if super::quota::is_quota_property(name) {
+        return true;
+    }
+    *name == SUPPORTED_REPORT_SET
 }
 
-/// The live properties of a file or collection that `DAV:allprop` leaves
-/// out, as the RFCs that define them ask (RFC 3253 §3.1): they are
-/// reported when named, in `DAV:include` too, and by `DAV:propname`.
-fn on_request(path: &DavPath, metadata: &Metadata) -> impl Iterator<Item = Element> {
-    let _ = (path, metadata);
-    let reports = SupportedReportSet(vec![EXPAND_PROPERTY]);
-    [reports.to_element()].into_iter()
+/// The values of live properties that cost a walk of the tree, computed
+/// at most once for a request.
+#[derive(Debug, Default)]
+pub(super) struct Costly {
+    /// The total size of the files of the tree, if it was walked:
+    /// `None` inside for a tree too large to walk.
+    #[cfg(feature = "webdav-quota")]
+    pub(super) usage: std::sync::OnceLock<Option<u64>>,
+}
+
+impl Inner {
+    /// The properties of [`Costly`] that `request` needs, computed off the
+    /// runtime's threads.
+    async fn costly(&self, request: &PropFind) -> Costly {
+        let costly = Costly::default();
+        #[cfg(feature = "webdav-quota")]
+        {
+            let names = match request {
+                PropFind::Prop(names) | PropFind::AllProp { include: names } => names.as_slice(),
+                PropFind::PropName => &[],
+            };
+            if names.iter().any(super::quota::is_quota_property) {
+                let _ = costly.usage.set(self.usage().await);
+            }
+        }
+        #[cfg(not(feature = "webdav-quota"))]
+        let _ = request;
+        costly
+    }
+
+    /// The names of the live properties of a file or collection that
+    /// `DAV:allprop` leaves out, as the RFCs that define them ask (RFC
+    /// 3253 §3.1, RFC 4331 §2): they are reported when named, in
+    /// `DAV:include` too, and by `DAV:propname`.
+    fn on_request_names(&self, metadata: &Metadata) -> Vec<Name> {
+        #[allow(unused_mut)]
+        let mut names = vec![SUPPORTED_REPORT_SET];
+        #[cfg(feature = "webdav-quota")]
+        names.extend(self.quota_names(metadata));
+        #[cfg(not(feature = "webdav-quota"))]
+        let _ = metadata;
+        names
+    }
+
+    /// The values of the properties of [`Inner::on_request_names`] that
+    /// are in `wanted`.
+    fn on_request(
+        &self,
+        path: &DavPath,
+        metadata: &Metadata,
+        wanted: &[Name],
+        costly: &Costly,
+    ) -> Vec<Element> {
+        let _ = path;
+        let mut values = Vec::new();
+        if wanted.contains(&SUPPORTED_REPORT_SET) {
+            values.push(SupportedReportSet(vec![EXPAND_PROPERTY]).to_element());
+        }
+        #[cfg(feature = "webdav-quota")]
+        values.extend(self.quota_properties(metadata, wanted, costly));
+        #[cfg(not(feature = "webdav-quota"))]
+        let _ = (metadata, costly);
+        values
+    }
 }
 
 /// The live properties of a file or collection.

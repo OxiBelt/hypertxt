@@ -103,6 +103,7 @@ impl Inner {
             Found::Missing => true,
             Found::File(_) => false,
         };
+        let replaced = found.metadata().map_or(0, Metadata::len);
         if exchange.path.is_root() {
             return Err(status(StatusCode::METHOD_NOT_ALLOWED));
         }
@@ -114,6 +115,19 @@ impl Inner {
             Write::Content
         };
         self.check_locks(conditions.as_ref(), &[(&exchange.path, write)])?;
+        #[cfg(feature = "webdav-quota")]
+        let allowance = self.allowance(replaced).await?;
+        #[cfg(not(feature = "webdav-quota"))]
+        let allowance = {
+            let _ = replaced;
+            None
+        };
+        if declared
+            .zip(allowance)
+            .is_some_and(|(length, allowance)| length > allowance)
+        {
+            return Err(quota_exceeded());
+        }
         let target = exchange.path.file(&self.root);
         let file = temporary_name(&target);
         // A new file only, so that nothing planted at the name is followed.
@@ -125,7 +139,7 @@ impl Inner {
             .map_err(io_error)?;
         // Removed if the request fails or is dropped before the rename.
         let mut temporary = Temporary(Some(file.clone()));
-        let written = match self.write(out, exchange.body).await {
+        let written = match self.write(out, exchange.body, allowance).await {
             // Checked again, since a lock may have come while the body
             // arrived.
             Ok(()) => match self.check_locks(conditions.as_ref(), &[(&exchange.path, write)]) {
@@ -162,13 +176,24 @@ impl Inner {
         Ok(response)
     }
 
-    async fn write(&self, mut out: tokio::fs::File, mut body: Body) -> Result<(), Response<Body>> {
+    /// Writes `body` to `out`: 413 (Content Too Large) beyond the largest
+    /// `PUT`, 507 (Insufficient Storage) beyond `allowance`, the room the
+    /// quota leaves.
+    async fn write(
+        &self,
+        mut out: tokio::fs::File,
+        mut body: Body,
+        allowance: Option<u64>,
+    ) -> Result<(), Response<Body>> {
         let mut written: u64 = 0;
         while let Some(data) = body.data().await {
             let data = data.map_err(|_| status(StatusCode::BAD_REQUEST))?;
             written = written.saturating_add(data.len() as u64);
             if written > self.max_put {
                 return Err(status(StatusCode::CONTENT_TOO_LARGE));
+            }
+            if allowance.is_some_and(|allowance| written > allowance) {
+                return Err(quota_exceeded());
             }
             out.write_all(&data).await.map_err(io_error)?;
         }
@@ -372,6 +397,14 @@ async fn representation(target: &Path, path: &DavPath, created: bool) -> Option<
     insert_validators(headers, &metadata);
     prefer::applied(&mut response, &[("return", Some("representation"))]);
     Some(response)
+}
+
+/// The refusal of a write beyond the quota.
+fn quota_exceeded() -> Response<Body> {
+    #[cfg(feature = "webdav-quota")]
+    return super::quota::exceeded();
+    #[cfg(not(feature = "webdav-quota"))]
+    status(StatusCode::INSUFFICIENT_STORAGE)
 }
 
 fn header(value: String) -> HeaderValue {

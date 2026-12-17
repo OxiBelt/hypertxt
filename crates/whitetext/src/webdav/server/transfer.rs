@@ -89,6 +89,9 @@ impl Inner {
             if !self.dead().copy_fits(&from, &to, deep) {
                 return Err(status(StatusCode::INSUFFICIENT_STORAGE));
             }
+            #[cfg(feature = "webdav-quota")]
+            self.check_copy_quota(&from, &to, &source, replaced, deep)
+                .await?;
             if replaced {
                 // The destination is deleted first (§9.8.4).
                 let removed = remove(&to.file(&self.root), &target).await;

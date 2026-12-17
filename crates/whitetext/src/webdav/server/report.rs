@@ -14,7 +14,7 @@ use whitetext_core::webdav::{
 
 use super::path::{self, DavPath};
 use super::prefer::{self, Wanted};
-use super::props::multistatus;
+use super::props::{Costly, multistatus};
 use super::{Exchange, Found, Inner, error, status};
 use crate::{Body, HeaderName, Response, StatusCode};
 
@@ -125,6 +125,8 @@ struct Source<'a> {
     /// The request's authority, or a stand-in that matches nothing a
     /// client can name when it sent none.
     authority: String,
+    /// Computed when first needed, on this blocking thread.
+    costly: Costly,
 }
 
 impl<'a> Source<'a> {
@@ -135,6 +137,7 @@ impl<'a> Source<'a> {
             inner,
             base,
             authority,
+            costly: Costly::default(),
         }
     }
 
@@ -154,9 +157,10 @@ impl PropertySource for Source<'_> {
     fn properties(&mut self, href: &str, names: &[Name]) -> Option<Vec<PropStat>> {
         let path = self.resolve(href)?;
         let metadata = self.inner.metadata_blocking(&path)?;
+        let request = PropFind::Prop(names.to_vec());
         let response = self
             .inner
-            .describe(&path, &metadata, &PropFind::Prop(names.to_vec()));
+            .describe(&path, &metadata, &request, &self.costly);
         match response.outcome {
             Outcome::PropStat(propstats) => Some(propstats),
             Outcome::Status(_) => None,
