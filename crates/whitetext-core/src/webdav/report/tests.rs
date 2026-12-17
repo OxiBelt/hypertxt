@@ -83,7 +83,6 @@ fn expand_property_namespaces_and_errors() {
         "<expand-property xmlns='DAV:'><property name=''/></expand-property>",
         "<expand-property xmlns='DAV:'><property name='a:b'/></expand-property>",
         "<expand-property xmlns='DAV:'><property name='1a'/></expand-property>",
-        "<expand-property xmlns='DAV:'><property name='a' namespace=''/></expand-property>",
         "<version-tree xmlns='DAV:'/>",
     ] {
         assert!(
@@ -91,6 +90,20 @@ fn expand_property_namespaces_and_errors() {
             "{bad}"
         );
     }
+    // An empty namespace is no namespace, and it survives a round trip.
+    let none = ExpandProperty(vec![ExpandItem::new(Name::local("x"))]);
+    let xml = none.to_element().to_xml().unwrap();
+    assert_eq!(ExpandProperty::parse(xml.as_bytes(), &LIMITS), Ok(none));
+    // A repeated property is asked for once; the first entry wins.
+    let repeated = "<expand-property xmlns='DAV:'><property name='a'><property name='b'/>\
+        </property><property name='a'/><property name='c'/></expand-property>";
+    assert_eq!(
+        ExpandProperty::parse(repeated.as_bytes(), &LIMITS),
+        Ok(ExpandProperty(vec![
+            ExpandItem::expanding(Name::dav("a"), vec![ExpandItem::new(Name::dav("b"))]),
+            ExpandItem::new(Name::dav("c")),
+        ]))
+    );
     let mut small = LIMITS;
     small.max_namespace_len = 4;
     let long = "<expand-property xmlns='DAV:'><property name='a' namespace='urn:long'/>\
@@ -196,4 +209,41 @@ fn cycles_are_bounded() {
         empty.outcome,
         Outcome::PropStat(vec![PropStat::new(vec![], StatusCode::OK)])
     );
+}
+
+/// Reports every requested property, and `extra` more `DAV:getetag`s.
+struct Echo {
+    extra: usize,
+}
+
+impl PropertySource for Echo {
+    fn properties(&mut self, _: &str, names: &[Name]) -> Option<Vec<PropStat>> {
+        let mut found: Vec<Element> = names.iter().map(|n| Element::new(n.clone())).collect();
+        found.extend((0..self.extra).map(|_| Element::new(Name::dav("getetag"))));
+        Some(vec![PropStat::new(found, StatusCode::OK)])
+    }
+}
+
+#[test]
+fn many_properties_are_matched_quickly() {
+    // Many requested items and many reported properties: matching them
+    // by a scan would take time quadratic in the request.
+    const N: usize = 20_000;
+    let mut body = String::from("<expand-property xmlns='DAV:'>");
+    for i in 0..N {
+        body.push_str(&alloc::format!(
+            "<property name='u{i}'><property name='x'/></property>"
+        ));
+    }
+    for _ in 0..N {
+        body.push_str("<property name='getetag'><property name='x'/></property>");
+    }
+    body.push_str("</expand-property>");
+    let request = ExpandProperty::parse(body.as_bytes(), &LIMITS).unwrap();
+    assert_eq!(request.0.len(), N + 1);
+    let response = request.expand("/a", &mut Echo { extra: N }, 10).unwrap();
+    let Outcome::PropStat(propstats) = response.outcome else {
+        panic!("no propstat");
+    };
+    assert_eq!(propstats[0].properties.len(), 2 * N + 1);
 }
