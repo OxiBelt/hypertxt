@@ -11,9 +11,10 @@ use crate::{Body, HeaderName, RequestHead, Response, StatusCode};
 
 impl Inner {
     /// The extended `MKCOL` request in `body`, or `None` for an empty
-    /// body. A body that is not XML, or whose root is not `DAV:mkcol`,
-    /// gets 415 (Unsupported Media Type), a malformed one 400 (Bad
-    /// Request), one that sets a resource type other than a plain
+    /// body. A body that is declared as something other than XML, or
+    /// declares no type and does not parse, or whose root is not
+    /// `DAV:mkcol`, gets 415 (Unsupported Media Type), malformed XML
+    /// declared as XML 400 (Bad Request), one that sets a resource type other than a plain
     /// collection or a live property 403 (Forbidden) with a
     /// `DAV:mkcol-response` body (RFC 5689 §3).
     pub(super) async fn extended_mkcol(
@@ -28,7 +29,15 @@ impl Inner {
         if !is_xml(head) {
             return Err(status(StatusCode::UNSUPPORTED_MEDIA_TYPE));
         }
-        let root = xml::parse(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
+        let root = xml::parse(&body, &self.limits).map_err(|_| {
+            // A body that declares no type and is not XML is of a type the
+            // server does not take (RFC 4918 §9.3.1).
+            if head.headers.contains(HeaderName::CONTENT_TYPE) {
+                status(StatusCode::BAD_REQUEST)
+            } else {
+                status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
+            }
+        })?;
         if root.name != MKCOL {
             return Err(status(StatusCode::UNSUPPORTED_MEDIA_TYPE));
         }
