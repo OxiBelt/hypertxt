@@ -319,3 +319,11 @@ sources = ["crates/whitetext-core/src/connect_ip/capsules.rs", "crates/whitetext
 [targets.bhttp_message]
 topic = "proxy"
 sources = ["crates/whitetext-core/src/bhttp/**", "crates/whitetext-core/src/capsule/varint.rs", "crates/whitetext-core/src/header/**", "crates/whitetext-core/src/field.rs", "crates/whitetext-core/src/uri.rs"]
+
+[targets.cookie_fields]
+topic = "cookie"
+sources = ["crates/whitetext-core/src/cookie/set_cookie.rs", "crates/whitetext-core/src/cookie/date.rs", "crates/whitetext-core/src/cookie/cookie_field.rs", "crates/whitetext-core/src/cookie/mod.rs", "crates/whitetext-core/src/date.rs", "crates/whitetext-core/src/token.rs"]
+
+[targets.cookie_jar]
+topic = "cookie"
+sources = ["crates/whitetext-core/src/cookie/**", "crates/whitetext-core/src/date.rs"]
