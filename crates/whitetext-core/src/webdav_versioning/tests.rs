@@ -145,12 +145,36 @@ fn bodies() {
     );
     let xml = label.to_element().to_document().unwrap();
     assert_eq!(LabelRequest::parse(xml.as_bytes(), &LIMITS), Ok(label));
+    // Surrounding whitespace is not part of a label, as in the field.
+    let spaced = LabelRequest::parse(
+        b"<D:label xmlns:D=\"DAV:\"><D:add><D:label-name>\n  rel </D:label-name></D:add></D:label>",
+        &LIMITS,
+    )
+    .unwrap();
+    assert_eq!(spaced.label, "rel");
+    assert!(
+        Update::parse(
+            b"<D:update xmlns:D=\"DAV:\"><D:label-name/></D:update>",
+            &LIMITS
+        )
+        .is_err()
+    );
+    // An activity set holds hrefs or DAV:new, not both.
+    assert!(
+        Checkout::parse(
+            b"<D:checkout xmlns:D=\"DAV:\"><D:activity-set><D:href>/a</D:href><D:new/>\
+              </D:activity-set></D:checkout>",
+            &LIMITS
+        )
+        .is_err()
+    );
     for bad in [
         "<D:label xmlns:D=\"DAV:\"/>",
         "<D:label xmlns:D=\"DAV:\"><D:add><D:label-name>a</D:label-name></D:add>\
          <D:remove><D:label-name>a</D:label-name></D:remove></D:label>",
         "<D:label xmlns:D=\"DAV:\"><D:add/></D:label>",
         "<D:label xmlns:D=\"DAV:\"><D:add><D:label-name/></D:add></D:label>",
+        "<D:label xmlns:D=\"DAV:\"><D:add><D:label-name>  </D:label-name></D:add></D:label>",
     ] {
         assert!(
             LabelRequest::parse(bad.as_bytes(), &LIMITS).is_err(),
@@ -325,6 +349,9 @@ fn properties() {
     assert!(parse_label(b"").is_err());
     assert!(parse_label(b"%FF").is_err());
     assert!(parse_label(b"a\x01b").is_err());
+    assert!(parse_label(b"a%00").is_err());
+    assert!(parse_label(b"a%0A").is_err());
+    assert!(parse_label(b"%20").is_err());
 }
 
 #[test]
@@ -544,4 +571,77 @@ fn labels_and_deletion() {
         .unwrap();
     assert_eq!(history.successors("3").len(), 2);
     assert_eq!(history.delete("3"), Err(c::NO_VERSION_DELETE));
+}
+
+#[test]
+fn deletion_updates_checked_out_resources() {
+    // A checks in 2 from 1; B checks in 3 and then 4 from 3.
+    let mut history = VersionHistory::new();
+    let mut a = CheckState::CheckedIn(s("1"));
+    let mut b = CheckState::CheckedIn(s("1"));
+    a.checkout(&mut history, true).unwrap();
+    b.checkout(&mut history, true).unwrap();
+    a.checkin(&mut history, Checkin::default(), Forks::default())
+        .unwrap();
+    b.checkin(&mut history, Checkin::default(), Forks::default())
+        .unwrap();
+    b.checkout(&mut history, false).unwrap();
+    b.checkin(&mut history, Checkin::default(), Forks::default())
+        .unwrap();
+    // A checks out again and merges 3 in.
+    a.checkout(&mut history, false).unwrap();
+    if let CheckState::CheckedOut { predecessors, .. } = &mut a {
+        predecessors.push(s("3"));
+    }
+    let replaced = history.delete("3").unwrap();
+    assert_eq!(replaced, ["1"]);
+    assert_eq!(history.get("4").unwrap().predecessors, ["1"]);
+    a.version_deleted("3", &replaced);
+    let CheckState::CheckedOut { predecessors, .. } = &a else {
+        panic!("not checked out");
+    };
+    assert_eq!(*predecessors, ["2", "1"]);
+    assert_eq!(
+        a.checkin(&mut history, Checkin::default(), Forks::default()),
+        Ok(s("5"))
+    );
+}
+
+#[test]
+fn large_histories_stay_fast() {
+    // Linear scans per lookup would make these quadratic or worse.
+    const N: usize = 10_000;
+    let mut history = VersionHistory::new();
+    let mut state = CheckState::CheckedIn(s("1"));
+    for _ in 1..N {
+        state.checkout(&mut history, false).unwrap();
+        state
+            .checkin(&mut history, Checkin::default(), Forks::default())
+            .unwrap();
+    }
+    let last = alloc::format!("{N}");
+    assert!(history.is_ancestor("1", &last));
+    assert!(!history.is_ancestor(&last, "1"));
+    assert!(!history.is_ancestor("1", "x"));
+    // A check-in naming every version, twice, and one naming many
+    // versions that do not exist.
+    let all: Vec<String> = history.versions().iter().map(|v| v.name.clone()).collect();
+    state.checkout(&mut history, true).unwrap();
+    if let CheckState::CheckedOut { predecessors, .. } = &mut state {
+        predecessors.extend(all.iter().cloned());
+        predecessors.extend(all.iter().cloned());
+    }
+    assert_eq!(
+        state.checkin(&mut history, Checkin::default(), Forks::default()),
+        Ok(alloc::format!("{}", N + 1))
+    );
+    state.checkout(&mut history, true).unwrap();
+    if let CheckState::CheckedOut { predecessors, .. } = &mut state {
+        predecessors.extend((0..50_000).map(|i| alloc::format!("x{i}")));
+    }
+    assert_eq!(
+        state.checkin(&mut history, Checkin::default(), Forks::default()),
+        Err(c::VERSION_HISTORY_IS_TREE)
+    );
+    state.uncheckout(&mut history).unwrap();
 }

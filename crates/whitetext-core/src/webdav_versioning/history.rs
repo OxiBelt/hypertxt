@@ -1,5 +1,6 @@
 //! Version histories and the checked-in/checked-out state (RFC 3253 §2–§9).
 
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -25,6 +26,9 @@ pub struct VersionEntry {
     /// How many checked-out resources have this version as
     /// `DAV:checked-out` (the size of `DAV:checkout-set`).
     pub checkouts: usize,
+    /// How many versions have this one as a predecessor (the size of
+    /// `DAV:successor-set`).
+    successor_count: usize,
 }
 
 /// The fork policies a checked-out resource gives the version checked
@@ -43,7 +47,10 @@ pub struct Forks {
 /// to URLs is the server's.
 ///
 /// Every method that fails leaves the history unchanged and gives the
-/// precondition for the `DAV:error` body (403 or 409).
+/// precondition for the `DAV:error` body (403 or 409). Versions are kept
+/// in creation order, so a version is found by a binary search on its
+/// number and the graph algorithms cost time linear in the history (times
+/// a logarithm), however a client grows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VersionHistory {
     versions: Vec<VersionEntry>,
@@ -78,16 +85,28 @@ impl VersionHistory {
         &self.versions
     }
 
+    /// The index of version `name` in `versions`: names are the decimal
+    /// numbers of a counter, in increasing order.
+    pub(super) fn position(&self, name: &str) -> Option<usize> {
+        let number: u64 = name.parse().ok()?;
+        let index = self
+            .versions
+            .binary_search_by_key(&number, |v| v.name.parse().unwrap_or(0))
+            .ok()?;
+        (self.versions[index].name == name).then_some(index)
+    }
+
     /// The version `name`.
     pub fn get(&self, name: &str) -> Option<&VersionEntry> {
-        self.versions.iter().find(|v| v.name == name)
+        self.position(name).map(|i| &self.versions[i])
     }
 
     /// Sets the fork policies of version `name` (`PROPPATCH`, §4.1);
     /// `false` when there is no such version.
     pub fn set_forks(&mut self, name: &str, forks: Forks) -> bool {
-        match self.versions.iter_mut().find(|v| v.name == name) {
-            Some(version) => {
+        match self.position(name) {
+            Some(index) => {
+                let version = &mut self.versions[index];
                 version.checkout_fork = forks.checkout;
                 version.checkin_fork = forks.checkin;
                 true
@@ -105,23 +124,42 @@ impl VersionHistory {
             .collect()
     }
 
-    /// Whether `ancestor` is `version` or one of its ancestors.
-    pub fn is_ancestor(&self, ancestor: &str, version: &str) -> bool {
-        let mut pending = alloc::vec![version];
-        let mut seen: Vec<&str> = Vec::new();
-        while let Some(name) = pending.pop() {
-            if name == ancestor {
-                return true;
-            }
-            if seen.contains(&name) {
+    /// Whether the version at `index` has a successor.
+    fn has_successor(&self, index: usize) -> bool {
+        self.versions[index].successor_count > 0
+    }
+
+    /// Marks `start` (an index) and every ancestor of it in `seen`.
+    pub(super) fn mark_ancestors(&self, start: usize, seen: &mut [bool]) {
+        let mut pending = alloc::vec![start];
+        while let Some(index) = pending.pop() {
+            if core::mem::replace(&mut seen[index], true) {
                 continue;
             }
-            seen.push(name);
-            if let Some(entry) = self.get(name) {
-                pending.extend(entry.predecessors.iter().map(String::as_str));
-            }
+            pending.extend(
+                self.versions[index]
+                    .predecessors
+                    .iter()
+                    .filter_map(|p| self.position(p))
+                    .filter(|&p| !seen[p]),
+            );
         }
-        false
+    }
+
+    /// Whether `ancestor` is `version` or one of its ancestors; `false`
+    /// when either is not in the history.
+    pub fn is_ancestor(&self, ancestor: &str, version: &str) -> bool {
+        let (Some(ancestor), Some(version)) = (self.position(ancestor), self.position(version))
+        else {
+            return false;
+        };
+        // Ancestors are created before their descendants.
+        if ancestor > version {
+            return false;
+        }
+        let mut seen = alloc::vec![false; self.versions.len()];
+        self.mark_ancestors(version, &mut seen);
+        seen[ancestor]
     }
 
     /// The version `label` selects (§8.3).
@@ -135,12 +173,11 @@ impl VersionHistory {
     /// Records a checkout of version `name` (§4.3, §9.3), after checking
     /// its `DAV:checkout-fork` against its successors and checkouts.
     pub fn checkout(&mut self, name: &str, fork_ok: bool) -> Result<(), Name> {
-        let has_successor = !self.successors(name).is_empty();
-        let version = self
-            .versions
-            .iter_mut()
-            .find(|v| v.name == name)
+        let index = self
+            .position(name)
             .ok_or(c::MUST_SELECT_VERSION_IN_HISTORY)?;
+        let has_successor = self.has_successor(index);
+        let version = &mut self.versions[index];
         if let Some(forbidden) = version.checkout_fork.refuses(fork_ok) {
             if has_successor {
                 return Err(if forbidden {
@@ -162,9 +199,13 @@ impl VersionHistory {
     }
 
     /// Ends a checkout of version `name` without a new version
-    /// (`UNCHECKOUT`, or deleting a working resource).
+    /// (`UNCHECKOUT`, or deleting a working resource). A release without
+    /// a checkout means the server's states and this history disagree:
+    /// it is ignored, and a debug build panics.
     pub fn release(&mut self, name: &str) {
-        if let Some(version) = self.versions.iter_mut().find(|v| v.name == name) {
+        if let Some(index) = self.position(name) {
+            let version = &mut self.versions[index];
+            debug_assert!(version.checkouts > 0, "release without a checkout");
             version.checkouts = version.checkouts.saturating_sub(1);
         }
     }
@@ -184,25 +225,33 @@ impl VersionHistory {
         if self.get(checked_out).is_none_or(|v| v.checkouts == 0) {
             return Err(c::MUST_BE_CHECKED_OUT);
         }
-        let mut unique: Vec<String> = Vec::with_capacity(predecessors.len());
+        // Each predecessor must exist; then duplicates are dropped, the
+        // first occurrence kept.
+        let mut indices = Vec::with_capacity(predecessors.len());
         for name in predecessors {
-            if !unique.contains(name) {
-                unique.push(name.clone());
-            }
+            indices.push(self.position(name).ok_or(c::VERSION_HISTORY_IS_TREE)?);
         }
-        if unique.is_empty() {
+        let mut seen = BTreeSet::new();
+        indices.retain(|&i| seen.insert(i));
+        if indices.is_empty() {
             return Err(c::VERSION_HISTORY_IS_TREE);
         }
-        for name in &unique {
-            let version = self.get(name).ok_or(c::VERSION_HISTORY_IS_TREE)?;
-            if self.successors(name).is_empty() {
+        for &i in &indices {
+            if !self.has_successor(i) {
                 continue;
             }
-            match version.checkin_fork.refuses(fork_ok) {
+            match self.versions[i].checkin_fork.refuses(fork_ok) {
                 Some(true) => return Err(c::CHECKIN_FORK_FORBIDDEN),
                 Some(false) => return Err(c::CHECKIN_FORK_DISCOURAGED),
                 None => {}
             }
+        }
+        let unique: Vec<String> = indices
+            .iter()
+            .map(|&i| self.versions[i].name.clone())
+            .collect();
+        for &i in &indices {
+            self.versions[i].successor_count += 1;
         }
         self.created += 1;
         let name = format!("{}", self.created);
@@ -218,9 +267,7 @@ impl VersionHistory {
     /// Applies a `LABEL` request to version `name` (§8.2).
     pub fn label(&mut self, name: &str, request: &LabelRequest) -> Result<(), Name> {
         let index = self
-            .versions
-            .iter()
-            .position(|v| v.name == name)
+            .position(name)
             .ok_or(c::MUST_SELECT_VERSION_IN_HISTORY)?;
         let label = &request.label;
         match request.op {
@@ -239,16 +286,20 @@ impl VersionHistory {
         Ok(())
     }
 
-    /// Deletes version `name` (§3.13, §5.6): references to it in
-    /// predecessor sets are replaced by its own predecessors, and a
-    /// deleted root is replaced by its only successor. Refused with
+    /// Deletes version `name` (§3.13, §5.6): references to it in the
+    /// predecessor sets of versions are replaced by its own predecessors,
+    /// and a deleted root is replaced by its only successor. Refused with
     /// `DAV:no-version-delete` for the last version, a checked-out
     /// version, and a root with several successors.
-    pub fn delete(&mut self, name: &str) -> Result<(), Name> {
+    ///
+    /// Returns the deleted version's predecessors. The server applies the
+    /// same replacement to the predecessor sets of checked-out resources
+    /// ([`CheckState::version_deleted`]), and refuses to delete, or
+    /// updates, a version that a resource has as `DAV:checked-in`: the
+    /// history does not know those resources.
+    pub fn delete(&mut self, name: &str) -> Result<Vec<String>, Name> {
         let index = self
-            .versions
-            .iter()
-            .position(|v| v.name == name)
+            .position(name)
             .ok_or(c::MUST_SELECT_VERSION_IN_HISTORY)?;
         if self.versions.len() == 1 || self.versions[index].checkouts > 0 {
             return Err(c::NO_VERSION_DELETE);
@@ -262,21 +313,54 @@ impl VersionHistory {
             None
         };
         let removed = self.versions.remove(index);
-        for version in &mut self.versions {
-            if let Some(at) = version.predecessors.iter().position(|p| *p == removed.name) {
-                version.predecessors.remove(at);
-                for predecessor in &removed.predecessors {
-                    if !version.predecessors.contains(predecessor) {
-                        version.predecessors.push(predecessor.clone());
-                    }
-                }
+        // Only later versions can name it. Its predecessors lose it as a
+        // successor and gain the versions that now name them instead.
+        let mut gained = Vec::new();
+        for version in &mut self.versions[index..] {
+            gained.extend(replace_predecessor(
+                &mut version.predecessors,
+                &removed.name,
+                &removed.predecessors,
+            ));
+        }
+        for predecessor in &removed.predecessors {
+            if let Some(i) = self.position(predecessor) {
+                self.versions[i].successor_count -= 1;
+            }
+        }
+        for predecessor in gained {
+            if let Some(i) = self.position(&predecessor) {
+                self.versions[i].successor_count += 1;
             }
         }
         if let Some(root) = new_root {
             self.root = root;
         }
-        Ok(())
+        Ok(removed.predecessors)
     }
+}
+
+/// Replaces `removed` in `predecessors` by `replacement`, keeping each
+/// name once (RFC 3253 §3.13, `DAV:update-predecessor-set`). Returns the
+/// names added.
+fn replace_predecessor(
+    predecessors: &mut Vec<String>,
+    removed: &str,
+    replacement: &[String],
+) -> Vec<String> {
+    let Some(at) = predecessors.iter().position(|p| p == removed) else {
+        return Vec::new();
+    };
+    predecessors.remove(at);
+    let mut seen: BTreeSet<String> = predecessors.iter().cloned().collect();
+    let mut added = Vec::new();
+    for predecessor in replacement {
+        if seen.insert(predecessor.clone()) {
+            predecessors.push(predecessor.clone());
+            added.push(predecessor.clone());
+        }
+    }
+    added
 }
 
 fn entry(name: String, predecessors: Vec<String>, forks: Forks) -> VersionEntry {
@@ -287,6 +371,7 @@ fn entry(name: String, predecessors: Vec<String>, forks: Forks) -> VersionEntry 
         checkout_fork: forks.checkout,
         checkin_fork: forks.checkin,
         checkouts: 0,
+        successor_count: 0,
     }
 }
 
@@ -317,7 +402,9 @@ impl CheckState {
     }
 
     /// `CHECKOUT` of the resource (§4.3), also the automatic checkout of
-    /// [`AutoVersion`](super::AutoVersion).
+    /// [`AutoVersion`](super::AutoVersion). The state has `lock_checkin`
+    /// unset; for an automatic checkout of a locked resource whose plan
+    /// checks it in on unlock (§3.2.2), the server sets it afterwards.
     pub fn checkout(&mut self, history: &mut VersionHistory, fork_ok: bool) -> Result<(), Name> {
         let Self::CheckedIn(version) = self else {
             return Err(c::MUST_BE_CHECKED_IN);
@@ -377,6 +464,19 @@ impl CheckState {
         history.release(version);
         *self = Self::CheckedIn(core::mem::take(version));
         Ok(())
+    }
+
+    /// Applies the deletion of version `deleted` (whose predecessors
+    /// [`VersionHistory::delete`] returned) to a checked-out resource's
+    /// `DAV:predecessor-set` (§3.13). A checked-in resource is left alone:
+    /// the server must not delete its version.
+    pub fn version_deleted(&mut self, deleted: &str, predecessors: &[String]) {
+        if let Self::CheckedOut {
+            predecessors: set, ..
+        } = self
+        {
+            replace_predecessor(set, deleted, predecessors);
+        }
     }
 
     /// `UPDATE` (§7.1) to version `name` of `history`, whose content and
