@@ -127,8 +127,7 @@ webdav-prefer = ["webdav", "prefer", "whitetext-core/webdav-prefer"]
 webdav-mkcol = ["webdav", "whitetext-core/webdav-mkcol"]
 # POST to add collection members (RFC 5995): `whitetext::webdav_add_member`.
 webdav-add-member = ["webdav", "whitetext-core/webdav-add-member"]
-# Quota and size properties (RFC 4331): `whitetext::webdav_quota`, and with
-# `h1` quotas in `webdav::FileSystem` and `webdav::DavClient::quota`.
+# Quota and size properties (RFC 4331): `whitetext::webdav_quota`.
 webdav-quota = ["webdav", "whitetext-core/webdav-quota"]
 # PATCH (RFC 5789): `whitetext::patch`.
 patch = ["whitetext-core/patch"]
