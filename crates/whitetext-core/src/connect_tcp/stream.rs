@@ -257,7 +257,8 @@ impl Decoder {
     }
 
     /// Checks, at the end of the data stream, that it ended cleanly:
-    /// after `FINAL_DATA` and not inside a capsule, given `unconsumed`
+    /// after the whole `FINAL_DATA`, even if its [`Event::Fin`] was not
+    /// taken yet, and not inside a capsule, given `unconsumed`
     /// bytes received and not consumed. Fails with
     /// [`StreamError::Truncated`] or [`StreamError::Unfinished`]
     /// otherwise, which the endpoint treats as an abrupt closure (§3.5).

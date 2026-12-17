@@ -25,7 +25,9 @@ const READ_BUF: usize = 16 * 1024;
 /// A side that closed its direction is still watched while the other
 /// direction is open, so that an abrupt closure after a FIN (Figure 9) is
 /// passed on at once: a TCP RST after the TCP FIN, and a reset of the
-/// data stream or payload after `FINAL_DATA` (§3.5.1).
+/// data stream or payload after `FINAL_DATA` (§3.5.1). On Windows the
+/// socket reports no error for an RST after a FIN, which then shows only
+/// when the other direction writes to it.
 pub(crate) async fn relay(
     tunnel: TcpTunnel,
     tcp: TcpStream,
@@ -65,7 +67,8 @@ pub(crate) async fn relay(
                 return Ok(());
             }
             // Reading again would return the FIN at once: wait for an
-            // error, such as an RST, instead.
+            // error, such as an RST, instead. Windows reports none, so
+            // there this waits for the other direction.
             let tcp = tcp_read.as_ref();
             tcp.ready(Interest::ERROR).await?;
             Err::<(), Error>(match tcp.take_error()? {

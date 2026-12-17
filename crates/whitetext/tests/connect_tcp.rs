@@ -428,12 +428,15 @@ async fn other_requests_reach_the_service() {
 }
 
 /// Whether `tcp`, which already read the peer's FIN, gets reset: reading
-/// returns the FIN again, so this waits for the error instead.
+/// returns the FIN again, so this waits for the error instead. Windows
+/// reports none for an RST after a FIN, nor does the relay see one there.
+#[cfg(not(windows))]
 async fn is_reset_after_fin(tcp: &TcpStream) -> bool {
     let ready = tokio::time::timeout(LIMIT, tcp.ready(tokio::io::Interest::ERROR)).await;
     ready.is_ok() && tcp.take_error().unwrap().is_some()
 }
 
+#[cfg(not(windows))]
 async fn resets_after_a_fin_pass_both_ways(client: Client, template: Template) {
     // The client finishes, then aborts: the target reads the FIN, then
     // gets a reset without writing anything (Figure 9).
@@ -463,12 +466,13 @@ async fn resets_after_a_fin_pass_both_ways(client: Client, template: Template) {
     assert!(closed.is_err());
 }
 
+#[cfg(not(windows))]
 #[tokio::test]
 async fn http1_resets_after_a_fin_pass_both_ways() {
     resets_after_a_fin_pass_both_ways(Client::new(), start().await).await;
 }
 
-#[cfg(feature = "extended-connect")]
+#[cfg(all(feature = "extended-connect", not(windows)))]
 #[tokio::test]
 async fn h2c_resets_after_a_fin_pass_both_ways() {
     let template = start_with(Server::builder().extended_connect(true)).await;
