@@ -121,22 +121,22 @@ build of the repository ([CPU baseline](../docs/Maintenance.md#cpu-baseline)):
 targets the way CI does:
 
 ```sh
-rustup toolchain install nightly-2026-11-30 --profile minimal
-cargo +nightly-2026-11-30 install cargo-fuzz --version 0.13.2 --locked
-FUZZ_TOOLCHAIN=nightly-2026-11-30 scripts/fuzz/run-targets.sh 60 hpack h2_frame
+rustup toolchain install nightly-2026-12-16 --profile minimal
+cargo +nightly-2026-12-16 install cargo-fuzz --version 0.13.2 --locked
+FUZZ_TOOLCHAIN=nightly-2026-12-16 scripts/fuzz/run-targets.sh 60 hpack h2_frame
 ```
 
 Or by hand, from `fuzz/`:
 
 ```sh
 export RUSTFLAGS='-C target-cpu=x86-64-v3'
-cargo +nightly-2026-11-30 run --example seed_corpus   # writes corpus/<target>/
-cargo +nightly-2026-11-30 fuzz run h1_server_conn -- -max_total_time=60
+cargo +nightly-2026-12-16 run --example seed_corpus   # writes corpus/<target>/
+cargo +nightly-2026-12-16 fuzz run h1_server_conn -- -max_total_time=60
 ```
 
 `cargo fuzz list` prints the targets. Crashes land in `artifacts/<target>/`
 (or `findings/<target>/` with the script);
-`cargo +nightly-2026-11-30 fuzz run <target> <file>` replays one. Treat a
+`cargo +nightly-2026-12-16 fuzz run <target> <file>` replays one. Treat a
 crash as a potential vulnerability: follow [SECURITY.md](../SECURITY.md) and
 do not attach inputs or logs to public issues, pull requests or commits.
 
