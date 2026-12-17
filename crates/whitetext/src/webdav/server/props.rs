@@ -263,7 +263,7 @@ pub(super) struct Costly {
 impl Inner {
     /// The properties of [`Costly`] that `request` needs, computed off the
     /// runtime's threads.
-    async fn costly(&self, request: &PropFind) -> Costly {
+    pub(super) async fn costly(&self, request: &PropFind) -> Costly {
         let costly = Costly::default();
         #[cfg(feature = "webdav-quota")]
         {

@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fs::Metadata;
+use std::sync::Arc;
 
 use whitetext_core::webdav::xml::{Element, Name};
 use whitetext_core::webdav::{
@@ -29,7 +30,7 @@ impl Inner {
     /// the query schema of `DAV:basicsearch`. Queries see the properties
     /// `DAV:allprop` reports.
     pub(super) async fn search(
-        &self,
+        self: Arc<Self>,
         exchange: Exchange,
     ) -> Result<Response<Body>, Response<Body>> {
         let found = self.find(&exchange.path).await?;
@@ -55,39 +56,25 @@ impl Inner {
         query
             .check()
             .map_err(|_| status(StatusCode::UNPROCESSABLE_CONTENT))?;
-        let (resources, truncated) = self.scan(&query, &base).await?;
-        let costly = Costly::default();
-        let all = PropFind::AllProp {
-            include: Vec::new(),
-        };
-        let mut matches = Vec::new();
-        for (path, metadata) in resources {
-            let candidate = Resource::new(
-                self.describe(&path, &metadata, &all, &costly),
-                path,
-                metadata,
-            );
-            match query.evaluate(&candidate) {
-                Ok(Truth::True) => matches.push(candidate),
-                Ok(_) => {}
-                Err(_) => return Err(status(StatusCode::UNPROCESSABLE_CONTENT)),
-            }
-        }
-        query.sort(&mut matches);
-        if let Some(limit) = query.limit {
-            matches.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-        }
         let select = match &query.select {
-            Select::AllProp => all,
+            Select::AllProp => PropFind::AllProp {
+                include: Vec::new(),
+            },
             Select::Prop(names) => PropFind::Prop(names.clone()),
         };
-        let mut responses: Vec<DavResponse> = matches
-            .into_iter()
-            .map(|m| match &select {
-                PropFind::AllProp { .. } => m.response,
-                _ => self.describe(&m.path, &m.metadata, &select, &costly),
-            })
-            .collect();
+        let (resources, truncated) = self.scan(&query, &base).await?;
+        let costly = self.costly(&select).await;
+        // Up to MAX_CANDIDATES resources to describe, test and sort: work
+        // for a blocking thread.
+        let inner = self.clone();
+        let answer = tokio::task::spawn_blocking(move || {
+            inner.evaluate(&query, &select, resources, &costly)
+        })
+        .await;
+        let mut responses = match answer {
+            Ok(answer) => answer?,
+            Err(_) => return Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
+        };
         if truncated {
             responses.push(DavResponse::status(
                 vec![arbiter],
@@ -100,8 +87,45 @@ impl Inner {
         })
     }
 
+    /// The responses for the `resources` that match `query`, in its order
+    /// and up to its limit, with the properties of `select`. Blocks.
+    fn evaluate(
+        &self,
+        query: &BasicSearch,
+        select: &PropFind,
+        resources: Vec<(DavPath, Metadata)>,
+        costly: &Costly,
+    ) -> Result<Vec<DavResponse>, Response<Body>> {
+        let all = PropFind::AllProp {
+            include: Vec::new(),
+        };
+        let mut matches = Vec::new();
+        for (path, metadata) in resources {
+            let response = self.describe(&path, &metadata, &all, costly);
+            let candidate = Resource::new(response, path, metadata);
+            match query.evaluate(&candidate) {
+                Ok(Truth::True) => matches.push(candidate),
+                Ok(_) => {}
+                Err(_) => return Err(status(StatusCode::UNPROCESSABLE_CONTENT)),
+            }
+        }
+        query.sort(&mut matches);
+        if let Some(limit) = query.limit {
+            matches.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        }
+        Ok(matches
+            .into_iter()
+            .map(|m| match select {
+                PropFind::AllProp { .. } => m.response,
+                _ => self.describe(&m.path, &m.metadata, select, costly),
+            })
+            .collect())
+    }
+
     /// The resources in the scopes of `query`, each once and in scope
-    /// order, up to [`MAX_CANDIDATES`]; whether there were more. A scope
+    /// order, up to [`MAX_CANDIDATES`]; whether there were more. A
+    /// collection with more members than the server lists gets 507
+    /// (Insufficient Storage), as for `PROPFIND`. A scope
     /// that is not a resource of this server gets 409 (Conflict) with
     /// `DAV:search-scope-valid`, and so does `DAV:include-versions`, since
     /// the server keeps no versions.
@@ -112,6 +136,10 @@ impl Inner {
     ) -> Result<(Vec<(DavPath, Metadata)>, bool), Response<Body>> {
         let mut seen = BTreeSet::new();
         let mut resources = Vec::new();
+        // Resources queued so far, across scopes: no more than
+        // MAX_CANDIDATES are ever held.
+        let mut queued = 0usize;
+        let mut truncated = false;
         for scope in &query.from {
             let invalid = |code| {
                 let response = DavResponse::status(vec![scope.href.clone()], code);
@@ -134,6 +162,10 @@ impl Inner {
             };
             // Breadth first, so that a truncated answer holds the
             // resources nearest the scope.
+            if queued == MAX_CANDIDATES {
+                return Ok((resources, true));
+            }
+            queued += 1;
             let mut level = vec![(path, metadata)];
             let mut depth = 0u32;
             while !level.is_empty() {
@@ -148,11 +180,13 @@ impl Inner {
                     if !seen.insert(path.clone()) {
                         continue;
                     }
-                    if resources.len() == MAX_CANDIDATES {
-                        return Ok((resources, true));
-                    }
-                    if descend {
-                        for member in self.members(&path, false).await?.members {
+                    if descend && !truncated {
+                        for member in self.members(&path, true).await?.members {
+                            if queued == MAX_CANDIDATES {
+                                truncated = true;
+                                break;
+                            }
+                            queued += 1;
                             next.push((path.join(&member.name), member.metadata));
                         }
                     }
@@ -162,7 +196,7 @@ impl Inner {
                 depth += 1;
             }
         }
-        Ok((resources, false))
+        Ok((resources, truncated))
     }
 }
 

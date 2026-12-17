@@ -170,3 +170,32 @@ async fn describes_its_schema() {
     assert!(schema.operator(&Name::dav("like")).is_some());
     assert!(schema.operator(&Name::dav("contains")).is_none());
 }
+
+#[tokio::test]
+async fn keeps_to_the_listing_limit() {
+    let fx = start_with(|fs| fs.with_max_members(2)).await;
+    for name in ["/a", "/b", "/c"] {
+        assert_eq!(fx.put(name, b"x").await, StatusCode::CREATED);
+    }
+    let refused = fx
+        .dav
+        .basic_search(&fx.url("/"), &query("/", "1", "", ""))
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(refused), 507);
+}
+
+#[cfg(feature = "webdav-quota")]
+#[tokio::test]
+async fn selects_costly_properties() {
+    let fx = tree().await;
+    let text = r#"<D:basicsearch xmlns:D="DAV:">
+          <D:select><D:prop><D:quota-used-bytes/></D:prop></D:select>
+          <D:from><D:scope><D:href>/</D:href><D:depth>0</D:depth></D:scope></D:from>
+        </D:basicsearch>"#;
+    let query =
+        BasicSearch::from_element(&xml::parse(text.as_bytes(), &Limits::DEFAULT).unwrap()).unwrap();
+    let answer = fx.dav.basic_search(&fx.url("/"), &query).await.unwrap();
+    let found = properties(&answer, "/", 200);
+    assert_eq!(found[0].text(), "16");
+}

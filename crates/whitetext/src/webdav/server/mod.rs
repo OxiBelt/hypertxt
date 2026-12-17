@@ -367,7 +367,7 @@ impl Inner {
             #[cfg(feature = "webdav-add-member")]
             m if m == Method::POST => self.post(exchange).await,
             #[cfg(feature = "webdav-search")]
-            m if m == Method::SEARCH => self.search(exchange).await,
+            m if m == Method::SEARCH => self.clone().search(exchange).await,
             _ => Err(status(StatusCode::METHOD_NOT_ALLOWED)),
         };
         #[cfg(feature = "webdav-quota")]
