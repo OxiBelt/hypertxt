@@ -553,3 +553,108 @@ async fn lifetime_ends_a_transfer_in_progress() {
     assert!(String::from_utf8_lossy(&read).contains("HTTP/1.1 404"));
     assert!(received.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn chunked_append_past_max_append_size_is_413() {
+    let limits = Limits {
+        max_append_size: Some(4),
+        ..Limits::none()
+    };
+    let (addr, received) = start(limits).await;
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "POST /files HTTP/1.1\r\nHost: {addr}\r\nTransfer-Encoding: chunked\r\n\
+         Upload-Complete: ?1\r\nUpload-Draft-Interop-Version: 11\r\n\r\n\
+         a\r\n0123456789\r\n0\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut read = Vec::new();
+    let mut buf = [0; 1024];
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !String::from_utf8_lossy(&read).contains("HTTP/1.1 4") {
+            let n = stream.read(&mut buf).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            read.extend_from_slice(&buf[..n]);
+        }
+    })
+    .await
+    .unwrap();
+    let text = String::from_utf8_lossy(&read).to_ascii_lowercase();
+    assert!(text.contains("http/1.1 413"), "{text}");
+    assert!(text.contains("upload-limit: max-size="), "{text}");
+    assert!(received.lock().unwrap().is_empty());
+}
+
+/// Completes an upload in one optimistic request; its upload resource.
+async fn optimistic(addr: SocketAddr, data: &'static [u8]) -> String {
+    let interims = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&interims);
+    let response = Client::new()
+        .request_with_informational(
+            request(
+                addr,
+                Method::POST,
+                "/files",
+                &[(HeaderName::UPLOAD_COMPLETE, "?1"), VERSION],
+                data,
+            ),
+            move |head| kept.lock().unwrap().push(head),
+        )
+        .await
+        .unwrap();
+    assert_eq!(upload_complete(response.headers()), Some(true));
+    let announce = interims.lock().unwrap()[0].clone();
+    location(&announce)
+}
+
+#[tokio::test]
+async fn completed_uploads_kept_are_bounded() {
+    let (addr, _received) =
+        start_with(Limits::none(), "/uploads", 1, Duration::from_secs(60)).await;
+    let first = optimistic(addr, b"one").await;
+    let second = optimistic(addr, b"two").await;
+    let client = Client::new();
+    let head = |resource: String| {
+        let client = client.clone();
+        async move {
+            client
+                .request(request(addr, Method::HEAD, &resource, &[VERSION], b""))
+                .await
+                .unwrap()
+        }
+    };
+    // Only the newest completed upload is kept.
+    assert_eq!(head(first).await.status(), StatusCode::NOT_FOUND);
+    let kept = head(second).await;
+    assert_eq!(kept.status(), StatusCode::NO_CONTENT);
+    assert_eq!(upload_complete(kept.headers()), Some(true));
+}
+
+#[tokio::test]
+async fn partial_creation_below_min_size() {
+    let limits = Limits {
+        min_size: Some(100),
+        ..Limits::none()
+    };
+    let (addr, received) = start(limits).await;
+    let response = Client::new()
+        .request(request(
+            addr,
+            Method::POST,
+            "/files",
+            &[
+                (HeaderName::UPLOAD_COMPLETE, "?0"),
+                (HeaderName::UPLOAD_LENGTH, "10"),
+                VERSION,
+            ],
+            b"01234",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(upload_complete(response.headers()), Some(false));
+    assert!(response.headers().contains(HeaderName::UPLOAD_LIMIT));
+    assert!(received.lock().unwrap().is_empty());
+}

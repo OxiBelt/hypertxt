@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
 use whitetext_core::resumable_upload::server::{
-    self as upload, BodyEnd, Finished, NotCreated, Rejection, Upload,
+    self as upload, BodyEnd, Finished, NotCreated, Rejection, RejectionKind, Upload,
 };
 use whitetext_core::resumable_upload::{Limits, upload_complete};
 use whitetext_core::{
@@ -380,9 +380,11 @@ impl<S: Service> ResumableUploads<S> {
             };
             // Interim responses are advisory; a stuck peer does not hold
             // the upload against a newer request.
+            let expires = tokio::time::Instant::from_std(lock(&entry).expires);
             tokio::select! {
                 _ = interim.send(head) => {}
                 _ = superseded.changed() => return superseded_response(),
+                _ = tokio::time::sleep_until(expires) => return self.expire(&entry),
             }
         }
         self.conclude(&entry, append, body, interim, superseded)
@@ -429,7 +431,15 @@ impl<S: Service> ResumableUploads<S> {
         };
         let append = match append {
             Ok(append) => append,
-            Err(rejection) => return reject(rejection),
+            Err(rejection) => {
+                // A length past `max-size` deactivates the upload: its
+                // data and slot go at once.
+                if lock(&entry).upload.is_deactivated() {
+                    lock(&entry).data = Vec::new();
+                    self.drop_deactivated(&entry);
+                }
+                return reject(rejection);
+            }
         };
         self.conclude(&entry, append, body, interim, superseded)
             .await
@@ -450,15 +460,7 @@ impl<S: Service> ResumableUploads<S> {
             .await;
         match outcome {
             Outcome::Superseded | Outcome::Finished(Finished::Interrupted) => superseded_response(),
-            Outcome::Expired => {
-                {
-                    let mut guard = lock(entry);
-                    guard.upload.deactivate();
-                    guard.data = Vec::new();
-                }
-                self.drop_deactivated(entry);
-                not_found()
-            }
+            Outcome::Expired => self.expire(entry),
             Outcome::Rejected(rejection) => {
                 self.drop_deactivated(entry);
                 reject(rejection)
@@ -478,6 +480,17 @@ impl<S: Service> ResumableUploads<S> {
                 response
             }
         }
+    }
+
+    /// Ends the upload resource of `entry`, whose lifetime ended.
+    fn expire(&self, entry: &Arc<Mutex<Entry>>) -> Response<Body> {
+        {
+            let mut guard = lock(entry);
+            guard.upload.deactivate();
+            guard.data = Vec::new();
+        }
+        self.drop_deactivated(entry);
+        not_found()
     }
 
     /// Bounds the completed uploads kept: at most `max_uploads`, the
@@ -537,7 +550,10 @@ impl<S: Service> ResumableUploads<S> {
                     upload, data: kept, ..
                 } = &mut *guard;
                 if let Err(rejection) = upload.accept(&mut append, data.len() as u64) {
-                    if !upload.is_current(&append) && !upload.is_deactivated() {
+                    // A refusal that is not about this transfer (such as
+                    // `max-append-size`) is sent; a newer request's takes
+                    // over silently.
+                    if rejection.kind() == RejectionKind::Deactivated && !upload.is_deactivated() {
                         return Outcome::Superseded;
                     }
                     return Outcome::Rejected(rejection);
@@ -568,7 +584,12 @@ impl<S: Service> ResumableUploads<S> {
             // so a concurrent `DELETE` cannot take it away.
             Finished::Completed => {
                 let data = std::mem::take(&mut guard.data);
-                Outcome::Completed(guard.head.clone(), data)
+                // The completed upload keeps no header fields (credentials
+                // among them) while it waits for its lifetime to end.
+                let headers = std::mem::take(&mut guard.head.headers);
+                let mut head = guard.head.clone();
+                head.headers = headers;
+                Outcome::Completed(head, data)
             }
             finished => Outcome::Finished(finished),
         }

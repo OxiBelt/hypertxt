@@ -356,7 +356,10 @@ impl Client {
     /// [`max_retries`](UploadOptions::max_retries) attempts in a row
     /// without progress, or when the server breaks the protocol, the
     /// upload resource is cancelled (`DELETE`, §9.1) and the error is
-    /// [`ErrorKind::Upload`]. Without an upload resource, a transport
+    /// [`ErrorKind::Upload`]. A creation request refused before any upload
+    /// resource exists (such as a 503 for want of room) fails with
+    /// [`Failure::NoResource`] and is not retried. Without an upload
+    /// resource, a transport
     /// error is returned as it is; so is any other error that is no
     /// interruption (an invalid URI, for one), without cancelling the
     /// upload resource, which the server drops when its lifetime ends, as
