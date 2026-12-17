@@ -15,10 +15,26 @@
 //! Writing produces CRLF line breaks and folds lines at 75 octets, never
 //! inside a UTF-8 sequence.
 //!
+//! Recurrence and time zones build on the tree:
+//!
+//! - [`recur`]: recurrence rules ([`Recur`], the `RECUR` value of `RRULE`)
+//!   and their expansion into occurrence start times on the wall clock
+//!   of `DTSTART` ([`Occurrences`]);
+//! - [`tz`]: time zones from `VTIMEZONE` components ([`TimeZone`]) and the
+//!   conversion of date-time values to UTC ([`Timezones`]), with the
+//!   reading of local times that daylight saving changes skip or repeat;
+//! - [`instances`]: the instances of a recurring component and its
+//!   overrides in a UTC time range ([`expand_instances`]), with `RDATE`,
+//!   `EXDATE`, `RECURRENCE-ID` and the default durations.
+//!
 //! The parser treats its input as untrusted: it does not recurse, and
 //! [`Limits`] bound the lines, the nesting and the parameters. The caller
-//! bounds the input length.
+//! bounds the input length. Expansions take a [`Budget`] that bounds their
+//! work, so that rules matching nothing or matching very often end.
 
+pub mod instances;
+pub mod recur;
+pub mod tz;
 mod value;
 
 use alloc::string::String;
@@ -27,6 +43,9 @@ use core::fmt;
 
 pub use crate::content_line::{Limits, Parameter, ParseError, ParseErrorKind};
 use crate::content_line::{is_name, parse_line, unfold, write_line};
+pub use instances::{Expansion, Instance, InstanceError, Source, expand as expand_instances};
+pub use recur::{Budget, Frequency, Occurrences, Recur, Weekday, WeekdayNum};
+pub use tz::{Observance, ObservanceKind, TimeZone, Timezones};
 pub use value::{
     Date, DateOrDateTime, DateTime, Duration, InvalidValue, LocalDateTime, Period, PeriodEnd, Time,
     UtcOffset, Zone, escape_text, split_list, unescape_text,
@@ -130,6 +149,12 @@ impl Property {
     /// The value as a `UTC-OFFSET`.
     pub fn utc_offset(&self) -> Result<UtcOffset, InvalidValue> {
         UtcOffset::parse(&self.value)
+    }
+
+    /// The value as a `RECUR` (an `RRULE`), parsed strictly
+    /// ([`Recur::parse`]).
+    pub fn recur(&self) -> Result<Recur, InvalidValue> {
+        Recur::parse(&self.value)
     }
 }
 
@@ -341,5 +366,7 @@ impl fmt::Display for InvalidName {
 
 impl core::error::Error for InvalidName {}
 
+#[cfg(test)]
+mod fixtures;
 #[cfg(test)]
 mod tests;
