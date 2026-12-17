@@ -252,3 +252,52 @@ fn a_report_budget_is_shared() {
     assert_eq!(report.remaining().max_instances, 10 - 2);
     assert_eq!(report.remaining_output(), 100);
 }
+
+#[test]
+fn report_budgets_grow_with_their_objects() {
+    assert_eq!(EvalBudget::for_report(0), EvalBudget::DEFAULT);
+    assert_eq!(EvalBudget::for_report(10), EvalBudget::DEFAULT);
+    let thousand = EvalBudget::for_report(1000);
+    assert_eq!(
+        thousand.remaining(),
+        Budget {
+            max_steps: 20_000_000,
+            max_instances: 200_000,
+        }
+    );
+    assert_eq!(thousand.remaining_output(), 16 << 20);
+    assert_eq!(EvalBudget::for_report(100_000), EvalBudget::REPORT_MAX);
+    assert_eq!(EvalBudget::for_report(usize::MAX), EvalBudget::REPORT_MAX);
+    // Many ordinary objects fit a report's budget, each capped at its
+    // own.
+    let calendar = object(&in_zone(
+        "Z",
+        "DTSTART;TZID={tzid}:20240105T090000\nDURATION:PT1H\nRRULE:FREQ=WEEKLY\n",
+    ));
+    let zones = zones(&calendar);
+    let comp = CompFilter::new("VEVENT").with_time_range(range(Some("20240101T000000Z"), None));
+    let filter = filter_of(comp);
+    let mut report = EvalBudget::for_report(5000);
+    for _ in 0..5000 {
+        let mut share = report.take(EvalBudget::DEFAULT);
+        assert_eq!(filter.matches(&calendar, &zones, &mut share), Ok(true));
+        report.restore(share);
+    }
+}
+
+#[test]
+fn the_spread_of_a_zone_is_charged() {
+    // The zone of a rule's start is looked up for its spread, charged as
+    // a conversion is, even when it is unknown.
+    let tzid = "Z".repeat(50_000);
+    let calendar = object(&alloc::format!(
+        "BEGIN:VEVENT\nUID:a\nDTSTART;TZID={tzid}:20060101T000000\nRRULE:FREQ=DAILY\n\
+         END:VEVENT\n"
+    ));
+    let comp = CompFilter::new("VEVENT")
+        .with_time_range(range(Some("20060101T000000Z"), Some("20070101T000000Z")));
+    let (result, steps, _) = run(&calendar, &Timezones::new(), comp);
+    assert_eq!(result, Ok(false));
+    // The bytes of the property read, and those of the lookup.
+    assert!(steps > 2 * tzid.len(), "{steps}");
+}

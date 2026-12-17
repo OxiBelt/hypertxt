@@ -53,13 +53,41 @@ pub(super) const DAY: i64 = 86_400;
 ///   bytes of the names requested for each level of a sort of them (once
 ///   per shaping), and each byte compared in looking a name up.
 ///
-/// One budget bounds one report: share it among the calendar objects of
-/// the report, so that the work and the memory of the report (the
-/// responses, the busy periods of a [`FreeBusy`](super::FreeBusy)) are
-/// bounded. A budget per object bounds each object, not the report, as
-/// the objects can be many; to cap each object as well, give it a share
-/// of the report's with [`take`](Self::take), and what it leaves back
-/// with [`restore`](Self::restore).
+/// A budget bounds the work it is given to: [`DEFAULT`](Self::DEFAULT)
+/// is the cap of one calendar object (1 000 000 steps take about 0.03 s
+/// of CPU time), and [`for_report`](Self::for_report) the budget of a
+/// whole report, which grows with its objects up to
+/// [`REPORT_MAX`](Self::REPORT_MAX). One budget for a whole report
+/// bounds the report (its work, and its memory: the responses, the busy
+/// periods of a [`FreeBusy`](super::FreeBusy)); one per object bounds
+/// each object, not the report, as the objects can be many. A server
+/// bounds both: it makes the report's budget, gives each object a share
+/// of it with [`take`](Self::take), capped at the object's budget, and
+/// gives back what the object leaves with [`restore`](Self::restore):
+///
+/// ```
+/// # use whitetext_core::caldav::{EvalBudget, EvalError, Filter};
+/// # use whitetext_core::icalendar::{Component, Timezones};
+/// fn matching<'c>(
+///     filter: &Filter,
+///     objects: &'c [(Component, Timezones)],
+/// ) -> Result<Vec<&'c Component>, EvalError> {
+///     let mut report = EvalBudget::for_report(objects.len());
+///     let mut found = Vec::new();
+///     for (object, zones) in objects {
+///         let mut share = report.take(EvalBudget::DEFAULT);
+///         let matched = filter.matches(object, zones, &mut share);
+///         report.restore(share);
+///         if matched? {
+///             found.push(object);
+///         }
+///     }
+///     Ok(found)
+/// }
+/// ```
+///
+/// The share caps the memory of one object too: an expansion keeps at
+/// most the instances its share has left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EvalBudget {
     steps: usize,
@@ -71,9 +99,56 @@ impl EvalBudget {
     /// The output bytes of [`new`](Self::new): 16 MiB.
     pub const DEFAULT_OUTPUT: usize = 16 << 20;
 
-    /// The budget of [`Budget::DEFAULT`]: 1 000 000 steps and 100 000
-    /// instances, and [`DEFAULT_OUTPUT`](Self::DEFAULT_OUTPUT) bytes.
+    /// The budget of one calendar object, that of [`Budget::DEFAULT`]:
+    /// 1 000 000 steps and 100 000 instances, and
+    /// [`DEFAULT_OUTPUT`](Self::DEFAULT_OUTPUT) bytes.
     pub const DEFAULT: Self = Self::new(Budget::DEFAULT);
+
+    /// What [`for_report`](Self::for_report) gives for each calendar
+    /// object: 20 000 steps, 200 instances and 16 KiB of output, many
+    /// times what a usual object costs (a few hundred steps for one
+    /// event or a weekly rule over a month), so that the objects that
+    /// cost more borrow from the others.
+    pub const PER_OBJECT: Self = Self {
+        steps: 20_000,
+        instances: 200,
+        output: 16 << 10,
+    };
+
+    /// The most that [`for_report`](Self::for_report) gives:
+    /// 200 000 000 steps (about 6 s of CPU time), 5 000 000 instances
+    /// and 256 MiB of output, what 10 000 calendar objects get, and
+    /// about 2 000 steps each for 100 000.
+    pub const REPORT_MAX: Self = Self {
+        steps: 200_000_000,
+        instances: 5_000_000,
+        output: 256 << 20,
+    };
+
+    /// The budget of a report on `objects` calendar objects:
+    /// [`PER_OBJECT`](Self::PER_OBJECT) for each, at least
+    /// [`DEFAULT`](Self::DEFAULT) and at most
+    /// [`REPORT_MAX`](Self::REPORT_MAX) (in each of steps, instances and
+    /// output bytes). Give each object a share of it with
+    /// [`take`](Self::take) (see [`EvalBudget`]).
+    pub const fn for_report(objects: usize) -> Self {
+        const fn scale(each: usize, objects: usize, least: usize, most: usize) -> usize {
+            let total = each.saturating_mul(objects);
+            if total < least {
+                least
+            } else if total > most {
+                most
+            } else {
+                total
+            }
+        }
+        let (each, least, most) = (Self::PER_OBJECT, Self::DEFAULT, Self::REPORT_MAX);
+        Self {
+            steps: scale(each.steps, objects, least.steps, most.steps),
+            instances: scale(each.instances, objects, least.instances, most.instances),
+            output: scale(each.output, objects, least.output, most.output),
+        }
+    }
 
     /// A budget of `budget.max_steps` steps, `budget.max_instances`
     /// instances and [`DEFAULT_OUTPUT`](Self::DEFAULT_OUTPUT) output
@@ -122,7 +197,9 @@ impl EvalBudget {
     }
 
     /// Gives back `rest`, what is left of a share that
-    /// [`take`](Self::take) gave.
+    /// [`take`](Self::take) gave. Giving back more than was taken is a
+    /// misuse that grows the budget past what it was given; the sums
+    /// saturate at `usize::MAX` rather than overflow.
     pub fn restore(&mut self, rest: Self) {
         self.steps = self.steps.saturating_add(rest.steps);
         self.instances = self.instances.saturating_add(rest.instances);
@@ -192,6 +269,10 @@ pub(super) enum Time {
 pub(super) struct SetExpansion {
     pub(super) members: Vec<usize>,
     pub(super) expansion: Option<Expansion>,
+    /// By position, an instant at or after the start of every instance
+    /// of the member, whatever the range (`i64::MAX` for the one that a
+    /// rule may extend without end).
+    pub(super) reach: Vec<i64>,
 }
 
 impl SetExpansion {
@@ -465,15 +546,19 @@ impl<'z> Work<'z> {
             max_instances: self.instances,
             max_steps: self.tz.meter.remaining(),
         };
-        let (result, spent) = expand_metered(&components, self.tz.zones(), range, budget);
-        self.charge(spent)?;
-        let expansion = result.ok();
+        let metered = expand_metered(&components, self.tz.zones(), range, budget);
+        self.charge(metered.spent)?;
+        let expansion = metered.result.ok();
         if let Some(expansion) = &expansion {
             self.instances = self.instances.saturating_sub(expansion.instances.len());
             // The instances are sorted.
             self.charge(expansion.instances.len())?;
         }
-        Ok(SetExpansion { members, expansion })
+        Ok(SetExpansion {
+            members,
+            expansion,
+            reach: metered.reach,
+        })
     }
 
     /// Groups the `candidates` (indices of `siblings`) by name and `UID`:

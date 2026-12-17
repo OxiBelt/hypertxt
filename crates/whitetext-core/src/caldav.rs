@@ -51,8 +51,10 @@
 //! They read floating times and dates in the zone that the caller gives
 //! (the `CALDAV:timezone` of the request or the `CALDAV:calendar-timezone`
 //! of the collection) and share an [`EvalBudget`] that bounds their work
-//! and output whatever the data, one for a whole report; past it they
-//! fail with [`EvalError::Exhausted`].
+//! and output whatever the data: one for a whole report
+//! ([`EvalBudget::for_report`]), of which each calendar object takes a
+//! share capped at [`EvalBudget::DEFAULT`]; past it they fail with
+//! [`EvalError::Exhausted`].
 //!
 //! The `MKCALENDAR` method is
 //! [`Method::MKCALENDAR`](crate::Method::MKCALENDAR) in the crate root.
@@ -68,6 +70,7 @@ mod object;
 pub mod property;
 mod request;
 mod shape;
+mod window;
 mod work;
 mod xml;
 

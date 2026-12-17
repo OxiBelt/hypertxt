@@ -24,12 +24,16 @@ published crate of the workspace (docs/Maintenance.md#releases).
   instances, `limit-recurrence-set`, `limit-freebusy-set`) and `FreeBusy`
   computes the `VFREEBUSY` of a `free-busy-query` (busy types from `TRANSP` and
   `STATUS`, stored `FREEBUSY` periods, coalesced and clipped, at most 100 000
-  kept by default), all within one `EvalBudget` per report of steps, instances
-  and output bytes (16 MiB by default; `take` and `restore` cap each calendar
-  object within it) that charges the bytes read and compared and the output
-  written (`EvalError::Exhausted` past it). Time ranges without an end are
-  tested over growing windows that stop at the first instances that pass, and
-  the alarms of a recurrence set share one expansion.
+  kept by default), all within an `EvalBudget` of steps, instances and output
+  bytes that charges the bytes read and compared and the output written
+  (`EvalError::Exhausted` past it): `EvalBudget::for_report` for a report
+  (`PER_OBJECT` for each calendar object, at most `REPORT_MAX`), of which
+  each object takes a share capped at `EvalBudget::DEFAULT` with `take` and
+  gives back the rest with `restore`. Time ranges without an end test the
+  recurrence sets whose rules have no end, and their alarms, over
+  consecutive growing windows, each expanded once, that stop when every
+  component has a passing instance or all its instances; other sets are
+  expanded once, and the alarms of a recurrence set share one expansion.
 - `whitetext-core`: the iCalendar data format (RFC 5545) in the `icalendar`
   module and the `icalendar` feature (passed on by `whitetext`): components
   and properties parsed from content lines (unfolding, also inside UTF-8

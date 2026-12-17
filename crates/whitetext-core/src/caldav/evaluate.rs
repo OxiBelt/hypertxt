@@ -12,6 +12,7 @@ use super::filter::{
 };
 use super::matching::{Collation, TextMatch};
 use super::property::SupportedCollationSet;
+use super::window::SetMatch;
 use super::work::{DAY, EvalBudget, EvalError, SetExpansion, Time, Work, property_bytes};
 use crate::icalendar::{
     Component, Date, DateOrDateTime, DateTime, LocalDateTime, Period, Property, Timezones, Zone,
@@ -102,14 +103,19 @@ impl Filter {
     /// instances read once for all its components, and once for the alarms
     /// of all its components (over the union of their windows when they
     /// meet). For a time range without an end, as clients send to
-    /// synchronize from a date on, a recurrence set is expanded over
+    /// synchronize from a date on, a recurrence set whose master has a
+    /// rule without `COUNT` and `UNTIL` is expanded over consecutive
     /// windows that grow from the start of the range (or the `DTSTART` of
-    /// its master, if later) until each of its components has a passing
-    /// instance, rather than up to the year 9999: a rule without an end
-    /// costs the instances up to its first ones in the range. When the
+    /// its master, if later), each once, until each of its components has
+    /// a passing instance or all its instances in the windows, rather than
+    /// up to the year 9999: such a rule costs the instances up to its
+    /// first ones in the range. The alarms of such a set are looked for
+    /// over windows the same way. Other sets are expanded once. The
+    /// answers are those of a range that ends in the year 9999. When the
     /// budget runs out, the evaluation fails with [`EvalError::Exhausted`]
-    /// rather than answer from part of the data. One budget bounds a
-    /// whole report (see [`EvalBudget`]).
+    /// rather than answer from part of the data. A report shares one
+    /// budget among its calendar objects, each capped at its own (see
+    /// [`EvalBudget`]).
     pub fn matches(
         &self,
         calendar: &Component,
@@ -269,136 +275,6 @@ impl Work<'_> {
         }
     }
 
-    /// Which members of the recurrence set `set` have an instance that
-    /// passes `range`.
-    ///
-    /// A range without an end is not expanded whole, as a rule without an
-    /// end would exhaust any budget: the set is expanded over windows,
-    /// the first a week from the start of the range or the latest
-    /// `DTSTART` of a master after it, each four times as long as the one
-    /// before (up to the year 9999, then the whole range), until every
-    /// member has a passing instance. An override that does not pass in
-    /// the first window, unless with `RANGE=THISANDFUTURE`, has one
-    /// instance: the overrides of that kind are then expanded alone, over
-    /// the whole range, once, to tell whether they pass.
-    fn set_match(
-        &mut self,
-        siblings: &[Component],
-        set: &[usize],
-        range: &Range<i64>,
-    ) -> Result<SetMatch, EvalError> {
-        let base = if range.end == i64::MAX {
-            Some(self.first_start(siblings, set, range)?)
-        } else {
-            None
-        };
-        let mut end = base.map_or(range.end, |base| base.saturating_add(FIRST_WINDOW));
-        // By position: whether an override found alone passes.
-        let mut alone: Option<Vec<Option<bool>>> = None;
-        loop {
-            if end > LAST_INSTANT {
-                end = range.end;
-            }
-            let expansion = self.expand_set(siblings, set, range.start..end)?;
-            let tests = self.member_tests(siblings, &expansion)?;
-            let mut passing = expansion.passing(&tests, range);
-            let last = end == range.end || expansion.expansion.is_none() || expansion.truncated();
-            let alone = match &mut alone {
-                Some(alone) => alone,
-                None if last => &mut Vec::new(),
-                None => alone.insert(self.overrides_alone(siblings, &expansion, &passing, range)?),
-            };
-            for (passes, found) in passing.iter_mut().zip(alone.iter()) {
-                *passes = *passes || *found == Some(true);
-            }
-            let open = passing
-                .iter()
-                .zip(alone.iter())
-                .any(|(&passes, found)| !passes && found.is_none());
-            if last || !open {
-                return Ok(SetMatch {
-                    passing,
-                    truncated: expansion.truncated(),
-                    members: expansion.members,
-                });
-            }
-            // Four times as long: the window grows, so that the loop ends.
-            let base = base.unwrap_or(range.start);
-            let grown = base.saturating_add(end.saturating_sub(base).saturating_mul(4));
-            end = if grown > end { grown } else { range.end };
-        }
-    }
-
-    /// The start of the first window of [`set_match`](Self::set_match):
-    /// the latest of the start of `range` and the `DTSTART`s of the
-    /// masters of `set`.
-    fn first_start(
-        &mut self,
-        siblings: &[Component],
-        set: &[usize],
-        range: &Range<i64>,
-    ) -> Result<i64, EvalError> {
-        let mut start = range.start;
-        for component in set.iter().filter_map(|&i| siblings.get(i)) {
-            if !self.has(component, "RECURRENCE-ID")?
-                && let Time::At(at) = self.time_of(component, "DTSTART")?
-            {
-                start = start.max(at);
-            }
-        }
-        Ok(start)
-    }
-
-    /// Whether the overrides of `expansion` without `RANGE=THISANDFUTURE`
-    /// that do not pass (`passing`) have an instance that passes `range`,
-    /// found in one expansion of them alone over it, by position: `None`
-    /// for the other members, and for all if their times cannot be read.
-    fn overrides_alone(
-        &mut self,
-        siblings: &[Component],
-        expansion: &SetExpansion,
-        passing: &[bool],
-        range: &Range<i64>,
-    ) -> Result<Vec<Option<bool>>, EvalError> {
-        let mut found = alloc::vec![None; expansion.members.len()];
-        let mut overrides = Vec::new();
-        for (&index, &passes) in expansion.members.iter().zip(passing) {
-            let Some(component) = siblings.get(index) else {
-                continue;
-            };
-            if let Some(id) = self.property(component, "RECURRENCE-ID")?
-                && !passes
-                && !self.parameter_is(id, "RANGE", "THISANDFUTURE")?
-            {
-                overrides.push(index);
-            }
-        }
-        if overrides.is_empty() {
-            return Ok(found);
-        }
-        let alone = self.expand_set(siblings, &overrides, range.clone())?;
-        if alone.expansion.is_none() || alone.truncated() {
-            return Ok(found);
-        }
-        let tests = self.member_tests(siblings, &alone)?;
-        let alone_passing = alone.passing(&tests, range);
-        self.charge(overrides.len())?;
-        for &index in &overrides {
-            // The members of both are in the order of the set.
-            let passes = alone
-                .members
-                .binary_search(&index)
-                .ok()
-                .and_then(|at| alone_passing.get(at).copied());
-            if let Ok(at) = expansion.members.binary_search(&index)
-                && let Some(slot) = found.get_mut(at)
-            {
-                *slot = Some(passes.unwrap_or(false));
-            }
-        }
-        Ok(found)
-    }
-
     /// The rows of the `VTODO` table of §9.9 without `DTSTART` and `DUE`.
     pub(super) fn undated_todo(
         &mut self,
@@ -494,17 +370,62 @@ impl Work<'_> {
             return Ok(false);
         }
         // The anchors (instance starts or ends) whose triggers can fall in
-        // the range.
+        // the range, over windows when the range has no end and the set no
+        // end of instances.
         let span = i128::from(repeat.count) * i128::from(repeat.every);
         let low = i128::from(range.start) - i128::from(offset) - span;
         let high = i128::from(range.end) - i128::from(offset);
-        let window = clamp(low)..clamp(high);
-        // The expansion of the set is shared with the other alarms of its
-        // components: reused when it covers the window, else made over
-        // the union of the two windows when they meet.
-        let Ok(mut expanded) = parent.expanded.try_borrow_mut() else {
-            return Err(EvalError::Exhausted);
-        };
+        let anchors = clamp(low)..clamp(high);
+        let open = range.end == i64::MAX;
+        let mut windows = self.windows(parent.siblings, parent.set, &anchors, open)?;
+        loop {
+            let window = windows.current();
+            let Ok(mut expanded) = parent.expanded.try_borrow_mut() else {
+                return Err(EvalError::Exhausted);
+            };
+            let expansion = self.alarm_expansion(parent, &mut expanded, window.clone())?;
+            self.charge(expansion.instances().len())?;
+            for instance in expansion.instances() {
+                if expansion.owner(instance) != Some(parent.index) {
+                    continue;
+                }
+                let anchor = if from_end {
+                    instance.end
+                } else {
+                    instance.start
+                };
+                if repeat.fires(anchor.saturating_add(offset), range) {
+                    return Ok(true);
+                }
+            }
+            if expansion.truncated() {
+                return Err(EvalError::Exhausted);
+            }
+            // Every instance of the holder starts by its reach, and has
+            // its anchors in the windows once they pass it.
+            let reach = expansion
+                .members
+                .binary_search(&parent.index)
+                .ok()
+                .and_then(|at| expansion.reach.get(at).copied())
+                .unwrap_or(i64::MAX);
+            if windows.last() || expansion.expansion.is_none() || reach <= window.end {
+                return Ok(false);
+            }
+            windows.advance();
+        }
+    }
+
+    /// The expansion of the set of `parent` over at least `window`,
+    /// shared with the other alarms of its components (`expanded`):
+    /// reused when it covers the window, else made over the union of the
+    /// two windows when they meet.
+    fn alarm_expansion<'e>(
+        &mut self,
+        parent: &Parent<'_>,
+        expanded: &'e mut Option<Expanded>,
+        window: Range<i64>,
+    ) -> Result<&'e SetExpansion, EvalError> {
         let window = match expanded.as_ref() {
             Some(e) if e.window.start <= window.start && window.end <= e.window.end => None,
             Some(e) if e.window.start <= window.end && window.start <= e.window.end => {
@@ -516,27 +437,10 @@ impl Work<'_> {
             let expansion = self.expand_set(parent.siblings, parent.set, window.clone())?;
             *expanded = Some(Expanded { window, expansion });
         }
-        let Some(Expanded { expansion, .. }) = expanded.as_ref() else {
-            return Ok(false);
-        };
-        self.charge(expansion.instances().len())?;
-        for instance in expansion.instances() {
-            if expansion.owner(instance) != Some(parent.index) {
-                continue;
-            }
-            let anchor = if from_end {
-                instance.end
-            } else {
-                instance.start
-            };
-            if repeat.fires(anchor.saturating_add(offset), range) {
-                return Ok(true);
-            }
+        match expanded {
+            Some(Expanded { expansion, .. }) => Ok(expansion),
+            None => Err(EvalError::Exhausted),
         }
-        if expansion.truncated() {
-            return Err(EvalError::Exhausted);
-        }
-        Ok(false)
     }
 
     fn prop(&mut self, filter: &PropFilter, component: &Component) -> Result<bool, EvalError> {
@@ -762,21 +666,6 @@ struct Parent<'c> {
 struct Expanded {
     window: Range<i64>,
     expansion: SetExpansion,
-}
-
-/// The first window over which a recurrence set is expanded for a time
-/// range without an end (see [`Work::set_match`]): a week.
-const FIRST_WINDOW: i64 = 7 * DAY;
-
-/// The instant 9999-12-31T23:59:59Z, after which there are no instances.
-const LAST_INSTANT: i64 = 253_402_300_799;
-
-/// Which members of an expanded recurrence set (sibling indices, in
-/// order) have an instance that passes a time range.
-struct SetMatch {
-    members: Vec<usize>,
-    passing: Vec<bool>,
-    truncated: bool,
 }
 
 /// Whether a component filter tests a time range.
