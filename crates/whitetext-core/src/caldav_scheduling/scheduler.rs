@@ -31,8 +31,11 @@ pub struct Limits {
     /// by `RECURRENCE-ID`: past it, an organizer's change sends the
     /// attendees a `REQUEST` of what they see rather than a `CANCEL` of
     /// the instances, and an attendee's change is refused with
-    /// `CALDAV:allowed-attendee-scheduling-object-change`. It bounds the
-    /// components of those messages, which repeat the recipients.
+    /// `CALDAV:allowed-attendee-scheduling-object-change`, as is one that
+    /// changes the master's `PARTSTAT` with more overrides that keep
+    /// another (each replied, as their status is not the master's). It
+    /// bounds the components of those messages, which repeat the
+    /// recipients.
     pub max_instances_per_change: usize,
 }
 

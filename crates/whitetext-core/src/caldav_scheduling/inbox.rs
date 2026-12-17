@@ -16,8 +16,8 @@ use super::key::{ENTRY, InstanceKey, Key, Zones, start, values};
 use super::message::RequestCost;
 use super::object::{Item, Object, Role, address_key};
 use super::param::{
-    ItipMethod, ItipStatus, SCHEDULE_STATUS, ScheduleAgent, partstat, remove_parameter,
-    set_parameter, set_schedule_status,
+    ItipMethod, ItipStatus, SCHEDULE_STATUS, SENT_SEQUENCE, ScheduleAgent, held_sequence, partstat,
+    remove_parameter, set_parameter, set_schedule_status,
 };
 use super::scheduler::{Outcome, Resolver, Scheduler, SchedulingError, SchedulingMessage, Store};
 use crate::caldav::EvalBudget;
@@ -378,17 +378,25 @@ fn excluded_among<T>(
 /// instance that has none), and its `SCHEDULE-STATUS`, the codes of the
 /// reply's `REQUEST-STATUS`es or 2.0. The other attendees of the changed
 /// components get a `REQUEST` with the new status (§4.2), without a
-/// change of their `SCHEDULE-STATUS` or of the schedule tag (§3.2.10).
+/// change of their `SCHEDULE-STATUS` or of the schedule tag (§3.2.10),
+/// and then hold the current revision (their [`SENT_SEQUENCE`] goes).
+/// The override made takes the master's form, as every override of the
+/// copy does ([`Object::index`]), so that it never names, for an
+/// expansion, the instance of another.
 ///
 /// A reply without a copy changes nothing; nor does a component of it:
 ///
 /// - for an attendee that the copy's component does not list, or lists
 ///   with a `SCHEDULE-AGENT` other than `SERVER`, whose replies the
 ///   organizer's client handles (§7.1);
-/// - with a `SEQUENCE` lower than that of the copy's component (or, for
-///   an instance without one, the master): a reply to an earlier
-///   revision (RFC 5546 §2.1.5). Replies with the same `SEQUENCE` apply
-///   in the order delivered, as the copy keeps no `DTSTAMP` of replies;
+/// - with a `SEQUENCE` lower than the revision that the attendee holds of
+///   the copy's component (or, for an instance without one, of the
+///   master): a reply to an earlier revision (RFC 5546 §2.1.5). That is
+///   the component's `SEQUENCE`, or the lower one that its
+///   [`SENT_SEQUENCE`] notes when the server raised it without sending
+///   the attendee anything, so that their replies to what they hold
+///   still apply. Replies with the same `SEQUENCE` apply in the order
+///   delivered, as the copy keeps no `DTSTAMP` of replies;
 /// - for an instance without an override that is not one of the
 ///   master's ([`instances_of`]): it would add one.
 fn reply_into(
@@ -430,7 +438,7 @@ fn reply_into(
     let master_sequence = match master {
         Some(m) => {
             charge(budget, m.component.properties.len())?;
-            sequence(m.component)
+            revision(m, &replier)
         }
         None => 0,
     };
@@ -462,7 +470,7 @@ fn reply_into(
         let target = match (copy.get(&item.key), item.key, master) {
             (Some(existing), _, _) => {
                 charge(budget, existing.component.properties.len())?;
-                (handled(existing) && !older_reply(item.component, existing.component))
+                (handled(existing) && sequence(item.component) >= revision(existing, &replier))
                     .then_some(existing.index)
             }
             (None, Some(key), Some(master)) if sequence(item.component) >= master_sequence => {
@@ -519,7 +527,21 @@ fn reply_into(
     if changed.is_empty() {
         return Ok(keep());
     }
-    let messages = forward(s, &out, &changed, &replier, resolver, budget)?;
+    let (messages, sent) = forward(s, &out, &changed, &replier, resolver, budget)?;
+    // The attendees sent a REQUEST hold the current revision.
+    if !sent.is_empty() {
+        for component in &mut out.components {
+            charge(budget, component.properties.len())?;
+            for property in &mut component.properties {
+                if property.name == "ATTENDEE"
+                    && property.parameter(SENT_SEQUENCE).is_some()
+                    && sent.contains(&address_key(&property.value))
+                {
+                    remove_parameter(property, SENT_SEQUENCE);
+                }
+            }
+        }
+    }
     Ok(Outcome {
         store: Store::Write(out),
         schedule_tag_changes: false,
@@ -527,10 +549,14 @@ fn reply_into(
     })
 }
 
-/// Whether a reply's component answers an earlier revision than
-/// `current`: a lower `SEQUENCE` (RFC 5546 §2.1.5).
-fn older_reply(reply: &Component, current: &Component) -> bool {
-    sequence(reply) < sequence(current)
+/// The revision of the component of `item` that the attendee `replier`
+/// holds ([`held_sequence`]): a reply with a lower `SEQUENCE` answers an
+/// earlier one (RFC 5546 §2.1.5).
+fn revision(item: &Item<'_>, replier: &str) -> i64 {
+    match item.attendees.get(replier) {
+        Some((attendee, _)) => held_sequence(attendee, item.component),
+        None => sequence(item.component),
+    }
 }
 
 /// An override of the instance `id` of `master`, whose `times` they
@@ -559,7 +585,8 @@ fn instance(master: &Component, times: &Times<'_>, id: Property) -> Component {
 }
 
 /// The `REQUEST`s that tell the other attendees of the components with
-/// the keys `changed` of the organizer's object `calendar` about a reply.
+/// the keys `changed` of the organizer's object `calendar` about a reply,
+/// and the keys of the attendees they go to.
 fn forward(
     s: &Scheduler<'_>,
     calendar: &Component,
@@ -567,10 +594,10 @@ fn forward(
     replier: &str,
     resolver: &mut dyn Resolver,
     budget: &mut EvalBudget,
-) -> Result<Vec<SchedulingMessage>, SchedulingError> {
+) -> Result<(Vec<SchedulingMessage>, BTreeSet<String>), SchedulingError> {
     let object = Object::index(calendar, &s.limits, budget)?;
     let Some((organizer, organizer_key)) = &object.organizer else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), BTreeSet::new()));
     };
     // Each attendee's components, for those who see a changed one,
     // charged first: a key for each attendee of each component.
@@ -600,8 +627,11 @@ fn forward(
         }
     }
     let mut groups: BTreeMap<Vec<Key>, Vec<String>> = BTreeMap::new();
-    for (keys, _, address) in views.into_values().filter(|v| v.1) {
+    let mut sent = BTreeSet::new();
+    for (key, (keys, _, address)) in views.into_iter().filter(|v| v.1.1) {
         if resolver.delivery(address, ItipMethod::Request).is_sent() {
+            charge_bytes(budget, key.len().saturating_add(ALLOCATION + ENTRY))?;
+            sent.insert(String::from(key));
             groups.entry(keys).or_default().push(String::from(address));
         }
     }
@@ -617,5 +647,5 @@ fn forward(
             calendar,
         });
     }
-    Ok(messages)
+    Ok((messages, sent))
 }

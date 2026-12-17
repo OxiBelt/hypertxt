@@ -23,12 +23,16 @@ published crate of the workspace (docs/Maintenance.md#releases).
   recipients get 3.7 through a caller's `Resolver`): the `REQUEST`s and
   `CANCEL`s of an organizer's create, change or removal per attendee view
   (overrides that list only some attendees, `EXDATE`s as instance
-  `CANCEL`s), `PARTSTAT` reset on a reschedule (§3.2.8, rules compared as
-  written), `SEQUENCE` raised as RFC 5546 §2.1.4 wants and never below
-  the stored one (a new override's not below the old master's, a master
-  that cancels overrides not below theirs),
-  `SCHEDULE-STATUS` per delivery (a client's dropped); an attendee's
-  `REPLY`s for `PARTSTAT` changes, added `EXDATE`s (only for instances,
+  `CANCEL`s), `PARTSTAT` reset on a reschedule (§3.2.8, times compared
+  by instant, rules as written), `SEQUENCE` raised as RFC 5546 §2.1.4
+  wants and never below the stored one (a new override's not below the
+  old master's, a master that cancels overrides not below theirs),
+  `SCHEDULE-STATUS` per delivery (a client's dropped), and the revision
+  that an attendee not sent a `REQUEST` holds kept in a server-owned
+  `X-WHITETEXT-SENT-SEQUENCE` parameter (`SENT_SEQUENCE`) that their
+  replies are ordered against; an attendee's
+  `REPLY`s for `PARTSTAT` changes (with the overrides whose status
+  differs from a changed master's), added `EXDATE`s (only for instances,
   each counted once) and removal (`Schedule-Reply: F` honoured), with a
   change of `ORGANIZER` (whatever its `SCHEDULE-AGENT`) and new overrides
   of no instance refused, and the stored `SEQUENCE` and `DTSTAMP` kept
@@ -43,7 +47,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
   floating time by its reading, one in UTC or with a `TZID` by its
   instant), whatever form each `RECURRENCE-ID`, `EXDATE` or `RDATE`
   value is written in, so that copies converge; two components naming
-  one instance are refused; values are checked against the master by
+  one instance, and `RECURRENCE-ID`s not of the master's form (date,
+  floating or fixed, RFC 5545 §3.8.4.4), are refused, in `put`,
+  `deliver`, `attendee_change_allowed` and `merge_attendee_changes`
+  alike, so that every object accepted or changed can be expanded; each
+  `VTIMEZONE` is read on its own, one that cannot be read leaving only
+  its `TZID` unresolved; values are checked against the master by
   expanding its rules in a window around each value, its `RDATE`s read
   once. `FreeBusyRequest`
   validates a busy time `POST` to an Outbox (RFC 5546 §3.3.2), each

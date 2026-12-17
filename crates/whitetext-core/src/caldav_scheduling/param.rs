@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::icalendar::{Parameter, Property};
+use crate::icalendar::{Component, Parameter, Property};
 
 /// `SCHEDULE-AGENT` (RFC 6638 §7.1).
 pub const SCHEDULE_AGENT: &str = "SCHEDULE-AGENT";
@@ -15,6 +15,16 @@ pub const SCHEDULE_AGENT: &str = "SCHEDULE-AGENT";
 pub const SCHEDULE_FORCE_SEND: &str = "SCHEDULE-FORCE-SEND";
 /// `SCHEDULE-STATUS` (RFC 6638 §7.3).
 pub const SCHEDULE_STATUS: &str = "SCHEDULE-STATUS";
+/// `X-WHITETEXT-SENT-SEQUENCE`, a parameter of this server's own: on an
+/// `ATTENDEE` of an organizer's scheduling object resource, the
+/// `SEQUENCE` of the revision of the component that the attendee holds,
+/// when the server has raised the component's since without sending
+/// them anything (as when it cancels an instance for another attendee).
+/// A `REPLY` is ordered against it rather than the component's
+/// `SEQUENCE` (RFC 5546 §2.1.5). The server sets it and takes the
+/// client's value away; messages do not carry it
+/// ([`strip_schedule_parameters`]).
+pub const SENT_SEQUENCE: &str = "X-WHITETEXT-SENT-SEQUENCE";
 
 /// Who delivers the scheduling messages of an `ORGANIZER` or `ATTENDEE`:
 /// the `SCHEDULE-AGENT` parameter (RFC 6638 §7.1).
@@ -352,13 +362,36 @@ pub fn set_schedule_status(property: &mut Property, codes: &[ItipStatus]) {
 
 /// Removes the parameters that scheduling messages must not carry
 /// (`SCHEDULE-AGENT`, `SCHEDULE-STATUS` and `SCHEDULE-FORCE-SEND`, RFC
-/// 6638 §7.1 to §7.3) from `property`.
+/// 6638 §7.1 to §7.3, and the server's [`SENT_SEQUENCE`]) from
+/// `property`.
 pub fn strip_schedule_parameters(property: &mut Property) {
-    property.parameters.retain(|p| {
-        ![SCHEDULE_AGENT, SCHEDULE_STATUS, SCHEDULE_FORCE_SEND]
-            .iter()
-            .any(|name| p.name.eq_ignore_ascii_case(name))
-    });
+    property
+        .parameters
+        .retain(|p| !is_schedule_parameter(&p.name));
+}
+
+/// Whether the parameter `name` is one that
+/// [`strip_schedule_parameters`] removes.
+pub(super) fn is_schedule_parameter(name: &str) -> bool {
+    [
+        SCHEDULE_AGENT,
+        SCHEDULE_STATUS,
+        SCHEDULE_FORCE_SEND,
+        SENT_SEQUENCE,
+    ]
+    .iter()
+    .any(|n| name.eq_ignore_ascii_case(n))
+}
+
+/// The revision of `component` that the attendee `attendee` holds: its
+/// [`SENT_SEQUENCE`], if it reads as a number below the component's
+/// `SEQUENCE`, or that.
+pub(super) fn held_sequence(attendee: &Property, component: &Component) -> i64 {
+    let now = super::itip::sequence(component);
+    attendee
+        .parameter_value(SENT_SEQUENCE)
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .map_or(now, |held| held.min(now))
 }
 
 /// The `PARTSTAT` of an `ATTENDEE`, in upper case: `NEEDS-ACTION` when it

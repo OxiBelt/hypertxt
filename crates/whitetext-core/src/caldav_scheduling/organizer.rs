@@ -9,15 +9,16 @@ use alloc::vec::Vec;
 
 use super::condition::ALLOWED_ORGANIZER_SCHEDULING_OBJECT_CHANGE;
 use super::itip::{
-    ALLOCATION, Ignore, charge, charge_bytes, date_change, property_size, release, same_content,
-    sequence, set_property, size,
+    ALLOCATION, Ignore, PARAMETER_OVERHEAD, VALUE_OVERHEAD, charge, charge_bytes, date_change,
+    property_size, release, same_content, sequence, set_property, size,
 };
 use super::key::{InstanceKey, Key, KeySet, Zones, instance_keys};
 use super::message::{RequestCost, cancel_messages};
 use super::object::{Item, Object, address_key};
 use super::param::{
-    ItipMethod, ItipStatus, SCHEDULE_FORCE_SEND, SCHEDULE_STATUS, ScheduleAgent, ScheduleForceSend,
-    partstat, remove_parameter, set_parameter, set_schedule_status,
+    ItipMethod, ItipStatus, SCHEDULE_FORCE_SEND, SCHEDULE_STATUS, SENT_SEQUENCE, ScheduleAgent,
+    ScheduleForceSend, held_sequence, partstat, remove_parameter, set_parameter,
+    set_schedule_status,
 };
 use super::scheduler::{Resolver, Scheduler, SchedulingError, SchedulingMessage};
 use crate::caldav::EvalBudget;
@@ -129,7 +130,18 @@ pub(super) fn change(
             remove_parameter(property, SCHEDULE_FORCE_SEND);
         }
     }
-    apply(&mut stored, &plan, &statuses, &ignored, s);
+    // The attendees whose copies the messages bring to the new revision:
+    // those sent a REQUEST, which replaces their copy. A CANCEL of
+    // instances leaves the others as they were, and the overrides that
+    // the attendee made of them at the revision they held: their replies
+    // at that revision still answer them.
+    let mut current: BTreeSet<&str> = BTreeSet::new();
+    for (action, recipients) in &sent {
+        if let Action::Request(_) = action {
+            current.extend(recipients.iter().map(|r| r.1.as_str()));
+        }
+    }
+    apply(&mut stored, &plan, &statuses, &ignored, &current, s);
     let object = Object::index(&stored, &s.limits, budget)?;
     let mut messages = Vec::new();
     let requests = RequestCost::of(s, &object, budget)?;
@@ -173,7 +185,16 @@ struct Plan {
     /// The organizer's key: not an attendee to send to, nor are the
     /// owner's.
     skip: BTreeSet<String>,
+    /// By component index and attendee key, the revision that the
+    /// attendee holds of a component whose `SEQUENCE` is now above it
+    /// ([`SENT_SEQUENCE`]), unless the messages bring it up.
+    revisions: BTreeMap<(usize, String), i64>,
 }
+
+/// About the memory of an entry of [`Plan::revisions`] and of the
+/// [`SENT_SEQUENCE`] parameter it makes, besides the attendee's key.
+const REVISION_MEMORY: usize =
+    2 * ALLOCATION + 2 * super::key::ENTRY + PARAMETER_OVERHEAD + VALUE_OVERHEAD + 48;
 
 fn plan(
     s: &Scheduler<'_>,
@@ -334,9 +355,68 @@ fn plan(
             }
         }
     }
+    revisions(old, new, &mut plan, &skip, budget)?;
     plan.skip.insert(organizer_key.clone());
     charge(budget, inclusion.len())?;
     Ok(plan)
+}
+
+/// Notes in `plan` the revision that each attendee holds of each
+/// component of `new` whose `SEQUENCE` is now above it: that of the
+/// component of `old` (of its master for a new override), or the
+/// [`SENT_SEQUENCE`] that the server kept there. The attendees that the
+/// change sends a `REQUEST` lose it ([`apply`]); the others keep it, so
+/// that their replies to the revision they hold are not taken for
+/// replies to an earlier one (RFC 5546 §2.1.5). The walks and the
+/// entries are charged.
+fn revisions(
+    old: Option<&Object<'_>>,
+    new: &Object<'_>,
+    plan: &mut Plan,
+    skip: &dyn Fn(&str) -> bool,
+    budget: &mut EvalBudget,
+) -> Result<(), SchedulingError> {
+    let Some(old) = old else {
+        return Ok(());
+    };
+    charge_bytes(
+        budget,
+        plan.sequences
+            .len()
+            .saturating_mul(size_of::<(usize, i64)>() + super::key::ENTRY),
+    )?;
+    let raised: BTreeMap<usize, i64> = plan.sequences.iter().copied().collect();
+    for item in &new.items {
+        let base = old.get(&item.key).or_else(|| item.key.and(old.master()));
+        let Some(base) = base else {
+            continue;
+        };
+        charge(
+            budget,
+            item.attendees
+                .len()
+                .saturating_add(item.component.properties.len())
+                .saturating_add(base.component.properties.len()),
+        )?;
+        let now = raised
+            .get(&item.index)
+            .copied()
+            .unwrap_or_else(|| sequence(item.component));
+        for (key, (_, agent)) in &item.attendees {
+            if !agent.is_server() || skip(key) {
+                continue;
+            }
+            let Some((before, _)) = base.attendees.get(key) else {
+                continue;
+            };
+            let held = held_sequence(before, base.component);
+            if held < now {
+                charge_bytes(budget, key.len().saturating_add(REVISION_MEMORY))?;
+                plan.revisions.insert((item.index, key.clone()), held);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The positions of the components that include each attendee handled
@@ -654,12 +734,15 @@ fn excluded(items: &[Item<'_>], own: &BTreeSet<Key>) -> BTreeSet<InstanceKey> {
 /// Applies the plan to the object to store: `PARTSTAT`s reset,
 /// `SEQUENCE`s raised, `SCHEDULE-STATUS` set for the attendees sent a
 /// message (§3.2.9), 2.3 for an unknown `SCHEDULE-FORCE-SEND` (§7.2), and
-/// kept for the others.
+/// kept for the others; [`SENT_SEQUENCE`] for the attendees that hold an
+/// earlier revision than the component's and are not sent a `REQUEST`
+/// (`current`, [`change`]), and taken away from the others.
 fn apply(
     stored: &mut Component,
     plan: &Plan,
     statuses: &BTreeMap<String, ItipStatus>,
     ignored: &BTreeSet<String>,
+    current: &BTreeSet<&str>,
     s: &Scheduler<'_>,
 ) {
     for &(index, value) in &plan.sequences {
@@ -671,12 +754,20 @@ fn apply(
         if component.name == "VTIMEZONE" {
             continue;
         }
+        let now = sequence(component);
         for property in component
             .properties
             .iter_mut()
             .filter(|p| p.name == "ATTENDEE")
         {
+            remove_parameter(property, SENT_SEQUENCE);
             let key = address_key(&property.value);
+            if let Some(&held) = plan.revisions.get(&(index, key.clone()))
+                && held < now
+                && !current.contains(key.as_str())
+            {
+                set_parameter(property, SENT_SEQUENCE, alloc::format!("{held}"));
+            }
             if !ScheduleAgent::of(property).is_server()
                 || plan.skip.contains(&key)
                 || s.owner.contains_key(&key)

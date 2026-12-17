@@ -14,7 +14,9 @@ use super::itip::{
     charge_bytes, message_calendar, message_calendar_size, property_memory, property_size, release,
     set_property, size, utc_text,
 };
-use super::key::{ENTRY, InstanceKey, Key, KeySet, Zones, by_key, instance_keys, start, values};
+use super::key::{
+    ENTRY, InstanceKey, Key, KeySet, Zones, by_key, instance_keys, keyed, start, values,
+};
 use super::object::{Addresses, Item, Object, Role, address_key};
 use super::organizer::Change;
 use super::param::{
@@ -238,20 +240,38 @@ fn replies(
     match new {
         Some(new) => {
             check_new_overrides(old, new, budget)?;
+            let before = |item: &Item<'_>| match old {
+                None => Some(String::from("NEEDS-ACTION")),
+                Some(old) => old
+                    .get(&item.key)
+                    .or_else(|| item.key.and(old.master()))
+                    .and_then(|i| i.attendees.get(&owner))
+                    .map(|(p, _)| partstat(p)),
+            };
+            // The master's status when it changed: the overrides that
+            // differ from it reply too, as the organizer's copy may hold
+            // the old one for them (one equal to the old master's was
+            // not replied).
+            let master = new
+                .master()
+                .and_then(|m| Some((m, m.attendees.get(&owner)?)))
+                .map(|(m, (p, _))| (before(m), partstat(p)))
+                .and_then(|(was, now)| (was.as_deref() != Some(now.as_str())).then_some(now));
+            let mut differing = 0usize;
             for (at, item) in new.items.iter().enumerate() {
                 let Some((attendee, _)) = item.attendees.get(&owner) else {
                     continue;
                 };
                 let now = partstat(attendee);
-                let before = match old {
-                    None => Some(String::from("NEEDS-ACTION")),
-                    Some(old) => old
-                        .get(&item.key)
-                        .or_else(|| item.key.and(old.master()))
-                        .and_then(|i| i.attendees.get(&owner))
-                        .map(|(p, _)| partstat(p)),
-                };
-                if forced || before.as_deref() != Some(now.as_str()) {
+                let changed = forced || before(item).as_deref() != Some(now.as_str());
+                let differs = item.key.is_some() && master.as_ref().is_some_and(|m| *m != now);
+                if differs && !changed {
+                    differing += 1;
+                    if differing > s.limits.max_instances_per_change {
+                        return Err(refused());
+                    }
+                }
+                if changed || differs {
                     let sequence = match stamps.get(at).copied().flatten() {
                         Some(stamp) => stamp.sequence,
                         None => item.component.property("SEQUENCE"),
@@ -568,10 +588,16 @@ impl Reply<'_> {
 /// change too, as clients keep their own state in them, and so may
 /// `SEQUENCE`, which [`Scheduler::put`] does not store (it keeps the
 /// stored copy's, as it does `DTSTAMP`). Components are matched by the
-/// instance that they name, whatever the form of their `RECURRENCE-ID`
-/// (one that cannot be read matches none). Fails with
-/// `CALDAV:allowed-attendee-scheduling-object-change` (§3.2.4.4), which
-/// a server MAY report; [`Scheduler::put`] does not call it.
+/// instance that they name, however their `RECURRENCE-ID` is written.
+/// Fails with `CALDAV:allowed-attendee-scheduling-object-change`
+/// (§3.2.4.4), which a server MAY report; [`Scheduler::put`] does not
+/// call it. Either object is first refused as [`Scheduler::put`] refuses
+/// it when a `RECURRENCE-ID` cannot be read (`CALDAV:valid-calendar-data`)
+/// or two components name one instance, or their `RECURRENCE-ID`s are not
+/// of the form of the master's `DTSTART`
+/// (`CALDAV:valid-calendar-object-resource`, see [`classify`]).
+///
+/// [`classify`]: super::classify
 ///
 /// The work is charged to `budget` before it is done, and the memory of
 /// what it compares; the master is read once for all the new overrides.
@@ -662,7 +688,10 @@ pub fn attendee_change_allowed(
 /// back, so that the `PUT` removes it with the replies it held (the
 /// master's then apply to the instance).
 ///
-/// The work and the copy are charged to `budget` before they are done.
+/// Either object is refused as [`attendee_change_allowed`] refuses it
+/// when its `RECURRENCE-ID`s cannot be read, name one instance twice or
+/// differ in form from the master's `DTSTART`. The work and the copy are
+/// charged to `budget` before they are done.
 pub fn merge_attendee_changes(
     stored: &Component,
     new: &Component,
@@ -683,38 +712,10 @@ pub fn merge_attendee_changes(
     }
     // The key of each component of `new`, by position.
     let new_zones = Zones::of(new, budget)?;
-    let ids = new
-        .components
-        .iter()
-        .filter_map(|c| c.property("RECURRENCE-ID"))
-        .map(property_size)
-        .fold(0, usize::saturating_add);
-    charge(budget, new.components.len().saturating_add(ids))?;
-    charge_bytes(
-        budget,
-        new.components
-            .len()
-            .saturating_mul(size_of::<(usize, Key)>()),
-    )?;
-    let mut positions: Vec<(usize, Key)> = Vec::new();
-    let mut reader = new_zones.reader(budget);
-    for (at, component) in new.components.iter().enumerate() {
-        if component.name == "VTIMEZONE" {
-            continue;
-        }
-        let key = match component.property("RECURRENCE-ID") {
-            None => None,
-            Some(id) => match reader.key_of(id)? {
-                Some(key) => Some(key),
-                None => continue,
-            },
-        };
-        positions.push((at, key));
-    }
-    reader.done(budget)?;
+    let positions = keyed(new, &new_zones, budget)?;
     charge_bytes(budget, size(new))?;
     let mut out = new.clone();
-    for (at, key) in positions {
+    for (at, _, key) in positions {
         let (Some(attendees), Some(component)) = (before.get(&key), out.components.get_mut(at))
         else {
             continue;

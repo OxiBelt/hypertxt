@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 use super::condition::SAME_ORGANIZER_IN_ALL_COMPONENTS;
 use super::itip::{ALLOCATION, charge, charge_bytes, property_size};
-use super::key::{ENTRY, Key, Zones};
+use super::key::{ENTRY, Key, Zones, check_forms};
 use super::param::ScheduleAgent;
 use super::scheduler::{Limits, SchedulingError};
 use crate::caldav::EvalBudget;
@@ -139,10 +139,19 @@ pub struct SchedulingObject {
 /// - two `ATTENDEE`s of one address have different `SCHEDULE-AGENT`s
 ///   (§7.1, which names no precondition:
 ///   `CALDAV:valid-calendar-object-resource`);
-/// - two components name the same instance, even in two forms (a
-///   `RECURRENCE-ID` in UTC and one with a `TZID` at the same instant, RFC
-///   5545 §3.8.4.4) (`CALDAV:valid-calendar-object-resource`), or a
-///   `RECURRENCE-ID` cannot be read (`CALDAV:valid-calendar-data`).
+/// - two components name the same instance, even as written in two ways
+///   (a `RECURRENCE-ID` in UTC and one with a `TZID` at the same instant,
+///   RFC 5545 §3.8.4.4) (`CALDAV:valid-calendar-object-resource`), or a
+///   `RECURRENCE-ID` cannot be read (`CALDAV:valid-calendar-data`);
+/// - a `RECURRENCE-ID` is not of the value type of the master's
+///   `DTSTART`, or is a floating time when that is not, or the reverse
+///   (RFC 5545 §3.8.4.4 requires both); without a master, when the
+///   `RECURRENCE-ID`s differ so among themselves
+///   (`CALDAV:valid-calendar-object-resource`). An expansion takes values
+///   of different forms that name one instance (a floating time and one
+///   in UTC at the same reading) for one, so that an object with both
+///   could not be expanded; [`validate_object`](crate::caldav::validate_object)
+///   compares `RECURRENCE-ID`s as written only, and does not refuse it.
 ///
 /// The work is charged to `budget`: the zones and the `RECURRENCE-ID`s
 /// read, and the memory of the index, before it is made.
@@ -286,6 +295,7 @@ impl<'c> Object<'c> {
         if organizers != 0 && organizers != object.items.len() {
             return refuse(SAME_ORGANIZER_IN_ALL_COMPONENTS);
         }
+        check_forms(object.items.iter().map(|i| (i.component, i.key)), budget)?;
         Ok(object)
     }
 

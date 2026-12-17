@@ -58,11 +58,14 @@
 //! - a change of `DTSTART`, `DTEND`, `DURATION`, `DUE` or `RRULE`, an
 //!   `RDATE` added or an `EXDATE` taken away reschedules a component
 //!   (§3.2.8): the `PARTSTAT` of its `SERVER` attendees other than the
-//!   organizer goes back to `NEEDS-ACTION`. A new override reschedules
-//!   when its `DTSTART` names another instant than its `RECURRENCE-ID`
-//!   (as [instances match](#limits)). Rules are compared as written, not
-//!   expanded, so a rule changed only to drop instances counts as a
-//!   reschedule;
+//!   organizer goes back to `NEEDS-ACTION`. Times compare by the instant
+//!   (or day) they name, as [instances match](#limits), so a `DTSTART`
+//!   written in UTC rather than with its `TZID` at the same instant does
+//!   not reschedule, but for that of a rule, whose instances follow its
+//!   zone's clock; `DURATION`s compare by value. A new override
+//!   reschedules when its `DTSTART` names another instant than its
+//!   `RECURRENCE-ID`. Rules are compared as written, not expanded, so a
+//!   rule changed only to drop instances counts as a reschedule;
 //! - the `SEQUENCE` of a component goes up, if the client did not raise
 //!   it, when it is rescheduled, when its `RDATE`, `EXDATE` or `STATUS`
 //!   changes (RFC 5546 §2.1.4), or when it carries a `CANCEL` (§2.1.4:
@@ -77,6 +80,12 @@
 //! - the attendees sent a message get the `SCHEDULE-STATUS` of their
 //!   [`Delivery`], those with an unknown `SCHEDULE-FORCE-SEND` 2.3; the
 //!   others keep the server's value, or none, not the client's (§7.3);
+//! - an attendee not sent a `REQUEST` while the `SEQUENCE` of a component
+//!   of theirs goes up (as when the master cancels an instance for
+//!   another attendee, or for them: a `CANCEL` of instances leaves the
+//!   others as they were) gets [`SENT_SEQUENCE`], the revision they
+//!   hold, against which their replies are ordered; a `REQUEST` takes it
+//!   away, and the client's value is not kept;
 //! - `SCHEDULE-FORCE-SEND` is removed (§7.2).
 //!
 //! A `PARTSTAT` other than `NEEDS-ACTION` that the organizer gives a
@@ -90,6 +99,8 @@
 //! is `SERVER`, the organizer gets a `REPLY` (§3.2.2) with a component
 //! for each component whose owner's `PARTSTAT` changed (a new override
 //! compares with the master; a new object with `NEEDS-ACTION`), each
+//! override whose `PARTSTAT` is not the master's when that changed (the
+//! organizer's copy may give the instance the master's), each
 //! `EXDATE` value added (`DECLINED`, as in Appendix B.8), every component
 //! for `SCHEDULE-FORCE-SEND=REPLY`, and, on removal, unless
 //! `Schedule-Reply: F`, each component not already declined
@@ -110,7 +121,8 @@
 //! instance of the stored master (§3.2.2.1 item 11 allows overrides of
 //! instances, not new instances), and more than
 //! [`Limits::max_instances_per_change`] distinct `EXDATE` values added
-//! (counted as they are read); [`attendee_change_allowed`] checks the
+//! (counted as they are read) or overrides replied for a changed master;
+//! [`attendee_change_allowed`] checks the
 //! rest of §3.2.2.1 for a server that restricts attendees. An override
 //! that the client writes again with its `RECURRENCE-ID` in another form
 //! is the same override (it keeps the stored `SEQUENCE`), not a new one.
@@ -151,10 +163,12 @@
 //! owner as organizer. Messages are ordered as RFC 5546 §2.1.5 has it: a
 //! `REQUEST` or `CANCEL` with a lower `SEQUENCE` than the copy's
 //! component, or the same and an earlier `DTSTAMP`, is ignored, and so
-//! is the component of a `REPLY` with a lower `SEQUENCE` (the copy keeps
-//! no `DTSTAMP` of replies: those of one `SEQUENCE` apply in the order
-//! delivered). Messages are not checked against their originator: the
-//! caller delivers only those that its [`Scheduler`] made.
+//! is the component of a `REPLY` with a lower `SEQUENCE` than the
+//! revision that the attendee holds (the component's, or its
+//! [`SENT_SEQUENCE`] for them; the copy keeps no `DTSTAMP` of replies:
+//! those of one `SEQUENCE` apply in the order delivered). Messages are
+//! not checked against their originator: the caller delivers only those
+//! that its [`Scheduler`] made.
 //!
 //! # Limits
 //!
@@ -171,7 +185,15 @@
 //! reading, apart, and names no instance of a master; a `RECURRENCE-ID`
 //! that cannot be read is refused (`CALDAV:valid-calendar-data`), and two
 //! components that name one instance, in whatever forms, are refused
-//! (`CALDAV:valid-calendar-object-resource`). So an override, a reply,
+//! (`CALDAV:valid-calendar-object-resource`), and so is a `RECURRENCE-ID`
+//! not of the master's form: a `DATE` for a `DATE` `DTSTART`, a floating
+//! time for a floating one, UTC or a `TZID` otherwise (RFC 5545
+//! §3.8.4.4); without a master, all of one form. Within a form, the keys
+//! of two values agree with an expansion (which takes a floating time
+//! and one in UTC at the same reading for one instance), so the objects
+//! accepted, and those that a reply changes, can be expanded. Each
+//! `VTIMEZONE` is read on its own: one that cannot be read leaves its
+//! `TZID` unresolved, not the others. So an override, a reply,
 //! a decline, a `CANCEL` or the stamps of an attendee's change reach the
 //! component of the instance whatever form each copy writes it in, and
 //! the override that the server makes takes the master's form.
@@ -260,9 +282,9 @@ pub use header::{
 pub use object::{Addresses, Role, SchedulingObject, address_key, classify, same_address};
 pub use outbox::FreeBusyRequest;
 pub use param::{
-    ItipMethod, ItipStatus, SCHEDULE_AGENT, SCHEDULE_FORCE_SEND, SCHEDULE_STATUS, ScheduleAgent,
-    ScheduleForceSend, partstat, remove_parameter, set_parameter, set_schedule_status,
-    strip_schedule_parameters,
+    ItipMethod, ItipStatus, SCHEDULE_AGENT, SCHEDULE_FORCE_SEND, SCHEDULE_STATUS, SENT_SEQUENCE,
+    ScheduleAgent, ScheduleForceSend, partstat, remove_parameter, set_parameter,
+    set_schedule_status, strip_schedule_parameters,
 };
 pub use property::{CalendarUserType, ScheduleCalendarTransp};
 pub use response::{RecipientResponse, SCHEDULE_RESPONSE, ScheduleResponse};

@@ -2,16 +2,19 @@
 //! read once from a `RECURRENCE-ID`, `EXDATE` or `RDATE` value in the
 //! zones of its calendar, whatever form it is written in.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::btree_map::Entry;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::itip::{ALLOCATION, charge, charge_bytes, property_size, release, text_size};
 use super::scheduler::SchedulingError;
 use crate::caldav::EvalBudget;
+use crate::caldav::condition::{VALID_CALENDAR_DATA, VALID_CALENDAR_OBJECT_RESOURCE};
 use crate::icalendar::tz::{Converter, TzError};
 use crate::icalendar::{
     Component, Date, DateOrDateTime, DateOrPeriod, DateTime, LocalDateTime, Period, PeriodEnd,
-    Property, Timezones, Zone,
+    Property, TimeZone, Timezones, Zone, unescape_text,
 };
 
 /// What names an instance (RFC 5545 §3.8.4.4): a `DATE` its day, a
@@ -49,11 +52,60 @@ impl InstanceKey {
     }
 }
 
+/// The form of the values that name the instances of an object: a
+/// `RECURRENCE-ID` "MUST have the same value type as the `DTSTART`" of
+/// the master, and is a floating time "if and only if" that is (RFC 5545
+/// §3.8.4.4). Within one form, two values have the same
+/// [`InstanceKey`] exactly when an expansion
+/// ([`instances`](crate::icalendar::instances)) takes them for one
+/// instance: by day for dates, by instant for the others, a floating
+/// time read in UTC. (An expansion with a floating zone,
+/// [`Timezones::with_floating`], may also take two floating readings
+/// for one instant where the zone skips an hour; they are not refused
+/// here, as the zone is not known.) Across forms they do not agree (the
+/// expansion takes a floating time and a time in UTC at the same reading
+/// for one instance, and a date for the instance of a date-time on its
+/// day), so that an object whose values mix forms is refused
+/// ([`check_forms`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Form {
+    /// `DATE` values.
+    Date,
+    /// Floating `DATE-TIME` values.
+    Floating,
+    /// `DATE-TIME` values in UTC or with a `TZID`.
+    Fixed,
+}
+
+impl Form {
+    /// The form of `value`.
+    pub(super) fn of(value: &DateOrDateTime) -> Self {
+        match value {
+            DateOrDateTime::Date(_) => Self::Date,
+            DateOrDateTime::DateTime(at) if at.zone == Zone::Floating => Self::Floating,
+            DateOrDateTime::DateTime(_) => Self::Fixed,
+        }
+    }
+}
+
+impl InstanceKey {
+    /// The form of the value that the key was read from.
+    pub(super) fn form(self) -> Form {
+        match self {
+            Self::Day(_) => Form::Date,
+            Self::Floating(_) => Form::Floating,
+            Self::Instant(_) | Self::Unresolved(_) => Form::Fixed,
+        }
+    }
+}
+
 /// The recurrence key of a component: `None` for the master.
 pub(super) type Key = Option<InstanceKey>;
 
 /// The time zones of a calendar, its `VTIMEZONE`s read once, charged
-/// their bytes first (as steps and as memory).
+/// their bytes first (as steps and as memory). Each is read on its own:
+/// one that cannot be read (or a `TZID` that two of them define) leaves
+/// only its `TZID` unresolved ([`InstanceKey::Unresolved`]).
 #[derive(Debug, Default)]
 pub(super) struct Zones {
     zones: Timezones,
@@ -74,9 +126,30 @@ impl Zones {
             return Ok(Self::default());
         }
         budget.charge(bytes, bytes)?;
-        Ok(Self {
-            zones: Timezones::from_calendar(calendar).unwrap_or_default(),
-        })
+        // Each zone by its own `VTIMEZONE`: one that cannot be read, or a
+        // `TZID` that two define, leaves that `TZID` unresolved, not the
+        // others.
+        let mut found: BTreeMap<String, Option<TimeZone>> = BTreeMap::new();
+        for component in calendar.components_named("VTIMEZONE") {
+            let (tzid, zone) = match TimeZone::from_component(component) {
+                Ok(zone) => (String::from(zone.tzid()), Some(zone)),
+                Err(_) => match component.property("TZID") {
+                    Some(tzid) => (unescape_text(&tzid.value), None),
+                    None => continue,
+                },
+            };
+            match found.entry(tzid) {
+                Entry::Vacant(entry) => {
+                    entry.insert(zone);
+                }
+                Entry::Occupied(mut entry) => *entry.get_mut() = None,
+            }
+        }
+        let mut zones = Timezones::new();
+        for zone in found.into_values().flatten() {
+            zones.insert(zone);
+        }
+        Ok(Self { zones })
     }
 
     /// The zones.
@@ -339,38 +412,121 @@ pub(super) fn rdate_keys(
     })
 }
 
+/// The components other than `VTIMEZONE` of `calendar`, each with its
+/// position and recurrence key, checked as
+/// [`Object::index`](super::object::Object::index) checks them: a
+/// component with more than one `RECURRENCE-ID`, or one that cannot be
+/// read, is refused with `CALDAV:valid-calendar-data`; two components
+/// that name one instance (in whatever form), or values of different
+/// forms ([`check_forms`]), with `CALDAV:valid-calendar-object-resource`.
+/// The walks and the `RECURRENCE-ID`s read are charged first, and the
+/// memory of the entries.
+pub(super) fn keyed<'c>(
+    calendar: &'c Component,
+    zones: &Zones,
+    budget: &mut EvalBudget,
+) -> Result<Vec<(usize, &'c Component, Key)>, SchedulingError> {
+    let components = calendar
+        .components
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.name != "VTIMEZONE");
+    let read = components
+        .clone()
+        .map(|(_, c)| {
+            c.properties_named("RECURRENCE-ID")
+                .map(property_size)
+                .fold(c.properties.len(), usize::saturating_add)
+        })
+        .fold(calendar.components.len(), usize::saturating_add);
+    charge(budget, read)?;
+    let entries = components.clone().count();
+    let entry = size_of::<(usize, &Component, Key)>() + size_of::<Key>() + ENTRY;
+    charge_bytes(budget, entries.saturating_mul(entry))?;
+    let mut out = Vec::with_capacity(entries);
+    let mut seen = BTreeSet::new();
+    let mut reader = zones.reader(budget);
+    let mut refused = None;
+    for (at, component) in components {
+        let mut ids = component.properties_named("RECURRENCE-ID");
+        let key = match (ids.next(), ids.next()) {
+            (None, _) => None,
+            (Some(id), None) => match reader.key_of(id)? {
+                Some(key) => Some(key),
+                None => {
+                    refused = Some(VALID_CALENDAR_DATA);
+                    break;
+                }
+            },
+            (Some(_), Some(_)) => {
+                refused = Some(VALID_CALENDAR_DATA);
+                break;
+            }
+        };
+        if !seen.insert(key) {
+            refused = Some(VALID_CALENDAR_OBJECT_RESOURCE);
+            break;
+        }
+        out.push((at, component, key));
+    }
+    reader.done(budget)?;
+    if let Some(name) = refused {
+        return Err(SchedulingError::Precondition(name));
+    }
+    check_forms(out.iter().map(|e| (e.1, e.2)), budget)?;
+    Ok(out)
+}
+
+/// Refuses with `CALDAV:valid-calendar-object-resource` the components
+/// `items` (each with its recurrence key) of an object whose
+/// `RECURRENCE-ID`s are not all of the [`Form`] of the master's
+/// `DTSTART` (or `DUE`, without one), or, without a master (or a start
+/// that can be read), not all of one form (RFC 5545 §3.8.4.4). Two
+/// components that an expansion would take for one instance then have
+/// one key, which the callers refuse. The master's start is charged its
+/// bytes, and the walk of its properties.
+pub(super) fn check_forms<'c>(
+    items: impl Iterator<Item = (&'c Component, Key)> + Clone,
+    budget: &mut EvalBudget,
+) -> Result<(), SchedulingError> {
+    let mut form = match items.clone().find(|(_, key)| key.is_none()) {
+        Some((master, _)) => {
+            let start = master
+                .property("DTSTART")
+                .or_else(|| master.property("DUE"));
+            charge(
+                budget,
+                start
+                    .map_or(0, property_size)
+                    .saturating_add(master.properties.len()),
+            )?;
+            start
+                .and_then(|p| p.date_or_date_time().ok())
+                .map(|v| Form::of(&v))
+        }
+        None => None,
+    };
+    for key in items.filter_map(|(_, key)| key) {
+        if *form.get_or_insert(key.form()) != key.form() {
+            return Err(SchedulingError::Precondition(
+                VALID_CALENDAR_OBJECT_RESOURCE,
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The components other than `VTIMEZONE` of `calendar`, by recurrence
-/// key; a `RECURRENCE-ID` that cannot be read keys none. Each entry is
-/// charged its memory, and the reading of the `RECURRENCE-ID`s their
-/// bytes.
+/// key, refused as [`keyed`] refuses them, and charged as it says.
 pub(super) fn by_key<'c>(
     calendar: &'c Component,
     zones: &Zones,
     budget: &mut EvalBudget,
 ) -> Result<BTreeMap<Key, &'c Component>, SchedulingError> {
-    let components = calendar.components.iter().filter(|c| c.name != "VTIMEZONE");
-    let ids = components
-        .clone()
-        .filter_map(|c| c.property("RECURRENCE-ID"))
-        .map(property_size)
-        .fold(0, usize::saturating_add);
-    charge(budget, calendar.components.len().saturating_add(ids))?;
-    let entries = components.clone().count();
-    charge_bytes(budget, entries.saturating_mul(ENTRY))?;
-    let mut out = BTreeMap::new();
-    let mut reader = zones.reader(budget);
-    for component in components {
-        let key = match component.property("RECURRENCE-ID") {
-            None => None,
-            Some(id) => match reader.key_of(id)? {
-                Some(key) => Some(key),
-                None => continue,
-            },
-        };
-        out.entry(key).or_insert(component);
-    }
-    reader.done(budget)?;
-    Ok(out)
+    Ok(keyed(calendar, zones, budget)?
+        .into_iter()
+        .map(|(_, component, key)| (key, component))
+        .collect())
 }
 
 /// About the memory of an entry of a small ordered map, besides what its

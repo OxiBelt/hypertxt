@@ -15,6 +15,7 @@ use crate::webdav::{ComplianceClass, parse_dav};
 mod bounds;
 mod convergence;
 mod flows;
+mod random_flows;
 mod zones;
 
 pub(super) fn parse(text: &str) -> Component {

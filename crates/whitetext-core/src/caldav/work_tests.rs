@@ -301,3 +301,19 @@ fn the_spread_of_a_zone_is_charged() {
     // The bytes of the property read, and those of the lookup.
     assert!(steps > 2 * tzid.len(), "{steps}");
 }
+
+#[cfg(feature = "caldav-scheduling")]
+#[test]
+fn a_spent_budget_gets_nothing_back() {
+    let mut budget = EvalBudget::DEFAULT.with_output(100);
+    budget.charge(1, 60).unwrap();
+    budget.release(60);
+    assert_eq!(budget.remaining_output(), 100);
+    // A charge past the budget spends it, and what was held is not given
+    // back after.
+    budget.charge(1, 60).unwrap();
+    assert_eq!(budget.charge(1, 1000), Err(EvalError::Exhausted));
+    budget.release(60);
+    assert_eq!(budget.remaining_output(), 0);
+    assert_eq!(budget.remaining().max_steps, 0);
+}

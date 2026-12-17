@@ -225,10 +225,14 @@ impl EvalBudget {
     /// Gives back `output` bytes that a [`charge`](Self::charge) took
     /// for memory that is freed again, such as the keys and texts that
     /// implicit scheduling compares, so that the output bytes bound what
-    /// is held at once. The sum saturates at `usize::MAX`.
+    /// is held at once. The sum saturates at `usize::MAX`. Once the steps
+    /// are spent (as a failed charge spends them), nothing is given back:
+    /// what failed stays failed.
     #[cfg(feature = "caldav-scheduling")]
     pub(crate) fn release(&mut self, output: usize) {
-        self.output = self.output.saturating_add(output);
+        if self.steps != 0 {
+            self.output = self.output.saturating_add(output);
+        }
     }
 
     /// Charges `instances` instances, such as those that implicit

@@ -282,3 +282,63 @@ fn organizer_overrides_in_utc_are_not_moves() {
     assert_eq!(bernard.parameter_value("PARTSTAT"), Some("NEEDS-ACTION"));
     assert_eq!(stored.property("SEQUENCE").unwrap().value, "5");
 }
+
+/// The `PARTSTAT` of Bernard in the component at `at` of `calendar`.
+fn bernard(calendar: &Component, at: usize) -> Option<&str> {
+    calendar.components[at]
+        .properties_named("ATTENDEE")
+        .find(|p| p.value == BERNARD)
+        .and_then(|p| p.parameter_value("PARTSTAT"))
+}
+
+#[test]
+fn times_written_again_in_another_form_do_not_reschedule() {
+    // An override whose DTSTART is written in UTC rather than with its
+    // TZID, at the same instant: not rescheduled, nor raised.
+    let zoned = instance(
+        ":20090602T190000Z",
+        ";TZID=America/Montreal:20090602T160000",
+        "ACCEPTED",
+    );
+    let old = object(&b7_master(""), &zoned);
+    let in_utc_start = zoned.replace(
+        "DTSTART;TZID=America/Montreal:20090602T160000",
+        "DTSTART:20090602T200000Z",
+    );
+    let outcome = put(CYRUS, &old, &object(&b7_master(""), &in_utc_start)).unwrap();
+    let stored = written(&outcome);
+    assert_eq!(bernard(stored, 2), Some("ACCEPTED"));
+    assert_eq!(
+        stored.components[2].property("SEQUENCE").unwrap().value,
+        "0"
+    );
+    // A DURATION written otherwise, the same length, neither.
+    let minutes = in_utc_start.replace("DURATION:PT1H", "DURATION:PT60M");
+    let outcome = put(CYRUS, &old, &object(&b7_master(""), &minutes)).unwrap();
+    assert_eq!(bernard(written(&outcome), 2), Some("ACCEPTED"));
+    // The start of a rule moved to UTC at the same instant reschedules:
+    // its instances follow UTC, not the clock of Montreal.
+    let old = object(&b7_master(""), "");
+    let outcome = put(CYRUS, &old, &object(&in_utc(b7_master("")), "")).unwrap();
+    assert_eq!(bernard(written(&outcome), 1), Some("NEEDS-ACTION"));
+}
+
+#[test]
+fn a_bad_time_zone_leaves_the_others() {
+    // A VTIMEZONE that cannot be read (no observance) leaves its TZID
+    // unresolved, and Montreal as it was: the override in UTC still names
+    // the instance of the master with a TZID.
+    let broken = "BEGIN:VTIMEZONE\r\nTZID:Broken\r\nEND:VTIMEZONE\r\n";
+    let object = |rest: &str| {
+        parse(&calendar(&alloc::format!(
+            "{broken}{MONTREAL}{}{rest}",
+            b7_master("")
+        )))
+    };
+    let old = object("");
+    let utc_id = instance(":20090602T190000Z", ":20090602T190000Z", "DECLINED");
+    let outcome = put(BERNARD, &old, &object(&utc_id)).unwrap();
+    assert_eq!(outcome.messages[0].method, ItipMethod::Reply);
+    let reply = &outcome.messages[0].calendar;
+    assert_eq!(reply.components_named("VEVENT").count(), 1);
+}

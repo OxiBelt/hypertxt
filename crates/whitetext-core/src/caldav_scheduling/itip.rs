@@ -7,21 +7,17 @@ use alloc::vec::Vec;
 
 use super::key::{Zones, instance_keys, rdate_keys};
 use super::object::Addresses;
-use super::param::{ItipMethod, strip_schedule_parameters};
+use super::param::{ItipMethod, SENT_SEQUENCE, strip_schedule_parameters};
 use super::scheduler::SchedulingError;
 use crate::caldav::EvalBudget;
 use crate::icalendar::{
-    Component, DateOrDateTime, DateTime, LocalDateTime, Parameter, Property, Zone,
+    Component, DateOrDateTime, DateTime, Duration, LocalDateTime, Parameter, Property, Zone,
 };
 
 /// The properties that comparisons leave out: those a server or client
 /// stamps (`DTSTAMP`, `LAST-MODIFIED`, `CREATED`) and `SEQUENCE`, which the
 /// server raises itself.
 const STAMPS: [&str; 4] = ["DTSTAMP", "LAST-MODIFIED", "CREATED", "SEQUENCE"];
-
-/// The properties whose change reschedules a component (RFC 6638 §3.2.8),
-/// besides `RRULE`, `RDATE` and `EXDATE`.
-const TIMES: [&str; 4] = ["DTSTART", "DTEND", "DURATION", "DUE"];
 
 /// What a comparison of components leaves out.
 #[derive(Clone, Copy, Debug, Default)]
@@ -90,7 +86,11 @@ fn property_text(property: &Property, ignore_partstat: bool) -> String {
     let mut parameters: Vec<String> = property
         .parameters
         .iter()
-        .filter(|p| !p.name.starts_with("SCHEDULE-") && !(ignore_partstat && p.name == "PARTSTAT"))
+        .filter(|p| {
+            !p.name.starts_with("SCHEDULE-")
+                && !p.name.eq_ignore_ascii_case(SENT_SEQUENCE)
+                && !(ignore_partstat && p.name == "PARTSTAT")
+        })
         .map(|p| {
             let mut text = p.name.to_ascii_uppercase();
             text.push('=');
@@ -206,12 +206,12 @@ const DATED: [&str; 8] = [
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct DateChange {
     /// The change reschedules the component (RFC 6638 §3.2.8): a change
-    /// of `DTSTART`, `DTEND`, `DURATION`, `DUE` or `RRULE` (as written),
+    /// of `DTSTART`, `DTEND`, `DURATION`, `DUE` or `RRULE` ([`moved`]),
     /// an `RDATE` value added, or an `EXDATE` value taken away. A changed
     /// rule that only drops instances counts, as telling that apart takes
-    /// an expansion. `RDATE` and `EXDATE` values compare by the instance
-    /// they name ([`InstanceKey`](super::key::InstanceKey)), not as
-    /// written.
+    /// an expansion. Times, `RDATE` and `EXDATE` values compare by the
+    /// instant or day they name
+    /// ([`InstanceKey`](super::key::InstanceKey)), not as written.
     pub(super) rescheduled: bool,
     /// The change raises the `SEQUENCE` (RFC 5546 §2.1.4): one that
     /// reschedules, any change of `RDATE` or `EXDATE`, or of `STATUS`.
@@ -252,10 +252,7 @@ pub(super) fn date_change(
     let old_rd = rdate_keys(old, old_zones, budget)?;
     let new_rd = rdate_keys(new, new_zones, budget)?;
     let exdates_kept = old_ex.is_subset(&new_ex);
-    let rescheduled = TIMES
-        .iter()
-        .chain(&["RRULE"])
-        .any(|name| texts(old, name) != texts(new, name))
+    let rescheduled = moved(old, old_zones, new, new_zones, budget)?
         || !new_rd.is_subset(&old_rd)
         || !exdates_kept;
     let same_exdates = old_ex == new_ex;
@@ -275,6 +272,68 @@ pub(super) fn date_change(
         same_exdates,
         exdates_kept,
     })
+}
+
+/// Whether the times or the rule of `old` (in `old_zones`) changed in
+/// `new` (in `new_zones`): `RRULE` as written; `DTSTART`, `DTEND` and
+/// `DUE` by the instant (or day) they name ([`InstanceKey`]), in the
+/// same zone too for a `DTSTART` with a rule, which repeats on its zone's
+/// clock; `DURATION` by value. A value that cannot be read compares as
+/// written. The conversions are charged; the bytes read were.
+///
+/// [`InstanceKey`]: super::key::InstanceKey
+fn moved(
+    old: &Component,
+    old_zones: &Zones,
+    new: &Component,
+    new_zones: &Zones,
+    budget: &mut EvalBudget,
+) -> Result<bool, SchedulingError> {
+    if texts(old, "RRULE") != texts(new, "RRULE") {
+        return Ok(true);
+    }
+    let ruled = old.property("RRULE").is_some();
+    if !durations(old).eq(durations(new)) {
+        return Ok(true);
+    }
+    let mut a = old_zones.reader(budget);
+    let mut b = new_zones.reader(budget);
+    let mut moved = false;
+    for name in ["DTSTART", "DTEND", "DUE"] {
+        let (mut x, mut y) = (old.properties_named(name), new.properties_named(name));
+        while !moved {
+            let (p, q) = match (x.next(), y.next()) {
+                (None, None) => break,
+                (Some(p), Some(q)) => (p, q),
+                _ => {
+                    moved = true;
+                    break;
+                }
+            };
+            moved = match (p.date_or_date_time(), q.date_or_date_time()) {
+                (Ok(v), Ok(w)) => {
+                    let zoned = |v: &DateOrDateTime| match v {
+                        DateOrDateTime::DateTime(at) => Some(at.zone.clone()),
+                        DateOrDateTime::Date(_) => None,
+                    };
+                    a.key(&v)? != b.key(&w)?
+                        || (ruled && name == "DTSTART" && zoned(&v) != zoned(&w))
+                }
+                _ => property_text(p, false) != property_text(q, false),
+            };
+        }
+    }
+    a.done(budget)?;
+    b.done(budget)?;
+    Ok(moved)
+}
+
+/// The `DURATION`s of `component` by value, or as written when one
+/// cannot be read.
+fn durations(component: &Component) -> impl Iterator<Item = Result<Duration, &str>> {
+    component
+        .properties_named("DURATION")
+        .map(|p| p.duration().map_err(|_| p.value.trim()))
 }
 
 /// The `SEQUENCE` of a component, 0 without one or for one that is not a
