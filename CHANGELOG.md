@@ -14,7 +14,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
   clean (`FINAL_DATA`) and abrupt (TCP RST, `CONNECT_ERROR`) closures and
   `relay`s to a TCP connection, and `server::TcpProxy` serves CONNECT-TCP
   requests as a TCP proxy with destination filtering, address racing, a
-  connect timeout, 100 (Continue) and `Proxy-Status`;
+  connect timeout, 100 (Continue) (`send_continue` turns it off for
+  gateways that take it for the final response) and `Proxy-Status`;
   `ErrorKind::TcpStream`. The HTTP/2 client and server now reset a stream
   with `CONNECT_ERROR` when a tunnel body fails that way, and tunnels over
   an HTTP/1.1 TCP connection keep access to the socket so that they can
