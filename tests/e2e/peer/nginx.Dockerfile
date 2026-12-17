@@ -2,7 +2,7 @@
 # over TLS (ALPN), and a WebSocket proxy to the whitetext-e2e server. The
 # ports are the `nginx` suite's in tests/e2e/e2e.py; the test PKI is
 # mounted at /pki at run time.
-FROM nginx:1.30-alpine@sha256:f0727776f9401cbf050049551a438f4a5343b007220b14c9432af54a0bb9a849
+FROM nginx:1.31-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 COPY nginx.conf /etc/nginx/whitetext-e2e.conf
 COPY nginx-dav.conf /etc/nginx/whitetext-e2e-dav.conf
 # The WebDAV tree; the workers run as `nginx`, the default user of the build.

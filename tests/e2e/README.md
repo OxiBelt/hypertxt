@@ -19,7 +19,7 @@ jobs; their CI coverage is the unit test matrix of the
 
 | Suite | Server | Protocols |
 |---|---|---|
-| `nginx` | nginx 1.30 | `http1`, `h2c`, `http1-tls`, `h2`, `ws` |
+| `nginx` | nginx 1.31 | `http1`, `h2c`, `http1-tls`, `h2`, `ws` |
 | `httpd` | Apache httpd 2.4 | `http1`, `h2c`, `h2c-upgrade`, `http1-tls`, `h2`, `ws`, `ws-h2c` |
 
 The protocols are HTTP/1.1 over TCP (`http1`), h2c with prior knowledge
