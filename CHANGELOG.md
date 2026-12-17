@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- Docker end-to-end tests: the whitetext WebDAV server runs a new
+  `extensions` profile with curl and `whitetext-e2e dav-client`: `OPTIONS`
+  with `extended-mkcol`, extended `MKCOL`, quota properties, `POST` with
+  `Slug`, a `DAV:expand-property` `REPORT`, a `DAV:basicsearch` `SEARCH`
+  and `PROPPATCH` with `Prefer: return=minimal`.
 - `whitetext` (`webdav-search`): `webdav::FileSystem` answers `SEARCH`
   with `DAV:basicsearch` over its tree and the query schema of the
   grammar (RFC 5323), and advertises it in `DASL` and

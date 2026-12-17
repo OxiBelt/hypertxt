@@ -198,7 +198,7 @@ idempotence of the methods).
 | Access control | RFC 3744 | Done (sans-I/O, client) |
 | Versioning | RFC 3253 | Done (sans-I/O, client) |
 | Client and server | `webdav::DavClient` and `webdav::FileSystem` for the extensions | Client done; server done for reports, preferences, extended `MKCOL`, quotas, `POST` and `SEARCH` (ordering, redirect references, access control and versioning need state the file system server does not keep) |
-| Fuzzing and end-to-end tests | Fuzz targets for the new bodies and fields, Docker scenarios | Planned |
+| Fuzzing and end-to-end tests | Fuzz targets for the new bodies and fields, Docker scenarios | Done: `webdav_ext_xml`, `webdav_ext_fields` and `webdav_ext_eval`; the Docker matrix runs the `extensions` WebDAV profile (extended `MKCOL`, quotas, `POST`, `REPORT`, `SEARCH`, `Prefer`) against `webdav::FileSystem` with curl and `DavClient` |
 
 ## HTTP/3
 
