@@ -185,7 +185,7 @@ obsoletes RFC 6265, RFC 2965 and RFC 2109
 |---|---|---|
 | Cookie fields | RFC 6265bis: `Set-Cookie` parsing and serialization, `cookie-date`, the `Cookie` field, `cookie` module (sans-I/O) | Sans-I/O done |
 | Cookie store | RFC 6265bis: the storage and retrieval models, `cookie::Jar` (sans-I/O) | Sans-I/O done |
-| Cookies in the client | RFC 6265bis: a cookie jar for `Client` | Planned |
+| Cookies in the client | RFC 6265bis: `client::CookieJar` and `Builder::cookie_jar` store and send cookies over HTTP/1.1, `h2c` and WebSocket handshakes; servers use the sans-I/O `SetCookie` and `request_cookies` | Done |
 | Legacy cookies | RFC 2965 (`Set-Cookie2`, `Cookie2`) and RFC 2109 are obsolete: not supported | Done |
 
 ## HTTP/3

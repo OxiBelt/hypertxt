@@ -110,6 +110,10 @@ impl Client {
         let handshake = ClientHandshake::http1(key_nonce()?).with_protocols(protocols)?;
         let conn = client_connection(options.config)?;
         handshake.apply(&mut head);
+        #[cfg(feature = "cookie")]
+        self.add_cookies(&mut head);
+        #[cfg(feature = "cookie")]
+        let cookie_target = self.cookie_target(&head);
         let key = self.prepare(&mut head, &Body::empty())?;
         // Held until the handshake succeeded or failed.
         let (mut pooled, _connecting) = self.connect_websocket(&key).await?;
@@ -135,6 +139,8 @@ impl Client {
                 },
             }
         };
+        #[cfg(feature = "cookie")]
+        self.store_cookies(cookie_target.as_ref(), &response);
         let protocol = handshake.check(&response)?;
         let upgraded = pooled
             .conn

@@ -92,6 +92,8 @@ mod cache;
 mod capsule;
 #[cfg(feature = "connect-udp")]
 mod connect_udp;
+#[cfg(feature = "cookie")]
+mod cookie;
 #[cfg(feature = "digest-auth")]
 mod digest;
 mod exchange;
@@ -140,6 +142,8 @@ pub use basic::BasicAuthenticator;
 pub use bearer::BearerAuthenticator;
 #[cfg(feature = "cache")]
 pub use cache::MemoryCache;
+#[cfg(feature = "cookie")]
+pub use cookie::CookieJar;
 #[cfg(feature = "digest-auth")]
 pub use digest::DigestAuthenticator;
 #[cfg(feature = "mutual")]
@@ -231,6 +235,9 @@ struct Config {
     /// How many origins the cache of alternative services holds.
     #[cfg(feature = "alt-svc")]
     alt_svc_origins: usize,
+    /// Stores the cookies of responses and adds them to requests.
+    #[cfg(feature = "cookie")]
+    cookie_jar: Option<CookieJar>,
 }
 
 impl Default for Config {
@@ -256,6 +263,8 @@ impl Default for Config {
             cache: None,
             #[cfg(feature = "alt-svc")]
             alt_svc_origins: 256,
+            #[cfg(feature = "cookie")]
+            cookie_jar: None,
         }
     }
 }
@@ -382,6 +391,19 @@ impl Builder {
     #[cfg(feature = "auth")]
     pub fn authenticator(mut self, authenticator: impl Authenticator + 'static) -> Self {
         self.config.authenticator = Some(auth::Shared(Arc::new(authenticator)));
+        self
+    }
+
+    /// Keeps cookies in `jar` (draft-ietf-httpbis-rfc6265bis-22): the
+    /// cookies that responses set, interim ones excepted, are stored, and
+    /// each request that has no `Cookie` field gets one with the jar's
+    /// cookies for its target. Each redirect hop and each attempt after a
+    /// challenge stores and gets cookies on its own; responses from the
+    /// cache set none. WebSocket handshakes use the jar too; tunnels
+    /// (`open_tunnel`, `connect_udp`) and binary requests do not.
+    #[cfg(feature = "cookie")]
+    pub fn cookie_jar(mut self, jar: CookieJar) -> Self {
+        self.config.cookie_jar = Some(jar);
         self
     }
 
@@ -585,6 +607,14 @@ impl Client {
         request: Request<Body>,
         on_informational: Option<&OnInformational>,
     ) -> Result<(Response<Body>, Source), Error> {
+        // Cookies go in before the cache looks at the request, since a
+        // stored response may vary on them.
+        #[cfg(feature = "cookie")]
+        let request = {
+            let (mut head, body) = request.into_parts();
+            self.add_cookies(&mut head);
+            Request::new(head, body)
+        };
         #[cfg(feature = "cache")]
         if let Some(cache) = &self.inner.config.cache {
             return cache::send(self, cache, request, on_informational).await;
@@ -601,8 +631,14 @@ impl Client {
         on_informational: Option<&OnInformational>,
     ) -> Result<Response<Body>, Error> {
         let (mut head, body) = request.into_parts();
+        #[cfg(feature = "cookie")]
+        let cookie_target = self.cookie_target(&head);
         let key = self.prepare(&mut head, &body)?;
         let response = self.dispatch(&key, head, body, on_informational).await;
+        #[cfg(feature = "cookie")]
+        if let Ok(response) = &response {
+            self.store_cookies(cookie_target.as_ref(), &response.head);
+        }
         #[cfg(feature = "alt-svc")]
         if let Ok(response) = &response {
             self.inner

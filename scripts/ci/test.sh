@@ -32,6 +32,7 @@ run -p whitetext --no-default-features --features h1,capsule --locked
 run -p whitetext --no-default-features --features h1,connect-udp --locked
 run -p whitetext --no-default-features --features h1,connect-ip --locked
 run -p whitetext --no-default-features --features h1,bhttp --locked
+run -p whitetext --no-default-features --features h1,cookie --locked
 run -p whitetext --no-default-features --features h1,basic --locked
 run -p whitetext --no-default-features --features h1,bearer --locked
 run -p whitetext --no-default-features --features h1,digest-auth,rustcrypto --locked
