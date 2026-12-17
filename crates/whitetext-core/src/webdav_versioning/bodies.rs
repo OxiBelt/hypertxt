@@ -12,7 +12,7 @@ use crate::webdav::xml::{Element, Limits, Name, Node};
 
 /// Reads `body` as `DAV:<root>`, or `None` for an empty body, which every
 /// method with an optional body allows.
-fn optional_root(
+pub(super) fn optional_root(
     body: &[u8],
     limits: &Limits,
     root: &'static str,

@@ -279,6 +279,61 @@ impl VersionHistory {
     }
 }
 
+/// How a merge source relates to the version of a merge target (RFC
+/// 3253 §11.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MergeKind {
+    /// The source is the target's version or one of its ancestors: the
+    /// target stays as it is (`DAV:ancestor-version`).
+    Ancestor,
+    /// The source descends from the target's version: a checked-in target
+    /// is updated to it (`DAV:descendant-version`).
+    Descendant,
+    /// Neither: the target is checked out and the source goes into its
+    /// `DAV:merge-set` or `DAV:auto-merge-set`
+    /// (`DAV:checked-out-for-merge`, `DAV:update-merge-set`), with this
+    /// nearest common ancestor for `DAV:conflict-preview`.
+    Conflict(Option<String>),
+}
+
+impl VersionHistory {
+    /// How merging `source` into a target at `target` goes.
+    pub fn merge_kind(&self, target: &str, source: &str) -> MergeKind {
+        if self.is_ancestor(source, target) {
+            MergeKind::Ancestor
+        } else if self.is_ancestor(target, source) {
+            MergeKind::Descendant
+        } else {
+            MergeKind::Conflict(self.common_ancestor(target, source).map(String::from))
+        }
+    }
+
+    /// A nearest common ancestor of `a` and `b`: the most recently
+    /// created version that is an ancestor of both (or one of them).
+    pub fn common_ancestor(&self, a: &str, b: &str) -> Option<&str> {
+        self.versions
+            .iter()
+            .rev()
+            .map(|v| v.name.as_str())
+            .find(|v| self.is_ancestor(v, a) && self.is_ancestor(v, b))
+    }
+
+    /// The versions of `selected` that have no descendant in `selected`:
+    /// the latest versions an activity selects (§13.6, §13.12).
+    pub fn latest_in<'h>(&'h self, selected: &[String]) -> Vec<&'h str> {
+        self.versions
+            .iter()
+            .map(|v| v.name.as_str())
+            .filter(|v| selected.iter().any(|s| s == v))
+            .filter(|v| {
+                !selected.iter().any(|other| {
+                    other != v && self.get(other).is_some() && self.is_ancestor(v, other)
+                })
+            })
+            .collect()
+    }
+}
+
 fn entry(name: String, predecessors: Vec<String>, forks: Forks) -> VersionEntry {
     VersionEntry {
         name,

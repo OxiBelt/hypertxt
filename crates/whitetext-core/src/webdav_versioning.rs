@@ -1,5 +1,4 @@
-//! WebDAV versioning (RFC 3253, DeltaV), without I/O: the basic
-//! versioning packages.
+//! WebDAV versioning (RFC 3253, DeltaV), without I/O.
 //!
 //! A versionable resource put under version control (`VERSION-CONTROL`)
 //! gets a version history with a first version; the version-controlled
@@ -22,6 +21,15 @@
 //! `UNCHECKOUT`, `UPDATE` and `LABEL` carry `Cache-Control: no-cache`, and
 //! a response to a cacheable request with a `Label` field carries
 //! `Vary: Label` (§8.3).
+//!
+//! The advanced packages (§10–§14) add the `MERGE` body ([`Merge`]) and
+//! [`VersionHistory::merge_kind`], which says what a merge does to each
+//! target; `BASELINE-CONTROL` ([`BaselineControl`]); the bodies of
+//! `MKWORKSPACE` and `MKACTIVITY`; the `DAV:merge-preview`,
+//! `DAV:compare-baseline` and `DAV:latest-activity-version` reports
+//! ([`VersionHistory::latest_in`] finds the latest versions an activity
+//! selects); and the properties of workspaces, baselines, activities and
+//! version-controlled collections.
 
 use alloc::string::String;
 
@@ -29,15 +37,17 @@ use crate::uri::percent;
 use crate::webdav::InvalidValue;
 use crate::webdav::xml::Name;
 
+mod advanced;
 mod bodies;
 mod history;
 mod props;
 
+pub use advanced::*;
 pub use bodies::{
     ActivitySet, Checkin, Checkout, LabelOp, LabelRequest, LocateByHistory, OptionsRequest,
     OptionsResponse, Update, UpdateSource, VersionControl, VersionTree,
 };
-pub use history::{CheckState, Forks, VersionEntry, VersionHistory};
+pub use history::{CheckState, Forks, MergeKind, VersionEntry, VersionHistory};
 pub use props::{
     AutoPlan, AutoVersion, Fork, SupportedLivePropertySet, SupportedMethodSet, href_property,
     href_set_property, parse_href_property,
@@ -124,8 +134,8 @@ pub const VERSION_TREE: Name = Name::dav("version-tree");
 /// `DAV:locate-by-history` report (§5.4).
 pub const LOCATE_BY_HISTORY: Name = Name::dav("locate-by-history");
 
-/// Preconditions and postconditions of the basic versioning packages
-/// (RFC 3253 §1.6), for `DAV:error` bodies.
+/// Preconditions and postconditions of RFC 3253 (§1.6), for `DAV:error`
+/// bodies.
 pub mod condition {
     use crate::webdav::xml::Name;
 
@@ -249,6 +259,147 @@ pub mod condition {
     pub const AUTO_UPDATE: Name = Name::dav("auto-update");
     /// `DAV:delete-working-resource` (§9.4).
     pub const DELETE_WORKING_RESOURCE: Name = Name::dav("delete-working-resource");
+    /// `DAV:cannot-rename-working-resource` (§9.7).
+    pub const CANNOT_RENAME_WORKING_RESOURCE: Name = Name::dav("cannot-rename-working-resource");
+    /// `DAV:update-auto-update` (§9.7).
+    pub const UPDATE_AUTO_UPDATE: Name = Name::dav("update-auto-update");
+    /// `DAV:resource-must-be-null` (§6.3, §13.5).
+    pub const RESOURCE_MUST_BE_NULL: Name = Name::dav("resource-must-be-null");
+    /// `DAV:workspace-location-ok` (§6.3).
+    pub const WORKSPACE_LOCATION_OK: Name = Name::dav("workspace-location-ok");
+    /// `DAV:initialize-workspace` (§6.3).
+    pub const INITIALIZE_WORKSPACE: Name = Name::dav("initialize-workspace");
+    /// `DAV:delete-workspace-members` (§6.5).
+    pub const DELETE_WORKSPACE_MEMBERS: Name = Name::dav("delete-workspace-members");
+    /// `DAV:workspace-member-moved` (§6.6).
+    pub const WORKSPACE_MEMBER_MOVED: Name = Name::dav("workspace-member-moved");
+    /// `DAV:workspace-moved` (§6.6).
+    pub const WORKSPACE_MOVED: Name = Name::dav("workspace-moved");
+    /// `DAV:cannot-add-to-existing-history` (§6.7).
+    pub const CANNOT_ADD_TO_EXISTING_HISTORY: Name = Name::dav("cannot-add-to-existing-history");
+    /// `DAV:must-be-version` (§6.7).
+    pub const MUST_BE_VERSION: Name = Name::dav("must-be-version");
+    /// `DAV:one-version-controlled-resource-per-history-per-workspace` (§6.7).
+    pub const ONE_VERSION_CONTROLLED_RESOURCE_PER_HISTORY_PER_WORKSPACE: Name =
+        Name::dav("one-version-controlled-resource-per-history-per-workspace");
+    /// `DAV:new-version-controlled-resource` (§6.7).
+    pub const NEW_VERSION_CONTROLLED_RESOURCE: Name = Name::dav("new-version-controlled-resource");
+    /// `DAV:cannot-merge-checked-out-resource` (§11.2).
+    pub const CANNOT_MERGE_CHECKED_OUT_RESOURCE: Name =
+        Name::dav("cannot-merge-checked-out-resource");
+    /// `DAV:checkout-not-allowed` (§11.2).
+    pub const CHECKOUT_NOT_ALLOWED: Name = Name::dav("checkout-not-allowed");
+    /// `DAV:ancestor-version` (§11.2).
+    pub const ANCESTOR_VERSION: Name = Name::dav("ancestor-version");
+    /// `DAV:descendant-version` (§11.2).
+    pub const DESCENDANT_VERSION: Name = Name::dav("descendant-version");
+    /// `DAV:checked-out-for-merge` (§11.2).
+    pub const CHECKED_OUT_FOR_MERGE: Name = Name::dav("checked-out-for-merge");
+    /// `DAV:update-merge-set` (§11.2).
+    pub const UPDATE_MERGE_SET: Name = Name::dav("update-merge-set");
+    /// `DAV:delete-version-reference` (§11.5).
+    pub const DELETE_VERSION_REFERENCE: Name = Name::dav("delete-version-reference");
+    /// `DAV:merge-must-be-complete` (§11.6).
+    pub const MERGE_MUST_BE_COMPLETE: Name = Name::dav("merge-must-be-complete");
+    /// `DAV:version-controlled-configuration-must-not-exist` (§12.6).
+    pub const VERSION_CONTROLLED_CONFIGURATION_MUST_NOT_EXIST: Name =
+        Name::dav("version-controlled-configuration-must-not-exist");
+    /// `DAV:must-be-baseline` (§12.6, §12.7).
+    pub const MUST_BE_BASELINE: Name = Name::dav("must-be-baseline");
+    /// `DAV:must-have-no-version-controlled-members` (§12.6).
+    pub const MUST_HAVE_NO_VERSION_CONTROLLED_MEMBERS: Name =
+        Name::dav("must-have-no-version-controlled-members");
+    /// `DAV:create-version-controlled-configuration` (§12.6).
+    pub const CREATE_VERSION_CONTROLLED_CONFIGURATION: Name =
+        Name::dav("create-version-controlled-configuration");
+    /// `DAV:reference-version-controlled-configuration` (§12.6).
+    pub const REFERENCE_VERSION_CONTROLLED_CONFIGURATION: Name =
+        Name::dav("reference-version-controlled-configuration");
+    /// `DAV:select-existing-baseline` (§12.6).
+    pub const SELECT_EXISTING_BASELINE: Name = Name::dav("select-existing-baseline");
+    /// `DAV:create-new-baseline` (§12.6).
+    pub const CREATE_NEW_BASELINE: Name = Name::dav("create-new-baseline");
+    /// `DAV:baselines-from-same-history` (§12.7).
+    pub const BASELINES_FROM_SAME_HISTORY: Name = Name::dav("baselines-from-same-history");
+    /// `DAV:must-not-update-baseline-collection` (§12.11).
+    pub const MUST_NOT_UPDATE_BASELINE_COLLECTION: Name =
+        Name::dav("must-not-update-baseline-collection");
+    /// `DAV:no-checked-out-baseline-controlled-collection-members` (§12.12).
+    pub const NO_CHECKED_OUT_BASELINE_CONTROLLED_COLLECTION_MEMBERS: Name =
+        Name::dav("no-checked-out-baseline-controlled-collection-members");
+    /// `DAV:one-version-per-history-per-baseline` (§12.12).
+    pub const ONE_VERSION_PER_HISTORY_PER_BASELINE: Name =
+        Name::dav("one-version-per-history-per-baseline");
+    /// `DAV:cannot-modify-version-controlled-configuration` (§12.12).
+    pub const CANNOT_MODIFY_VERSION_CONTROLLED_CONFIGURATION: Name =
+        Name::dav("cannot-modify-version-controlled-configuration");
+    /// `DAV:create-baseline-collection` (§12.12).
+    pub const CREATE_BASELINE_COLLECTION: Name = Name::dav("create-baseline-collection");
+    /// `DAV:modify-configuration` (§12.12).
+    pub const MODIFY_CONFIGURATION: Name = Name::dav("modify-configuration");
+    /// `DAV:baseline-controlled-members-must-be-checked-in` (§12.13).
+    pub const BASELINE_CONTROLLED_MEMBERS_MUST_BE_CHECKED_IN: Name =
+        Name::dav("baseline-controlled-members-must-be-checked-in");
+    /// `DAV:set-baseline-controlled-collection-members` (§12.13).
+    pub const SET_BASELINE_CONTROLLED_COLLECTION_MEMBERS: Name =
+        Name::dav("set-baseline-controlled-collection-members");
+    /// `DAV:update-subbaselines` (§12.13).
+    pub const UPDATE_SUBBASELINES: Name = Name::dav("update-subbaselines");
+    /// `DAV:merge-baseline` (§12.14).
+    pub const MERGE_BASELINE: Name = Name::dav("merge-baseline");
+    /// `DAV:merge-subbaselines` (§12.14).
+    pub const MERGE_SUBBASELINES: Name = Name::dav("merge-subbaselines");
+    /// `DAV:activity-location-ok` (§13.5).
+    pub const ACTIVITY_LOCATION_OK: Name = Name::dav("activity-location-ok");
+    /// `DAV:initialize-activity` (§13.5).
+    pub const INITIALIZE_ACTIVITY: Name = Name::dav("initialize-activity");
+    /// `DAV:must-be-activity` (§13.6).
+    pub const MUST_BE_ACTIVITY: Name = Name::dav("must-be-activity");
+    /// `DAV:delete-activity-reference` (§13.8).
+    pub const DELETE_ACTIVITY_REFERENCE: Name = Name::dav("delete-activity-reference");
+    /// `DAV:update-checked-out-reference` (§13.9).
+    pub const UPDATE_CHECKED_OUT_REFERENCE: Name = Name::dav("update-checked-out-reference");
+    /// `DAV:update-activity-reference` (§13.9).
+    pub const UPDATE_ACTIVITY_REFERENCE: Name = Name::dav("update-activity-reference");
+    /// `DAV:update-workspace-reference` (§13.9).
+    pub const UPDATE_WORKSPACE_REFERENCE: Name = Name::dav("update-workspace-reference");
+    /// `DAV:one-checkout-per-activity-per-history` (§13.10).
+    pub const ONE_CHECKOUT_PER_ACTIVITY_PER_HISTORY: Name =
+        Name::dav("one-checkout-per-activity-per-history");
+    /// `DAV:linear-activity` (§13.10).
+    pub const LINEAR_ACTIVITY: Name = Name::dav("linear-activity");
+    /// `DAV:initialize-activity-set` (§13.10).
+    pub const INITIALIZE_ACTIVITY_SET: Name = Name::dav("initialize-activity-set");
+    /// `DAV:initialize-unreserved` (§13.10).
+    pub const INITIALIZE_UNRESERVED: Name = Name::dav("initialize-unreserved");
+    /// `DAV:atomic-activity-checkin` (§13.11).
+    pub const ATOMIC_ACTIVITY_CHECKIN: Name = Name::dav("atomic-activity-checkin");
+    /// `DAV:activity-checkin` (§13.11).
+    pub const ACTIVITY_CHECKIN: Name = Name::dav("activity-checkin");
+    /// `DAV:checkin-activity` (§13.12).
+    pub const CHECKIN_ACTIVITY: Name = Name::dav("checkin-activity");
+    /// `DAV:cannot-modify-checked-in-parent` (§14.4).
+    pub const CANNOT_MODIFY_CHECKED_IN_PARENT: Name = Name::dav("cannot-modify-checked-in-parent");
+    /// `DAV:cannot-copy-collection-version` (§14.6).
+    pub const CANNOT_COPY_COLLECTION_VERSION: Name = Name::dav("cannot-copy-collection-version");
+    /// `DAV:cannot-modify-destination-checked-in-parent` (§14.7).
+    pub const CANNOT_MODIFY_DESTINATION_CHECKED_IN_PARENT: Name =
+        Name::dav("cannot-modify-destination-checked-in-parent");
+    /// `DAV:new-version-controlled-collection` (§14.8).
+    pub const NEW_VERSION_CONTROLLED_COLLECTION: Name =
+        Name::dav("new-version-controlled-collection");
+    /// `DAV:initialize-version-history-bindings` (§14.9).
+    pub const INITIALIZE_VERSION_HISTORY_BINDINGS: Name =
+        Name::dav("initialize-version-history-bindings");
+    /// `DAV:initialize-version-controlled-bindings` (§14.10).
+    pub const INITIALIZE_VERSION_CONTROLLED_BINDINGS: Name =
+        Name::dav("initialize-version-controlled-bindings");
+    /// `DAV:version-control-working-collection-members` (§14.10).
+    pub const VERSION_CONTROL_WORKING_COLLECTION_MEMBERS: Name =
+        Name::dav("version-control-working-collection-members");
+    /// `DAV:update-version-controlled-collection-members` (§14.11).
+    pub const UPDATE_VERSION_CONTROLLED_COLLECTION_MEMBERS: Name =
+        Name::dav("update-version-controlled-collection-members");
 }
 
 /// Parses a `Label` field value (§8.3): a label name in URL-escaped
