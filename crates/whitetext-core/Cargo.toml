@@ -95,6 +95,8 @@ webdav-mkcol = ["webdav"]
 # POST to add collection members (RFC 5995):
 # `whitetext_core::webdav_add_member`.
 webdav-add-member = ["webdav"]
+# Quota and size properties (RFC 4331): `whitetext_core::webdav_quota`.
+webdav-quota = ["webdav"]
 # PATCH (RFC 5789): `patch`, the `Accept-Patch` field.
 patch = []
 # Early data (RFC 8470): `early_data`, the `Early-Data` field and 425.

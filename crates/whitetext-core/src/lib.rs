@@ -63,6 +63,7 @@
 //! | `webdav-prefer` | [`webdav_prefer`] | `Prefer` in WebDAV (RFC 8144); enables `webdav` and `prefer` |
 //! | `webdav-mkcol` | [`webdav_mkcol`] | Extended `MKCOL` (RFC 5689); enables `webdav` |
 //! | `webdav-add-member` | [`webdav_add_member`] | `POST` to add collection members (RFC 5995); enables `webdav` |
+//! | `webdav-quota` | [`webdav_quota`] | Quota and size properties (RFC 4331); enables `webdav` |
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
@@ -224,6 +225,8 @@ pub mod webdav_add_member;
 pub mod webdav_mkcol;
 #[cfg(feature = "webdav-prefer")]
 pub mod webdav_prefer;
+#[cfg(feature = "webdav-quota")]
+pub mod webdav_quota;
 #[cfg(feature = "well-known")]
 pub mod well_known;
 
