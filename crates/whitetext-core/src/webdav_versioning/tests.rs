@@ -350,8 +350,10 @@ fn properties() {
     assert!(parse_label(b"%FF").is_err());
     assert!(parse_label(b"a\x01b").is_err());
     assert!(parse_label(b"a%00").is_err());
-    assert!(parse_label(b"a%0A").is_err());
+    assert!(parse_label(b"a%0Ab").is_err());
+    assert_eq!(parse_label(b"a%0A").as_deref(), Ok("a"));
     assert!(parse_label(b"%20").is_err());
+    assert_eq!(parse_label(b"%20a%20").as_deref(), Ok("a"));
 }
 
 #[test]
@@ -591,6 +593,8 @@ fn deletion_updates_checked_out_resources() {
     // A checks out again and merges 3 in.
     a.checkout(&mut history, false).unwrap();
     if let CheckState::CheckedOut { predecessors, .. } = &mut a {
+        // Named twice: both go.
+        predecessors.push(s("3"));
         predecessors.push(s("3"));
     }
     let replaced = history.delete("3").unwrap();
