@@ -109,9 +109,10 @@ impl Filter {
     /// its master, if later), each once, until each of its components has
     /// a passing instance or all its instances in the windows, rather than
     /// up to the year 9999: such a rule costs the instances up to its
-    /// first ones in the range. The alarms of such a set are looked for
-    /// over windows the same way. Other sets are expanded once. The
-    /// answers are those of a range that ends in the year 9999. When the
+    /// first ones in the range, and each window reads the set's overrides
+    /// again. The alarms of such a set are looked for over windows the
+    /// same way. Other sets are expanded once. The answers are those of a
+    /// range that ends in the year 9999. When the
     /// budget runs out, the evaluation fails with [`EvalError::Exhausted`]
     /// rather than answer from part of the data. A report shares one
     /// budget among its calendar objects, each capped at its own (see

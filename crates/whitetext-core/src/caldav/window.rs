@@ -9,11 +9,14 @@
 //! master after it), each next one ending four times as far from there
 //! (up to the year 9999, then the end of the range), until the question
 //! is answered: each window is expanded once, and a rule without `COUNT`
-//! does not visit the periods before a window, so that the windows cost
-//! about what one expansion up to the last of them costs. The others,
-//! whose instances all come from values and rules that end, are expanded
-//! once over the whole range. The answers are those of a range ending in
-//! the year 9999.
+//! does not visit the periods before a window. Each window still reads
+//! every override of the set, so a set with many overrides costs up to
+//! about eleven times its overrides (one window per factor of four up to
+//! the year 9999). The others, whose instances all come from values and
+//! rules that end, are expanded once over the whole range. The answers
+//! are those of a range ending in the year 9999, except for instances
+//! that a time zone moves past the end of that year, which an open range
+//! still sees.
 
 use alloc::vec::Vec;
 use core::ops::Range;

@@ -116,9 +116,12 @@ impl EvalBudget {
     };
 
     /// The most that [`for_report`](Self::for_report) gives:
-    /// 200 000 000 steps (about 6 s of CPU time), 5 000 000 instances
-    /// and 256 MiB of output, what 10 000 calendar objects get, and
-    /// about 2 000 steps each for 100 000.
+    /// 200 000 000 steps, 5 000 000 instances and 256 MiB of output:
+    /// the steps of 10 000 calendar objects, the instances of 25 000 and
+    /// the output of 16 384, and about 2 000 steps each for 100 000.
+    /// A million steps take about 0.03 s of CPU time for usual data and
+    /// up to about 0.08 s for adversarial data (long `TZID`s), so this
+    /// is between about 6 s and 16 s.
     pub const REPORT_MAX: Self = Self {
         steps: 200_000_000,
         instances: 5_000_000,
