@@ -308,9 +308,13 @@ sources = ["crates/whitetext-core/src/forwarded/**", "crates/whitetext-core/src/
 topic = "proxy"
 sources = ["crates/whitetext-core/src/capsule/**", "crates/whitetext-core/src/connect_udp/mod.rs", "crates/whitetext-core/src/connect_ip/mod.rs"]
 
+[targets.connect_tcp_stream]
+topic = "proxy"
+sources = ["crates/whitetext-core/src/connect_tcp/stream.rs", "crates/whitetext-core/src/capsule/**"]
+
 [targets.masque_templates]
 topic = "proxy"
-sources = ["crates/whitetext-core/src/masque/**", "crates/whitetext-core/src/connect_udp/**", "crates/whitetext-core/src/connect_ip/mod.rs", "crates/whitetext-core/src/connect_ip/scope.rs", "crates/whitetext-core/src/uri_template.rs", "crates/whitetext-core/src/uri/percent.rs", "crates/whitetext-core/src/uri.rs"]
+sources = ["crates/whitetext-core/src/masque/**", "crates/whitetext-core/src/connect_udp/**", "crates/whitetext-core/src/connect_tcp/template.rs", "crates/whitetext-core/src/connect_tcp/mod.rs", "crates/whitetext-core/src/connect_ip/mod.rs", "crates/whitetext-core/src/connect_ip/scope.rs", "crates/whitetext-core/src/uri_template.rs", "crates/whitetext-core/src/uri/percent.rs", "crates/whitetext-core/src/uri.rs"]
 
 [targets.connect_ip_packets]
 topic = "proxy"

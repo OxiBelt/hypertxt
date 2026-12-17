@@ -28,6 +28,7 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "client-hints",
   "conditional",
   "connect-ip",
+  "connect-tcp",
   "connect-udp",
   "content-disposition",
   "delta",
@@ -399,6 +400,13 @@ bench = false
 [[bin]]
 name = "capsule_stream"
 path = "fuzz_targets/capsule_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "connect_tcp_stream"
+path = "fuzz_targets/connect_tcp_stream.rs"
 test = false
 doc = false
 bench = false
