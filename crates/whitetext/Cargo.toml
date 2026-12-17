@@ -121,14 +121,11 @@ alt-svc = ["whitetext-core/alt-svc", "whitetext-h2?/alt-svc"]
 webdav = ["whitetext-core/webdav", "tokio/fs"]
 # Preferences (RFC 7240): `whitetext::prefer`.
 prefer = ["whitetext-core/prefer"]
-# The `Prefer` field in WebDAV (RFC 8144): `whitetext::webdav_prefer`, and
-# with `h1` its use by `webdav::FileSystem` and `webdav::DavClient`.
+# The `Prefer` field in WebDAV (RFC 8144): `whitetext::webdav_prefer`.
 webdav-prefer = ["webdav", "prefer", "whitetext-core/webdav-prefer"]
-# Extended MKCOL (RFC 5689): `whitetext::webdav_mkcol`, and with `h1` its
-# use by `webdav::FileSystem` and `webdav::DavClient`.
+# Extended MKCOL (RFC 5689): `whitetext::webdav_mkcol`.
 webdav-mkcol = ["webdav", "whitetext-core/webdav-mkcol"]
-# POST to add collection members (RFC 5995): `whitetext::webdav_add_member`,
-# and with `h1` its use by `webdav::FileSystem` and `webdav::DavClient`.
+# POST to add collection members (RFC 5995): `whitetext::webdav_add_member`.
 webdav-add-member = ["webdav", "whitetext-core/webdav-add-member"]
 # Quota and size properties (RFC 4331): `whitetext::webdav_quota`, and with
 # `h1` quotas in `webdav::FileSystem` and `webdav::DavClient::quota`.

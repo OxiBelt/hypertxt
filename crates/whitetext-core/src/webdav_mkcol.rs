@@ -62,7 +62,7 @@ impl ExtendedMkcol {
     /// elements that WebDAV does not define there are ignored.
     pub fn from_element(element: &Element, root: &Name) -> Result<Self, BodyError> {
         if element.name != *root {
-            return Err(BodyError::Invalid("mkcol"));
+            return Err(BodyError::Invalid(root_label(root)));
         }
         let mut sets = 0usize;
         let mut properties = Vec::new();
@@ -143,7 +143,7 @@ impl MkcolResponse {
     /// at least one `DAV:propstat`.
     pub fn from_element(element: &Element, root: &Name) -> Result<Self, BodyError> {
         if element.name != *root {
-            return Err(BodyError::Invalid("mkcol-response"));
+            return Err(BodyError::Invalid(root_label(root)));
         }
         let propstats: Vec<PropStat> = element
             .elements()
@@ -179,6 +179,15 @@ impl MkcolResponse {
         self.propstats
             .iter()
             .all(|p| p.status == crate::StatusCode::OK)
+    }
+}
+
+/// The name of `root` for an error: its local name when static (such as
+/// `mkcol` or `mkcalendar`).
+fn root_label(root: &Name) -> &'static str {
+    match root.local {
+        Cow::Borrowed(local) => local,
+        Cow::Owned(_) => "root element",
     }
 }
 
@@ -250,7 +259,14 @@ mod tests {
             </D:prop></D:set></C:mkcalendar>";
         let request = ExtendedMkcol::parse_as(body.as_bytes(), &LIMITS, &calendar).unwrap();
         assert_eq!(request.properties[0].attributes.len(), 1);
-        assert!(ExtendedMkcol::parse(body.as_bytes(), &LIMITS).is_err());
+        assert_eq!(
+            ExtendedMkcol::parse(body.as_bytes(), &LIMITS),
+            Err(BodyError::Invalid("mkcol"))
+        );
+        assert_eq!(
+            ExtendedMkcol::parse_as(b"<D:mkcol xmlns:D='DAV:'/>", &LIMITS, &calendar),
+            Err(BodyError::Invalid("mkcalendar"))
+        );
         let xml = request.to_element_as(calendar.clone()).to_xml().unwrap();
         assert_eq!(
             ExtendedMkcol::parse_as(xml.as_bytes(), &LIMITS, &calendar),
