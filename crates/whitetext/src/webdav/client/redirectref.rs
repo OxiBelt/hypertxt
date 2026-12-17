@@ -9,6 +9,19 @@ use whitetext_core::webdav_redirectref::{
 use super::{DavClient, DavError, if_headers};
 use crate::{HeaderMap, HeaderName, HeaderValue, Method};
 
+/// The target and lifetime of a redirect reference, from its properties
+/// (RFC 4437 §13).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RedirectTarget {
+    /// `DAV:reftarget` as stored: a URI or a relative reference to
+    /// resolve against the URI of the reference
+    /// ([`resolve_target`](whitetext_core::webdav_redirectref::resolve_target)).
+    pub target: String,
+    /// `DAV:redirect-lifetime`; temporary if not reported.
+    pub lifetime: Lifetime,
+}
+
 /// `Apply-To-Redirect-Ref: T` (RFC 4437 §12.2).
 const APPLY: HeaderValue = HeaderValue::from_static("T");
 
@@ -77,12 +90,9 @@ impl DavClient {
 
     /// The target and lifetime of the redirect reference at `uri`, from
     /// its `DAV:reftarget` and `DAV:redirect-lifetime` properties (RFC
-    /// 4437 §13), read with `Apply-To-Redirect-Ref: T`. The target is as
-    /// stored, a URI or a relative reference to resolve against `uri`
-    /// ([`resolve_target`](whitetext_core::webdav_redirectref::resolve_target));
-    /// the lifetime is temporary if not reported. `None` if `uri` is not
-    /// a redirect reference.
-    pub async fn redirect_target(&self, uri: &str) -> Result<Option<(String, Lifetime)>, DavError> {
+    /// 4437 §13), read with `Apply-To-Redirect-Ref: T`. `None` if `uri`
+    /// is not a redirect reference.
+    pub async fn redirect_target(&self, uri: &str) -> Result<Option<RedirectTarget>, DavError> {
         let mut headers = HeaderMap::new();
         headers.insert(HeaderName::APPLY_TO_REDIRECT_REF, APPLY);
         let names = [REFTARGET, REDIRECT_LIFETIME];
@@ -94,7 +104,10 @@ impl DavClient {
             Some(element) => Lifetime::from_element(element)?,
             None => Lifetime::default(),
         };
-        Ok(Some((reftarget(target)?, lifetime)))
+        Ok(Some(RedirectTarget {
+            target: reftarget(target)?,
+            lifetime,
+        }))
     }
 }
 

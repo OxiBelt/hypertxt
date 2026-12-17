@@ -37,7 +37,8 @@ published crate of the workspace (docs/Maintenance.md#releases).
 - `whitetext` (`webdav-prefer`, with `h1`): `DavClient::propfind_minimal`,
   `report_minimal` and `proppatch_minimal` prefer minimal answers (RFC
   8144 §2), `depth-noroot` on request (§4); the client minimizes the
-  answers itself too, and takes 204 (No Content) for a `PROPPATCH`.
+  answers itself too, and takes 204 (No Content) or 200 (OK) for a
+  `PROPPATCH`.
 - `whitetext` (`webdav`, with `h1`): `webdav::DavClient::report` for any
   `REPORT` answered with 207 (Multi-Status), `report_document` for one
   answered with a body of its own, `expand_property` (RFC 3253 §3.8),
