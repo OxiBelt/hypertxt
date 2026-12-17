@@ -2,15 +2,16 @@
 //! its Add-Member URI.
 
 use std::io;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use whitetext_core::webdav::Write;
 use whitetext_core::webdav::xml::{Element, Name};
+use whitetext_core::webdav::{IfHeader, Write};
 use whitetext_core::webdav_add_member::{
     ADD_MEMBER, add_member_element, decode_slug, slug_segment,
 };
 
-use super::files::Temporary;
+use super::files::{Temporary, temporary_name};
 use super::path::{self, DavPath};
 use super::prefer::Wanted;
 use super::{Exchange, Found, Inner, io_error, status, unique};
@@ -50,7 +51,9 @@ impl Inner {
     /// after the `Slug` field when it makes a usable name that is free
     /// (with `-2`, `-3` and so on before its extension otherwise), or a
     /// name the server makes up, and answers 201 (Created) with its
-    /// `Location`. `POST` to a file gets 405 (Method Not Allowed).
+    /// `Location`. `POST` to a file gets 405 (Method Not Allowed). The
+    /// member is linked to its name, so the file system must support hard
+    /// links.
     pub(super) async fn post(&self, exchange: Exchange) -> Result<Response<Body>, Response<Body>> {
         let declared = exchange
             .head
@@ -76,25 +79,29 @@ impl Inner {
         let probe = exchange.path.join(&made_up_name());
         self.check_locks(conditions.as_ref(), &[(&probe, Write::Create)])?;
         let allowance = self.allowance_for(0, declared).await?;
-        let member = self.reserve(&exchange.path, slug.as_deref()).await?;
-        // Removed if the request fails or is dropped before the body is
-        // stored in its place.
-        let mut reserved = Temporary(Some(member.file(&self.root)));
-        let stored = match self.check_locks(conditions.as_ref(), &[(&member, Write::Create)]) {
+        // The body goes to a temporary file, which then gets a name by a
+        // link that fails when the name is taken: a POST never replaces
+        // another resource, and a failed one leaves no member behind.
+        let file = temporary_name(&exchange.path.join("post").file(&self.root));
+        let out = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&file)
+            .await
+            .map_err(io_error)?;
+        // Removed if the request fails or is dropped.
+        let mut temporary = Temporary(Some(file.clone()));
+        let written = self.write(out, exchange.body, allowance).await;
+        let member = match written {
             Ok(()) => {
-                self.store(
-                    &member,
-                    exchange.body,
-                    conditions.as_ref(),
-                    Write::Create,
-                    allowance,
-                )
-                .await
+                self.link(&exchange.path, &file, slug.as_deref(), conditions.as_ref())
+                    .await
             }
             Err(response) => Err(response),
         };
-        stored?;
-        reserved.0 = None;
+        temporary.0 = None;
+        let _ = tokio::fs::remove_file(&file).await;
+        let member = member?;
         // A new resource has no dead properties of an old one.
         self.dead().remove_tree(&member);
         let mut response = self.stored(&member, true, wanted).await;
@@ -106,9 +113,16 @@ impl Inner {
         Ok(response)
     }
 
-    /// Takes a free name in the collection `path` by creating an empty
-    /// file there, which the stored body replaces.
-    async fn reserve(&self, path: &DavPath, slug: Option<&str>) -> Result<DavPath, Response<Body>> {
+    /// Links `file` into the collection `path` under the first free name:
+    /// the slug's, numbered, then names the server makes up. Names the
+    /// file system refuses, such as ones too long, are passed over.
+    async fn link(
+        &self,
+        path: &DavPath,
+        file: &Path,
+        slug: Option<&str>,
+        conditions: Option<&IfHeader>,
+    ) -> Result<DavPath, Response<Body>> {
         let from_slug = slug
             .into_iter()
             .flat_map(|slug| (1..=SLUG_TRIES).map(move |n| numbered(slug, n)));
@@ -118,14 +132,16 @@ impl Inner {
                 continue;
             }
             let member = path.join(&name);
-            let created = tokio::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(member.file(&self.root))
-                .await;
-            match created {
-                Ok(_) => return Ok(member),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            self.check_locks(conditions, &[(&member, Write::Create)])?;
+            match tokio::fs::hard_link(file, member.file(&self.root)).await {
+                Ok(()) => return Ok(member),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::AlreadyExists
+                            | io::ErrorKind::InvalidFilename
+                            | io::ErrorKind::InvalidInput
+                    ) => {}
                 Err(error) => return Err(io_error(error)),
             }
         }

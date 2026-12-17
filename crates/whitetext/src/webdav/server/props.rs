@@ -272,7 +272,7 @@ impl Inner {
                 PropFind::PropName => &[],
             };
             if names.iter().any(super::quota::is_quota_property) {
-                let _ = costly.usage.set(self.usage().await);
+                let _ = costly.usage.set(self.usage(false).await);
             }
         }
         #[cfg(not(feature = "webdav-quota"))]

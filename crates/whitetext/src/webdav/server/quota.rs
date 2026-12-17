@@ -4,6 +4,8 @@
 
 use std::fs::Metadata;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use whitetext_core::webdav::Condition;
 use whitetext_core::webdav::xml::{Element, Name};
@@ -75,22 +77,40 @@ impl Inner {
     }
 
     /// The total size of the files of the tree, walked off the runtime's
-    /// threads; `None` for a tree of more than [`MAX_WALK`] entries.
-    pub(super) async fn usage(&self) -> Option<u64> {
-        let root = self.root.clone();
-        tokio::task::spawn_blocking(move || tree_size(root, MAX_WALK))
-            .await
-            .ok()
-            .flatten()
+    /// threads; `None` for a tree of more than [`MAX_WALK`] entries. Unless
+    /// `fresh`, a count less than [`USAGE_TTL`] old is used again. Walks
+    /// run one at a time, so that clients cannot tie up the blocking
+    /// threads with them.
+    pub(super) async fn usage(&self, fresh: bool) -> Option<u64> {
+        let mut last = self.walks.lock().await;
+        let generation = self.writes.load(Ordering::Acquire);
+        if !fresh
+            && let Some(count) = *last
+            && count.generation == generation
+            && count.at.elapsed() < USAGE_TTL
+        {
+            return count.usage;
+        }
+        let usage = walk(self.root.clone()).await;
+        *last = Some(Count {
+            at: Instant::now(),
+            generation,
+            usage,
+        });
+        usage
     }
 
-    /// The total size of the files at or below `path`, as [`Inner::usage`].
+    /// Notes that the server changed the tree, so that the next count of
+    /// its usage is a new one.
+    pub(super) fn changed(&self) {
+        self.writes.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// The total size of the files at or below `path`, as [`Inner::usage`]
+    /// counts it, always counted anew.
     pub(super) async fn size_of(&self, path: &DavPath) -> Option<u64> {
-        let file = path.file(&self.root);
-        tokio::task::spawn_blocking(move || tree_size(file, MAX_WALK))
-            .await
-            .ok()
-            .flatten()
+        let _turn = self.walks.lock().await;
+        walk(path.file(&self.root)).await
     }
 
     /// How many bytes a write may add to the tree when it replaces
@@ -100,7 +120,7 @@ impl Inner {
         let Some(limit) = self.quota else {
             return Ok(None);
         };
-        let Some(used) = self.usage().await else {
+        let Some(used) = self.usage(true).await else {
             return Err(status(StatusCode::INSUFFICIENT_STORAGE));
         };
         Ok(Some(limit.saturating_sub(used.saturating_sub(replaced))))
@@ -138,6 +158,33 @@ impl Inner {
             _ => Ok(()),
         }
     }
+}
+
+/// How long a count of the tree's usage serves the quota properties,
+/// unless the server changed the tree since. Writes count it anew.
+pub(super) const USAGE_TTL: Duration = Duration::from_secs(1);
+
+/// The last count of the tree's usage, behind a lock that walks of the
+/// tree take in turn.
+pub(super) type Walks = tokio::sync::Mutex<Option<Count>>;
+
+/// A count of the tree's usage.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Count {
+    /// When it was made.
+    at: Instant,
+    /// The number of writes of the server before it.
+    generation: u64,
+    /// The usage; `None` for a tree too large to count.
+    usage: Option<u64>,
+}
+
+/// [`tree_size`] of `file` on a blocking thread.
+async fn walk(file: PathBuf) -> Option<u64> {
+    tokio::task::spawn_blocking(move || tree_size(file, MAX_WALK))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// The refusal of a write beyond the quota (RFC 4331 §6).
