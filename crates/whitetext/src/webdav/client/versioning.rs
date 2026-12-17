@@ -1,6 +1,7 @@
 //! Versioning (RFC 3253) on [`DavClient`]: version control, checkout and
 //! checkin, labels, updates and the version reports.
 
+use whitetext_core::webdav::xml::{self, Name};
 use whitetext_core::webdav::{Depth, IfHeader, MultiStatus};
 use whitetext_core::webdav_versioning::{
     Checkin, Checkout, LabelRequest, LocateByHistory, OptionsRequest, OptionsResponse, Update,
@@ -12,11 +13,14 @@ use crate::{HeaderMap, HeaderName, HeaderValue, Method};
 
 impl DavClient {
     /// A client whose requests select the version with `label` (RFC
-    /// 3253 §8.3): every request carries the `Label` field, which `GET`,
-    /// `PROPFIND`, `COPY`, `CHECKOUT`, `UPDATE` and the other methods of
-    /// §8.3 apply to the version of the version-controlled resource or
-    /// version history that has the label, instead of the resource
-    /// itself. Fails if the label is empty or has control characters.
+    /// 3253 §8.3): its `PROPFIND`, `COPY`, `CHECKOUT` and `LABEL` requests
+    /// carry the `Label` field and apply to the version of the
+    /// version-controlled resource that has the label (§8.2, §8.6–§8.8),
+    /// instead of the resource itself. RFC 3253 defines the field for no
+    /// other method, and a server would apply them to the resource
+    /// itself, so the client refuses them with [`DavError::Invalid`]
+    /// rather than send them; `UPDATE` names a label in its body instead
+    /// (§8.9). Fails if the label is empty or has control characters.
     pub fn labeled(mut self, label: &str) -> Result<Self, DavError> {
         let value = label_value(label);
         if parse_label(value.as_bytes()).is_err() {
@@ -54,6 +58,10 @@ impl DavClient {
         request: Option<&Checkout>,
         condition: Option<&IfHeader>,
     ) -> Result<Option<String>, DavError> {
+        // RFC 3253 §8.8: `DAV:must-not-have-label-and-apply-to-version`.
+        if self.label.is_some() && request.is_some_and(|r| r.apply_to_version) {
+            return Err(DavError::Invalid("Label with DAV:apply-to-version"));
+        }
         let body = request.map(Checkout::to_element);
         let response = self
             .send(Method::CHECKOUT, uri, if_headers(condition)?, body)
@@ -162,8 +170,9 @@ impl DavClient {
 
     /// `OPTIONS` with a `DAV:options` body (RFC 3253 §5.5, §6.4, §13.7):
     /// the collections of version histories, workspaces or activities
-    /// that `request` asks for. A server that does not answer with a
-    /// `DAV:options-response` body gives an empty response.
+    /// that `request` asks for. An answer without a
+    /// `DAV:options-response` body, such as an empty or HTML one, gives
+    /// an empty response.
     pub async fn versioning_options(
         &self,
         uri: &str,
@@ -179,7 +188,9 @@ impl DavClient {
             .await?;
         let response = self.expect(response, &[200, 204]).await?;
         let body = self.read(response).await?;
-        if body.iter().all(u8::is_ascii_whitespace) {
+        let is_answer = xml::parse(&body, &self.limits)
+            .is_ok_and(|root| root.name == Name::dav("options-response"));
+        if !is_answer {
             return Ok(OptionsResponse::default());
         }
         Ok(OptionsResponse::parse(&body, &self.limits)?)
@@ -187,12 +198,29 @@ impl DavClient {
 }
 
 /// `headers` with the `Label` field `label`, if any and if the request
-/// does not set the field itself.
-pub(super) fn label(mut headers: HeaderMap, label: Option<&HeaderValue>) -> HeaderMap {
-    if let Some(label) = label
-        && headers.get(HeaderName::LABEL).is_none()
-    {
+/// does not set the field itself; fails for a method that RFC 3253 does
+/// not define the field for.
+pub(super) fn label(
+    mut headers: HeaderMap,
+    label: Option<&HeaderValue>,
+    method: &Method,
+) -> Result<HeaderMap, DavError> {
+    let Some(label) = label else {
+        return Ok(headers);
+    };
+    let defined = [
+        Method::GET,
+        Method::HEAD,
+        Method::PROPFIND,
+        Method::COPY,
+        Method::CHECKOUT,
+        Method::LABEL,
+    ];
+    if !defined.contains(method) {
+        return Err(DavError::Invalid("method on a labeled client"));
+    }
+    if headers.get(HeaderName::LABEL).is_none() {
         headers.insert(HeaderName::LABEL, label.clone());
     }
-    headers
+    Ok(headers)
 }

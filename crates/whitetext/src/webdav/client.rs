@@ -576,7 +576,7 @@ impl DavClient {
         #[cfg(feature = "webdav-redirectref")]
         let headers = redirectref::apply(headers, self.apply_to_redirect_refs);
         #[cfg(feature = "webdav-versioning")]
-        let headers = versioning::label(headers, self.label.as_ref());
+        let headers = versioning::label(headers, self.label.as_ref(), &method)?;
         let mut head = RequestHead::from_uri(method, uri);
         head.headers = headers;
         Ok(self.client.request(Request::new(head, body)).await?)

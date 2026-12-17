@@ -88,6 +88,11 @@ async fn checkout_to_a_working_resource_and_checkin() {
     );
 
     script.answer(201, &[], "");
+    let error = dav.checkout(&format!("{base}/f"), None, None).await;
+    assert!(matches!(error, Err(DavError::Invalid("Location field"))));
+    script.last();
+
+    script.answer(201, &[], "");
     let error = dav.checkin(&format!("{base}/f"), None, None).await;
     assert!(matches!(error, Err(DavError::Invalid("Location field"))));
     script.last();
@@ -170,6 +175,34 @@ async fn labeled_clients_send_the_label() {
         .unwrap();
     assert_eq!(script.last().field("label"), None);
 
+    // Methods RFC 3253 defines no `Label` for are refused, not sent.
+    let error = labeled.delete(&format!("{base}/f"), None).await;
+    assert!(matches!(
+        error,
+        Err(DavError::Invalid("method on a labeled client"))
+    ));
+    let error = labeled.uncheckout(&format!("{base}/f"), None).await;
+    assert!(matches!(error, Err(DavError::Invalid(_))));
+    // `DAV:must-not-have-label-and-apply-to-version` (§8.8).
+    let request = Checkout {
+        fork_ok: false,
+        apply_to_version: true,
+        unreserved: false,
+        activity_set: None,
+    };
+    let error = labeled
+        .checkout(&format!("{base}/f"), Some(&request), None)
+        .await;
+    assert!(matches!(error, Err(DavError::Invalid(_))));
+    assert_eq!(script.count(), 0);
+
+    script.answer(200, &[], "");
+    labeled
+        .checkout(&format!("{base}/f"), None, None)
+        .await
+        .unwrap();
+    assert_eq!(script.last().field("label"), Some("release%20B.3"));
+
     for bad in ["", "  ", "a\u{7}"] {
         assert!(
             matches!(dav.clone().labeled(bad), Err(DavError::Invalid("label"))),
@@ -237,10 +270,28 @@ async fn versioning_options_reads_the_collection_sets() {
         request
     );
 
-    script.answer(200, &[], "");
-    let answer = dav
-        .versioning_options(&format!("{base}/"), &request)
+    // Answers without a `DAV:options-response` body are empty ones.
+    for body in ["", "<html><body>OPTIONS</body></html>", "not XML"] {
+        script.answer(200, &[], body);
+        let answer = dav
+            .versioning_options(&format!("{base}/"), &request)
+            .await
+            .unwrap();
+        assert_eq!(answer.version_history_collection_set, None, "{body:?}");
+    }
+}
+
+#[cfg(feature = "webdav-redirectref")]
+#[tokio::test]
+async fn labeled_clients_can_apply_to_redirect_refs() {
+    let (dav, script, base) = start().await;
+    let client = dav.apply_to_redirect_refs().labeled("v1").unwrap();
+    script.answer(207, &[], r#"<D:multistatus xmlns:D="DAV:"/>"#);
+    client
+        .propfind(&format!("{base}/f"), Depth::Zero, &PropFind::PropName)
         .await
         .unwrap();
-    assert_eq!(answer.version_history_collection_set, None);
+    let seen = script.last();
+    assert_eq!(seen.field("label"), Some("v1"));
+    assert_eq!(seen.field("apply-to-redirect-ref"), Some("T"));
 }
