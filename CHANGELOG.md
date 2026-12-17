@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`webdav-versioning`, with `h1`): `DavClient::mkworkspace`,
+  `mkactivity`, `merge`, `baseline_control`, `merge_preview`,
+  `compare_baseline` and `latest_activity_version` for the advanced
+  versioning packages of RFC 3253.
 - `whitetext` (`webdav-versioning`, with `h1`): `DavClient::labeled`,
   `version_control`, `checkout`, `checkin`, `uncheckout`, `update`,
   `label`, `version_tree`, `locate_by_history` and `versioning_options`

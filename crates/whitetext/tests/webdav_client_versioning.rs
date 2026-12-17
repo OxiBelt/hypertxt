@@ -244,3 +244,152 @@ async fn versioning_options_reads_the_collection_sets() {
         .unwrap();
     assert_eq!(answer.version_history_collection_set, None);
 }
+
+mod advanced {
+    use whitetext::Method;
+    use whitetext::webdav::report::parse_request;
+    use whitetext::webdav::xml::{Element, Limits, Name};
+    use whitetext::webdav::{DavError, property};
+    use whitetext::webdav_versioning::{
+        BaselineChange, BaselineControl, Checkout, Merge, MergePreviewEntry,
+        parse_compare_baseline, parse_latest_activity_version, parse_merge_preview,
+    };
+
+    use super::start;
+
+    #[tokio::test]
+    async fn workspaces_and_activities_are_created() {
+        let (dav, script, base) = start().await;
+        script.answer(201, &[], "");
+        dav.mkworkspace(&format!("{base}/ws/a/"), None, None)
+            .await
+            .unwrap();
+        let seen = script.last();
+        assert_eq!(seen.method, Method::MKWORKSPACE);
+        assert!(seen.body.is_empty());
+
+        script.answer(201, &[], "");
+        let body = Element::new(Name::dav("mkactivity"));
+        dav.mkactivity(&format!("{base}/act/1"), Some(&body), None)
+            .await
+            .unwrap();
+        let seen = script.last();
+        assert_eq!(seen.method, Method::MKACTIVITY);
+        assert!(String::from_utf8(seen.body).unwrap().contains("mkactivity"));
+
+        let error = dav
+            .mkworkspace(&format!("{base}/ws/b/"), Some(&body), None)
+            .await;
+        assert!(matches!(error, Err(DavError::Invalid(_))));
+        assert_eq!(script.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn merge_and_baseline_control() {
+        let (dav, script, base) = start().await;
+        let request = Merge {
+            sources: vec!["/act/1".to_owned()],
+            no_auto_merge: true,
+            no_checkout: false,
+            checkin_activity: true,
+            checkout: Checkout::default(),
+            properties: Some(vec![property::GETETAG]),
+        };
+        script.answer(
+            207,
+            &[],
+            r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/ws/a/f</D:href>
+              <D:status>HTTP/1.1 200 OK</D:status></D:response></D:multistatus>"#,
+        );
+        let answer = dav
+            .merge(&format!("{base}/ws/a/"), &request, None)
+            .await
+            .unwrap();
+        assert_eq!(answer.responses.len(), 1);
+        let seen = script.last();
+        assert_eq!(seen.method, Method::MERGE);
+        assert_eq!(Merge::parse(&seen.body, &Limits::DEFAULT).unwrap(), request);
+
+        let empty = Merge {
+            sources: Vec::new(),
+            ..request
+        };
+        let error = dav.merge(&format!("{base}/ws/a/"), &empty, None).await;
+        assert!(matches!(error, Err(DavError::Invalid(_))));
+
+        let request = BaselineControl {
+            baseline: Some("/bl/3".to_owned()),
+        };
+        script.answer(200, &[], "");
+        dav.baseline_control(&format!("{base}/ws/a/"), &request, None)
+            .await
+            .unwrap();
+        let seen = script.last();
+        assert_eq!(seen.method, Method::BASELINE_CONTROL);
+        assert_eq!(
+            BaselineControl::parse(&seen.body, &Limits::DEFAULT).unwrap(),
+            request
+        );
+    }
+
+    #[tokio::test]
+    async fn advanced_reports_read_their_answers() {
+        let (dav, script, base) = start().await;
+        script.answer(
+            200,
+            &[],
+            r#"<D:merge-preview-report xmlns:D="DAV:">
+              <D:update-preview><D:target><D:href>/ws/a/f</D:href></D:target>
+                <D:version><D:href>/his/1/v3</D:href></D:version></D:update-preview>
+            </D:merge-preview-report>"#,
+        );
+        let preview = dav
+            .merge_preview(&format!("{base}/ws/a/"), "/act/1")
+            .await
+            .unwrap();
+        assert_eq!(
+            preview.0,
+            [MergePreviewEntry::Update {
+                target: "/ws/a/f".to_owned(),
+                version: "/his/1/v3".to_owned(),
+            }]
+        );
+        let seen = script.last();
+        assert_eq!(seen.method, Method::REPORT);
+        let element = parse_request(&seen.body, &Limits::DEFAULT).unwrap();
+        assert_eq!(parse_merge_preview(&element).unwrap(), "/act/1");
+
+        script.answer(
+            200,
+            &[],
+            r#"<D:compare-baseline-report xmlns:D="DAV:">
+              <D:added-version><D:href>/his/2/v1</D:href></D:added-version>
+            </D:compare-baseline-report>"#,
+        );
+        let changes = dav
+            .compare_baseline(&format!("{base}/bl/3"), "/bl/2")
+            .await
+            .unwrap();
+        assert_eq!(changes.0, [BaselineChange::Added("/his/2/v1".to_owned())]);
+        let element = parse_request(&script.last().body, &Limits::DEFAULT).unwrap();
+        assert_eq!(parse_compare_baseline(&element).unwrap(), "/bl/2");
+
+        script.answer(
+            200,
+            &[],
+            r#"<D:latest-activity-version-report xmlns:D="DAV:">
+              <D:href>/his/1/v4</D:href></D:latest-activity-version-report>"#,
+        );
+        let version = dav
+            .latest_activity_version(&format!("{base}/his/1/"), "/act/1")
+            .await
+            .unwrap();
+        assert_eq!(version, "/his/1/v4");
+        let element = parse_request(&script.last().body, &Limits::DEFAULT).unwrap();
+        assert_eq!(parse_latest_activity_version(&element).unwrap(), "/act/1");
+
+        script.answer(207, &[], r#"<D:multistatus xmlns:D="DAV:"/>"#);
+        let error = dav.merge_preview(&format!("{base}/ws/a/"), "/act/1").await;
+        assert!(matches!(error, Err(DavError::Partial(_))));
+    }
+}
