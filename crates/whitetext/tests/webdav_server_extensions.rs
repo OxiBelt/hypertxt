@@ -251,6 +251,43 @@ fn find_inner_response(element: &Element) -> Option<&Element> {
 }
 
 #[tokio::test]
+async fn bounds_the_size_of_expansions() {
+    let fx = start().await;
+    assert_eq!(fx.put("/a.txt", b"a").await, StatusCode::CREATED);
+    // A value that names its resource 2000 times: each expansion copies
+    // it 2000 times.
+    let mut value = Element::new(owner_of());
+    for _ in 0..2000 {
+        value = value.with_child(Element::new(Name::dav("href")).with_text("/a.txt"));
+    }
+    fx.dav
+        .proppatch(&fx.url("/a.txt"), &[PropPatch::Set(value)], None)
+        .await
+        .unwrap();
+    let request = ExpandProperty(vec![ExpandItem::expanding(
+        owner_of(),
+        vec![ExpandItem::new(owner_of())],
+    )]);
+    let refused = fx
+        .dav
+        .expand_property(&fx.url("/a.txt"), None, &request)
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(refused), 507);
+    // One level is small enough.
+    let request = ExpandProperty(vec![ExpandItem::expanding(
+        owner_of(),
+        vec![ExpandItem::new(property::GETETAG)],
+    )]);
+    let answer = fx
+        .dav
+        .expand_property(&fx.url("/a.txt"), None, &request)
+        .await
+        .unwrap();
+    assert_eq!(answer.responses.len(), 1);
+}
+
+#[tokio::test]
 async fn refuses_other_reports_and_infinite_depth() {
     let fx = start().await;
     let other = Element::new(Name::dav("version-tree"));
