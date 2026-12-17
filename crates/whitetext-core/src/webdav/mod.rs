@@ -51,6 +51,8 @@ pub use if_header::{IfCondition, IfGroup, IfHeader, IfResolver, IfState};
 pub use lock::{ActiveLock, LockDiscovery, LockInfo, LockScope, SupportedLock};
 pub use lock_table::{Lock, LockError, LockTable, NewLock, Write, urn_uuid};
 pub use multistatus::{MultiStatus, Outcome, PropStat, Response};
+#[cfg_attr(not(feature = "webdav-search"), allow(unused_imports))]
+pub(crate) use multistatus::{parse_status, status_element};
 pub use propfind::{PropFind, PropPatch, property};
 pub use resource::Resource;
 pub use value::{Depth, InvalidValue, Timeout, overwrite_value, parse_overwrite};
