@@ -56,7 +56,10 @@
 //! the time zone work, where each year of a zone's rule onsets is
 //! computed at most once per expansion and each offset lookup costs a
 //! step (see [`tz`](super::tz)). [`Expansion::truncated`] tells when the
-//! budget cut the result short; when the steps run out, the expansion
+//! budget cut the result short, or a zone has a year with more onsets
+//! than [`TimeZone::MAX_YEAR_ONSETS`](super::TimeZone::MAX_YEAR_ONSETS),
+//! which no budget can compute; the instances that only touch the range
+//! count against `max_instances` too. When the steps run out, the expansion
 //! stops there and keeps the instances found, and an error in what it did
 //! not read is not reported.
 

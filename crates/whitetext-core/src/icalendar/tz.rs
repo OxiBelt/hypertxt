@@ -328,7 +328,9 @@ impl TimeZone {
         if component.name != "VTIMEZONE" {
             return Err(InvalidValue);
         }
-        let tzid = single(component, "TZID")?.value.clone();
+        // `TZID` is TEXT (§3.8.3.1), so its escapes are decoded to match
+        // the `TZID` parameter values that refer to it.
+        let tzid = super::unescape_text(&single(component, "TZID")?.value);
         let mut observances = Vec::new();
         for child in &component.components {
             if child.name == "STANDARD" || child.name == "DAYLIGHT" {

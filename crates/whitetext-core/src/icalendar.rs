@@ -24,8 +24,8 @@
 //!   conversion of date-time values to UTC ([`Timezones`]), with the
 //!   reading of local times that daylight saving changes skip or repeat;
 //! - [`instances`]: the instances of a recurring component and its
-//!   overrides in a UTC time range ([`expand_instances`]), with `RDATE`,
-//!   `EXDATE`, `RECURRENCE-ID` and the default durations.
+//!   overrides that touch a UTC time range ([`expand_instances`]), with
+//!   `RDATE`, `EXDATE`, `RECURRENCE-ID` and the default durations.
 //!
 //! The parser treats its input as untrusted: it does not recurse, and
 //! [`Limits`] bound the lines, the nesting and the parameters. The caller

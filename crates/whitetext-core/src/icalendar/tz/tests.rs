@@ -128,6 +128,18 @@ fn fixed_zones() {
     assert_eq!(tokyo.spread(), 0);
 }
 
+#[test]
+fn tzid_escapes_are_decoded() {
+    let zone = TimeZone::from_component(&component(
+        "BEGIN:VTIMEZONE\r\nTZID:(UTC+01:00) Amsterdam\\, Berlin\r\n\
+         BEGIN:STANDARD\r\nDTSTART:19700101T000000\r\n\
+         TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\n\
+         END:VTIMEZONE\r\n",
+    ))
+    .unwrap();
+    assert_eq!(zone.tzid(), "(UTC+01:00) Amsterdam, Berlin");
+}
+
 fn refused(text: &str) {
     assert_eq!(
         TimeZone::from_component(&component(text)),
