@@ -137,7 +137,8 @@ suite, and QUERY and the incremental POST from curl and from whitetext.
 ## Authentication scenarios
 
 [`security.py`](security.py) defines the scenarios of HTTP authentication,
-which run last, for the cleartext protocols whitetext has (`http1`, `h2c`):
+which run after the plain and semantics ones, for the cleartext protocols
+whitetext has (`http1`, `h2c`):
 
 - **Peer servers**: curl and `whitetext-e2e auth-client` against the
   schemes the suite's server has on `/auth/<scheme>`: `Basic` (RFC 7617)
@@ -236,6 +237,39 @@ check, well-known routes and a UDP proxy wrapped around a few routes.
   /forwarded` gets the element as whitetext parsed and wrote it, and the
   whitetext UDP client tunnels through them. Neither proxy forwards an
   HTTP/2 extended `CONNECT`, so `h2c` tunnels reach the peer directly.
+
+## Internet-Draft scenarios
+
+[`drafts.py`](drafts.py) defines the scenarios of the HTTP Internet-Drafts
+whitetext implements, for the cleartext protocols whitetext has (`http1`,
+`h2c`). Their server is `whitetext-e2e drafts-server`
+(`crates/whitetext-e2e/src/drafts.rs`), which the harness starts per
+protocol as `whitetext-drafts-<protocol>` on port 8092.
+
+- **Resumable uploads** (draft-ietf-httpbis-resumable-upload-16): the
+  whitetext client uploads 256 KiB to `/files` optimistically and
+  carefully; curl's upload with `Upload-Draft-Interop-Version: 11` must
+  show the 104 (Upload Resumption Supported) response with the upload
+  resource, one without it gets a plain 201, a creation with `Upload-Complete:
+  ?0` gets the resource and its offset, `OPTIONS` gets `Upload-Limit` and
+  an unknown resource gets 404.
+- **419 (Purpose Declined)** (draft-ietf-httpbis-pre-denied-01): a
+  prefetch (`Sec-Purpose: prefetch`) gets an empty, uncacheable 419; a
+  preview does not.
+- **`Unencoded-Digest`** (draft-ietf-httpbis-unencoded-digest-05): the
+  server answers `Want-Unencoded-Digest`, and verifies the field the
+  whitetext client sends.
+- **`No-Vary-Search`** (draft-ietf-httpbis-no-vary-search-11): the
+  whitetext client cache serves `/search?q=...&utm=...` for another `utm`
+  value, and curl sees the field.
+- **Through the suites' proxies**: nginx and httpd proxy port 8084 to
+  `whitetext-drafts-http1` over HTTP/1.1 (nginx streams request bodies).
+  Neither has to pass the 104 response on; the whitetext client's uploads
+  and curl's must complete either way.
+
+The peer's commands are `drafts-server <capability> <port>` and
+`drafts-client <capability> <base> <all | upload>`, which prints `PASS
+<check>` or `FAIL <check>: <why>` per check and fails if any failed.
 
 The httpd suite uses the Debian image of httpd: mod_dav_fs keeps dead
 properties in a database of APR's default DBM driver, which the Alpine

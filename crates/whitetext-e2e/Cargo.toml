@@ -53,6 +53,11 @@ whitetext = { path = "../whitetext", default-features = false, features = [
     "forwarded",
     "proxy-status",
     "well-known",
+    # The Internet-Draft scenarios (src/drafts.rs).
+    "no-vary-search",
+    "pre-denied",
+    "resumable-upload",
+    "unencoded-digest",
 ] }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
 
