@@ -34,6 +34,7 @@ fn fields() {
         Position::parse(b"before a%2fb%c3%A9"),
         Ok(Position::Before(String::from("a%2Fb%C3%A9")))
     );
+    assert_eq!(normalize_segment("caf%c3%a9-%zz%a"), "caf%C3%A9-%zz%A");
     for bad in [&b""[..], b"/relative", b"no scheme", b"http://x/#frag"] {
         assert!(parse_ordering_type(bad).is_err(), "{bad:?}");
     }

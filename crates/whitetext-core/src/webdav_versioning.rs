@@ -403,9 +403,9 @@ pub mod condition {
 }
 
 /// Parses a `Label` field value (§8.3): a label name in URL-escaped
-/// UTF-8, such as `release%20B.3`. A label that decodes to control
-/// characters, or only to whitespace, is refused, as in a
-/// `DAV:label-name`.
+/// UTF-8, such as `release%20B.3`. Whitespace around the decoded name is
+/// dropped, and a label that decodes to control characters, or only to
+/// whitespace, is refused, as in a `DAV:label-name`.
 pub fn parse_label(value: &[u8]) -> Result<String, InvalidValue> {
     let value = value.trim_ascii();
     if value.is_empty() || value.iter().any(|b| b.is_ascii_control()) {
@@ -413,10 +413,13 @@ pub fn parse_label(value: &[u8]) -> Result<String, InvalidValue> {
     }
     let bytes = percent::decode(value).map_err(|_| InvalidValue)?;
     let label = String::from_utf8(bytes).map_err(|_| InvalidValue)?;
-    if label.chars().any(char::is_control) || label.trim_ascii().is_empty() {
+    // Encoded whitespace around the name is dropped, as around a
+    // `DAV:label-name`.
+    let label = label.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r'));
+    if label.is_empty() || label.chars().any(char::is_control) {
         return Err(InvalidValue);
     }
-    Ok(label)
+    Ok(String::from(label))
 }
 
 /// The `Label` field value for `label`: its UTF-8 bytes, URL-escaped

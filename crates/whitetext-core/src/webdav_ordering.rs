@@ -99,16 +99,19 @@ fn normalize_dav_scheme(uri: &str) -> String {
 
 /// `segment` with the hexadecimal digits of its percent-encodings in
 /// uppercase, the normal form of RFC 3986 §6.2.2.1, so that segments
-/// compare byte for byte.
-fn normalize_segment(segment: &str) -> String {
+/// compare byte for byte. [`Position`] and [`OrderPatch`] segments are
+/// read in this form; a server applies it to the segments it records in
+/// an [`Ordering`], such as one taken from a request URI as sent.
+pub fn normalize_segment(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
     let mut hex = 0;
     for c in segment.chars() {
-        if hex > 0 {
+        if hex > 0 && c.is_ascii_hexdigit() {
             hex -= 1;
             out.push(c.to_ascii_uppercase());
             continue;
         }
+        hex = 0;
         if c == '%' {
             hex = 2;
         }

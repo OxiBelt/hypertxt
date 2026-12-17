@@ -441,10 +441,12 @@ fn replace_predecessor(
     removed: &str,
     replacement: &[String],
 ) -> Vec<String> {
-    let Some(at) = predecessors.iter().position(|p| p == removed) else {
+    let before = predecessors.len();
+    // Every occurrence: a resource's set may name a version twice.
+    predecessors.retain(|p| p != removed);
+    if predecessors.len() == before {
         return Vec::new();
-    };
-    predecessors.remove(at);
+    }
     let mut seen: BTreeSet<String> = predecessors.iter().cloned().collect();
     let mut added = Vec::new();
     for predecessor in replacement {
