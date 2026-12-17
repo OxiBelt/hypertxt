@@ -240,6 +240,12 @@ header_names! {
     CAPSULE_PROTOCOL = "capsule-protocol";
 }
 
+// No-Vary-Search (draft-ietf-httpbis-no-vary-search-11).
+header_names! {
+    /// `no-vary-search` (draft-ietf-httpbis-no-vary-search-11 §3).
+    NO_VARY_SEARCH = "no-vary-search";
+}
+
 // The 419 status code of draft-ietf-httpbis-pre-denied-01 and the
 // request field it answers, which WHATWG Fetch defines.
 header_names! {

@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the new `no-vary-search` feature (passed through by
+  `whitetext`) adds `no_vary_search`, the `No-Vary-Search` response field
+  (draft-ietf-httpbis-no-vary-search-11): `VariationConfig` read from a
+  response or built by an origin, equivalence of URIs modulo the config, and
+  simplified queries for indexing a cache.
 - `whitetext-security`: the new `unencoded-digest` feature (passed through by
   `whitetext`) adds `Unencoded-Digest` and `Want-Unencoded-Digest`
   (draft-ietf-httpbis-unencoded-digest-05) to `digest_fields`:

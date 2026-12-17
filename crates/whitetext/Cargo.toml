@@ -161,6 +161,9 @@ connect-ip = ["capsule", "whitetext-core/connect-ip"]
 # with conversions from and to requests and responses, and with `h1`
 # `Client::send_binary`.
 bhttp = ["whitetext-core/bhttp"]
+# The `No-Vary-Search` field (draft-ietf-httpbis-no-vary-search-11):
+# `whitetext::no_vary_search`; enables `sf`.
+no-vary-search = ["sf", "whitetext-core/no-vary-search"]
 # The 419 (Purpose Declined) status code and the `Sec-Purpose` field
 # (draft-ietf-httpbis-pre-denied-01): `whitetext::pre_denied`, and with `h1`
 # `server::DeclinePurpose` and a client that discards the content of 419
