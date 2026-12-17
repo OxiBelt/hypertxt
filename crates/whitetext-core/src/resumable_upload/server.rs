@@ -570,11 +570,12 @@ impl Upload {
     /// (stored), and returns the new offset. Call it before storing: when
     /// the bytes would pass the representation's length or `max-size`,
     /// the upload resource is deactivated (§8.2, §5.1.1); when they would
-    /// pass `max-append-size`, the request is refused and the data
-    /// appended so far stays. Either way the bytes are not to be stored,
+    /// pass `max-append-size`, the request is refused, the data appended
+    /// so far stays and `finish` takes the transfer for interrupted. Either way the bytes are not to be stored,
     /// and the I/O layer sends the rejection and ends the request. A
     /// superseded transfer gets a 404-style deactivated rejection, which
-    /// is not sent.
+    /// is not sent. The I/O layer frames the content: `n` counts bytes of
+    /// the request's content only.
     pub fn accept(&mut self, append: &mut Append, n: u64) -> Result<u64, Rejection> {
         if !self.is_current(append) {
             return Err(Self::deactivated());
@@ -583,10 +584,13 @@ impl Upload {
         let past_length = self
             .length
             .is_some_and(|length| end.is_none_or(|end| end > length));
-        let past_max = self
-            .limits
-            .max_size
-            .is_some_and(|max| end.is_none_or(|end| end > max));
+        // Offsets past the largest Structured Field Integer cannot be
+        // written in `Upload-Offset`.
+        let past_max = end.is_none_or(|end| end > crate::sf::MAX_INTEGER as u64)
+            || self
+                .limits
+                .max_size
+                .is_some_and(|max| end.is_none_or(|end| end > max));
         let Some(end) = end.filter(|_| !past_length && !past_max) else {
             self.deactivate();
             let rejection = Rejection::new(RejectionKind::TooLarge, StatusCode::CONTENT_TOO_LARGE);
@@ -598,6 +602,9 @@ impl Upload {
             .max_append_size
             .is_some_and(|max| received > max)
         {
+            // The request ends here: `finish` must not take its content
+            // for complete (§8.2).
+            self.generation = self.generation.wrapping_add(1);
             return Err(append_size(received, &self.limits));
         }
         append.received = received;

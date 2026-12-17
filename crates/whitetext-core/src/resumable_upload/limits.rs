@@ -227,8 +227,9 @@ impl Limits {
 
     /// The content size of the next request for a client that has
     /// `remaining` bytes to send (or an unknown amount, `None`): at most
-    /// `max-append-size`, and not below `min-append-size` unless the rest
-    /// fits, since the request that completes the upload may be smaller.
+    /// `max-append-size`. With consistent limits that is never below
+    /// `min-append-size` except for the rest of the representation, which
+    /// the request that completes the upload may send whatever its size.
     pub fn next_append_size(&self, remaining: Option<u64>) -> Option<u64> {
         match (self.max_append_size, remaining) {
             (Some(max), Some(remaining)) => Some(remaining.min(max)),

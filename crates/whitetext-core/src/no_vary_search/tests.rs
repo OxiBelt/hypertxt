@@ -300,3 +300,33 @@ fn params_contains() {
     assert!(list(&["a"]).contains("a"));
     assert!(!list(&["a"]).contains("b"));
 }
+
+#[test]
+fn too_many_names_give_the_default() {
+    let field = |n: usize| {
+        let names: Vec<String> = (0..n).map(|i| alloc::format!("\"p{i}\"")).collect();
+        let mut headers = HeaderMap::new();
+        let value = alloc::format!("params=({})", names.join(" "));
+        headers.insert(
+            HeaderName::NO_VARY_SEARCH,
+            HeaderValue::from_bytes(value.as_bytes()).unwrap(),
+        );
+        VariationConfig::from_headers(&headers)
+    };
+    assert!(!field(MAX_PARAMS).is_default());
+    assert!(field(MAX_PARAMS + 1).is_default());
+}
+
+#[test]
+fn normalized_references_compare_alike() {
+    let c = config("params=(\"utm\")");
+    let (a, b) = (
+        uri("https://h.example/p?q=1&utm=a"),
+        uri("https://h.example/p?utm=b&q=1"),
+    );
+    let ka = a.normalized();
+    let kb = b.normalized();
+    assert_eq!(c.equivalent(&a, &b), c.equivalent_normalized(&ka, &kb));
+    assert!(c.equivalent_normalized(&ka, &uri("https://h.example/p?q=1").normalized()));
+    assert!(!c.equivalent_normalized(&ka, &uri("https://h.example/p?q=2").normalized()));
+}
