@@ -62,6 +62,7 @@
 //! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
 //! | `webdav-sync` | [`webdav_sync`] | Collection synchronization for WebDAV (RFC 6578); enables `webdav` |
 //! | `caldav` | [`caldav`] | Calendaring extensions to WebDAV, CalDAV (RFC 4791); enables `webdav` and `icalendar` |
+//! | `caldav-scheduling` | [`caldav_scheduling`] | Scheduling extensions to CalDAV (RFC 6638); enables `caldav` |
 //! | `vcard` | [`vcard`] | The vCard data format (RFC 6350, and RFC 2426 for vCard 3.0) |
 //! | `carddav` | [`carddav`] | vCard extensions to WebDAV, CardDAV (RFC 6352); enables `webdav` and `vcard` |
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
@@ -137,6 +138,8 @@ pub mod cache;
 pub mod cache_status;
 #[cfg(feature = "caldav")]
 pub mod caldav;
+#[cfg(feature = "caldav-scheduling")]
+pub mod caldav_scheduling;
 #[cfg(feature = "capsule")]
 pub mod capsule;
 #[cfg(feature = "carddav")]

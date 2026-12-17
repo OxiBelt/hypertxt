@@ -125,6 +125,8 @@ icalendar = ["whitetext-core/icalendar"]
 webdav-sync = ["webdav", "whitetext-core/webdav-sync"]
 # Calendaring extensions to WebDAV, CalDAV (RFC 4791): `whitetext::caldav`.
 caldav = ["webdav", "icalendar", "whitetext-core/caldav"]
+# Scheduling extensions to CalDAV (RFC 6638): `whitetext::caldav_scheduling`.
+caldav-scheduling = ["caldav", "whitetext-core/caldav-scheduling"]
 # The vCard data format (RFC 6350, RFC 2426): `whitetext::vcard`.
 vcard = ["whitetext-core/vcard"]
 # vCard extensions to WebDAV, CardDAV (RFC 6352): `whitetext::carddav`.

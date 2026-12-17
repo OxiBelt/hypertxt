@@ -199,6 +199,29 @@ impl EvalBudget {
         share
     }
 
+    /// Charges `steps` steps and `output` output bytes for work done
+    /// outside the evaluation of calendar data, such as the comparisons
+    /// and messages of implicit scheduling; past the budget, it is spent
+    /// and the charge fails.
+    #[cfg(feature = "caldav-scheduling")]
+    pub(crate) fn charge(&mut self, steps: usize, output: usize) -> Result<(), EvalError> {
+        match (
+            self.steps.checked_sub(steps),
+            self.output.checked_sub(output),
+        ) {
+            (Some(steps), Some(output)) => {
+                self.steps = steps;
+                self.output = output;
+                Ok(())
+            }
+            _ => {
+                self.steps = 0;
+                self.output = 0;
+                Err(EvalError::Exhausted)
+            }
+        }
+    }
+
     /// Gives back `rest`, what is left of a share that
     /// [`take`](Self::take) gave. Giving back more than was taken is a
     /// misuse that grows the budget past what it was given; the sums

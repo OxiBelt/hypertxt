@@ -1,0 +1,316 @@
+//! Calendar user addresses and the scheduling object resources of RFC
+//! 6638 §3.1: who organizes a calendar object, and whether its owner is
+//! the organizer or an attendee.
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use super::condition::SAME_ORGANIZER_IN_ALL_COMPONENTS;
+use super::param::ScheduleAgent;
+use super::scheduler::{Limits, SchedulingError};
+use crate::caldav::condition::{
+    MAX_ATTENDEES_PER_INSTANCE, MAX_INSTANCES, VALID_CALENDAR_DATA, VALID_CALENDAR_OBJECT_RESOURCE,
+};
+use crate::icalendar::{Component, Property};
+
+/// The form of a calendar user address in which two addresses that
+/// designate the same user are equal: without the whitespace around it,
+/// its scheme in lower case and, for `mailto:`, the rest in lower case
+/// too. RFC 6638 does not say how addresses compare; mail addresses are
+/// compared without regard to case, as servers and clients do, and other
+/// URIs (such as the `http:` URL of a principal) exactly after the scheme.
+pub fn address_key(address: &str) -> String {
+    let address = address.trim();
+    let scheme_end = address.find(':').filter(|&end| {
+        let scheme = &address[..end];
+        scheme
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic())
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    });
+    match scheme_end {
+        Some(end) => {
+            let scheme = address[..end].to_ascii_lowercase();
+            let rest = &address[end..];
+            if scheme == "mailto" {
+                alloc::format!("{scheme}{}", rest.to_ascii_lowercase())
+            } else {
+                alloc::format!("{scheme}{rest}")
+            }
+        }
+        None => String::from(address),
+    }
+}
+
+/// Whether two calendar user addresses designate the same user
+/// ([`address_key`]).
+pub fn same_address(a: &str, b: &str) -> bool {
+    address_key(a) == address_key(b)
+}
+
+/// The calendar user addresses of a principal, its
+/// `CALDAV:calendar-user-address-set` (RFC 6638 §2.4.1): those of the
+/// owner of a calendar collection, or of a scheduling Outbox.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Addresses {
+    addresses: Vec<String>,
+    keys: BTreeSet<String>,
+}
+
+impl Addresses {
+    /// The addresses, such as `mailto:cyrus@example.com`.
+    pub fn new<S: Into<String>>(addresses: impl IntoIterator<Item = S>) -> Self {
+        let addresses: Vec<String> = addresses.into_iter().map(Into::into).collect();
+        let keys = addresses.iter().map(|a| address_key(a)).collect();
+        Self { addresses, keys }
+    }
+
+    /// Whether `address` is one of them ([`same_address`]).
+    pub fn contains(&self, address: &str) -> bool {
+        self.keys.contains(&address_key(address))
+    }
+
+    /// The addresses, as given.
+    pub fn as_slice(&self) -> &[String] {
+        &self.addresses
+    }
+
+    /// Whether `key`, an [`address_key`], is one of them.
+    pub(super) fn contains_key(&self, key: &str) -> bool {
+        self.keys.contains(key)
+    }
+
+    /// Whether there are none: the calendar user cannot schedule (§2.4.1).
+    pub fn is_empty(&self) -> bool {
+        self.addresses.is_empty()
+    }
+}
+
+/// Whose copy a scheduling object resource is (RFC 6638 §3.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// The owner of the calendar is the organizer.
+    Organizer,
+    /// The owner is the attendee whose address, as the data writes it,
+    /// this holds.
+    Attendee(String),
+}
+
+/// What [`classify`] found out about a scheduling object resource.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SchedulingObject {
+    /// Whose copy it is.
+    pub role: Role,
+    /// The `UID` of its components.
+    pub uid: String,
+    /// The `ORGANIZER` address, as written in the first component.
+    pub organizer: String,
+    /// The `SCHEDULE-AGENT` of the `ORGANIZER`s, the same in all.
+    pub organizer_agent: ScheduleAgent,
+}
+
+/// Classifies `calendar`, a calendar object resource of a collection
+/// whose owner has the addresses `owner` (RFC 6638 §3.1): `None` for an
+/// object without `ORGANIZER`, or one that names none of the owner's
+/// addresses as organizer or attendee; it is not a scheduling object
+/// resource and triggers no scheduling.
+///
+/// A scheduling object resource, one with an `ORGANIZER`, is refused with
+/// a precondition when:
+///
+/// - its components other than `VTIMEZONE` are more than
+///   [`Limits::max_components`] (`CALDAV:max-instances`), or one has more
+///   than [`Limits::max_attendees`] `ATTENDEE`s
+///   (`CALDAV:max-attendees-per-instance`);
+/// - a component lacks a `UID` or has another than the first one, or two
+///   have the same `RECURRENCE-ID`
+///   (`CALDAV:valid-calendar-object-resource`), or has more than one
+///   `ORGANIZER`, `UID` or `RECURRENCE-ID` (`CALDAV:valid-calendar-data`);
+/// - a component has no `ORGANIZER` while another has one, the
+///   `ORGANIZER`s are different addresses, or their `SCHEDULE-AGENT`s
+///   differ (§7.1) (`CALDAV:same-organizer-in-all-components`).
+///
+/// The caller still checks the object with
+/// [`validate_object`](crate::caldav::validate_object), and the `UID`
+/// against the other scheduling object resources of the owner
+/// ([`UNIQUE_SCHEDULING_OBJECT_RESOURCE`](super::condition::UNIQUE_SCHEDULING_OBJECT_RESOURCE),
+/// and §11.2 item 5: not one with another organizer).
+pub fn classify(
+    calendar: &Component,
+    owner: &Addresses,
+    limits: &Limits,
+) -> Result<Option<SchedulingObject>, SchedulingError> {
+    let object = Object::index(calendar, limits)?;
+    Ok(object.classify(owner))
+}
+
+/// A calendar object indexed for scheduling: its components other than
+/// `VTIMEZONE`, by recurrence key, with their organizer and attendees.
+#[derive(Debug)]
+pub(super) struct Object<'c> {
+    pub(super) calendar: &'c Component,
+    pub(super) items: Vec<Item<'c>>,
+    /// Item positions by recurrence key.
+    pub(super) by_key: BTreeMap<Option<String>, usize>,
+    pub(super) organizer: Option<(&'c Property, String)>,
+}
+
+/// A component of an [`Object`].
+#[derive(Debug)]
+pub(super) struct Item<'c> {
+    /// Its index among the calendar's components.
+    pub(super) index: usize,
+    /// Its `RECURRENCE-ID` key, `None` for the master.
+    pub(super) key: Option<String>,
+    pub(super) component: &'c Component,
+    /// Its attendees by [`address_key`], with the agent and the property.
+    pub(super) attendees: BTreeMap<String, (&'c Property, ScheduleAgent)>,
+}
+
+impl<'c> Object<'c> {
+    /// Indexes `calendar`, refusing the objects that [`classify`] refuses.
+    pub(super) fn index(calendar: &'c Component, limits: &Limits) -> Result<Self, SchedulingError> {
+        let refuse = |name| Err(SchedulingError::Precondition(name));
+        let components = calendar
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.name != "VTIMEZONE");
+        let mut object = Self {
+            calendar,
+            items: Vec::new(),
+            by_key: BTreeMap::new(),
+            organizer: None,
+        };
+        let mut uid: Option<&str> = None;
+        let mut organizers = 0;
+        for (index, component) in components {
+            if object.items.len() >= limits.max_components {
+                return refuse(MAX_INSTANCES);
+            }
+            let this_uid = only(component, "UID")?.ok_or(not_valid())?;
+            if *uid.get_or_insert(this_uid.value.as_str()) != this_uid.value {
+                return refuse(VALID_CALENDAR_OBJECT_RESOURCE);
+            }
+            let key = only(component, "RECURRENCE-ID")?.map(instance_key);
+            if let Some(organizer) = only(component, "ORGANIZER")? {
+                organizers += 1;
+                let agent = ScheduleAgent::of(organizer);
+                match &object.organizer {
+                    None => object.organizer = Some((organizer, address_key(&organizer.value))),
+                    Some((first, first_key)) => {
+                        if *first_key != address_key(&organizer.value)
+                            || ScheduleAgent::of(first) != agent
+                        {
+                            return refuse(SAME_ORGANIZER_IN_ALL_COMPONENTS);
+                        }
+                    }
+                }
+            }
+            let mut attendees = BTreeMap::new();
+            for (count, attendee) in component.properties_named("ATTENDEE").enumerate() {
+                if count >= limits.max_attendees {
+                    return refuse(MAX_ATTENDEES_PER_INSTANCE);
+                }
+                let agent = ScheduleAgent::of(attendee);
+                attendees
+                    .entry(address_key(&attendee.value))
+                    .or_insert((attendee, agent));
+            }
+            if object
+                .by_key
+                .insert(key.clone(), object.items.len())
+                .is_some()
+            {
+                return refuse(VALID_CALENDAR_OBJECT_RESOURCE);
+            }
+            object.items.push(Item {
+                index,
+                key,
+                component,
+                attendees,
+            });
+        }
+        if organizers != 0 && organizers != object.items.len() {
+            return refuse(SAME_ORGANIZER_IN_ALL_COMPONENTS);
+        }
+        Ok(object)
+    }
+
+    /// The role of the owner, as [`classify`] reports it.
+    pub(super) fn classify(&self, owner: &Addresses) -> Option<SchedulingObject> {
+        let (organizer, organizer_key) = self.organizer.as_ref()?;
+        let uid = self.items.first()?.component.property("UID")?;
+        let role = if owner.keys.contains(organizer_key) {
+            Role::Organizer
+        } else {
+            let found = self.items.iter().find_map(|item| {
+                item.attendees
+                    .iter()
+                    .find(|(key, _)| owner.keys.contains(*key))
+            })?;
+            Role::Attendee(found.1.0.value.clone())
+        };
+        Some(SchedulingObject {
+            role,
+            uid: uid.value.clone(),
+            organizer: organizer.value.clone(),
+            organizer_agent: ScheduleAgent::of(organizer),
+        })
+    }
+
+    /// The master, if any.
+    pub(super) fn master(&self) -> Option<&Item<'c>> {
+        self.by_key.get(&None).and_then(|&i| self.items.get(i))
+    }
+
+    /// The item with the recurrence key `key`.
+    pub(super) fn get(&self, key: &Option<String>) -> Option<&Item<'c>> {
+        self.by_key.get(key).and_then(|&i| self.items.get(i))
+    }
+}
+
+fn not_valid() -> SchedulingError {
+    SchedulingError::Precondition(VALID_CALENDAR_DATA)
+}
+
+/// The property `name` of `component`, if it has one; more than one is
+/// invalid data.
+fn only<'c>(
+    component: &'c Component,
+    name: &'c str,
+) -> Result<Option<&'c Property>, SchedulingError> {
+    let mut found = component.properties_named(name);
+    let first = found.next();
+    if found.next().is_some() {
+        return Err(not_valid());
+    }
+    Ok(first)
+}
+
+/// The key of a date or date-time value of `property` (a `RECURRENCE-ID`,
+/// or an item of `EXDATE` or `RDATE`): its `TZID` and the value as
+/// written, in upper case. Instances are matched by it, without
+/// converting zones.
+pub(super) fn value_key(property: &Property, value: &str) -> String {
+    let tzid = property.parameter_value("TZID").unwrap_or("");
+    alloc::format!("{tzid}|{}", value.trim().to_ascii_uppercase())
+}
+
+/// The key of a `RECURRENCE-ID` property.
+pub(super) fn instance_key(property: &Property) -> String {
+    value_key(property, &property.value)
+}
+
+/// The keys of the values of the properties `name` of `component`, such as
+/// `EXDATE`.
+pub(super) fn date_keys(component: &Component, name: &str) -> BTreeSet<String> {
+    component
+        .properties_named(name)
+        .flat_map(|p| p.value.split(',').map(move |v| value_key(p, v)))
+        .collect()
+}

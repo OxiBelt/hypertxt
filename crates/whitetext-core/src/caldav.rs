@@ -72,7 +72,7 @@ mod request;
 mod shape;
 mod window;
 mod work;
-mod xml;
+pub(crate) mod xml;
 
 use alloc::borrow::Cow;
 

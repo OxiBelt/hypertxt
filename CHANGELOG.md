@@ -6,6 +6,34 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: scheduling extensions to CalDAV (RFC 6638) in the
+  `caldav_scheduling` module and the `caldav-scheduling` feature (passed on
+  by `whitetext`, enables `caldav`), without I/O: the Inbox and Outbox
+  resource types, the scheduling privileges and the
+  `calendar-auto-schedule` class as names, the principal and collection
+  properties with typed values (`CalendarUserType`,
+  `ScheduleCalendarTransp`, `ScheduleTag`), the preconditions, the
+  `Schedule-Reply`, `Schedule-Tag` and `If-Schedule-Tag-Match` fields
+  (with `check_if_schedule_tag_match`, 412 when no tag matches, and
+  `merge_attendee_changes`), the `SCHEDULE-AGENT`, `SCHEDULE-FORCE-SEND`
+  and `SCHEDULE-STATUS` parameters with `ItipStatus` codes, and
+  `classify` for scheduling object resources. `Scheduler` computes
+  implicit scheduling on the same server only (no iMIP; unknown
+  recipients get 3.7 through a caller's `Resolver`): the `REQUEST`s and
+  `CANCEL`s of an organizer's create, change or removal per attendee view
+  (overrides that list only some attendees, `EXDATE`s as instance
+  `CANCEL`s), `PARTSTAT` reset on a reschedule (§3.2.8, rules compared as
+  written), `SEQUENCE` raised as RFC 5546 §2.1.4 wants, `SCHEDULE-STATUS`
+  per delivery; an attendee's `REPLY`s for `PARTSTAT` changes, added
+  `EXDATE`s and removal (`Schedule-Reply: F` honoured); and the
+  processing of `REQUEST`, `CANCEL` and `REPLY` messages into the
+  owner's copy, keeping the attendee's alarms, `TRANSP` and status, and
+  forwarding replies to the other attendees without a new schedule tag.
+  `FreeBusyRequest` validates a busy time `POST` to an Outbox (RFC 5546
+  §3.3.2) and answers each recipient from `caldav::FreeBusy`, leaving out
+  transparent calendars, in a `ScheduleResponse` that is also parsed.
+  Objects are bounded by `Limits` (1000 attendees per component and 1000
+  components by default) and the work and messages by an `EvalBudget`.
 - `whitetext-core`: CardDAV (RFC 6352) in the `carddav` module and the
   `carddav` feature (passed on by `whitetext`, enables `webdav` and
   `vcard`), its protocol elements without I/O: the `CARDDAV:` names, the

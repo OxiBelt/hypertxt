@@ -230,6 +230,16 @@ header_names! {
     MEMENTO_DATETIME = "memento-datetime";
 }
 
+// Scheduling extensions to CalDAV (RFC 6638).
+header_names! {
+    /// `schedule-reply` (RFC 6638 §8.1).
+    SCHEDULE_REPLY = "schedule-reply";
+    /// `schedule-tag` (RFC 6638 §8.2).
+    SCHEDULE_TAG = "schedule-tag";
+    /// `if-schedule-tag-match` (RFC 6638 §8.3).
+    IF_SCHEDULE_TAG_MATCH = "if-schedule-tag-match";
+}
+
 // Proxies and tunnels: RFC 7239, RFC 8586 and RFC 9297.
 header_names! {
     /// `forwarded` (RFC 7239 §4).
