@@ -455,8 +455,10 @@ enum Token {
 
 /// Whether `text` matches the `DAV:like` `pattern` (§5.15.1), a pattern
 /// [`check_like`] accepts (a `\` before another character is taken as
-/// that character). Matching takes time proportional to the product of
-/// the lengths at most, whatever the pattern.
+/// that character). Caseless matching compares folded text, where a
+/// character can fold to several (`İ` to `i` and a combining dot), and
+/// `_` matches one folded character. Matching takes time proportional to
+/// the product of the lengths at most, whatever the pattern.
 fn like(text: &str, pattern: &str, caseless: bool) -> bool {
     let mut tokens = Vec::new();
     let mut chars = pattern.chars();
