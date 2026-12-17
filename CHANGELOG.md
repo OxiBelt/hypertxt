@@ -6,6 +6,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`webdav`, with `h1`): `webdav::DavClient::report` for any
+  `REPORT` answered with 207 (Multi-Status), `report_document` for one
+  answered with a body of its own, `expand_property` (RFC 3253 §3.8),
+  `supported_reports` (`DAV:supported-report-set`) and `properties`, the
+  found properties of one resource.
 - `whitetext-core`: the `webdav-versioning` feature (passed on by
   `whitetext`), `webdav_versioning`: the basic versioning packages of RFC
   3253: request bodies, properties, reports and a version history with

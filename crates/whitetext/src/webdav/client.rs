@@ -1,8 +1,13 @@
 //! A WebDAV client on [`Client`].
+//!
+//! The methods of the WebDAV extensions live in submodules, each behind
+//! the feature of its extension; they share the private helpers here.
+
+mod report;
 
 use std::fmt;
 
-use whitetext_core::webdav::xml::{Element, Limits};
+use whitetext_core::webdav::xml::{Element, Limits, Name};
 use whitetext_core::webdav::{
     Bind, BodyError, ComplianceClass, Condition, Depth, IfCondition, IfGroup, IfHeader, IfState,
     LockDiscovery, LockInfo, MultiStatus, Outcome, PropFind, PropPatch, Resource, Timeout,
@@ -220,6 +225,31 @@ impl DavClient {
     pub async fn resources(&self, uri: &str, depth: Depth) -> Result<Vec<Resource>, DavError> {
         let answer = self.propfind(uri, depth, &Resource::propfind()).await?;
         Ok(Resource::list(&answer))
+    }
+
+    /// The properties `names` of the resource at `uri` that the server
+    /// found: a `PROPFIND` of `Depth: 0` (RFC 4918 §9.1), whose 200 (OK)
+    /// property elements are returned in the order of the answer. A
+    /// property the server does not report, such as one answered with
+    /// 404 (Not Found) or 403 (Forbidden), is left out. A response with a
+    /// status instead of properties is an error with that status.
+    pub async fn properties(&self, uri: &str, names: &[Name]) -> Result<Vec<Element>, DavError> {
+        let request = PropFind::Prop(names.to_vec());
+        let answer = self.propfind(uri, Depth::Zero, &request).await?;
+        let Some(response) = answer.responses.into_iter().next() else {
+            return Err(DavError::Invalid("PROPFIND answer without a response"));
+        };
+        match response.outcome {
+            Outcome::PropStat(propstats) => Ok(propstats
+                .into_iter()
+                .filter(|p| p.status == StatusCode::OK)
+                .flat_map(|p| p.properties)
+                .collect()),
+            Outcome::Status(status) => Err(DavError::Status {
+                status,
+                conditions: response.error,
+            }),
+        }
     }
 
     /// `PROPPATCH` (RFC 4918 §9.2): sets and removes properties, all or
@@ -465,8 +495,6 @@ impl DavClient {
         mut headers: HeaderMap,
         body: Option<Element>,
     ) -> Result<Response<Body>, DavError> {
-        let uri = Uri::from_bytes(uri.as_bytes())
-            .map_err(|_| DavError::Http(Error::new(ErrorKind::InvalidUri)))?;
         let body = match body {
             Some(element) => {
                 let document = element
@@ -477,6 +505,19 @@ impl DavClient {
             }
             None => Body::empty(),
         };
+        self.send_body(method, uri, headers, body).await
+    }
+
+    /// Sends a request with `body` as it is; `headers` describe it.
+    async fn send_body(
+        &self,
+        method: Method,
+        uri: &str,
+        headers: HeaderMap,
+        body: Body,
+    ) -> Result<Response<Body>, DavError> {
+        let uri = Uri::from_bytes(uri.as_bytes())
+            .map_err(|_| DavError::Http(Error::new(ErrorKind::InvalidUri)))?;
         let mut head = RequestHead::from_uri(method, uri);
         head.headers = headers;
         Ok(self.client.request(Request::new(head, body)).await?)

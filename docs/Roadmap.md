@@ -187,7 +187,7 @@ idempotence of the methods).
 | Step | Scope | Status |
 |---|---|---|
 | Methods and field names | RFC 3253, 3744, 3648, 4437, 5323, 7240 | Done |
-| Reports | RFC 3253 §3.6, §3.8: `REPORT`, `DAV:supported-report-set`, `DAV:expand-property` (`webdav::report`) | Sans-I/O done |
+| Reports | RFC 3253 §3.6, §3.8: `REPORT`, `DAV:supported-report-set`, `DAV:expand-property` (`webdav::report`) | Done (sans-I/O, client) |
 | Preferences | RFC 7240 and RFC 8144: `prefer`, `webdav_prefer` | Sans-I/O done |
 | Extended `MKCOL` | RFC 5689 | Sans-I/O done |
 | `POST` to collections | RFC 5995 | Sans-I/O done |
@@ -197,7 +197,7 @@ idempotence of the methods).
 | `SEARCH` | RFC 5323 | Sans-I/O done |
 | Access control | RFC 3744 | Sans-I/O done |
 | Versioning | RFC 3253 | Sans-I/O done |
-| Client and server | `webdav::DavClient` and `webdav::FileSystem` for the extensions | Planned |
+| Client and server | `webdav::DavClient` and `webdav::FileSystem` for the extensions | Client in progress |
 | Fuzzing and end-to-end tests | Fuzz targets for the new bodies and fields, Docker scenarios | Planned |
 
 ## HTTP/3

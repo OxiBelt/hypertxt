@@ -5,97 +5,18 @@
 // Test helpers outside `#[test]` functions fail loudly too.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
-
-use whitetext::client::Client;
-use whitetext::server::Server;
 use whitetext::webdav::xml::{Limits, Name};
 use whitetext::webdav::{
     Bind, ComplianceClass, DavClient, DavError, Depth, LockInfo, LockScope, PropFind, PropPatch,
     Timeout, Transfer, parse_unbind,
 };
-use whitetext::{
-    Body, ErrorKind, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode,
-};
+use whitetext::{ErrorKind, Method, StatusCode};
 
 const TOKEN: &str = "urn:uuid:e71d4fae-5dec-22d6-fea5-00a0c91e6be4";
 
-/// A request as the server saw it.
-#[derive(Debug)]
-struct Seen {
-    method: Method,
-    path: String,
-    fields: Vec<(String, String)>,
-    body: Vec<u8>,
-}
+mod dav_script;
 
-impl Seen {
-    fn field(&self, name: &str) -> Option<&str> {
-        self.fields
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
-    }
-}
-
-/// A canned answer: status, fields and body.
-type Answer = (u16, Vec<(&'static str, String)>, String);
-
-/// Canned answers, given in order, and the requests seen.
-#[derive(Default)]
-struct Script {
-    answers: Mutex<VecDeque<Answer>>,
-    seen: Mutex<Vec<Seen>>,
-}
-
-impl Script {
-    fn answer(&self, status: u16, fields: &[(&'static str, &str)], body: &str) {
-        let fields = fields.iter().map(|(n, v)| (*n, (*v).to_owned())).collect();
-        self.answers
-            .lock()
-            .unwrap()
-            .push_back((status, fields, body.to_owned()));
-    }
-
-    fn last(&self) -> Seen {
-        self.seen.lock().unwrap().pop().unwrap()
-    }
-}
-
-async fn start() -> (DavClient, Arc<Script>, String) {
-    let script = Arc::new(Script::default());
-    let shared = script.clone();
-    let server = Server::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", server.local_addr().unwrap());
-    tokio::spawn(server.serve(move |request: Request<Body>| {
-        let script = shared.clone();
-        async move {
-            let (head, body) = request.into_parts();
-            let body = body.collect().await.unwrap();
-            script.seen.lock().unwrap().push(Seen {
-                method: head.method.clone(),
-                path: head.path.unwrap().as_str().to_owned(),
-                fields: head
-                    .headers
-                    .iter()
-                    .map(|(n, v)| (n.as_str().to_owned(), v.to_str().unwrap().to_owned()))
-                    .collect(),
-                body,
-            });
-            let (status, fields, body) = script.answers.lock().unwrap().pop_front().unwrap();
-            let mut head = ResponseHead::new(StatusCode::from_u16(status).unwrap());
-            for (name, value) in fields {
-                head.headers.append(
-                    HeaderName::from_static(name),
-                    HeaderValue::from_vec(value.into_bytes()).unwrap(),
-                );
-            }
-            Response::new(head, Body::full(body))
-        }
-    }));
-    (DavClient::new(Client::new()), script, base)
-}
+use dav_script::start;
 
 const MULTISTATUS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <D:multistatus xmlns:D="DAV:">
@@ -372,7 +293,7 @@ async fn bindings() {
             "{segment}"
         );
     }
-    assert!(script.seen.lock().unwrap().is_empty());
+    assert_eq!(script.count(), 0);
 }
 
 #[tokio::test]
