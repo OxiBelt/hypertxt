@@ -84,6 +84,32 @@ fn writing() {
     let bad = Prefer(vec![Preference::with_value("x", "\u{7}")]);
     assert!(bad.to_value().is_err());
     assert!(Prefer(vec![Preference::new("a b")]).to_value().is_err());
+    assert!(Prefer::default().to_value().is_err());
+    // A name set in uppercase through the field is written in lowercase.
+    let upper = Preference {
+        name: String::from("Return"),
+        ..Preference::with_value(RETURN, "minimal")
+    };
+    assert_eq!(Prefer(vec![upper]).to_value().unwrap(), b"return=minimal");
+}
+
+#[test]
+fn parameters_are_bounded() {
+    let mut line = String::from("a");
+    for _ in 0..MAX_PARAMETERS {
+        line.push_str("; p");
+    }
+    assert_eq!(
+        Preference::parse(line.as_bytes()).unwrap().parameters.len(),
+        MAX_PARAMETERS
+    );
+    line.push_str("; p");
+    assert!(Preference::parse(line.as_bytes()).is_err());
+    line.push_str(", b");
+    assert_eq!(
+        Prefer::parse([line.as_bytes()]),
+        Prefer(vec![Preference::new("b")])
+    );
 }
 
 #[test]
@@ -98,6 +124,7 @@ fn preference_applied() {
         ]
     );
     assert!(parse_applied([&b"return=minimal; x"[..]]).is_err());
+    assert!(applied_value(&[]).is_err());
     assert!(parse_applied([&b"=x"[..]]).is_err());
     assert_eq!(parse_applied([&b" , "[..]]).unwrap(), vec![]);
 }
