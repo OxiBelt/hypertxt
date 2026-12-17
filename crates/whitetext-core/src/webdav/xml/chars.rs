@@ -43,7 +43,7 @@ pub(super) fn is_name_char(c: char) -> bool {
 }
 
 /// Whether `s` is an `NCName`: a name without a colon.
-pub(super) fn is_ncname(s: &str) -> bool {
+pub(crate) fn is_ncname(s: &str) -> bool {
     let mut chars = s.chars();
     chars.next().is_some_and(is_name_start_char) && chars.all(is_name_char)
 }
