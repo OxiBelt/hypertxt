@@ -363,6 +363,52 @@ fn a_token_of_a_removed_collection_is_refused() {
 }
 
 #[test]
+fn a_collection_mapped_again_gets_a_new_token() {
+    let mut log = SyncLog::new("t:", 100);
+    log.changed("/c");
+    log.changed("/c/x");
+    let old = log.token("/c");
+    log.collection_removed("/c");
+    log.changed("/c");
+    let new = log.token("/c");
+    assert_ne!(new, old);
+    let changes = log.since("/c", &new, SyncLevel::Infinite, None).unwrap();
+    assert!(changes.members.is_empty());
+    assert_eq!(changes.sync_token, new);
+    // Without any change kept, and below a removed ancestor.
+    let mut log = SyncLog::new("t:", 100);
+    log.changed("/e");
+    log.collection_removed("/e");
+    log.changed("/e");
+    let token = log.token("/e");
+    assert!(log.since("/e", &token, SyncLevel::One, None).is_ok());
+    let mut log = SyncLog::new("t:", 100);
+    log.changed("/p/c/d/x");
+    log.collection_removed("/p");
+    log.changed("/p");
+    log.changed("/p/c");
+    log.changed("/p/c/d");
+    let token = log.token("/p/c/d");
+    assert!(log.since("/p/c/d", &token, SyncLevel::One, None).is_ok());
+}
+
+#[test]
+fn paging_does_not_step_past_a_removal() {
+    let mut log = SyncLog::new("t:", 100);
+    log.changed("/p/c/old");
+    let start = log.token("/p");
+    log.changed("/p/y");
+    log.collection_removed("/p/c");
+    log.changed("/p/z");
+    log.changed("/p/w");
+    log.changed("/p/c");
+    assert_eq!(
+        log.since("/p", &start, SyncLevel::Infinite, Some(1)),
+        Err(InvalidToken)
+    );
+}
+
+#[test]
 fn trailing_slashes_name_the_same_collection() {
     let mut log = SyncLog::new("t:", 100);
     let start = log.token("/a/");

@@ -77,7 +77,8 @@ struct Entry {
 /// `BIND` of a collection does (§3.5.1); a removed collection is recorded
 /// with [`collection_removed`](Self::collection_removed) alone, its
 /// members going with it (§3.5.2). Paths are strings of `/`-separated
-/// segments that start with `/`, the root being `/`; a trailing `/` is
+/// segments that start with `/` (others are out of every collection's
+/// scope, or inconsistently in it), the root being `/`; a trailing `/` is
 /// ignored, so collections may be named as in their URLs. The server
 /// spells each path the same way every time, as it does in hrefs.
 ///
@@ -184,14 +185,28 @@ impl SyncLog {
         self.token_of(self.last_revision(normalize(collection)))
     }
 
-    /// The revision of the latest change below `collection`, or the
-    /// floor when the log keeps none.
+    /// The revision of the latest change below `collection` (the floor
+    /// when the log keeps none), or of the latest removal of the
+    /// collection or one above it, if later: a collection mapped again
+    /// is another one, with another token.
     fn last_revision(&self, collection: &str) -> u64 {
-        self.order
+        let below = self
+            .order
             .iter()
             .rev()
             .find(|(_, path)| is_descendant(path, collection))
-            .map_or(self.floor, |(revision, _)| *revision)
+            .map_or(self.floor, |(revision, _)| *revision);
+        let mut latest = below;
+        let mut current = collection;
+        loop {
+            if let Some(at) = self.latest.get(current).and_then(|e| e.collection_removed) {
+                latest = latest.max(at);
+            }
+            if current == "/" {
+                return latest;
+            }
+            current = parent(current);
+        }
     }
 
     fn token_of(&self, revision: u64) -> String {
@@ -225,8 +240,9 @@ impl SyncLog {
     /// the state after them, and [`Changes::truncated`] is set.
     ///
     /// A member reported as changed may be gone when the server reads
-    /// its properties, as when a collection above it was removed and
-    /// mapped again: the server reports it as removed.
+    /// its properties (it changed again meanwhile, or the server recorded
+    /// a collection's removal with [`removed`](Self::removed)): the
+    /// server reports it as removed.
     ///
     /// An initial synchronization (an empty `DAV:sync-token`) needs no
     /// log: the server lists the members it has, with
@@ -261,12 +277,15 @@ impl SyncLog {
                 && self.removed_after(path, from)
             {
                 // A collection below was removed and mapped again: what
-                // the earlier one held is unknown.
+                // the earlier one held is unknown. Checked over every
+                // change, not only those of this page.
                 return Err(InvalidToken);
             }
             if members.len() == limit {
+                // Keep looking for collections mapped again: a later page
+                // would start after their removal and miss it.
                 truncated = true;
-                break;
+                continue;
             }
             members.push(Member {
                 path: path.clone(),
