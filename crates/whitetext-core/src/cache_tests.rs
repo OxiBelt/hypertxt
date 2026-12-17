@@ -645,9 +645,15 @@ fn invalidation() {
     let mut query = post.clone();
     query.method = Method::QUERY;
     assert!(invalidated(&options, &query, &res).is_empty());
+    // So are `SEARCH` and `REPORT` (RFC 7237).
+    for method in [Method::SEARCH, Method::REPORT] {
+        let mut safe = post.clone();
+        safe.method = method;
+        assert!(invalidated(&options, &safe, &res).is_empty());
+    }
     // An extension method that `Method` does not know to be safe.
     let mut search = post.clone();
-    search.method = Method::from_bytes(b"SEARCH").unwrap();
+    search.method = Method::from_bytes(b"FROB").unwrap();
     assert_eq!(invalidated(&options, &search, &res).len(), 2);
     assert_eq!(
         invalidated(
