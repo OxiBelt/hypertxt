@@ -42,9 +42,11 @@ pub struct Stored {
     /// Whether the request created the resource (201) rather than
     /// replaced it.
     pub created: bool,
-    /// The `ETag` field. A server sends one only when it stored the body
-    /// as it was sent (RFC 4791 §5.3.4); without one, the client reads
-    /// the object again to learn what was stored and its entity tag.
+    /// The `ETag` field. A server sends a strong one only when it stored
+    /// the body as it was sent (RFC 4791 §5.3.4); without one, or with a
+    /// weak one (which [`ObjectCondition::Match`] cannot match), the
+    /// client reads the object again to learn what was stored and its
+    /// entity tag.
     pub etag: Option<EntityTag>,
     /// The `Schedule-Tag` field of a scheduling object resource (RFC 6638
     /// §3.2.10).
@@ -299,8 +301,12 @@ impl DavClient {
     /// Reads a body that holds one iCalendar object.
     async fn calendar(&self, response: Response<Body>) -> Result<Component, DavError> {
         let body = self.read(response).await?;
-        Component::parse(&body, &icalendar::Limits::DEFAULT)
-            .map_err(|_| DavError::Invalid("calendar data"))
+        let calendar = Component::parse(&body, &icalendar::Limits::DEFAULT)
+            .map_err(|_| DavError::Invalid("calendar data"))?;
+        if !calendar.name.eq_ignore_ascii_case("VCALENDAR") {
+            return Err(DavError::Invalid("calendar data"));
+        }
+        Ok(calendar)
     }
 }
 

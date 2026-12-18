@@ -1,5 +1,10 @@
 //! Discovery of a user's principal (RFC 5397) and the properties of one
 //! resource, on [`DavClient`].
+//!
+//! The URLs come back as the server wrote them in `DAV:href`, often as
+//! absolute paths: resolve them against the URI of the request (RFC 3986
+//! §5) before using them, and do not follow one to another origin
+//! without deciding to trust it, since the server chooses them.
 
 use whitetext_core::webdav::xml::{Element, Name};
 use whitetext_core::webdav::{Depth, Outcome, PropFind};
