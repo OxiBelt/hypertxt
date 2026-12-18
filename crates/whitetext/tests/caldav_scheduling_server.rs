@@ -104,10 +104,9 @@ async fn discovery() {
     )
     .await
     .unwrap();
-    assert_eq!(
-        schedule_default_calendar_url(&default).unwrap().as_deref(),
-        Some("/calendars/cyrus/calendar/")
-    );
+    // No default calendar (RFC 6638 §9.2), so none is kept from
+    // removal (§4.3): the server chooses where new copies go.
+    assert_eq!(schedule_default_calendar_url(&default).unwrap(), None);
     // Not settable.
     let patch = [PropPatch::Set(Element::new(SCHEDULE_DEFAULT_CALENDAR_URL))];
     let refused = fx
@@ -611,7 +610,8 @@ async fn removals_and_moves_cancel() {
     assert_eq!(answer.status.as_u16(), 201);
     assert!(answer.field("schedule-tag").is_some());
     assert_eq!(objects(&fx, "wilfredo").await.len(), 1);
-    // The removal of the calendar removes each of its objects.
+    // The removal of the calendar, which no default calendar keeps
+    // (none is advertised), removes each of its objects.
     let answer = fx
         .send("DELETE", "/calendars/cyrus/calendar/", &[], b"")
         .await;

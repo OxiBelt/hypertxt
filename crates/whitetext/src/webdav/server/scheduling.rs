@@ -164,6 +164,22 @@ impl Scheduling {
             .any(|user| path.starts_with(&user.inbox) || path.starts_with(&user.outbox))
     }
 
+    /// Whether `path` is in a calendar home or holds one.
+    pub(super) fn near_home(&self, path: &DavPath) -> bool {
+        self.users
+            .iter()
+            .any(|user| path.starts_with(&user.home) || user.home.starts_with(path))
+    }
+
+    /// The users whose calendar home is `path` or below it.
+    pub(super) fn homes_below(&self, path: &DavPath) -> Vec<usize> {
+        let users = self.users.iter().enumerate();
+        users
+            .filter(|(_, user)| user.home.starts_with(path))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     /// The principal's user, if scheduling is on for it.
     fn principal_user(&self) -> Option<&CalendarUser> {
         self.users.first().filter(|_| self.has_principal)
@@ -399,23 +415,6 @@ impl Inner {
         }
     }
 
-    /// The calendar where new scheduling object resources of `user`
-    /// with components named `component` go (RFC 6638 §4.3): the first
-    /// of its calendars, by name, that supports them.
-    pub(super) async fn default_calendar(
-        &self,
-        user: usize,
-        component: &str,
-    ) -> Result<Option<DavPath>, Response<Body>> {
-        let calendars = self.user_calendars(user).await?;
-        Ok(calendars.into_iter().find_map(|(path, collection)| {
-            let supports = collection
-                .components()
-                .is_none_or(|set| set.supports(component));
-            supports.then_some(path)
-        }))
-    }
-
     /// Adds to `facts` what the scheduling properties of `path` need.
     pub(super) async fn scheduling_facts(
         &self,
@@ -442,9 +441,9 @@ impl Inner {
         }
         if collection
             && wants(request, &SCHEDULE_DEFAULT_CALENDAR_URL)
-            && let Some((user, true)) = self.scheduling().mailbox(path)
+            && let Some((_, true)) = self.scheduling().mailbox(path)
         {
-            facts.default_calendar = Some(self.default_calendar(user, "VEVENT").await?);
+            facts.default_calendar = true;
         }
         Ok(())
     }
@@ -479,10 +478,11 @@ impl Inner {
         match scheduling.mailbox(path) {
             Some((_, true)) => {
                 types.push(SCHEDULE_INBOX);
-                if let Some(default) = &facts.default_calendar {
-                    let href = default.as_ref().map(|p| p.href(true));
-                    live.named
-                        .push(schedule_default_calendar_url_element(href.as_deref()));
+                // No default calendar (RFC 6638 §9.2): the server
+                // chooses where new copies go, and no calendar is kept
+                // from removal (§4.3).
+                if facts.default_calendar {
+                    live.named.push(schedule_default_calendar_url_element(None));
                 }
             }
             Some((_, false)) => types.push(SCHEDULE_OUTBOX),

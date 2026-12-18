@@ -4,6 +4,8 @@
 //! and `If-Schedule-Tag-Match` (§3.2.10, §8.3) and `Schedule-Reply`
 //! (§8.1). The caller holds the writes.
 
+use std::sync::Arc;
+
 use whitetext_core::caldav::condition::VALID_CALENDAR_DATA;
 use whitetext_core::caldav_scheduling::Store as Outcome;
 use whitetext_core::caldav_scheduling::condition::unique_scheduling_object_resource;
@@ -19,7 +21,7 @@ use super::files::Member;
 use super::path::DavPath;
 use super::plan::{Plan, Planner, first_component, refusal};
 use super::scheduling::{ScheduledObject, forbidden, fresh_tag, set_tag};
-use super::{ETAG_FIELD, Exchange, Found, Inner, error, etag, status};
+use super::{ETAG_FIELD, Exchange, Found, Inner, Writing, error, etag, status};
 use crate::{Body, HeaderMap, HeaderName, HeaderValue, Response, StatusCode};
 
 /// What a scheduling write stores and delivers, and the schedule tag of
@@ -185,22 +187,42 @@ impl Inner {
     }
 
     /// Stores what [`schedule_put`](Self::schedule_put) planned for the
-    /// `PUT` of `path`, if the locks still let it, then delivers.
+    /// `PUT` of `path`, if the locks still let it, then delivers, in a
+    /// task that keeps `writing` and runs to its end even if the request
+    /// is dropped.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn commit_scheduled(
-        &self,
-        path: &DavPath,
+        self: &Arc<Self>,
+        path: DavPath,
         uid: Option<String>,
         created: bool,
         conditions: Option<&IfHeader>,
         scheduled: Scheduled,
+        writing: Writing,
     ) -> Result<Response<Body>, Response<Body>> {
-        let Scheduled { mut plan, tag } = scheduled;
         let write = if created {
             Write::Create
         } else {
             Write::Content
         };
-        self.check_locks(conditions, &[(path, write)])?;
+        self.check_locks(conditions, &[(&path, write)])?;
+        let inner = Arc::clone(self);
+        detached(async move {
+            let _writing = writing;
+            inner.store_scheduled(&path, uid, created, scheduled).await
+        })
+        .await
+    }
+
+    /// The writes of [`commit_scheduled`](Self::commit_scheduled).
+    async fn store_scheduled(
+        &self,
+        path: &DavPath,
+        uid: Option<String>,
+        created: bool,
+        scheduled: Scheduled,
+    ) -> Result<Response<Body>, Response<Body>> {
+        let Scheduled { mut plan, tag } = scheduled;
         match plan.take(path) {
             Some(Some(data)) => self.write_whole(path, &data).await?,
             Some(None) if tokio::fs::remove_file(path.file(&self.root)).await.is_ok() => {
@@ -239,8 +261,9 @@ impl Inner {
     }
 
     /// The scheduling of a `DELETE` of `found` (§3.2.3.2): the removal
-    /// of a scheduling object resource, or of each of a calendar; `None`
-    /// when there is nothing to schedule. Applied once it is removed.
+    /// of a scheduling object resource, or of each of the calendars of
+    /// users that a collection is or holds; `None` when there is nothing
+    /// to schedule. Applied once it is removed.
     pub(super) async fn schedule_delete(
         &self,
         exchange: &Exchange,
@@ -250,7 +273,6 @@ impl Inner {
             return Ok(None);
         }
         let field = tag_field(&exchange.head.headers);
-        let reply = schedule_reply(exchange)?;
         let path = &exchange.path;
         match found {
             Found::File(_) => {
@@ -262,6 +284,7 @@ impl Inner {
                 let Some(old) = parse(&current.data) else {
                     return Ok(None);
                 };
+                let reply = schedule_reply(exchange)?;
                 let mut planner = Planner::new(self)?;
                 plan_removal(&mut planner, owner, &old, reply).await?;
                 Ok(Some(planner.finish()?))
@@ -270,27 +293,35 @@ impl Inner {
                 if field.is_some() {
                     return Err(status(StatusCode::PRECONDITION_FAILED));
                 }
-                let owner = match self.collection(path).await? {
-                    Some(collection) => self.calendar_owner(path, collection.kind),
-                    None => None,
-                };
-                let Some(owner) = owner else {
+                let calendars = self.removed_calendars(path).await?;
+                if calendars.is_empty() {
                     return Ok(None);
-                };
+                }
                 let mut planner = Planner::new(self)?;
                 let mut input = 0u64;
-                for member in self.members(path, true).await?.members {
-                    if !member.metadata.is_file() {
-                        continue;
-                    }
-                    let Some(object) = self.read_object(&path.join(&member.name)).await? else {
-                        continue;
-                    };
-                    input = input.saturating_add(object.data.len() as u64);
-                    if input > self.ext.max_report_input {
-                        return Err(status(StatusCode::INSUFFICIENT_STORAGE));
-                    }
-                    if let Some(old) = self.scheduling_calendar(owner, &object.data) {
+                // `Schedule-Reply`, read once there is an object to remove.
+                let mut replies = None;
+                for (dir, owner) in calendars {
+                    for member in self.members(&dir, true).await?.members {
+                        if !member.metadata.is_file() {
+                            continue;
+                        }
+                        let Some(object) = self.read_object(&dir.join(&member.name)).await? else {
+                            continue;
+                        };
+                        let Some(old) = self.scheduling_calendar(owner, &object.data) else {
+                            continue;
+                        };
+                        // Only the scheduling objects count, which the
+                        // scheduler reads and answers for.
+                        input = input.saturating_add(object.data.len() as u64);
+                        if input > self.ext.max_report_input {
+                            return Err(status(StatusCode::INSUFFICIENT_STORAGE));
+                        }
+                        let reply = match replies {
+                            Some(reply) => reply,
+                            None => *replies.insert(schedule_reply(exchange)?),
+                        };
                         plan_removal(&mut planner, owner, &old, reply).await?;
                     }
                 }
@@ -298,6 +329,27 @@ impl Inner {
             }
             _ => Ok(None),
         }
+    }
+
+    /// The calendars of users, with their owners, that the removal of
+    /// the collection `path` removes: itself, if it is one, or those of
+    /// the calendar homes at or below it.
+    async fn removed_calendars(
+        &self,
+        path: &DavPath,
+    ) -> Result<Vec<(DavPath, usize)>, Response<Body>> {
+        if let Some(collection) = self.collection(path).await?
+            && let Some(owner) = self.calendar_owner(path, collection.kind)
+        {
+            return Ok(vec![(path.clone(), owner)]);
+        }
+        let mut calendars = Vec::new();
+        for user in self.scheduling().homes_below(path) {
+            for (dir, _) in self.user_calendars(user).await? {
+                calendars.push((dir, user));
+            }
+        }
+        Ok(calendars)
     }
 
     /// The scheduling of a `COPY` or `MOVE` of `from` to `to` (§3.2.3.3,
@@ -414,12 +466,9 @@ impl Inner {
     pub(super) async fn finish_transfer(
         &self,
         result: Result<Response<Body>, Response<Body>>,
-        scheduled: Option<Scheduled>,
+        scheduled: Scheduled,
     ) -> Result<Response<Body>, Response<Body>> {
-        let (mut response, scheduled) = match (result, scheduled) {
-            (Ok(response), Some(scheduled)) => (response, scheduled),
-            (result, _) => return result,
-        };
+        let mut response = result?;
         if response.status() == StatusCode::MULTI_STATUS {
             return Ok(response);
         }
@@ -429,6 +478,19 @@ impl Inner {
         }
         Ok(response)
     }
+}
+
+/// Runs `work`, the writes of a scheduling request from its first one,
+/// in a task of its own, which keeps what it needs (the hold on the
+/// writes among them): a request dropped meanwhile, by a client that
+/// went, does not leave its deliveries half done.
+pub(super) async fn detached<F>(work: F) -> Result<Response<Body>, Response<Body>>
+where
+    F: Future<Output = Result<Response<Body>, Response<Body>>> + Send + 'static,
+{
+    tokio::spawn(work)
+        .await
+        .unwrap_or_else(|_| Err(status(StatusCode::INTERNAL_SERVER_ERROR)))
 }
 
 /// What [`Inner::plan_store`] stores.

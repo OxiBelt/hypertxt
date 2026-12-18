@@ -6,9 +6,11 @@
 //! The recipients are the calendar users of the server; each message
 //! goes to the Inbox of each, which keeps it, and is processed there
 //! into the recipient's copy of the object with its `UID` (a new one in
-//! their default calendar). The messages that processing makes (a
-//! `REPLY` forwarded to the other attendees, §4.2) are delivered in
-//! turn, within [`MAX_DELIVERIES`] in all.
+//! the first of their calendars by name that holds its components). The
+//! messages that processing makes (a `REPLY` forwarded to the other
+//! attendees, §4.2) are delivered in turn, within [`MAX_DELIVERIES`] in
+//! all. Where each recipient's copies are is read once per request, from
+//! the `UID` indexes of its calendars.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -26,6 +28,9 @@ use super::path::DavPath;
 use super::scheduling::{PRODID, Scheduling, fresh_tag, set_tag, stored_tag, utc_now};
 use super::{Found, Inner, error, status};
 use crate::{Body, Response, StatusCode};
+
+/// The overhead of an entry of [`Planner::stored`] besides its texts.
+const ENTRY_SIZE: usize = 64;
 
 /// The most deliveries (a message to one recipient) of one request.
 pub(super) const MAX_DELIVERIES: usize = 10_000;
@@ -59,9 +64,27 @@ struct State {
 
 /// The [`Resolver`] of a plan: the calendar users of the server, whose
 /// state was looked up before ([`Planner::prepare`]).
+///
+/// The addresses of one user that one operation reaches take one place
+/// in its Inbox: a message to several of them is written there once
+/// ([`Planner::deliver_all`]). An operation that sends one user
+/// different messages, at different addresses, may so pass the limit
+/// by fewer messages than the user has addresses.
 struct Recipients<'p> {
     scheduling: &'p Scheduling,
     states: &'p mut HashMap<usize, State>,
+    /// The users that took a place in their Inbox.
+    charged: HashSet<usize>,
+}
+
+impl<'p> Recipients<'p> {
+    fn new(scheduling: &'p Scheduling, states: &'p mut HashMap<usize, State>) -> Self {
+        Self {
+            scheduling,
+            states,
+            charged: HashSet::new(),
+        }
+    }
 }
 
 impl Resolver for Recipients<'_> {
@@ -71,10 +94,14 @@ impl Resolver for Recipients<'_> {
         };
         match self.states.get_mut(&user) {
             Some(state) if state.delivery == Delivery::Delivered => {
+                if self.charged.contains(&user) {
+                    return Delivery::Delivered;
+                }
                 if state.room == 0 {
                     return Delivery::Refused;
                 }
                 state.room -= 1;
+                self.charged.insert(user);
                 Delivery::Delivered
             }
             Some(state) => state.delivery,
@@ -92,8 +119,18 @@ pub(super) struct Planner<'a> {
     calendars: HashMap<usize, Vec<(DavPath, Collection)>>,
     /// The resources changed, in order.
     changes: Vec<(DavPath, Content)>,
-    /// Where each user's copy of each `UID` is, as found or planned.
+    /// Where each resource of `changes` is in it.
+    changed: HashMap<DavPath, usize>,
+    /// Where each user's copy of each `UID` is, as planned: what
+    /// changed since `stored` was read.
     copies: HashMap<(usize, String), Option<DavPath>>,
+    /// Where each user's copy of each `UID` is, as stored: the first
+    /// object that has it in the calendars of the user, by name, read
+    /// from the `UID` indexes once a message reaches the user.
+    stored: HashMap<usize, HashMap<String, DavPath>>,
+    /// The bytes that `stored` takes, within the size of the `UID`
+    /// index.
+    stored_size: usize,
     /// The messages delivered, to write into Inboxes.
     inbox: Vec<(DavPath, String)>,
     deliveries: usize,
@@ -145,7 +182,10 @@ impl<'a> Planner<'a> {
             states: HashMap::new(),
             calendars: HashMap::new(),
             changes: Vec::new(),
+            changed: HashMap::new(),
             copies: HashMap::new(),
+            stored: HashMap::new(),
+            stored_size: 0,
             inbox: Vec::new(),
             deliveries: 0,
         })
@@ -167,10 +207,7 @@ impl<'a> Planner<'a> {
     ) -> Result<Outcome, Response<Body>> {
         self.prepare(&[old, Some(new)]).await?;
         let scheduler = self.scheduler(owner).ok_or_else(exhausted)?;
-        let mut resolver = Recipients {
-            scheduling: self.inner.scheduling(),
-            states: &mut self.states,
-        };
+        let mut resolver = Recipients::new(self.inner.scheduling(), &mut self.states);
         scheduler
             .put(old, new, &mut resolver, &mut self.budget)
             .map_err(refusal)
@@ -185,10 +222,7 @@ impl<'a> Planner<'a> {
     ) -> Result<Outcome, Response<Body>> {
         self.prepare(&[Some(old)]).await?;
         let scheduler = self.scheduler(owner).ok_or_else(exhausted)?;
-        let mut resolver = Recipients {
-            scheduling: self.inner.scheduling(),
-            states: &mut self.states,
-        };
+        let mut resolver = Recipients::new(self.inner.scheduling(), &mut self.states);
         scheduler
             .delete(old, reply, &mut resolver, &mut self.budget)
             .map_err(refusal)
@@ -267,7 +301,7 @@ impl<'a> Planner<'a> {
         &mut self,
         path: &DavPath,
     ) -> Result<Option<Component>, Response<Body>> {
-        let planned = self.changes.iter().rev().find(|(p, _)| p == path);
+        let planned = self.changed.get(path).and_then(|&i| self.changes.get(i));
         let data = match planned {
             Some((_, Content::Calendar(calendar))) => return Ok(Some(calendar.clone())),
             Some((_, Content::Removed)) => return Ok(None),
@@ -282,9 +316,13 @@ impl<'a> Planner<'a> {
 
     /// Plans `content` for `path`.
     fn set(&mut self, path: DavPath, content: Content) {
-        match self.changes.iter_mut().find(|(p, _)| *p == path) {
+        let planned = self.changed.get(&path).copied();
+        match planned.and_then(|i| self.changes.get_mut(i)) {
             Some((_, old)) => *old = content,
-            None => self.changes.push((path, content)),
+            None => {
+                self.changed.insert(path.clone(), self.changes.len());
+                self.changes.push((path, content));
+            }
         }
     }
 
@@ -336,19 +374,49 @@ impl<'a> Planner<'a> {
         Ok(None)
     }
 
-    /// Where the copy of `uid` of `user` is, if it has one.
+    /// Where the copy of `uid` of `user` is, if it has one: as planned,
+    /// or as stored.
     async fn find_copy(
         &mut self,
         user: usize,
         uid: &str,
     ) -> Result<Option<DavPath>, Response<Body>> {
-        let key = (user, uid.to_owned());
-        if let Some(found) = self.copies.get(&key) {
+        if let Some(found) = self.copies.get(&(user, uid.to_owned())) {
             return Ok(found.clone());
         }
-        let found = self.uid_elsewhere(user, uid, None, None).await?;
-        self.copies.insert(key, found.clone());
-        Ok(found)
+        if !self.stored.contains_key(&user) {
+            let stored = self.read_stored(user).await?;
+            self.stored.insert(user, stored);
+        }
+        Ok(self.stored.get(&user).and_then(|s| s.get(uid)).cloned())
+    }
+
+    /// Where each copy of `user` is, by `UID`: the first object that has
+    /// it in the calendars of the user, by name. Read once for each user
+    /// that a message reaches, so that a request that delivers many
+    /// does not read the calendars again for each; 507 (Insufficient
+    /// Storage) past the size of the `UID` index, in all.
+    async fn read_stored(
+        &mut self,
+        user: usize,
+    ) -> Result<HashMap<String, DavPath>, Response<Body>> {
+        let max = self.inner.uids().max_size();
+        let mut stored = HashMap::new();
+        let calendars: Vec<(DavPath, Collection)> = self.calendars(user).await?.to_vec();
+        for (dir, collection) in calendars {
+            for (uid, name) in self.inner.named_uids(&dir, collection.kind).await? {
+                if stored.contains_key(&uid) {
+                    continue;
+                }
+                let size = ENTRY_SIZE + uid.len() + name.len();
+                self.stored_size = self.stored_size.saturating_add(size);
+                if self.stored_size > max {
+                    return Err(exhausted());
+                }
+                stored.insert(uid, dir.join(&name));
+            }
+        }
+        Ok(stored)
     }
 
     /// Records that the copy of `uid` of `user` is at `path`.
@@ -438,10 +506,7 @@ impl<'a> Planner<'a> {
         let Some(scheduler) = self.scheduler(user) else {
             return Ok(Vec::new());
         };
-        let mut resolver = Recipients {
-            scheduling: self.inner.scheduling(),
-            states: &mut self.states,
-        };
+        let mut resolver = Recipients::new(self.inner.scheduling(), &mut self.states);
         let outcome =
             match scheduler.deliver(copy.as_ref(), message, &mut resolver, &mut self.budget) {
                 Ok(outcome) => outcome,

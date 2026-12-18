@@ -181,7 +181,8 @@ const ALLOW: &str =
 /// `MOVE` put in place meanwhile, no two objects of one take the same
 /// `UID`, and no lock is granted between the lock check of such a write
 /// and the write. Reads (`GET`, `PROPFIND`, `REPORT`) and the `DELETE`
-/// or `PROPPATCH` of a file do not take it. The cost is that a long
+/// or `PROPPATCH` of a file do not take it, but for the `DELETE` of a
+/// file in a calendar home with scheduling (below). The cost is that a long
 /// copy, move across file systems or removal of a tree holds up every
 /// other write and `LOCK` for its whole duration; serve large trees, or
 /// many users, from servers of their own.
@@ -199,13 +200,15 @@ const ALLOW: &str =
 /// plain collections, as it makes the homes. The principal has
 /// `CALDAV:calendar-user-address-set`, `CALDAV:schedule-inbox-URL` and
 /// `CALDAV:schedule-outbox-URL`; the other users have no principal
-/// resource. An Inbox has `CALDAV:schedule-default-calendar-URL`, the
-/// first calendar of the home by name that holds events, where new
-/// copies go (those of tasks go to the first that holds tasks); it
-/// cannot be set. Calendars keep `CALDAV:schedule-calendar-transp`,
+/// resource. An Inbox has an empty `CALDAV:schedule-default-calendar-URL`,
+/// which cannot be set: there is no default calendar (RFC 6638 §9.2),
+/// so every calendar may be removed (§4.3), and new copies go to the
+/// first calendar of the home by name that holds their components.
+/// Calendars keep `CALDAV:schedule-calendar-transp`,
 /// which leaves their objects out of busy time when transparent. Inboxes
-/// and Outboxes hold no client writes (403, Forbidden): their owner
-/// reads and deletes the messages of an Inbox. Access control is not
+/// and Outboxes hold no client writes, nor a file that a `LOCK` would
+/// make in or at the place of one (403, Forbidden): their owner reads
+/// and deletes the messages of an Inbox. Access control is not
 /// served: no `DAV:acl`, privileges or `DAV:current-user-privilege-set`,
 /// and the scheduling privileges (RFC 6638 §6) are granted to all; an
 /// Inbox and Outbox answer no report.
@@ -225,13 +228,22 @@ const ALLOW: &str =
 /// of the object (a new one in the default calendar); a `REPLY` updates
 /// the organizer's copy and is forwarded to the other attendees. `ADD`,
 /// `REFRESH`, `COUNTER` and `DECLINECOUNTER` are not served. The `DELETE`
-/// of a calendar removes each of its scheduling objects so; a `COPY` or
-/// `MOVE` into a calendar of a user from elsewhere stores as a `PUT`, a
-/// `MOVE` out of one removes as a `DELETE`, and between calendars only
-/// the schedule tag changes. Deliveries take the hold on the writes
-/// (below) and are planned in memory before anything is written, so a
-/// failure leaves nothing done; the server writes them whatever the locks
-/// on the recipients' resources.
+/// of a calendar, or of a collection that is or holds calendar homes,
+/// removes each scheduling object of their calendars so; a `COPY` or
+/// `MOVE` of an object into a calendar of a user from elsewhere stores
+/// as a `PUT`, a `MOVE` out of one removes as a `DELETE`, and between
+/// calendars only the schedule tag changes. A `COPY` or `MOVE` of a
+/// collection into, over or out of a calendar home, or of a resource
+/// over a collection there, is refused (403): its objects would not be
+/// scheduled, and could repeat a `UID` or carry a schedule tag of a
+/// client. Deliveries take the hold on the writes (as does the `DELETE`
+/// of any resource in a calendar home) and are planned in memory before
+/// anything is written, so a failure leaves nothing done; then the
+/// resource of the request and the deliveries are written by a task of
+/// their own, which ends even if the request is dropped, and whatever
+/// the locks on the recipients' resources. A write that fails there (a
+/// full disk, a calendar removed meanwhile by other means than the
+/// server) leaves the others done.
 ///
 /// A scheduling object resource keeps its schedule tag in its data, as
 /// the `VCALENDAR` property `X-WHITETEXT-SCHEDULE-TAG`, which a write
@@ -255,7 +267,11 @@ const ALLOW: &str =
 /// within [`with_max_object_size`](Self::with_max_object_size) and each
 /// request within 4 000 000 steps, 32 MiB of output and 10 000
 /// deliveries, else 507 (Insufficient Storage) and nothing done; busy
-/// time within the report limits. A `PROPFIND` that names
+/// time within the report limits. The `DELETE` of a calendar or home
+/// reads all of its objects (each within the object size limit) and
+/// gets 507 when its scheduling objects together are past
+/// [`with_max_report_input`](Self::with_max_report_input); plain
+/// objects do not count. A `PROPFIND` that names
 /// `CALDAV:schedule-tag` reads its objects within
 /// [`with_max_report_input`](Self::with_max_report_input).
 ///

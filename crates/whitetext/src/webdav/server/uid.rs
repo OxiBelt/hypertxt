@@ -185,6 +185,25 @@ impl UidIndex {
             })
     }
 
+    /// The objects of `collection` that have a `UID`, by name: their
+    /// `UID` and name.
+    #[cfg(feature = "caldav-scheduling")]
+    pub(super) fn named_uids(&self, collection: &DavPath) -> Vec<(String, String)> {
+        let Some(indexed) = self.collections.get(collection) else {
+            return Vec::new();
+        };
+        let entries = indexed.entries.iter();
+        entries
+            .filter_map(|(name, entry)| Some((entry.uid.clone()?, name.clone())))
+            .collect()
+    }
+
+    /// How many bytes the index may take.
+    #[cfg(feature = "caldav-scheduling")]
+    pub(super) fn max_size(&self) -> usize {
+        self.max_size
+    }
+
     /// Records the object `name` of `collection` as just written, if the
     /// collection's index is kept.
     pub(super) fn written(

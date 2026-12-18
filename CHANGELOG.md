@@ -16,17 +16,23 @@ published crate of the workspace (docs/Maintenance.md#releases).
   the `calendar-auto-schedule` class, `POST` in `Allow`, the principal's
   `CALDAV:calendar-user-address-set`, `CALDAV:schedule-inbox-URL` and
   `CALDAV:schedule-outbox-URL`, the Inbox's
-  `CALDAV:schedule-default-calendar-URL` (its first calendar by name) and
-  `CALDAV:schedule-calendar-transp` kept on calendars. Implicit
-  scheduling on the `PUT`, `DELETE` (also of a whole calendar), `COPY`
-  and `MOVE` of a calendar user's objects, through
+  `CALDAV:schedule-default-calendar-URL`, empty (no default calendar, so
+  none is kept from removal; new copies go to the first calendar by
+  name) and `CALDAV:schedule-calendar-transp` kept on calendars.
+  Implicit scheduling on the `PUT`, `DELETE` (also of a whole calendar
+  or calendar home), `COPY` and `MOVE` of a calendar user's objects,
+  through
   `caldav_scheduling::Scheduler`: messages delivered to the Inboxes of
   the calendar users of the server only (no iMIP: others get 3.7) and
   processed into their copies, replies forwarded to the other attendees,
   `SCHEDULE-STATUS`, `SCHEDULE-AGENT`, `Schedule-Reply`, the
   preconditions of §3.2.4 with `unique-scheduling-object-resource` across
   the owner's calendars, all planned in memory under the hold on the
-  writes before anything is written. Schedule tags are kept in the
+  writes before anything is written, then written by a task that ends
+  even if the request is dropped. A `COPY` or `MOVE` of a collection
+  into, over or out of a calendar home, and a `LOCK` that would create a
+  file in or at the place of an Inbox or Outbox, are refused (403).
+  Schedule tags are kept in the
   objects (`X-WHITETEXT-SCHEDULE-TAG`) for `Schedule-Tag`,
   `CALDAV:schedule-tag` and `If-Schedule-Tag-Match` (412, and the merge
   of other attendees' changes); a `PUT` of a scheduling object answers
@@ -35,7 +41,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   Limits: `with_max_attendees` (1000) and `with_max_inbox_messages`
   (1000, then 5.3), the object size limit for messages and copies, 4 000
   000 steps, 32 MiB and 10 000 deliveries per request (507), the report
-  limits for busy time. No `ADD`, `REFRESH` or `COUNTER`, no ACL.
+  limits for busy time; the removal of a calendar or home reads its
+  scheduling objects within the report input limit (507). No `ADD`,
+  `REFRESH` or `COUNTER`, no ACL.
 - `whitetext`: with `h1`, the WebDAV extensions on the server side of
   `webdav::FileSystem`, each turned on by a builder method so that a
   plain WebDAV server is unchanged. `with_sync` (`webdav-sync`): the

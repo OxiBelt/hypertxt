@@ -1,6 +1,7 @@
 //! `COPY` and `MOVE` (RFC 4918 §9.8, §9.9).
 
 use std::io;
+use std::sync::Arc;
 
 use whitetext_core::webdav::{
     Depth, MultiStatus, Response as DavResponse, Write, parse_destination, parse_overwrite,
@@ -24,7 +25,7 @@ struct Copied {
 impl Inner {
     /// `COPY` and `MOVE` (RFC 4918 §9.8, §9.9).
     pub(super) async fn transfer(
-        &self,
+        self: &Arc<Self>,
         exchange: Exchange,
     ) -> Result<Response<Body>, Response<Body>> {
         let moving = exchange.method == Method::MOVE;
@@ -61,7 +62,7 @@ impl Inner {
         // move in, and collections kept out of typed ones, holding the
         // writes for the whole transfer, from before the checks of the
         // tree and of the locks.
-        let _writing = self.hold_writes().await;
+        let writing = self.hold_writes().await;
         let source = self.find(&from).await?;
         if !source.exists() {
             return Err(status(StatusCode::NOT_FOUND));
@@ -72,6 +73,17 @@ impl Inner {
             return Err(status(StatusCode::FORBIDDEN));
         }
         let target = self.find(&to).await?;
+        // With scheduling, a collection that goes into, out of or over a
+        // calendar home, or a resource that replaces a collection there,
+        // would bring or take objects that no one schedules, or whose
+        // `UID`s repeat in a user's calendars.
+        let collections = [&source, &target]
+            .iter()
+            .any(|found| matches!(found, Found::Collection(_)));
+        let leaving = moving && matches!(source, Found::Collection(_)) && self.near_home(&from);
+        if (collections && self.near_home(&to)) || leaving {
+            return Err(status(StatusCode::FORBIDDEN));
+        }
         let replaced = match &target {
             Found::Orphan => return Err(status(StatusCode::CONFLICT)),
             Found::Missing => false,
@@ -96,23 +108,53 @@ impl Inner {
         self.check_transfer(&from, &to, &source, moving, prepared)
             .await?;
         #[cfg(feature = "caldav-scheduling")]
-        let scheduled = self
+        if let Some(scheduled) = self
             .schedule_transfer(&exchange, (&from, &to), &source, &target, moving)
-            .await?;
+            .await?
+        {
+            // Transferred and delivered to the end, even if the request
+            // goes.
+            let inner = Arc::clone(self);
+            return super::implicit::detached(async move {
+                let _writing = writing;
+                let result = inner
+                    .transfer_checked(&from, &to, &source, &target, moving, depth, replaced)
+                    .await;
+                let result = inner.finish_transfer(result, scheduled).await;
+                inner
+                    .after_transfer(&from, &to, &source, &target, moving)
+                    .await;
+                result
+            })
+            .await;
+        }
         let result = self
             .transfer_checked(&from, &to, &source, &target, moving, depth, replaced)
             .await;
-        #[cfg(feature = "caldav-scheduling")]
-        let result = self.finish_transfer(result, scheduled).await;
+        self.after_transfer(&from, &to, &source, &target, moving)
+            .await;
+        drop(writing);
+        result
+    }
+
+    /// What follows a `COPY` or `MOVE`, whether it succeeded or not: the
+    /// `UID` indexes of the collections it changed are dropped, and the
+    /// changes recorded.
+    async fn after_transfer(
+        &self,
+        from: &DavPath,
+        to: &DavPath,
+        source: &Found,
+        target: &Found,
+        moving: bool,
+    ) {
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         if self.typed_collections() && matches!(source, Found::Collection(_)) {
             let mut uids = self.uids();
-            uids.forget_tree(&to);
-            uids.forget_tree(&from);
+            uids.forget_tree(to);
+            uids.forget_tree(from);
         }
-        self.record_transfer(&from, &to, &source, &target, moving)
-            .await;
-        result
+        self.record_transfer(from, to, source, target, moving).await;
     }
 
     /// `COPY` or `MOVE` once checked.

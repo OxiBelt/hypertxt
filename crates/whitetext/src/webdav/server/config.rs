@@ -53,7 +53,7 @@ pub(super) struct Extensions {
     /// (see `Inner::hold_writes`), so that two writes do not both take a
     /// `UID` and no write goes by a type that changed meanwhile.
     #[cfg(any(feature = "caldav", feature = "carddav"))]
-    pub(super) object_writes: tokio::sync::Mutex<()>,
+    pub(super) object_writes: std::sync::Arc<tokio::sync::Mutex<()>>,
     /// The calendar users that schedule (RFC 6638) and its limits.
     #[cfg(feature = "caldav-scheduling")]
     pub(super) scheduling: super::scheduling::Scheduling,
@@ -86,7 +86,7 @@ impl Extensions {
             #[cfg(any(feature = "caldav", feature = "carddav"))]
             uids: Mutex::new(super::uid::UidIndex::new(16 * 1024 * 1024)),
             #[cfg(any(feature = "caldav", feature = "carddav"))]
-            object_writes: tokio::sync::Mutex::new(()),
+            object_writes: std::sync::Arc::new(tokio::sync::Mutex::new(())),
             #[cfg(feature = "caldav-scheduling")]
             scheduling: super::scheduling::Scheduling::new(),
         }
@@ -295,14 +295,16 @@ impl FileSystem {
 }
 
 /// A hold on the writes, from [`Inner::hold_writes`]; `None` when the
-/// server serves no typed collections and holds nothing.
-pub(super) type Writing<'a> = Option<tokio::sync::MutexGuard<'a, ()>>;
+/// server serves no typed collections and holds nothing. It is owned,
+/// so that a task that must finish the write may keep it.
+pub(super) type Writing = Option<tokio::sync::OwnedMutexGuard<()>>;
 
 impl Inner {
     /// The hold on the writes that depend on the types of collections
     /// or on locks, when typed collections are served. `LOCK`, `MKCOL`,
-    /// `MKCALENDAR`, `COPY`, `MOVE`, the `DELETE` of a collection and
-    /// the `PROPPATCH` of one take it before they look at the tree, the
+    /// `MKCALENDAR`, `COPY`, `MOVE`, the `DELETE` of a collection (and,
+    /// with scheduling, of a file in a calendar home) and the
+    /// `PROPPATCH` of a collection take it before they look at the tree, the
     /// `If` field and the locks, and keep it until they are done; a
     /// `PUT` takes it to rename its file into place, after the body is
     /// written, and checks again what it depends on. So the type of a
@@ -311,11 +313,12 @@ impl Inner {
     /// collection goes below another, no two objects of one take a
     /// `UID`), and no lock is granted between the lock check of a write
     /// and the write. Bodies are read before it is taken. It is not
-    /// reentrant: a caller holds it at most once.
-    pub(super) async fn hold_writes(&self) -> Writing<'_> {
+    /// reentrant: a caller holds it at most once. The guard is owned, so
+    /// that the task that finishes a scheduling write keeps it.
+    pub(super) async fn hold_writes(&self) -> Writing {
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         if self.calendars() || self.address_books() {
-            return Some(self.ext.object_writes.lock().await);
+            return Some(self.ext.object_writes.clone().lock_owned().await);
         }
         None
     }
@@ -343,6 +346,18 @@ impl Inner {
         return self.calendars() && self.ext.scheduling.any();
         #[cfg(not(feature = "caldav-scheduling"))]
         false
+    }
+
+    /// Whether calendar users schedule and `path` is in a calendar home
+    /// or holds one, so that its removal or transfer may schedule.
+    pub(super) fn near_home(&self, path: &DavPath) -> bool {
+        #[cfg(feature = "caldav-scheduling")]
+        return self.schedules() && self.ext.scheduling.near_home(path);
+        #[cfg(not(feature = "caldav-scheduling"))]
+        {
+            let _ = path;
+            false
+        }
     }
 
     /// Whether collections synchronize.

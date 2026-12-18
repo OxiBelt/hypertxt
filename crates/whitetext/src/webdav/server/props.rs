@@ -189,7 +189,7 @@ impl Inner {
         // The properties of a collection may be kept in its type file,
         // which one request at a time changes: the writes are held from
         // before the checks.
-        let mut writing: Writing<'_> = None;
+        let mut writing: Writing = None;
         let collection = loop {
             let found = self.find(&exchange.path).await?;
             let Some(metadata) = found.metadata() else {

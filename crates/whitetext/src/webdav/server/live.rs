@@ -34,10 +34,10 @@ pub(super) struct Facts {
     /// §3.2.10), when the request asks for it.
     #[cfg(feature = "caldav-scheduling")]
     pub(super) schedule_tag: Option<whitetext_core::caldav_scheduling::ScheduleTag>,
-    /// For a scheduling Inbox, its default calendar (RFC 6638 §9.2),
-    /// when the request asks for it.
+    /// For a scheduling Inbox, whether the request asks for its default
+    /// calendar (RFC 6638 §9.2), which is none.
     #[cfg(feature = "caldav-scheduling")]
-    pub(super) default_calendar: Option<Option<DavPath>>,
+    pub(super) default_calendar: bool,
 }
 
 /// The kinds of the collections a request looked up, so that the
