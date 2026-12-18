@@ -1,6 +1,9 @@
-//! What proxying UDP (RFC 9298) and IP (RFC 9484) in HTTP share: the
-//! rules of their URI Templates, the forms of their requests and
-//! responses, and registered names.
+//! What proxying TCP (draft-ietf-httpbis-connect-tcp), UDP (RFC 9298)
+//! and IP (RFC 9484) in HTTP share: the rules of their URI Templates, the
+//! forms of their requests and responses, targets and registered names.
+
+#[cfg(any(feature = "connect-udp", feature = "connect-tcp"))]
+mod target;
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -16,6 +19,9 @@ use crate::status::StatusCode;
 use crate::uri::{Authority, Scheme, Uri};
 use crate::uri_template::{UriTemplate, Variables};
 use crate::version::Version;
+
+#[cfg(any(feature = "connect-udp", feature = "connect-tcp"))]
+pub use target::{Target, TargetError, TargetHost};
 
 /// The longest expansion of a template.
 const MAX_EXPANSION: usize = 8 * 1024;
@@ -303,7 +309,9 @@ pub(crate) fn is_success(head: &ResponseHead, version: Version, token: &str) -> 
                 && only_token(&head.headers, token)
                 && lists_upgrade(&head.headers)
         }
-        _ => head.status.is_success(),
+        Version::Http2 | Version::Http3 => head.status.is_success(),
+        // HTTP/1.0 has no upgrades, and a 2xx there opens no tunnel.
+        _ => false,
     };
     status && capsule::check_response(head).is_ok()
 }

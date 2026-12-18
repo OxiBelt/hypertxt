@@ -85,10 +85,25 @@
 //!
 //! Extensions are features as well: `webdav` adds `whitetext::webdav`,
 //! WebDAV (RFC 4918, RFC 5842), with a client on `client::Client` and a
-//! file system server; `patch` adds `whitetext::patch` (RFC 5789);
-//! `early-data` adds `whitetext::early_data` (RFC 8470) and a server
-//! wrapper that answers 425 (Too Early); `delta` adds `whitetext::delta`,
-//! the negotiation of delta encoding (RFC 3229); `tcn` adds
+//! file system server; `webdav-sync` adds `whitetext::webdav_sync`,
+//! collection synchronization (RFC 6578), and with `h1` its report on
+//! the WebDAV client; `icalendar` adds
+//! `whitetext::icalendar`, the iCalendar format (RFC 5545);
+//! `caldav` adds `whitetext::caldav`, the protocol elements of
+//! CalDAV (RFC 4791) and the evaluation of its queries, calendar data
+//! and free busy time, with `webdav` and `icalendar`, and with `h1` its
+//! methods, reports and calendar object resources on the WebDAV client;
+//! `caldav-scheduling` adds `whitetext::caldav_scheduling`, implicit
+//! scheduling of CalDAV (RFC 6638) without I/O, with `caldav`, and with
+//! `h1` schedule tags and busy time requests on the WebDAV client;
+//! `vcard` adds `whitetext::vcard`, the vCard format (RFC 6350, RFC
+//! 2426); `carddav` adds `whitetext::carddav`, the protocol elements of
+//! CardDAV (RFC 6352), with `webdav` and `vcard`, and with `h1` its
+//! reports on the WebDAV client; `patch` adds
+//! `whitetext::patch` (RFC 5789); `early-data` adds
+//! `whitetext::early_data` (RFC 8470) and a
+//! server wrapper that answers 425 (Too Early); `delta` adds
+//! `whitetext::delta`, the negotiation of delta encoding (RFC 3229); `tcn` adds
 //! `whitetext::tcn`, transparent content negotiation (RFC 2295);
 //! `forwarded` adds `whitetext::forwarded`, the `Forwarded` field of
 //! proxies (RFC 7239), and with `h1` `server::Builder::forwarded`, which
@@ -106,9 +121,24 @@
 //! `whitetext::connect_udp`, proxying UDP in HTTP (RFC 9298), and with
 //! `h1` `client::Client::connect_udp` and `server::UdpProxy`; `connect-ip`
 //! adds `whitetext::connect_ip`, proxying IP in HTTP (RFC 9484) without
-//! I/O, since IP proxying requires TLS; `bhttp` adds `whitetext::bhttp`,
-//! binary HTTP messages (RFC 9292) and their conversions from and to
-//! requests and responses, and with `h1` `client::Client::send_binary`.
+//! I/O, since IP proxying requires TLS; `connect-tcp` adds
+//! `whitetext::connect_tcp`, template-driven TCP proxying
+//! (draft-ietf-httpbis-connect-tcp-18), and with `h1`
+//! `client::Client::connect_tcp` and `server::TcpProxy`; `bhttp` adds
+//! `whitetext::bhttp`, binary HTTP messages (RFC 9292) and their
+//! conversions from and to requests and responses, and with `h1`
+//! `client::Client::send_binary`;
+//! `resumable-upload` adds `whitetext::resumable_upload`, resumable uploads
+//! (draft-ietf-httpbis-resumable-upload-16), and with `h1`
+//! `server::ResumableUploads` and `client::Client::upload`;
+//! `no-vary-search` adds `whitetext::no_vary_search`, the `No-Vary-Search`
+//! field (draft-ietf-httpbis-no-vary-search-11), and with `h1` the client's
+//! `client::MemoryCache` serves stored responses for equivalent URIs;
+//! `pre-denied` adds `whitetext::pre_denied`, the 419 (Purpose Declined)
+//! status code and the `Sec-Purpose` field
+//! (draft-ietf-httpbis-pre-denied-01), and with `h1`
+//! `server::DeclinePurpose`, which declines requests by their purpose,
+//! and a client that discards the content of 419 responses.
 //!
 //! Preferences and the WebDAV extensions are features too; so far each
 //! brings its sans-I/O module, re-exported from `whitetext-core`:
@@ -141,8 +171,12 @@
 //! provider of the `rustcrypto` feature (on by default). Each mechanism is
 //! a feature of the same name that turns `security` on: `basic`, `bearer`,
 //! `digest-auth`, `digest-fields`, `ece`, `hoba`, `mutual`, `precis`,
-//! `scram` and `signatures`. With `h1`, the authentication schemes also
-//! reach the client and the server:
+//! `scram` and `signatures`, and `unencoded-digest`
+//! (draft-ietf-httpbis-unencoded-digest-05), which enables
+//! `digest-fields` and adds `whitetext::integrity`, which adds the
+//! integrity fields to bodies as they are sent and checks them as they
+//! are read. With `h1`, the authentication schemes also reach the
+//! client and the server:
 //!
 //! | Feature | Client | Server |
 //! |---|---|---|
@@ -175,16 +209,22 @@
 #[cfg(feature = "bhttp")]
 pub mod bhttp;
 mod body;
+#[cfg(feature = "caldav")]
+pub mod caldav;
 #[cfg(feature = "capsule")]
 pub mod capsule;
 #[cfg(feature = "h1")]
 pub mod client;
 pub mod clock;
+#[cfg(feature = "connect-tcp")]
+pub mod connect_tcp;
 #[cfg(feature = "connect-udp")]
 pub mod connect_udp;
 mod error;
 #[cfg(all(feature = "h1", feature = "h2"))]
 mod http2;
+#[cfg(feature = "unencoded-digest")]
+pub mod integrity;
 #[cfg(feature = "proxy-status")]
 pub mod proxy_status;
 #[cfg(all(feature = "forwarded", feature = "h1"))]
@@ -219,6 +259,7 @@ pub use whitetext_security as security;
 pub use whitetext_ws as ws;
 
 // `ws` without `h1` only re-exports `whitetext-ws`; the client that draws
-// its keys and masks from `getrandom` needs `h1`.
-#[cfg(all(feature = "ws", not(feature = "h1")))]
+// its keys and masks from `getrandom` needs `h1`, as does the server of
+// `resumable-upload`, which draws upload resource identifiers from it.
+#[cfg(all(any(feature = "ws", feature = "resumable-upload"), not(feature = "h1")))]
 use getrandom as _;

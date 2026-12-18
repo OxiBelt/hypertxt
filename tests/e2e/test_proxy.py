@@ -109,6 +109,14 @@ class ChecksTest(unittest.TestCase):
         self.assertIsNotNone(proxy.check_udp("2", 0, f"{e2e.BODY}\n2", "", e2e.BODY))
         self.assertIsNotNone(proxy.check_udp("1.1", 1, "", "refused", e2e.BODY))
 
+    def test_tcp(self) -> None:
+        good = f"echo:{e2e.BODY}\n{proxy.TCP_REFUSAL}\n2"
+        self.assertIsNone(proxy.check_tcp("2", 0, good, "", e2e.BODY))
+        self.assertIsNotNone(proxy.check_tcp("1.1", 0, good, "", e2e.BODY))
+        unfiltered = f"echo:{e2e.BODY}\n200 none\n2"
+        self.assertIsNotNone(proxy.check_tcp("2", 0, unfiltered, "", e2e.BODY))
+        self.assertIsNotNone(proxy.check_tcp("1.1", 1, "", "refused", e2e.BODY))
+
     def test_forwarded(self) -> None:
         good = "for=172.18.0.4;by=_nginx;proto=http\n\n1.1"
         self.assertIsNone(proxy.check_forwarded("nginx", 0, good, ""))
@@ -155,7 +163,9 @@ class ScenarioTest(unittest.TestCase):
             self.assertEqual({s.extension for s in scenarios}, set(proxy.PROXY_EXTENSIONS))
             self.assertEqual({s.protocol for s in scenarios}, set(proxy.PROTOCOLS))
             through = {(s.client, s.extension) for s in scenarios if s.server == "peer"}
-            self.assertEqual(through, {("curl", "forwarded"), ("whitetext", "connect-udp")})
+            self.assertEqual(through, {
+                ("curl", "forwarded"), ("whitetext", "connect-udp"), ("whitetext", "connect-tcp"),
+            })
             for scenario in scenarios:
                 self.assertEqual(scenario.capabilities, {
                     e2e.PROTOCOLS[scenario.protocol].capability
@@ -184,6 +194,18 @@ class ScenarioTest(unittest.TestCase):
              proxy.UDP_TARGET),
             fake.calls,
         )
+        self.assertIn(
+            ("client", "tcp-client", "h2c",
+             "http://whitetext-proxy-h2c:8080/.well-known/masque/tcp/{target_host}/{target_port}/",
+             proxy.TCP_TARGET),
+            fake.calls,
+        )
+        self.assertIn(
+            ("client", "tcp-client", "http/1.1",
+             "http://server:8083/.well-known/masque/tcp/{target_host}/{target_port}/",
+             proxy.TCP_TARGET),
+            fake.calls,
+        )
         urls = {call[2] for call in fake.calls if call[0] == "curl"}
         self.assertLessEqual({
             "http://server:8083/forwarded",
@@ -197,6 +219,7 @@ class PeerTest(unittest.TestCase):
         main = (PEER_SRC / "main.rs").read_text()
         self.assertIn('["proxy-server", protocol, port]', main)
         self.assertIn('["udp-client", protocol, template, target]', main)
+        self.assertIn('["tcp-client", protocol, template, target]', main)
         source = (PEER_SRC / "proxy.rs").read_text()
         self.assertIn(f'const ID: &str = "{proxy.ID}";', source)
         literal = proxy.WELL_KNOWN_BODY.replace("\n", "\\n")
@@ -206,6 +229,9 @@ class PeerTest(unittest.TestCase):
         port = proxy.UDP_TARGET.rsplit(":", 1)[1]
         self.assertIn(f"const UDP_ECHO_PORT: u16 = {port};", source)
         self.assertIn(proxy.TEMPLATE_PATH.replace("{", "{{").replace("}", "}}"), source)
+        port = proxy.TCP_TARGET.rsplit(":", 1)[1]
+        self.assertIn(f"const TCP_ECHO_PORT: u16 = {port};", source)
+        self.assertIn(proxy.TCP_TEMPLATE_PATH.replace("{", "{{").replace("}", "}}"), source)
 
     def test_suites_proxy_to_the_peer(self) -> None:
         backend = f"{proxy.host(proxy.BACKEND)}:{proxy.WHITETEXT_PORT}"
@@ -215,7 +241,19 @@ class PeerTest(unittest.TestCase):
         self.assertIn(f"by={proxy.SUITE_BY['nginx']};", nginx)
         httpd = (e2e.PEER_DIR / "httpd.conf").read_text()
         self.assertIn(f"Listen {proxy.SUITE_PROXY_PORT}", httpd)
-        self.assertIn(f"ProxyPass / http://{backend}/ upgrade=connect-udp", httpd)
+        for path, token in (
+            (proxy.TEMPLATE_PATH, "connect-udp"), (proxy.TCP_TEMPLATE_PATH, "connect-tcp"),
+        ):
+            prefix = path.split("{", 1)[0]
+            self.assertIn(
+                f"ProxyPass {prefix} http://{backend}{prefix} upgrade={token}\n", httpd
+            )
+        # nginx sends CONNECT-TCP requests to the proxy without 100 (Continue).
+        prefix = proxy.TCP_TEMPLATE_PATH.split("{", 1)[0]
+        self.assertIn(f"location {prefix} {{", nginx)
+        self.assertIn("proxy_pass http://$backend/no-continue$request_uri;", nginx)
+        source = (e2e.ROOT / "crates/whitetext-e2e/src/proxy.rs").read_text()
+        self.assertIn('const NO_CONTINUE: &str = "/no-continue";', source)
         self.assertIn(f"by={proxy.SUITE_BY['httpd']};", httpd)
 
 
