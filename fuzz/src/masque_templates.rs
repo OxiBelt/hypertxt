@@ -1,13 +1,16 @@
-//! `masque_templates`: the URI templates of UDP and IP proxies (RFC 9298
-//! §3, RFC 9484 §3) and the targets and scopes found in requests.
+//! `masque_templates`: the URI templates of UDP, IP and TCP proxies (RFC
+//! 9298 §3, RFC 9484 §3, draft-ietf-httpbis-connect-tcp-18 §3) and the
+//! targets and scopes found in requests.
 //!
-//! The input is a program: a selector byte, a template, then a request's
+//! The input is a program: a selector byte (UDP, IP or TCP, by its
+//! remainder of a division by three), a template, then a request's
 //! path and query. A template that parses expands to URIs with its own
 //! scheme and authority, and whatever a request matches expands again.
 //! With the default (well-known) templates, matching an expansion finds
 //! the same target or scope: there the variables are separated by `/`.
 
 use whitetext_core::connect_ip::{self, ScopeTarget};
+use whitetext_core::connect_tcp;
 use whitetext_core::connect_udp::{self, Target};
 use whitetext_core::{Authority, Scheme};
 
@@ -24,22 +27,51 @@ pub fn masque_templates(data: &[u8]) {
         return;
     };
     let authority = Authority::from_bytes(b"proxy.example:8443").unwrap();
-    if selector & 1 == 0 {
-        if let Ok(template) = connect_udp::Template::parse(template) {
-            udp(&template, path, false);
+    match selector % 3 {
+        0 => {
+            if let Ok(template) = connect_udp::Template::parse(template) {
+                udp(&template, path, false);
+            }
+            let default = connect_udp::Template::default_for(&Scheme::HTTP, &authority).unwrap();
+            udp(&default, path, true);
         }
-        let default = connect_udp::Template::default_for(&Scheme::HTTP, &authority).unwrap();
-        udp(&default, path, true);
-    } else {
-        if let Ok(template) = connect_ip::Template::parse(template) {
-            ip(&template, path, false);
+        1 => {
+            if let Ok(template) = connect_ip::Template::parse(template) {
+                ip(&template, path, false);
+            }
+            let default = connect_ip::Template::default_for(&Scheme::HTTP, &authority).unwrap();
+            ip(&default, path, true);
         }
-        let default = connect_ip::Template::default_for(&Scheme::HTTP, &authority).unwrap();
-        ip(&default, path, true);
+        _ => {
+            if let Ok(template) = connect_tcp::Template::parse(template) {
+                tcp(&template, path, false);
+            }
+            let default = connect_tcp::Template::default_for(&Scheme::HTTP, &authority).unwrap();
+            tcp(&default, path, true);
+        }
     }
 }
 
 fn udp(template: &connect_udp::Template, path: &str, default: bool) {
+    let _ = template.match_variables(path);
+    let Ok(target) = template.match_target(path) else {
+        return;
+    };
+    // A target's text form reads back.
+    assert_eq!(target.to_string().parse::<Target>(), Ok(target.clone()));
+    let Ok(uri) = template.expand(&target) else {
+        assert!(!default);
+        return;
+    };
+    assert_eq!(uri.scheme(), Some(template.scheme()));
+    assert_eq!(uri.authority(), Some(template.authority()));
+    let again = template.match_target(uri.path_and_query().as_str());
+    if default {
+        assert_eq!(again, Ok(target));
+    }
+}
+
+fn tcp(template: &connect_tcp::Template, path: &str, default: bool) {
     let _ = template.match_variables(path);
     let Ok(target) = template.match_target(path) else {
         return;

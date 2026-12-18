@@ -1,6 +1,7 @@
 //! `COPY` and `MOVE` (RFC 4918 §9.8, §9.9).
 
 use std::io;
+use std::sync::Arc;
 
 use whitetext_core::webdav::{
     Depth, MultiStatus, Response as DavResponse, Write, parse_destination, parse_overwrite,
@@ -24,7 +25,7 @@ struct Copied {
 impl Inner {
     /// `COPY` and `MOVE` (RFC 4918 §9.8, §9.9).
     pub(super) async fn transfer(
-        &self,
+        self: &Arc<Self>,
         exchange: Exchange,
     ) -> Result<Response<Body>, Response<Body>> {
         let moving = exchange.method == Method::MOVE;
@@ -52,6 +53,16 @@ impl Inner {
             return Err(status(StatusCode::BAD_REQUEST));
         }
         let from = exchange.path.clone();
+        // An Inbox or Outbox holds only what the server delivers.
+        #[cfg(feature = "caldav-scheduling")]
+        self.check_mailbox_write(&to, false)?;
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        let prepared = self.prepare_transfer(&from, &to).await;
+        // Objects of calendars and address books are checked before they
+        // move in, and collections kept out of typed ones, holding the
+        // writes for the whole transfer, from before the checks of the
+        // tree and of the locks.
+        let writing = self.hold_writes().await;
         let source = self.find(&from).await?;
         if !source.exists() {
             return Err(status(StatusCode::NOT_FOUND));
@@ -62,6 +73,17 @@ impl Inner {
             return Err(status(StatusCode::FORBIDDEN));
         }
         let target = self.find(&to).await?;
+        // With scheduling, a collection that goes into, out of or over a
+        // calendar home, or a resource that replaces a collection there,
+        // would bring or take objects that no one schedules, or whose
+        // `UID`s repeat in a user's calendars.
+        let collections = [&source, &target]
+            .iter()
+            .any(|found| matches!(found, Found::Collection(_)));
+        let leaving = moving && matches!(source, Found::Collection(_)) && self.near_home(&from);
+        if (collections && self.near_home(&to)) || leaving {
+            return Err(status(StatusCode::FORBIDDEN));
+        }
         let replaced = match &target {
             Found::Orphan => return Err(status(StatusCode::CONFLICT)),
             Found::Missing => false,
@@ -82,8 +104,74 @@ impl Inner {
             writes.push((&from, Write::Remove));
         }
         self.check_locks(conditions.as_ref(), &writes)?;
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        self.check_transfer(&from, &to, &source, moving, prepared)
+            .await?;
+        #[cfg(feature = "caldav-scheduling")]
+        if let Some(scheduled) = self
+            .schedule_transfer(&exchange, (&from, &to), &source, &target, moving)
+            .await?
+        {
+            // Transferred and delivered to the end, even if the request
+            // goes.
+            let inner = Arc::clone(self);
+            return super::implicit::detached(async move {
+                let _writing = writing;
+                let result = inner
+                    .transfer_checked(&from, &to, &source, &target, moving, depth, replaced)
+                    .await;
+                let result = inner.finish_transfer(result, scheduled).await;
+                inner
+                    .after_transfer(&from, &to, &source, &target, moving)
+                    .await;
+                result
+            })
+            .await;
+        }
+        let result = self
+            .transfer_checked(&from, &to, &source, &target, moving, depth, replaced)
+            .await;
+        self.after_transfer(&from, &to, &source, &target, moving)
+            .await;
+        drop(writing);
+        result
+    }
+
+    /// What follows a `COPY` or `MOVE`, whether it succeeded or not: the
+    /// `UID` indexes of the collections it changed are dropped, and the
+    /// changes recorded.
+    async fn after_transfer(
+        &self,
+        from: &DavPath,
+        to: &DavPath,
+        source: &Found,
+        target: &Found,
+        moving: bool,
+    ) {
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        if self.typed_collections() && matches!(source, Found::Collection(_)) {
+            let mut uids = self.uids();
+            uids.forget_tree(to);
+            uids.forget_tree(from);
+        }
+        self.record_transfer(from, to, source, target, moving).await;
+    }
+
+    /// `COPY` or `MOVE` once checked.
+    #[allow(clippy::too_many_arguments)]
+    async fn transfer_checked(
+        &self,
+        from: &DavPath,
+        to: &DavPath,
+        source: &Found,
+        target: &Found,
+        moving: bool,
+        depth: Depth,
+        replaced: bool,
+    ) -> Result<Response<Body>, Response<Body>> {
+        let (from, to) = (from.clone(), to.clone());
         let failures = if moving {
-            self.relocate(&from, &to, &source, &target).await?
+            self.relocate(&from, &to, source, target).await?
         } else {
             let deep = depth == Depth::Infinity;
             if !self.dead().copy_fits(&from, &to, deep) {
@@ -91,7 +179,7 @@ impl Inner {
             }
             if replaced {
                 // The destination is deleted first (§9.8.4).
-                let removed = remove(&to.file(&self.root), &target).await;
+                let removed = remove(&to.file(&self.root), target).await;
                 // Locks go with the path they were on (§6, rule 8),
                 // also when the removal stopped partway.
                 self.drop_locks(&to);
@@ -127,6 +215,71 @@ impl Inner {
         } else {
             StatusCode::CREATED
         }))
+    }
+
+    /// Records a `COPY` or `MOVE` for synchronization, whether it
+    /// succeeded or not: the source if it went, the destination it
+    /// replaced, and what is at the destination now.
+    async fn record_transfer(
+        &self,
+        from: &DavPath,
+        to: &DavPath,
+        source: &Found,
+        target: &Found,
+        moving: bool,
+    ) {
+        if !self.synchronizes() {
+            return;
+        }
+        if moving && matches!(self.find(from).await, Ok(Found::Missing)) {
+            self.record_removed(from, matches!(source, Found::Collection(_)));
+        }
+        let now = self.find(to).await.ok();
+        let unchanged = match (now.as_ref().and_then(Found::metadata), target.metadata()) {
+            (Some(after), Some(before)) => same(after, before),
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        if target.exists() {
+            self.record_removed(to, matches!(target, Found::Collection(_)));
+        }
+        if now.is_some_and(|now| now.exists()) {
+            self.record_tree(to).await;
+        }
+    }
+
+    /// Records `path` and every member below it as changed, as for a
+    /// new collection. The walk stops after more paths than the sync log
+    /// keeps: they push every older change out of it, so the tokens that
+    /// could miss the rest are refused anyway.
+    async fn record_tree(&self, path: &DavPath) {
+        #[cfg(feature = "webdav-sync")]
+        let most = self.ext.max_sync_changes.saturating_add(1);
+        #[cfg(not(feature = "webdav-sync"))]
+        let most = 0;
+        let mut recorded = 0usize;
+        let mut pending = vec![path.clone()];
+        while let Some(path) = pending.pop() {
+            if recorded >= most {
+                return;
+            }
+            self.record_changed(&path);
+            recorded += 1;
+            if let Ok(members) = self.members(&path, false).await {
+                for member in members.members {
+                    let member_path = path.join(&member.name);
+                    if member.metadata.is_dir() {
+                        pending.push(member_path);
+                    } else if recorded < most {
+                        self.record_changed(&member_path);
+                        recorded += 1;
+                    }
+                }
+            }
+        }
     }
 
     /// `MOVE` once checked. The destination, which is deleted first
@@ -267,6 +420,13 @@ impl Inner {
             };
             if let Err(error) = result {
                 copied.failures.push((target, io_error(error).status()));
+                continue;
+            }
+            #[cfg(any(feature = "caldav", feature = "carddav"))]
+            if matches!(found, Found::Collection(_))
+                && let Err(response) = self.copy_collection_type(&source, &target).await
+            {
+                copied.failures.push((target, response.status()));
                 continue;
             }
             #[cfg(unix)]
@@ -429,6 +589,19 @@ impl Inner {
             }
         }
         Ok(chain)
+    }
+}
+
+/// Whether `a` and `b` are the same file, unchanged: the record of a
+/// transfer compares the destination before and after.
+fn same(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    a.len() == b.len() && a.modified().ok() == b.modified().ok() && a.is_dir() == b.is_dir() && {
+        #[cfg(unix)]
+        {
+            same_file(a, b)
+        }
+        #[cfg(not(unix))]
+        true
     }
 }
 
