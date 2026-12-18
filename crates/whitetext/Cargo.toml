@@ -162,7 +162,9 @@ connect-ip = ["capsule", "whitetext-core/connect-ip"]
 # `Client::send_binary`.
 bhttp = ["whitetext-core/bhttp"]
 # The 419 (Purpose Declined) status code and the `Sec-Purpose` field
-# (draft-ietf-httpbis-pre-denied-01): `whitetext::pre_denied`; enables `sf`.
+# (draft-ietf-httpbis-pre-denied-01): `whitetext::pre_denied`, and with `h1`
+# `server::DeclinePurpose` and a client that discards the content of 419
+# responses; enables `sf`.
 pre-denied = ["sf", "whitetext-core/pre-denied"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
