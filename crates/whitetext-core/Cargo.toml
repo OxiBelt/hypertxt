@@ -89,6 +89,8 @@ webdav = []
 icalendar = []
 # Collection synchronization for WebDAV (RFC 6578): `whitetext_core::webdav_sync`.
 webdav-sync = ["webdav"]
+# Calendaring extensions to WebDAV, CalDAV (RFC 4791): `whitetext_core::caldav`.
+caldav = ["webdav", "icalendar"]
 # PATCH (RFC 5789): `patch`, the `Accept-Patch` field.
 patch = []
 # Early data (RFC 8470): `early_data`, the `Early-Data` field and 425.
