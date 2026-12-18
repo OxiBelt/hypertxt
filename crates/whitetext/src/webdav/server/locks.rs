@@ -18,8 +18,12 @@ use crate::{Body, HeaderName, HeaderValue, Response, StatusCode};
 impl Inner {
     /// `LOCK`: a new lock with a `DAV:lockinfo` body, or a refresh of the
     /// lock whose token the `If` field submits without one (§9.10.2). A
-    /// lock of an unmapped path creates an empty file (§7.3).
-    pub(super) async fn lock(&self, exchange: Exchange) -> Result<Response<Body>, Response<Body>> {
+    /// lock of an unmapped path creates an empty file (§7.3), but in or
+    /// at the place of a scheduling Inbox or Outbox (403, Forbidden).
+    pub(super) async fn lock(
+        &self,
+        mut exchange: Exchange,
+    ) -> Result<Response<Body>, Response<Body>> {
         let depth = match exchange.single(HeaderName::DEPTH)? {
             Some(value) => match Depth::parse(value.as_bytes()) {
                 Ok(Depth::One) | Err(_) => return Err(status(StatusCode::BAD_REQUEST)),
@@ -28,13 +32,16 @@ impl Inner {
             None => Depth::Infinity,
         };
         let timeout = self.timeout(&exchange)?;
+        let body = self.xml_body(exchange.take_body()).await?;
+        // Held while the lock is granted, so that no write that checked
+        // the locks before it changes the resource after it.
+        let _writing = self.hold_writes().await;
         let found = self.find(&exchange.path).await?;
         if matches!(found, Found::Orphan) {
             return Err(status(StatusCode::CONFLICT));
         }
         let header = self.check_if(&exchange).await?;
         let path = exchange.path.clone();
-        let body = self.xml_body(exchange.body).await?;
         let now = self.now();
         if body.is_empty() {
             // A refresh names its lock in `If`.
@@ -72,6 +79,15 @@ impl Inner {
             if path.is_root() {
                 return Err(status(StatusCode::CONFLICT));
             }
+            // Inboxes and Outboxes hold only what the server delivers,
+            // and an unmapped one's place takes no file.
+            #[cfg(feature = "caldav-scheduling")]
+            self.check_mailbox_write(&path, false)?;
+            // An empty file is no calendar or address object.
+            #[cfg(any(feature = "caldav", feature = "carddav"))]
+            if self.parent_collection(&path).await?.is_some() {
+                return Err(status(StatusCode::CONFLICT));
+            }
             self.check_locks(header.as_ref(), &[(&path, Write::Create)])?;
         }
         let token = new_token();
@@ -106,6 +122,7 @@ impl Inner {
                 return Err(io_error(failure));
             }
             self.dead().remove_tree(&path);
+            self.record_changed(&path);
         }
         let code = if created {
             StatusCode::CREATED
