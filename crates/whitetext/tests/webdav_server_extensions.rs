@@ -730,7 +730,7 @@ fn expands_with_one_blocking_thread() {
         .build()
         .unwrap();
     runtime.block_on(async {
-        let fx = start_with(FileSystem::with_caldav).await;
+        let fx = start_with(whitetext::webdav::FileSystem::with_caldav).await;
         fx.dav.mkcol(&fx.url("/docs/"), None).await.unwrap();
         assert_eq!(fx.put("/docs/a.txt", b"a").await, StatusCode::CREATED);
         fx.link("/docs/", &owner_of(), "a.txt").await;
