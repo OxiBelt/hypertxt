@@ -210,7 +210,12 @@ pub mod sf;
 mod status;
 #[cfg(feature = "sunset")]
 pub mod sunset;
-#[cfg(any(feature = "patch", feature = "delta", feature = "tcn"))]
+#[cfg(any(
+    feature = "patch",
+    feature = "delta",
+    feature = "tcn",
+    feature = "resumable-upload"
+))]
 mod syntax;
 #[cfg(feature = "tcn")]
 pub mod tcn;
