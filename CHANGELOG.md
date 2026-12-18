@@ -20,6 +20,52 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `DAV:sync-token` (`SyncResponse`), the property and condition names, and
   `SyncLog`, a server's bounded record of member changes that answers
   reports and collection tokens.
+- `whitetext-core`: the 104 (Upload Resumption Supported) status code of
+  draft-ietf-httpbis-resumable-upload-16 and, with the new `resumable-upload`
+  feature (passed through by `whitetext`), `resumable_upload`: the
+  `Upload-Offset`, `Upload-Complete`, `Upload-Length` and
+  `Upload-Draft-Interop-Version` fields, the limits of `Upload-Limit`, the
+  `application/partial-upload` media type and the problem types of the draft.
+  `resumable_upload::server::Upload` keeps the state of an upload resource
+  (creation, offset retrieval, append and cancellation with the draft's
+  checks and responses; a new request supersedes the transfer in progress)
+  and `resumable_upload::client::ClientUpload` the client's (request
+  fields, checks of interim and final responses, and the next step after
+  each, with the draft's retry heuristics). With `h1`,
+  `whitetext::server::ResumableUploads` wraps a service with upload
+  resources kept in memory: it announces them in 104 responses, answers
+  offset retrievals, appends and cancellations, and hands the complete
+  representation to the wrapped service. `Client::upload` uploads a
+  representation optimistically or carefully (`client::UploadOptions`),
+  resumes it after interruptions and 409, 413, 429 and 5xx responses, and
+  cancels it when it gives up (`ErrorKind::Upload`).
+- `whitetext-core`: the new `no-vary-search` feature (passed through by
+  `whitetext`) adds `no_vary_search`, the `No-Vary-Search` response field
+  (draft-ietf-httpbis-no-vary-search-11): `VariationConfig` read from a
+  response or built by an origin, equivalence of URIs modulo the config, and
+  simplified queries for indexing a cache. With `h1`, the feature (which
+  enables `cache`) makes `client::MemoryCache` serve a stored response with
+  the field for URIs equivalent to its own.
+- `whitetext-security`: the new `unencoded-digest` feature (passed through by
+  `whitetext`) adds `Unencoded-Digest` and `Want-Unencoded-Digest`
+  (draft-ietf-httpbis-unencoded-digest-05) to `digest_fields`:
+  `IntegrityField` reads any of the three integrity fields or their
+  preference fields from a header or trailer section, and `content_codings`,
+  `is_unencoded` and `unencoded_digest_is_sensitive` tell which bytes the
+  field covers and when it must be left out (`aes128gcm`). With it,
+  `whitetext::integrity::Integrity` adds `Content-Digest`, `Repr-Digest` and
+  `Unencoded-Digest` to requests and responses (in trailers for streamed
+  bodies), answers `Want-*` preferences, and checks received bodies as they
+  are read (`ErrorKind::Integrity`).
+- `whitetext-core`: the 419 (Purpose Declined) status code of
+  draft-ietf-httpbis-pre-denied-01 (`StatusCode::PURPOSE_DECLINED`) and, with
+  the new `pre-denied` feature, `pre_denied`: the `Sec-Purpose` request field
+  of WHATWG Fetch (`Purpose`, `mark_prefetch`), the 419 response head with
+  `Cache-Control: no-store` (`declined`), and `discards_content` for
+  recipients. `whitetext` passes the feature through, and with `h1` adds
+  `server::DeclinePurpose`, which answers requests whose declared purpose it
+  refuses with 419 before its service, while the client discards the content
+  of 419 responses.
 - CI: the unit tests, with every feature set, also run against musl libc in
   Alpine Linux containers on x86-64, aarch64 and riscv64 (cross-built and
   run under QEMU), with the MSRV and stable (`scripts/ci/alpine.sh`,
