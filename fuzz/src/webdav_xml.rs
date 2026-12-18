@@ -31,7 +31,7 @@ pub fn webdav_xml(data: &[u8]) {
 
 /// Small limits when the top bit of `selector` is set, each from its own
 /// bits of `selector` and `more`.
-fn limits(selector: u8, more: u8) -> Limits {
+pub(crate) fn limits(selector: u8, more: u8) -> Limits {
     let mut limits = Limits::DEFAULT;
     if selector & 0x80 != 0 {
         limits.max_depth = usize::from(selector & 0x07) + 1;
