@@ -8,7 +8,7 @@ use whitetext_core::webdav::xml::{self, Attribute, Element, Name, Node};
 use whitetext_core::webdav::{Condition, PropStat, condition, property};
 
 use super::collection::{Collection, Kind, write_metadata};
-use super::files::temporary_name;
+use super::files::{TemporaryDir, temporary_name};
 use super::path::DavPath;
 use super::{Found, Inner, error, io_error, status, xml as xml_response};
 use crate::{Body, Response, StatusCode};
@@ -57,11 +57,15 @@ impl Inner {
     #[cfg(feature = "caldav")]
     async fn make_calendar(
         &self,
-        exchange: super::Exchange,
+        mut exchange: super::Exchange,
     ) -> Result<Response<Body>, Response<Body>> {
         use whitetext_core::caldav::MkCalendar;
         use whitetext_core::webdav::Write;
 
+        let body = self.xml_body(exchange.take_body()).await?;
+        // Held from before the checks, so that they still hold when the
+        // calendar is made.
+        let _writing = self.hold_writes().await;
         let found = self.find(&exchange.path).await?;
         match found {
             Found::Missing => {}
@@ -73,7 +77,6 @@ impl Inner {
         }
         let conditions = self.check_if(&exchange).await?;
         self.check_locks(conditions.as_ref(), &[(&exchange.path, Write::Create)])?;
-        let body = self.xml_body(exchange.body).await?;
         let request =
             MkCalendar::parse(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
         self.create(
@@ -90,7 +93,7 @@ impl Inner {
     /// the properties, `DAV:resourcetype` among them for a calendar or
     /// an address book. A body that is not XML or not a `DAV:mkcol` gets
     /// 415 (Unsupported Media Type), as for a plain `MKCOL` (RFC 4918
-    /// §9.3).
+    /// §9.3). The caller holds the writes.
     pub(super) async fn extended_mkcol(
         &self,
         path: &DavPath,
@@ -162,8 +165,8 @@ impl Inner {
     /// more than once takes its last value.
     ///
     /// A typed collection is made under a temporary name with its type
-    /// file and renamed into place, holding the writes, so that it is
-    /// never seen as a plain collection.
+    /// file and renamed into place, so that it is never seen as a plain
+    /// collection. The caller holds the writes.
     async fn create(
         &self,
         path: &DavPath,
@@ -214,7 +217,6 @@ impl Inner {
             let all: Vec<Element> = kept.into_iter().chain(dead).collect();
             return Err(refused(path, &all, failed, answer));
         }
-        let _writing = self.hold_writes().await;
         if let Some(kind) = kind
             && self.typed_ancestor(path).await?.is_some()
         {
@@ -230,20 +232,22 @@ impl Inner {
             _ => return Err(status(StatusCode::CONFLICT)),
         }
         let dir = path.file(&self.root);
-        // The new directory, under its final name or a temporary one.
+        // The new directory, under its final name or a temporary one,
+        // removed if the request fails or is dropped before it is done.
         let made = match &document {
             Some(document) => {
                 let temporary = temporary_name(&dir);
                 tokio::fs::create_dir(&temporary).await.map_err(io_error)?;
-                if let Err(response) = write_metadata(&temporary, document).await {
-                    let _ = tokio::fs::remove_dir_all(&temporary).await;
+                let made = TemporaryDir(Some(temporary));
+                if let Err(response) = write_metadata(made.path(), document).await {
+                    made.remove().await;
                     return Err(response);
                 }
-                temporary
+                made
             }
             None => {
                 tokio::fs::create_dir(&dir).await.map_err(io_error)?;
-                dir.clone()
+                TemporaryDir(Some(dir.clone()))
             }
         };
         let names: Vec<Name> = dead.iter().map(|e| e.name.clone()).collect();
@@ -253,20 +257,21 @@ impl Inner {
             .collect();
         self.dead().remove_tree(path);
         if self.dead().apply(path, changes).is_err() {
-            let _ = tokio::fs::remove_dir_all(&made).await;
+            made.remove().await;
             let stat = PropStat::new(
                 names.into_iter().map(Element::new).collect(),
                 StatusCode::INSUFFICIENT_STORAGE,
             );
             return Err(propstat_answer(path, vec![stat], answer));
         }
-        if made != dir
-            && let Err(failure) = tokio::fs::rename(&made, &dir).await
+        if made.path() != dir
+            && let Err(failure) = tokio::fs::rename(made.path(), &dir).await
         {
             self.dead().remove_tree(path);
-            let _ = tokio::fs::remove_dir_all(&made).await;
+            made.remove().await;
             return Err(io_error(failure));
         }
+        made.keep();
         self.record_changed(path);
         Ok(status(StatusCode::CREATED))
     }

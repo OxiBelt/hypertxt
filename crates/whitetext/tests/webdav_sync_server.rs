@@ -9,7 +9,8 @@
 mod dav_server;
 
 use dav_server::{Fixture, failure, names, property, start, with_status};
-use whitetext::webdav::{Depth, PropFind, Transfer, property as dav};
+use whitetext::webdav::xml::{Element, Name};
+use whitetext::webdav::{Depth, Outcome, PropFind, PropPatch, Transfer, property as dav};
 use whitetext::webdav_sync::{
     SYNC_TOKEN, SyncCollection, SyncLevel, SyncResponse, VALID_SYNC_TOKEN,
 };
@@ -155,8 +156,78 @@ async fn limits_truncate() {
     assert_eq!(names(&rest.multistatus), ["z"]);
 }
 
-fn dav_server_limit() -> whitetext::webdav::xml::Name {
-    whitetext::webdav::xml::Name::dav("number-of-matches-within-limits")
+#[tokio::test]
+async fn bytes_truncate() {
+    let fx = start(|fs| fs.with_sync().with_max_report_bytes(64 * 1024)).await;
+    fx.mkcol("/c/").await;
+    let first = sync(&fx, "/c/", None, SyncLevel::One).await;
+    let big = Name::new("urn:x", "big");
+    for name in ["x", "y", "z"] {
+        let url = fx.url(&format!("/c/{name}"));
+        fx.put(&format!("/c/{name}"), TEXT, name).await;
+        let value = Element::new(big.clone()).with_text("b".repeat(30 * 1024));
+        fx.dav
+            .proppatch(&url, &[PropPatch::Set(value)], None)
+            .await
+            .unwrap();
+    }
+    let ask = |token: Option<&str>| SyncCollection {
+        sync_token: token.map(str::to_owned),
+        level: Some(SyncLevel::One),
+        limit: None,
+        properties: vec![big.clone()],
+    };
+    let url = fx.url("/c/");
+    // 90 KiB of properties: too many from scratch, pages from a token.
+    let error = fx.dav.sync_collection(&url, &ask(None)).await.unwrap_err();
+    assert_eq!(failure(error), (507, vec![dav_server_limit()]));
+    let page = fx
+        .dav
+        .sync_collection(&url, &ask(Some(&first.sync_token)))
+        .await
+        .unwrap();
+    assert!(page.truncated());
+    assert_eq!(names(&page.multistatus), ["x", "y"]);
+    let rest = fx
+        .dav
+        .sync_collection(&url, &ask(Some(&page.sync_token)))
+        .await
+        .unwrap();
+    assert!(!rest.truncated());
+    assert_eq!(names(&rest.multistatus), ["z"]);
+}
+
+#[tokio::test]
+async fn removed_collections_keep_their_slash() {
+    let fx = start(|fs| fs.with_sync()).await;
+    fx.mkcol("/p0/").await;
+    fx.mkcol("/p1/").await;
+    fx.put("/f", TEXT, "f").await;
+    for level in [SyncLevel::One, SyncLevel::Infinite] {
+        let token = sync(&fx, "/", None, level).await.sync_token;
+        fx.dav.delete(&fx.url("/p0/"), None).await.unwrap();
+        let (from, to) = (fx.url("/p1/"), fx.url("/p2/"));
+        fx.dav.move_to(&from, &to, false, None).await.unwrap();
+        fx.dav.delete(&fx.url("/f"), None).await.unwrap();
+        let after = sync(&fx, "/", Some(&token), level).await;
+        let gone: Vec<&str> = after
+            .multistatus
+            .responses
+            .iter()
+            .filter(|r| matches!(r.outcome, Outcome::Status(s) if s.as_u16() == 404))
+            .flat_map(|r| r.hrefs.iter().map(String::as_str))
+            .collect();
+        assert_eq!(gone, ["/p0/", "/p1/", "/f"], "{level:?}");
+        // As they were for the other level.
+        fx.mkcol("/p0/").await;
+        let (from, to) = (fx.url("/p2/"), fx.url("/p1/"));
+        fx.dav.move_to(&from, &to, false, None).await.unwrap();
+        fx.put("/f", TEXT, "f").await;
+    }
+}
+
+fn dav_server_limit() -> Name {
+    Name::dav("number-of-matches-within-limits")
 }
 
 #[tokio::test]

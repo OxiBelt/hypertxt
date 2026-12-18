@@ -52,6 +52,13 @@ impl Inner {
             return Err(status(StatusCode::BAD_REQUEST));
         }
         let from = exchange.path.clone();
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        let prepared = self.prepare_transfer(&from, &to).await;
+        // Objects of calendars and address books are checked before they
+        // move in, and collections kept out of typed ones, holding the
+        // writes for the whole transfer, from before the checks of the
+        // tree and of the locks.
+        let _writing = self.hold_writes().await;
         let source = self.find(&from).await?;
         if !source.exists() {
             return Err(status(StatusCode::NOT_FOUND));
@@ -82,11 +89,9 @@ impl Inner {
             writes.push((&from, Write::Remove));
         }
         self.check_locks(conditions.as_ref(), &writes)?;
-        // Objects of calendars and address books are checked before they
-        // move in, and collections kept out of typed ones, holding the
-        // writes for the whole transfer.
         #[cfg(any(feature = "caldav", feature = "carddav"))]
-        let _writing = self.check_transfer(&from, &to, &source, moving).await?;
+        self.check_transfer(&from, &to, &source, moving, prepared)
+            .await?;
         let result = self
             .transfer_checked(&from, &to, &source, &target, moving, depth, replaced)
             .await;

@@ -235,10 +235,11 @@ impl FileSystem {
     }
 
     /// Sets how many resources a report answers for, 10 000 by default;
-    /// past them a query is truncated with a 507 (Insufficient Storage)
-    /// response for the request URI and the
-    /// `DAV:number-of-matches-within-limits` condition (RFC 4791 §7.8,
-    /// RFC 6352 §8.6.2), and a multiget or synchronization from scratch
+    /// past them a query, or a synchronization from a token, is truncated
+    /// with a 507 (Insufficient Storage) response for the request URI and
+    /// the `DAV:number-of-matches-within-limits` condition (RFC 4791 §7.8,
+    /// RFC 6352 §8.6.2, RFC 6578 §3.6; the client continues from the
+    /// token returned), and a multiget or synchronization from scratch
     /// that needs more fails with 507 and that condition.
     #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
     pub fn with_max_report_results(mut self, max: usize) -> Self {
@@ -246,9 +247,11 @@ impl FileSystem {
         self
     }
 
-    /// Sets about how many bytes of calendar and address data a report
-    /// answers with, 32 MiB by default; past them it is truncated or
-    /// fails as for [`with_max_report_results`](Self::with_max_report_results).
+    /// Sets about how many bytes a report answers with, 32 MiB by
+    /// default: the calendar and address data of queries and multigets,
+    /// the properties of the members a synchronization reports; past them
+    /// it is truncated or fails as for
+    /// [`with_max_report_results`](Self::with_max_report_results).
     #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
     pub fn with_max_report_bytes(mut self, max: usize) -> Self {
         self.inner_mut().ext.max_report_bytes = max.max(1);
@@ -272,9 +275,9 @@ impl FileSystem {
     /// calendar and address book collections may take, 16 MiB by
     /// default. The index is built as writes need it, by reading every
     /// object of the collection (before the write holds other writes up),
-    /// and built again when it was dropped to make room; a collection
-    /// whose index does not fit gets 507 (Insufficient Storage) for
-    /// writes.
+    /// and built again when it was dropped to make room for others, the
+    /// least recently used first; a collection whose index does not fit
+    /// gets 507 (Insufficient Storage) for writes.
     #[cfg(any(feature = "caldav", feature = "carddav"))]
     pub fn with_max_uid_index(mut self, max: usize) -> Self {
         self.inner_mut().ext.uids = Mutex::new(super::uid::UidIndex::new(max));
@@ -282,7 +285,32 @@ impl FileSystem {
     }
 }
 
+/// A hold on the writes, from [`Inner::hold_writes`]; `None` when the
+/// server serves no typed collections and holds nothing.
+pub(super) type Writing<'a> = Option<tokio::sync::MutexGuard<'a, ()>>;
+
 impl Inner {
+    /// The hold on the writes that depend on the types of collections
+    /// or on locks, when typed collections are served. `LOCK`, `MKCOL`,
+    /// `MKCALENDAR`, `COPY`, `MOVE`, the `DELETE` of a collection and
+    /// the `PROPPATCH` of one take it before they look at the tree, the
+    /// `If` field and the locks, and keep it until they are done; a
+    /// `PUT` takes it to rename its file into place, after the body is
+    /// written, and checks again what it depends on. So the type of a
+    /// collection cannot change between a check and the write (no
+    /// unchecked file goes into a calendar or address book, no typed
+    /// collection goes below another, no two objects of one take a
+    /// `UID`), and no lock is granted between the lock check of a write
+    /// and the write. Bodies are read before it is taken. It is not
+    /// reentrant: a caller holds it at most once.
+    pub(super) async fn hold_writes(&self) -> Writing<'_> {
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        if self.calendars() || self.address_books() {
+            return Some(self.ext.object_writes.lock().await);
+        }
+        None
+    }
+
     /// Whether calendar collections are served.
     pub(super) fn calendars(&self) -> bool {
         #[cfg(feature = "caldav")]

@@ -42,7 +42,7 @@ use whitetext_core::webdav::{Condition, IfHeader, IfResolver, LockTable, SimpleR
 use crate::server::Service;
 use crate::{Body, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode};
 
-use config::Extensions;
+use config::{Extensions, Writing};
 use dead::DeadProperties;
 use path::DavPath;
 
@@ -84,9 +84,12 @@ const ALLOW: &str =
 /// them to every client (RFC 4918 §6.5). Locks protect request paths: on
 /// a file system that ignores case, another spelling of a locked path is
 /// not locked. The server checks locks before a write and, for `PUT`,
-/// again before the new content replaces the old, but does not hold them
-/// during the file operation: a `LOCK` that arrives meanwhile is granted
-/// on what the write leaves. As clients expect, an `If` state token of an
+/// again before the new content replaces the old. Without calendars or
+/// address books it does not hold them during the file operation: a
+/// `LOCK` that arrives meanwhile is granted on what the write leaves.
+/// With them, `LOCK` and the writes that hold the others up (below)
+/// check and grant locks in turn, so a lock granted while such a write
+/// waits holds for it. As clients expect, an `If` state token of an
 /// unmapped path inside a depth infinity lock matches that lock, though
 /// RFC 4918 §10.4.4 gives unmapped paths no state.
 ///
@@ -94,6 +97,15 @@ const ALLOW: &str =
 /// the service and checks requests before passing them on. Without
 /// principals, any client that submits a lock's token may use, refresh
 /// or remove the lock.
+///
+/// A `PUT` writes the new content to a file of a hidden staging
+/// directory at the root (`.~whitetext-staging`, which requests cannot
+/// reach) and renames it into place, so that a failed or interrupted
+/// transfer leaves the old content, and a `MOVE` or `DELETE` of the
+/// collection meanwhile leaves no file behind. Where the target is on
+/// another file system than the root, the file is written next to it
+/// instead. Files a stopped server left in the staging directory are
+/// removed after a day by the next one.
 ///
 /// The server checks for symbolic links before it opens, renames or
 /// removes a file, by path; a local user who can write in the tree could
@@ -138,19 +150,27 @@ const ALLOW: &str =
 /// `MOVE` take along; other dead properties stay in memory. A collection
 /// made by other means than the server is a plain collection. A typed
 /// collection is made under a temporary name, with that file, and renamed
-/// into place. Properties whose file the server could not read back (too
-/// large, or past the limits of its XML parser) are refused with 507
-/// (Insufficient Storage); a listing reports a member whose file cannot
-/// be read with 500 (Internal Server Error) in its own response.
+/// into place. Properties whose file the server could not read back
+/// (more than 64 KiB in all, or past the limits of its XML parser) are
+/// refused with 507 (Insufficient Storage); a listing reports a member
+/// whose file cannot be read with 500 (Internal Server Error) in its own
+/// response.
 ///
 /// With calendars or address books served, the writes whose checks
-/// depend on the types of collections take one lock in turn: `PUT` (to
-/// rename the file into place, after the body is read), the `LOCK` of an
-/// unmapped path, `MKCOL`, `MKCALENDAR`, `COPY`, `MOVE`, the `DELETE` of
-/// a collection and the `PROPPATCH` of a typed one, so that no unchecked
-/// file lands in a calendar or address book that a `MOVE` put in place
-/// meanwhile, and no two objects of one take the same `UID`. A long copy
-/// or removal of a tree holds the other writes up.
+/// depend on the types of collections or on locks take one lock in turn,
+/// one global hold on the writes: `LOCK`, `MKCOL`, `MKCALENDAR`, `COPY`,
+/// `MOVE`, the `DELETE` and `PROPPATCH` of a collection take it before
+/// they check the tree, the `If` field and the locks, and keep it until
+/// they are done; `PUT` takes it to rename the file into place, after
+/// the body is written and synced, and checks again what it depends on.
+/// So no unchecked file lands in a calendar or address book that a
+/// `MOVE` put in place meanwhile, no two objects of one take the same
+/// `UID`, and no lock is granted between the lock check of such a write
+/// and the write. Reads (`GET`, `PROPFIND`, `REPORT`) and the `DELETE`
+/// or `PROPPATCH` of a file do not take it. The cost is that a long
+/// copy, move across file systems or removal of a tree holds up every
+/// other write and `LOCK` for its whole duration; serve large trees, or
+/// many users, from servers of their own.
 ///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
@@ -173,11 +193,19 @@ struct Inner {
     max_xml_body: usize,
     max_put: u64,
     max_members: usize,
+    max_propfind_bytes: usize,
     max_lock_timeout: u32,
     dead: Mutex<DeadProperties>,
     locks: Mutex<LockTable>,
     /// The start of the lock clock, which only moves forward.
     epoch: Instant,
+    /// Whether old files of the staging directory were looked for.
+    staging_swept: std::sync::atomic::AtomicBool,
+    /// Whether the staging directory was made and checked.
+    staging_ready: std::sync::atomic::AtomicBool,
+    /// The file system of the root, once known.
+    #[cfg(unix)]
+    root_device: std::sync::OnceLock<Option<u64>>,
     /// The extensions and their state.
     ext: Extensions,
 }
@@ -192,10 +220,15 @@ impl FileSystem {
                 max_xml_body: 1024 * 1024,
                 max_put: 1024 * 1024 * 1024,
                 max_members: 10_000,
+                max_propfind_bytes: 32 * 1024 * 1024,
                 max_lock_timeout: 3600,
                 dead: Mutex::new(DeadProperties::new(16 * 1024 * 1024)),
                 locks: Mutex::new(LockTable::new(10_000)),
                 epoch: Instant::now(),
+                staging_swept: std::sync::atomic::AtomicBool::new(false),
+                staging_ready: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(unix)]
+                root_device: std::sync::OnceLock::new(),
                 ext: Extensions::new(),
             }),
         }
@@ -230,6 +263,16 @@ impl FileSystem {
     /// answer is built in memory.
     pub fn with_max_members(mut self, max: usize) -> Self {
         self.inner_mut().max_members = max;
+        self
+    }
+
+    /// Sets about how many bytes of XML a `PROPFIND` answers with, 32
+    /// MiB by default, counted from the properties it reports (dead
+    /// ones, those kept for calendars and address books, live ones);
+    /// past them it gets 507 (Insufficient Storage), since the answer is
+    /// built in memory.
+    pub fn with_max_propfind_bytes(mut self, max: usize) -> Self {
+        self.inner_mut().max_propfind_bytes = max.max(1);
         self
     }
 
@@ -306,6 +349,12 @@ impl Exchange {
         }
         let host = self.head.headers.get(HeaderName::HOST)?;
         host.to_str().ok().map(str::to_owned)
+    }
+
+    /// Takes the body, which is read before the request holds the
+    /// writes, leaving an empty one.
+    fn take_body(&mut self) -> Body {
+        std::mem::take(&mut self.body)
     }
 
     /// The only value of the field `name`; `Err` for more than one.

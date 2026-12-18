@@ -3,15 +3,15 @@
 use std::fs::Metadata;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use whitetext_core::webdav::xml::{Element, Name};
+use whitetext_core::webdav::xml::{Element, Name, Node};
 use whitetext_core::webdav::{
-    Condition, Depth, MultiStatus, PropFind, PropPatch, PropStat, Response as DavResponse, Write,
-    condition, property,
+    Condition, Depth, MultiStatus, Outcome, PropFind, PropPatch, PropStat, Response as DavResponse,
+    Write, condition, property,
 };
 
 use super::live::{Facts, Live, Parents};
 use super::path::DavPath;
-use super::{Exchange, Found, Inner, error, etag, status, xml};
+use super::{Exchange, Found, Inner, Writing, error, etag, status, xml};
 use crate::{Body, HeaderName, Response, StatusCode};
 
 /// The live properties the server computes and clients cannot change.
@@ -54,19 +54,30 @@ impl Inner {
             PropFind::parse(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
         let mut responses = Vec::new();
         let mut parents = Parents::default();
+        // The answer is built in memory: past its byte limit, 507.
+        let mut bytes = 0usize;
+        let mut charge = |response: &DavResponse| {
+            bytes = bytes.saturating_add(response_size(response));
+            match bytes > self.max_propfind_bytes {
+                true => Err(status(StatusCode::INSUFFICIENT_STORAGE)),
+                false => Ok(()),
+            }
+        };
         if let Some(metadata) = found.metadata() {
-            responses.push(
-                self.describe(&exchange.path, metadata, &request, Vec::new(), &mut parents)
-                    .await?,
-            );
+            let response = self
+                .describe(&exchange.path, metadata, &request, Vec::new(), &mut parents)
+                .await?;
+            charge(&response)?;
+            responses.push(response);
         }
         if depth == Depth::One && matches!(found, Found::Collection(_)) {
             for member in self.members(&exchange.path, true).await?.members {
                 let path = exchange.path.join(&member.name);
-                responses.push(
-                    self.describe_member(&path, &member.metadata, &request, &mut parents)
-                        .await,
-                );
+                let response = self
+                    .describe_member(&path, &member.metadata, &request, &mut parents)
+                    .await;
+                charge(&response)?;
+                responses.push(response);
             }
         }
         let answer = MultiStatus {
@@ -172,17 +183,29 @@ impl Inner {
     /// are protected (§9.2, `DAV:cannot-modify-protected-property`).
     pub(super) async fn proppatch(
         &self,
-        exchange: Exchange,
+        mut exchange: Exchange,
     ) -> Result<Response<Body>, Response<Body>> {
-        let found = self.find(&exchange.path).await?;
-        let Some(metadata) = found.metadata() else {
-            return Err(status(StatusCode::NOT_FOUND));
+        let body = self.xml_body(exchange.take_body()).await?;
+        // The properties of a collection may be kept in its type file,
+        // which one request at a time changes: the writes are held from
+        // before the checks.
+        let mut writing: Writing<'_> = None;
+        let collection = loop {
+            let found = self.find(&exchange.path).await?;
+            let Some(metadata) = found.metadata() else {
+                return Err(status(StatusCode::NOT_FOUND));
+            };
+            if metadata.is_dir() && writing.is_none() {
+                writing = self.hold_writes().await;
+                if writing.is_some() {
+                    continue;
+                }
+            }
+            break metadata.is_dir();
         };
-        let collection = metadata.is_dir();
         let submitted = self.check_if(&exchange).await?;
         self.check_locks(submitted.as_ref(), &[(&exchange.path, Write::Content)])?;
         let path = exchange.path.clone();
-        let body = self.xml_body(exchange.body).await?;
         let instructions =
             PropPatch::parse(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
         let mut names: Vec<Name> = Vec::new();
@@ -252,7 +275,8 @@ impl Inner {
 
     /// Applies the changes of a `PROPPATCH` to `path`, all or none: to
     /// the kept properties of a calendar or address book collection, on
-    /// disk, and to dead properties.
+    /// disk, and to dead properties. For a collection, the caller holds
+    /// the writes.
     async fn apply_patch(
         &self,
         path: &DavPath,
@@ -265,50 +289,46 @@ impl Inner {
             conditions: Vec::new(),
         };
         #[cfg(any(feature = "caldav", feature = "carddav"))]
-        if collection {
-            // One change of a type file at a time.
-            let _writing = self.ext.object_writes.lock().await;
-            if let Some(mut typed) = self.collection(path).await? {
-                let original = typed.clone();
-                let mut dead = Vec::new();
-                let mut kept = Vec::new();
-                for (name, value) in changes {
-                    if !typed.kind.keeps(&name) {
-                        dead.push((name, value));
-                        continue;
-                    }
-                    if let Some(Err(broken)) = value.as_ref().map(|v| typed.kind.check(v)) {
-                        return Ok(Err(Failure {
-                            names: Some(vec![name]),
-                            code: StatusCode::CONFLICT,
-                            conditions: vec![Condition::new(broken)],
-                        }));
-                    }
-                    kept.push(name.clone());
-                    typed.set(&name, value);
+        if collection && let Some(mut typed) = self.collection(path).await? {
+            let original = typed.clone();
+            let mut dead = Vec::new();
+            let mut kept = Vec::new();
+            for (name, value) in changes {
+                if !typed.kind.keeps(&name) {
+                    dead.push((name, value));
+                    continue;
                 }
-                if !kept.is_empty() {
-                    // Refused if the server could not read the file back.
-                    let Some(document) = self.storable(&typed) else {
-                        return Ok(Err(Failure {
-                            names: Some(kept),
-                            code: StatusCode::INSUFFICIENT_STORAGE,
-                            conditions: Vec::new(),
-                        }));
-                    };
-                    self.write_collection(path, &document).await?;
+                if let Some(Err(broken)) = value.as_ref().map(|v| typed.kind.check(v)) {
+                    return Ok(Err(Failure {
+                        names: Some(vec![name]),
+                        code: StatusCode::CONFLICT,
+                        conditions: vec![Condition::new(broken)],
+                    }));
                 }
-                if self.dead().apply(path, dead).is_err() {
-                    if !kept.is_empty()
-                        && let Some(old) = self.storable(&original)
-                    {
-                        let _ = self.write_collection(path, &old).await;
-                    }
-                    return Ok(Err(full()));
-                }
-                self.record_changed(path);
-                return Ok(Ok(()));
+                kept.push(name.clone());
+                typed.set(&name, value);
             }
+            if !kept.is_empty() {
+                // Refused if the server could not read the file back.
+                let Some(document) = self.storable(&typed) else {
+                    return Ok(Err(Failure {
+                        names: Some(kept),
+                        code: StatusCode::INSUFFICIENT_STORAGE,
+                        conditions: Vec::new(),
+                    }));
+                };
+                self.write_collection(path, &document).await?;
+            }
+            if self.dead().apply(path, dead).is_err() {
+                if !kept.is_empty()
+                    && let Some(old) = self.storable(&original)
+                {
+                    let _ = self.write_collection(path, &old).await;
+                }
+                return Ok(Err(full()));
+            }
+            self.record_changed(path);
+            return Ok(Ok(()));
         }
         let _ = collection;
         if self.dead().apply(path, changes).is_err() {
@@ -317,6 +337,50 @@ impl Inner {
         self.record_changed(path);
         Ok(Ok(()))
     }
+}
+
+/// About how many bytes `response` takes in a multistatus body: its
+/// hrefs, the names, attributes and text of its properties and
+/// conditions, and a share for the markup around them, so that answers
+/// built in memory can be bounded.
+pub(super) fn response_size(response: &DavResponse) -> usize {
+    let name = |name: &Name| 2 * name.local.len() + 8;
+    let mut size = 128 + response.description.as_ref().map_or(0, String::len);
+    size += response
+        .hrefs
+        .iter()
+        .map(|href| href.len() + 16)
+        .sum::<usize>();
+    size += response.location.as_ref().map_or(0, String::len);
+    let conditions = |conditions: &[Condition]| -> usize {
+        conditions
+            .iter()
+            .map(|c| name(&c.name) + c.hrefs.iter().map(|h| h.len() + 16).sum::<usize>())
+            .sum()
+    };
+    size += conditions(&response.error);
+    let mut pending: Vec<&Element> = Vec::new();
+    if let Outcome::PropStat(stats) = &response.outcome {
+        for stat in stats {
+            size += 96 + stat.description.as_ref().map_or(0, String::len);
+            size += conditions(&stat.error);
+            pending.extend(&stat.properties);
+        }
+    }
+    // Without recursion: a property may be deep.
+    while let Some(element) = pending.pop() {
+        size = size.saturating_add(name(&element.name));
+        for attribute in &element.attributes {
+            size = size.saturating_add(name(&attribute.name) + attribute.value.len());
+        }
+        for child in &element.children {
+            match child {
+                Node::Element(child) => pending.push(child),
+                Node::Text(text) => size = size.saturating_add(text.len()),
+            }
+        }
+    }
+    size
 }
 
 /// Why the changes of a `PROPPATCH` failed.

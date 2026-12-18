@@ -14,7 +14,7 @@ use tokio::io::AsyncReadExt;
 use whitetext_core::webdav::xml::{self, Element, Name, Node};
 use whitetext_core::webdav::{Condition, property};
 
-use super::files::temporary_name;
+use super::files::{Temporary, temporary_name};
 use super::path::DavPath;
 use super::{Inner, io_error, status};
 use crate::{Body, Response, StatusCode};
@@ -23,8 +23,11 @@ use crate::{Body, Response, StatusCode};
 /// properties.
 pub(super) const METADATA: &str = ".~whitetext-collection";
 
-/// The largest such file the server reads.
-const MAX_METADATA: u64 = 1024 * 1024;
+/// The largest such file the server writes and reads: room for a
+/// display name, a description and a `VTIMEZONE` with years of rules,
+/// while a listing of many typed collections, which reads each file and
+/// may report its properties, stays within its limits.
+const MAX_METADATA: u64 = 64 * 1024;
 
 /// The type of a collection that holds objects of one kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,23 +266,6 @@ impl Inner {
         self.calendars() || self.address_books()
     }
 
-    /// The hold on the writes that depend on the types of collections,
-    /// when typed collections are served: a `PUT`, the `LOCK` of an
-    /// unmapped path, `MKCOL`, `MKCALENDAR`, `COPY`, `MOVE`, the
-    /// `DELETE` of a collection and the `PROPPATCH` of a typed one take
-    /// it to check the type of the collections they write in and to
-    /// write, so that the type cannot change in between: no unchecked
-    /// file goes into a calendar or address book, no typed collection
-    /// goes below another, and no two objects of one take a `UID`.
-    /// Bodies are read before it is taken.
-    pub(super) async fn hold_writes(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
-        if self.typed_collections() {
-            Some(self.ext.object_writes.lock().await)
-        } else {
-            None
-        }
-    }
-
     /// Whether collections of `kind` are served.
     pub(super) fn serves(&self, kind: Kind) -> bool {
         match kind {
@@ -413,6 +399,8 @@ pub(super) async fn write_metadata(
 ) -> Result<(), Response<Body>> {
     let target = dir.join(METADATA);
     let temporary = temporary_name(&target);
+    // Removed if the request is dropped before the rename.
+    let mut guard = Temporary(Some(temporary.clone()));
     let written = async {
         let mut out = tokio::fs::OpenOptions::new()
             .write(true)
@@ -424,6 +412,7 @@ pub(super) async fn write_metadata(
         tokio::fs::rename(&temporary, &target).await
     }
     .await;
+    guard.0 = None;
     if let Err(error) = written {
         let _ = tokio::fs::remove_file(&temporary).await;
         return Err(io_error(error));

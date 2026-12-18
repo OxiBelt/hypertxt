@@ -6,17 +6,26 @@ use std::sync::MutexGuard;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use whitetext_core::webdav::xml::Element;
-use whitetext_core::webdav::{Condition, Depth, MultiStatus, PropFind};
+use whitetext_core::webdav::{Condition, Depth, MultiStatus, PropFind, Response as DavResponse};
 use whitetext_core::webdav_sync::{
-    Change, SyncCollection, SyncLevel, SyncResponse, VALID_SYNC_TOKEN,
+    Change, Member, SyncCollection, SyncLevel, SyncResponse, VALID_SYNC_TOKEN,
 };
 
 use super::live::Parents;
 use super::path::DavPath;
+use super::props::response_size;
 use super::report::{Answer, Target, too_many, unsupported_report};
 use super::tokens::SyncState;
 use super::{Found, Inner, error, status, xml};
 use crate::{Body, Response, StatusCode};
+
+/// The changes since a token, each with whether it was the removal of a
+/// collection.
+struct Changes {
+    members: Vec<(Member, bool)>,
+    sync_token: String,
+    truncated: bool,
+}
 
 /// The start of this run's sync tokens: a URI under the reserved
 /// `.invalid` domain with a random part, so that tokens of other runs
@@ -48,9 +57,10 @@ impl Inner {
     /// in `Depth` (Appendix A). From scratch, all the members within the
     /// level, which must fit the report limits and the request's
     /// `DAV:limit` (507 with `DAV:number-of-matches-within-limits`
-    /// otherwise); from a token, the members that changed since, at most
-    /// the limit, a truncated answer ending with a 507 response for the
-    /// request URI.
+    /// otherwise); from a token, the members that changed since, within
+    /// the request's limit and the report limits, a truncated answer
+    /// ending with a 507 response for the request URI and a token from
+    /// which the client continues.
     pub(super) async fn sync_collection(
         &self,
         target: &Target,
@@ -85,47 +95,42 @@ impl Inner {
                     return Err(too_many());
                 }
                 for (path, metadata) in members {
-                    if answer.full(0) {
+                    let response = self
+                        .describe_member(&path, &metadata, &properties, &mut parents)
+                        .await;
+                    let size = response_size(&response);
+                    if answer.full(size) {
                         return Err(too_many());
                     }
-                    answer.push(
-                        self.describe_member(&path, &metadata, &properties, &mut parents)
-                            .await,
-                        0,
-                    );
+                    answer.push(response, size);
                 }
                 token
             }
             Some(token) => {
-                let changes = self
-                    .sync_log()
-                    .map(|state| state.log.since(&collection, token, level, limit))
-                    .and_then(Result::ok)
-                    .ok_or_else(|| {
-                        error(StatusCode::FORBIDDEN, &[Condition::new(VALID_SYNC_TOKEN)])
-                    })?;
-                for member in changes.members {
-                    let Some(path) = DavPath::parse(&member.path) else {
-                        continue;
-                    };
-                    let found = match member.change {
-                        Change::Changed => self.find(&path).await.ok(),
-                        Change::Removed => None,
-                    };
-                    match found {
-                        Some(Found::File(metadata) | Found::Collection(metadata)) => {
-                            let response = self
-                                .describe_member(&path, &metadata, &properties, &mut parents)
-                                .await;
-                            answer.push(response, 0);
-                        }
-                        _ => answer.not_found(path.href(false)),
+                // At most as many changes as a report answers for, and as
+                // fit its bytes; the answer is truncated past them (§3.6)
+                // and the client asks again from the token returned.
+                let most = limit.unwrap_or(usize::MAX).min(self.ext.max_report_results);
+                let changes = self.changes(&collection, token, level, most)?;
+                let mut sync_token = changes.sync_token;
+                let mut truncated = changes.truncated;
+                for (i, member) in changes.members.iter().enumerate() {
+                    let response = self
+                        .describe_change(member, &properties, &mut parents)
+                        .await;
+                    let size = response_size(&response);
+                    if i > 0 && answer.full(size) {
+                        sync_token =
+                            self.token_after(&collection, token, level, &changes.members[..i]);
+                        truncated = true;
+                        break;
                     }
+                    answer.push(response, size);
                 }
-                if changes.truncated {
+                if truncated {
                     answer.truncate(target.href());
                 }
-                changes.sync_token
+                sync_token
             }
         };
         let response = SyncResponse {
@@ -138,6 +143,86 @@ impl Inner {
         match response.to_element() {
             Ok(element) => Ok(xml(StatusCode::MULTI_STATUS, &element)),
             Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
+        }
+    }
+
+    /// The changes below `collection` since `token`, at most `most`,
+    /// each with whether it was the removal of a collection; 403 with
+    /// `DAV:valid-sync-token` for a token the log refuses.
+    fn changes(
+        &self,
+        collection: &str,
+        token: &str,
+        level: SyncLevel,
+        most: usize,
+    ) -> Result<Changes, Response<Body>> {
+        let refused = || error(StatusCode::FORBIDDEN, &[Condition::new(VALID_SYNC_TOKEN)]);
+        let state = self.sync_log().ok_or_else(refused)?;
+        let changes = state
+            .log
+            .since(collection, token, level, Some(most))
+            .map_err(|_| refused())?;
+        let members = changes
+            .members
+            .into_iter()
+            .map(|member| {
+                let collection = state.removed_as_collection(&member.path);
+                (member, collection)
+            })
+            .collect();
+        Ok(Changes {
+            members,
+            sync_token: changes.sync_token,
+            truncated: changes.truncated,
+        })
+    }
+
+    /// The token after the changes `reported`, the first of those since
+    /// `token`, when the answer is truncated before the others: that of
+    /// the log if its first changes are still those, else `token` itself,
+    /// from which the client reads them again.
+    fn token_after(
+        &self,
+        collection: &str,
+        token: &str,
+        level: SyncLevel,
+        reported: &[(Member, bool)],
+    ) -> String {
+        match self.changes(collection, token, level, reported.len()) {
+            Ok(again)
+                if again.members.len() == reported.len()
+                    && again.members.iter().zip(reported).all(|(a, b)| a.0 == b.0) =>
+            {
+                again.sync_token
+            }
+            _ => token.to_owned(),
+        }
+    }
+
+    /// The response for a member that changed: its properties, or 404
+    /// (Not Found) if it is gone, with the href of a collection if the
+    /// log has its removal as one.
+    async fn describe_change(
+        &self,
+        (member, collection): &(Member, bool),
+        properties: &PropFind,
+        parents: &mut Parents,
+    ) -> DavResponse {
+        let Some(path) = DavPath::parse(&member.path) else {
+            // The log holds the paths the server recorded.
+            let response = DavResponse::status(vec![member.path.clone()], StatusCode::NOT_FOUND);
+            return response;
+        };
+        let found = match member.change {
+            Change::Changed => self.find(&path).await.ok(),
+            Change::Removed => None,
+        };
+        match found {
+            Some(Found::File(metadata) | Found::Collection(metadata)) => {
+                self.describe_member(&path, &metadata, properties, parents)
+                    .await
+            }
+            _ => DavResponse::status(vec![path.href(*collection)], StatusCode::NOT_FOUND),
         }
     }
 

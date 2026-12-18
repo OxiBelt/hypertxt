@@ -15,7 +15,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   what the server's methods change (at most `with_max_sync_changes`
   paths); tokens are `http://whitetext.invalid/sync/<run>/<revision>`
   URIs, so those of an earlier run or older than the log are refused with
-  `DAV:valid-sync-token`; `DAV:limit` truncates with a 507 response.
+  `DAV:valid-sync-token`; `DAV:limit`, and from a token the report result
+  and byte limits, truncate with a 507 response and a token to continue
+  from; a removed collection is reported with its trailing `/`.
   `with_caldav` (`caldav`): calendar collections (RFC 4791) made with
   `MKCALENDAR` or an extended `MKCOL` (RFC 5689), whose type and
   properties (`DAV:displayname`, description, time zone, component set)
@@ -48,20 +50,33 @@ published crate of the workspace (docs/Maintenance.md#releases).
   objects advertise the reports in `DAV:supported-report-set`.
   `MKCALENDAR` answers with `Cache-Control: no-cache`; a property named
   twice when a collection is made keeps its last value. Kept properties
-  whose file the server could not read back get 507; a listing reports a
-  member whose file is unreadable with 500 in its own response. Typed
-  collections are made under a temporary name and renamed into place, and
-  the writes that depend on collection types (`PUT`, `LOCK` of an unmapped
-  path, `MKCOL`, `MKCALENDAR`, `COPY`, `MOVE`, `DELETE` of a collection,
-  `PROPPATCH` of a typed one) take one lock in turn, after reading their
-  bodies. `UID`s are at most 4 KiB; the `UID` index also compares inode
-  numbers on Unix and is first built before the lock is taken.
-  `DAV:sync-token` is computed only when a request names it, from an index
-  of the latest change below each collection. Names that match the hidden
+  whose file the server could not read back (more than 64 KiB) get 507; a
+  listing reports a member whose file is unreadable with 500 in its own
+  response. Typed collections are made under a temporary name and renamed
+  into place (removed if the request is dropped), and the writes that
+  depend on collection types or locks take one global hold in turn after
+  reading their bodies: `LOCK`, `MKCOL`, `MKCALENDAR`, `COPY`, `MOVE` and
+  the `DELETE` and `PROPPATCH` of a collection before they check the tree,
+  `If` and the locks, `PUT` to rename its file into place after writing
+  and syncing it, checking again; so no lock is granted between the lock
+  check of such a write and the write, and a long copy or removal holds
+  every other write and `LOCK` up. `UID`s are at most 4 KiB; the `UID`
+  index also compares inode numbers on Unix, is first built before the
+  hold is taken, and drops the least recently used collections for room.
+  `DAV:sync-token` is computed only when a request names it, from a tree
+  of the path segments of the latest changes, a step per segment. Names
+  that match the hidden
   files' prefix under simple Unicode case mappings are refused, and on
   Windows names shaped like short (8.3) names. Entity tags stay length
   and modification time, as fine as the file system's times.
 
+- `whitetext` (`webdav`): `webdav::FileSystem` writes the content of a
+  `PUT` to a hidden staging directory at the root (`.~whitetext-staging`;
+  next to the target when that is on another file system) and renames it
+  into place, so that a `MOVE` or `DELETE` of the collection during the
+  upload leaves no temporary file behind; files a stopped server left
+  there are removed after a day. `with_max_propfind_bytes` (32 MiB) bounds
+  the properties a `PROPFIND` answers with, past which it gets 507.
 - `whitetext`: with `h1`, the Tokio side of the WebDAV extensions on
   `webdav::DavClient`. `current_user_principal` reads
   `DAV:current-user-principal` (RFC 5397). With `webdav-sync`,

@@ -15,6 +15,10 @@ use super::uid::{MAX_UID, Read, UidIndex};
 use super::{ETAG_FIELD, Exchange, Found, Inner, error, etag, io_error, status};
 use crate::{Body, HeaderMap, HeaderName, HeaderValue, Response, StatusCode};
 
+/// What [`Inner::prepare_transfer`] found: the collection a file goes
+/// into, with the file's `UID` and the state of the file read.
+pub(super) struct Prepared(Option<(Collection, (Option<String>, Metadata))>);
+
 /// An object read from its file.
 pub(super) struct Object {
     pub(super) data: Vec<u8>,
@@ -91,14 +95,15 @@ impl Inner {
 
     /// `PUT` of an object into the typed collection `collection`, once
     /// the `If` field and the locks were checked: the body is read up to
-    /// the object size limit, checked, and stored as sent while no other
-    /// write runs, if `If-Match` and `If-None-Match` hold, the collection
-    /// is still what it was checked against (else it is checked again)
-    /// and no other object of the collection has its `UID`.
+    /// the object size limit, checked and staged (written and synced)
+    /// as sent, then renamed into place while no other write runs, if
+    /// `If-Match` and `If-None-Match` hold, the collection is still what
+    /// it was checked against (else it is checked again), no other object
+    /// of the collection has its `UID` and the locks still let it.
     pub(super) async fn put_object(
         &self,
         exchange: Exchange,
-        mut collection: Collection,
+        collection: Collection,
         conditions: Option<IfHeader>,
     ) -> Result<Response<Body>, Response<Body>> {
         let too_large =
@@ -122,7 +127,7 @@ impl Inner {
             .get(HeaderName::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .unwrap_or("");
-        let mut uid = self.validate(&collection, &data, content_type)?;
+        let uid = self.validate(&collection, &data, content_type)?;
         let (Some(dir), Some(name)) = (path.parent(), path.segments().last()) else {
             return Err(status(StatusCode::METHOD_NOT_ALLOWED));
         };
@@ -130,42 +135,27 @@ impl Inner {
         // first reading of the objects does not hold other writes up;
         // what changes meanwhile is read again below.
         let _ = self.refresh_uids(&dir, collection.kind).await;
-        let _writing = self.ext.object_writes.lock().await;
-        // The state once other writes are done.
-        match self.collection(&dir).await? {
-            Some(fresh)
-                if fresh.kind == collection.kind && fresh.properties == collection.properties => {}
-            Some(fresh) => {
-                uid = self.validate(&fresh, &data, content_type)?;
-                collection = fresh;
+        // Written and synced before too; renamed into place under the
+        // hold if the checks still pass.
+        let staged = self.stage(&path, Body::full(data.clone())).await?;
+        let _writing = self.hold_writes().await;
+        let checked = self
+            .recheck_object(&path, &head.headers, collection, &data, content_type, uid)
+            .await;
+        let (uid, created) = match checked {
+            Ok(checked) => checked,
+            Err(response) => {
+                staged.discard().await;
+                return Err(response);
             }
-            None => return Err(status(StatusCode::CONFLICT)),
-        }
-        let kind = collection.kind;
-        let current = self.find(&path).await?;
-        let created = match &current {
-            Found::File(_) => false,
-            Found::Missing => true,
-            Found::Collection(_) => return Err(status(StatusCode::METHOD_NOT_ALLOWED)),
-            Found::Orphan => return Err(status(StatusCode::CONFLICT)),
         };
-        check_match(&head.headers, current.metadata().map(etag).as_deref())?;
-        if let Some(uid) = &uid {
-            self.check_uid(&dir, kind, uid, &[name]).await?;
-        }
         let write = if created {
             Write::Create
         } else {
             Write::Content
         };
-        self.replace_file(
-            &path,
-            Body::full(data),
-            conditions.as_ref(),
-            write,
-            Place::Typed,
-        )
-        .await?;
+        self.commit(staged, &path, conditions.as_ref(), write, Place::Typed)
+            .await?;
         if created {
             self.dead().remove_tree(&path);
         }
@@ -188,6 +178,45 @@ impl Inner {
         Ok(response)
     }
 
+    /// The checks of [`put_object`](Self::put_object) under the hold on
+    /// the writes, once other writes are done: the collection, checked
+    /// against again if it changed, the conditional fields and the `UID`.
+    /// Returns the `UID` and whether the object is new.
+    async fn recheck_object(
+        &self,
+        path: &DavPath,
+        headers: &HeaderMap,
+        mut collection: Collection,
+        data: &[u8],
+        content_type: &str,
+        mut uid: Option<String>,
+    ) -> Result<(Option<String>, bool), Response<Body>> {
+        let (Some(dir), Some(name)) = (path.parent(), path.segments().last()) else {
+            return Err(status(StatusCode::METHOD_NOT_ALLOWED));
+        };
+        match self.collection(&dir).await? {
+            Some(fresh)
+                if fresh.kind == collection.kind && fresh.properties == collection.properties => {}
+            Some(fresh) => {
+                uid = self.validate(&fresh, data, content_type)?;
+                collection = fresh;
+            }
+            None => return Err(status(StatusCode::CONFLICT)),
+        }
+        let current = self.find(path).await?;
+        let created = match &current {
+            Found::File(_) => false,
+            Found::Missing => true,
+            Found::Collection(_) => return Err(status(StatusCode::METHOD_NOT_ALLOWED)),
+            Found::Orphan => return Err(status(StatusCode::CONFLICT)),
+        };
+        check_match(headers, current.metadata().map(etag).as_deref())?;
+        if let Some(uid) = &uid {
+            self.check_uid(&dir, collection.kind, uid, &[name]).await?;
+        }
+        Ok((uid, created))
+    }
+
     /// For a write to the object `found` of a typed collection: whether
     /// `If-Match` and `If-None-Match` hold (412 otherwise).
     pub(super) async fn check_object_match(
@@ -206,24 +235,47 @@ impl Inner {
         )
     }
 
-    /// For a `COPY` or `MOVE` of `from` to `to`: a collection may not go
-    /// below a typed collection, and a file going into one must be an
-    /// object of it whose `UID` no other object there has (RFC 4791
-    /// §5.3.2.1, RFC 6352 §6.3.2.1). Returns the hold on the writes,
-    /// under which the checks hold, for the whole transfer; the `UID`
-    /// indexes of the collections at and below both paths are dropped.
+    /// The checks of [`check_transfer`](Self::check_transfer) that can
+    /// be made before the writes are held, so that the reading of an
+    /// object and of the `UID` index of its new collection does not hold
+    /// other writes up: kept if nothing changed meanwhile, made again
+    /// otherwise. Failures are left for the checks under the hold.
+    pub(super) async fn prepare_transfer(&self, from: &DavPath, to: &DavPath) -> Prepared {
+        if !self.typed_collections() || !matches!(self.find(from).await, Ok(Found::File(_))) {
+            return Prepared(None);
+        }
+        let Ok(Some(collection)) = self.parent_collection(to).await else {
+            return Prepared(None);
+        };
+        let Ok(checked) = self.check_object(from, &collection).await else {
+            return Prepared(None);
+        };
+        if checked.0.is_some()
+            && let Some(dir) = to.parent()
+        {
+            let _ = self.refresh_uids(&dir, collection.kind).await;
+        }
+        Prepared(Some((collection, checked)))
+    }
+
+    /// For a `COPY` or `MOVE` of `from` to `to`, the caller holding the
+    /// writes for the whole transfer: a collection may not go below a
+    /// typed collection, and a file going into one must be an object of
+    /// it whose `UID` no other object there has (RFC 4791 §5.3.2.1, RFC
+    /// 6352 §6.3.2.1). The `UID` indexes of the collections at and below
+    /// both paths are dropped.
     pub(super) async fn check_transfer(
         &self,
         from: &DavPath,
         to: &DavPath,
         source: &Found,
         moving: bool,
-    ) -> Result<Option<tokio::sync::MutexGuard<'_, ()>>, Response<Body>> {
+        prepared: Prepared,
+    ) -> Result<(), Response<Body>> {
         if !self.typed_collections() {
-            return Ok(None);
+            return Ok(());
         }
         if matches!(source, Found::Collection(_)) {
-            let writing = self.hold_writes().await;
             if let Some(collection) = self.typed_ancestor(to).await? {
                 let condition = Condition::new(collection.kind.location_ok());
                 return Err(error(StatusCode::FORBIDDEN, &[condition]));
@@ -233,30 +285,15 @@ impl Inner {
             if moving {
                 uids.forget_tree(from);
             }
-            return Ok(writing);
+            return Ok(());
         }
-        // Checked first without holding the writes, then again under
-        // them if the collection or the object changed meanwhile.
-        let early = match self.parent_collection(to).await? {
-            Some(collection) => {
-                let checked = self.check_object(from, &collection).await?;
-                if checked.0.is_some()
-                    && let Some(dir) = to.parent()
-                {
-                    let _ = self.refresh_uids(&dir, collection.kind).await;
-                }
-                Some((collection, checked))
-            }
-            None => None,
-        };
-        let writing = self.hold_writes().await;
         let Some(collection) = self.parent_collection(to).await? else {
-            return Ok(writing);
+            return Ok(());
         };
         let now = tokio::fs::symlink_metadata(from.file(&self.root))
             .await
             .ok();
-        let (uid, _) = match early {
+        let (uid, _) = match prepared.0 {
             Some((before, checked))
                 if before.kind == collection.kind
                     && before.properties == collection.properties
@@ -278,7 +315,7 @@ impl Inner {
             }
             self.check_uid(&dir, collection.kind, uid, &except).await?;
         }
-        Ok(writing)
+        Ok(())
     }
 
     /// Reads the file `from` and checks it as an object of `collection`:

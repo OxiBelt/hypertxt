@@ -11,6 +11,8 @@
 mod dav_server;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use dav_server::{Answer, Fixture, start};
 
@@ -143,7 +145,8 @@ async fn multigets_stay_in_scope() {
 async fn properties_the_server_could_not_read_are_refused() {
     let fx = calendar(|fs| fs.with_max_xml_body(4 * 1024 * 1024)).await;
     let before = std::fs::read(fx.dir.0.join("cal").join(METADATA)).unwrap();
-    let big = "x".repeat(700 * 1024);
+    // Each fits the type file alone, both do not.
+    let big = "x".repeat(40 * 1024);
     let namespaces = |i: usize| {
         let mut value = String::new();
         for k in 0..700 {
@@ -186,6 +189,100 @@ async fn properties_the_server_could_not_read_are_refused() {
     assert_eq!(answer.status.as_u16(), 207);
     assert!(answer.text().contains("507"));
     assert!(!fx.dir.0.join("big").exists());
+}
+
+#[tokio::test]
+async fn listings_are_bounded() {
+    let fx = calendar(|fs| fs.with_max_propfind_bytes(64 * 1024)).await;
+    fx.mkcol("/home/").await;
+    let description = "d".repeat(30 * 1024);
+    for i in 0..3 {
+        let body = format!(
+            r#"<?xml version="1.0"?><C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:set><D:prop><C:calendar-description>{description}</C:calendar-description></D:prop></D:set></C:mkcalendar>"#
+        );
+        let path = format!("/home/c{i}/");
+        let answer = fx.send("MKCALENDAR", &path, &[], body.as_bytes()).await;
+        assert_eq!(answer.status.as_u16(), 201, "{}", answer.text());
+    }
+    // 90 KiB of descriptions: past the limit, the listing is refused.
+    let answer = fx.send("PROPFIND", "/home/", &[("depth", "1")], b"").await;
+    assert_eq!(answer.status.as_u16(), 507);
+    let named = r#"<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:getetag/></D:prop></D:propfind>"#;
+    let answer = fx
+        .send("PROPFIND", "/home/", &[("depth", "1")], named.as_bytes())
+        .await;
+    assert_eq!(answer.status.as_u16(), 207);
+    assert_eq!(responses(&answer), 4);
+    let answer = fx
+        .send("PROPFIND", "/home/c0/", &[("depth", "0")], b"")
+        .await;
+    assert_eq!(answer.status.as_u16(), 207);
+    assert!(answer.text().contains(&description));
+    // A type file holds at most 64 KiB.
+    let body = format!(
+        r#"<?xml version="1.0"?><C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:set><D:prop><C:calendar-description>{}</C:calendar-description></D:prop></D:set></C:mkcalendar>"#,
+        "d".repeat(65 * 1024)
+    );
+    let answer = fx
+        .send("MKCALENDAR", "/home/big/", &[], body.as_bytes())
+        .await;
+    assert_eq!(answer.status.as_u16(), 207);
+    assert!(answer.text().contains("507"));
+    assert!(!fx.dir.0.join("home/big").exists());
+}
+
+/// A lock granted while writes wait for a long one holds for them: each
+/// write that answers after the `LOCK` did honours the lock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn locks_are_ordered_with_waiting_writes() {
+    let fx = Arc::new(calendar(|fs| fs).await);
+    // A copy of many files holds the writes up.
+    let tree = fx.dir.0.join("tree");
+    std::fs::create_dir(&tree).unwrap();
+    for i in 0..2000 {
+        std::fs::write(tree.join(format!("f{i}")), b"x").unwrap();
+    }
+    fx.put("/src.txt", "text/plain", "NEW").await;
+    fx.put("/dst.txt", "text/plain", "OLD").await;
+    fx.mkcol("/coll/").await;
+    fx.put("/coll/x.txt", "text/plain", "OLD").await;
+    let answered = Arc::new(AtomicUsize::new(0));
+    let send = |method: &'static str, path: &'static str, headers: Vec<(&'static str, String)>| {
+        let (fx, answered) = (fx.clone(), answered.clone());
+        tokio::spawn(async move {
+            let headers: Vec<(&str, &str)> =
+                headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
+            let body: &[u8] = match method {
+                "LOCK" => br#"<?xml version="1.0"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>"#,
+                _ => b"",
+            };
+            let status = fx.send(method, path, &headers, body).await.status.as_u16();
+            (status, answered.fetch_add(1, Ordering::SeqCst))
+        })
+    };
+    let slow = send("COPY", "/tree/", vec![("destination", fx.url("/tree2/"))]);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let destination = vec![("destination", fx.url("/dst.txt"))];
+    let copy = send("COPY", "/src.txt", destination);
+    let delete = send("DELETE", "/coll/", Vec::new());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let lock_file = send("LOCK", "/dst.txt", Vec::new());
+    let lock_member = send("LOCK", "/coll/x.txt", Vec::new());
+    assert_eq!(slow.await.unwrap().0, 201);
+    let (copy, delete) = (copy.await.unwrap(), delete.await.unwrap());
+    let (lock_file, lock_member) = (lock_file.await.unwrap(), lock_member.await.unwrap());
+    let content = std::fs::read_to_string(fx.dir.0.join("dst.txt")).unwrap();
+    if lock_file.0 == 200 && lock_file.1 < copy.1 {
+        assert_eq!((copy.0, content.as_str()), (423, "OLD"));
+    } else {
+        assert_eq!((copy.0, content.as_str()), (204, "NEW"));
+    }
+    let kept = fx.dir.0.join("coll/x.txt").exists();
+    if lock_member.0 == 200 && lock_member.1 < delete.1 {
+        assert_eq!((delete.0, kept), (423, true));
+    } else {
+        assert_eq!((delete.0, kept), (204, false));
+    }
 }
 
 #[tokio::test]

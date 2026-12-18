@@ -263,11 +263,13 @@ impl Answer {
     }
 
     /// Adds a 404 (Not Found) response for `href`.
+    #[cfg(any(feature = "caldav", feature = "carddav"))]
     pub(super) fn not_found(&mut self, href: String) {
         self.status(href, StatusCode::NOT_FOUND);
     }
 
     /// Adds a response with `code` and no properties for `href`.
+    #[cfg(any(feature = "caldav", feature = "carddav"))]
     pub(super) fn status(&mut self, href: String, code: StatusCode) {
         let response = DavResponse::status(vec![href], code);
         self.push(response, 0);

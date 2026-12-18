@@ -4,6 +4,7 @@
 use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -11,7 +12,8 @@ use whitetext_core::webdav::{IfHeader, Write};
 
 use super::path::{self, DavPath, TEMPORARY};
 use super::{
-    CONTENT_RANGE, ETAG_FIELD, Exchange, Found, Inner, LAST_MODIFIED, etag, io_error, status,
+    CONTENT_RANGE, ETAG_FIELD, Exchange, Found, Inner, LAST_MODIFIED, Writing, etag, io_error,
+    status,
 };
 use crate::{Body, HeaderName, HeaderValue, Response, ResponseHead, StatusCode};
 
@@ -78,8 +80,8 @@ impl Inner {
         Ok(response)
     }
 
-    /// `PUT`: writes the body to a temporary file next to the target and
-    /// renames it, so a failed transfer leaves the old content.
+    /// `PUT`: writes the body to a staged file and renames it over the
+    /// target, so a failed transfer leaves the old content.
     pub(super) async fn put(&self, exchange: Exchange) -> Result<Response<Body>, Response<Body>> {
         // A partial `PUT` would be taken for the whole content (RFC 9110
         // §14.5).
@@ -143,9 +145,9 @@ impl Inner {
         Ok(response)
     }
 
-    /// Writes `body` to a temporary file next to `path` and renames it
-    /// over `path` if the locks still let the request make the `write`
-    /// and, for a file going into a plain collection, if it is still plain.
+    /// Writes `body` to a staged file and renames it over `path` if the
+    /// locks still let the request make the `write` and, for a file
+    /// going into a plain collection, if it is still plain.
     pub(super) async fn replace_file(
         &self,
         path: &DavPath,
@@ -154,34 +156,68 @@ impl Inner {
         write: Write,
         place: Place,
     ) -> Result<(), Response<Body>> {
-        let target = path.file(&self.root);
-        let file = temporary_name(&target);
-        // A new file only, so that nothing planted at the name is followed.
-        let out = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&file)
-            .await
-            .map_err(io_error)?;
-        // Removed if the request fails or is dropped before the rename.
-        let mut temporary = Temporary(Some(file.clone()));
-        let written = match self.write(out, body).await {
-            // Checked again, since a lock may have come while the body
-            // arrived.
-            Ok(()) => self.commit(&file, path, conditions, write, place).await,
-            Err(response) => Err(response),
-        };
-        temporary.0 = None;
-        if let Err(response) = written {
-            let _ = tokio::fs::remove_file(&file).await;
-            return Err(response);
-        }
-        Ok(())
+        let staged = self.stage(path, body).await?;
+        self.commit(staged, path, conditions, write, place).await
     }
 
-    /// Renames the temporary `file` over `path` once the checks of
-    /// [`replace_file`](Self::replace_file) hold.
-    async fn commit(
+    /// Writes `body`, the new content of `path`, to a new file of the
+    /// staging directory (see [`staging_file`](Self::staging_file)), up
+    /// to the `PUT` limit, and syncs it, without holding other writes.
+    pub(super) async fn stage(&self, path: &DavPath, body: Body) -> Result<Staged, Response<Body>> {
+        let target = path.file(&self.root);
+        let mut file = self.staging_file(&target).await;
+        // A new file only, so that nothing planted at the name is followed.
+        let open = |file: PathBuf| async move {
+            let out = tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&file)
+                .await;
+            (file, out)
+        };
+        let (opened, mut out) = open(file).await;
+        file = opened;
+        if out
+            .as_ref()
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+            && file.parent() != target.parent()
+        {
+            // The staging directory went: made again for the next one.
+            self.staging_ready.store(false, Ordering::Relaxed);
+            (file, out) = open(temporary_name(&target)).await;
+        }
+        let out = out.map_err(io_error)?;
+        // Removed if the request fails or is dropped before the rename.
+        let staged = Staged(Temporary(Some(file)));
+        if let Err(response) = self.write(out, body).await {
+            staged.discard().await;
+            return Err(response);
+        }
+        Ok(staged)
+    }
+
+    /// Renames the `staged` file over `path` once the checks of
+    /// [`replace_file`](Self::replace_file) hold; it is removed if they
+    /// do not.
+    pub(super) async fn commit(
+        &self,
+        staged: Staged,
+        path: &DavPath,
+        conditions: Option<&IfHeader>,
+        write: Write,
+        place: Place,
+    ) -> Result<(), Response<Body>> {
+        let committed = self
+            .commit_staged(staged.path(), path, conditions, write, place)
+            .await;
+        match committed {
+            Ok(()) => staged.keep(),
+            Err(_) => staged.discard().await,
+        }
+        committed
+    }
+
+    async fn commit_staged(
         &self,
         file: &Path,
         path: &DavPath,
@@ -208,9 +244,72 @@ impl Inner {
         // Checked again, since a lock may have come while the body
         // arrived.
         self.check_locks(conditions, &[(path, write)])?;
-        tokio::fs::rename(file, path.file(&self.root))
-            .await
-            .map_err(io_error)
+        let target = path.file(&self.root);
+        match tokio::fs::rename(file, &target).await {
+            Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
+                // The target is on another file system than the staging
+                // directory: copied next to it first.
+                let copy = temporary_name(&target);
+                let copied = async {
+                    tokio::fs::copy(file, &copy).await?;
+                    tokio::fs::File::open(&copy).await?.sync_all().await?;
+                    tokio::fs::rename(&copy, &target).await
+                }
+                .await;
+                if copied.is_err() {
+                    let _ = tokio::fs::remove_file(&copy).await;
+                }
+                copied.map_err(io_error)
+            }
+            renamed => renamed.map_err(io_error),
+        }
+    }
+
+    /// A new name for a file that will be renamed to `target`: in the
+    /// staging directory, [`STAGING`] at the root, so that a `MOVE` or
+    /// `DELETE` of the parent collection meanwhile does not strand it
+    /// where no request can reach; next to `target` when the directory
+    /// cannot be used or, on Unix, is on another file system. The first
+    /// use removes files left there for a day, by a server that stopped
+    /// during a write.
+    async fn staging_file(&self, target: &Path) -> PathBuf {
+        let dir = self.root.join(STAGING);
+        #[cfg(unix)]
+        {
+            let parent = match target.parent() {
+                Some(parent) => device(parent).await,
+                None => None,
+            };
+            let root = match self.root_device.get() {
+                Some(root) => *root,
+                None => {
+                    let root = device(&self.root).await;
+                    *self.root_device.get_or_init(|| root)
+                }
+            };
+            if parent.is_none() || parent != root {
+                return temporary_name(target);
+            }
+        }
+        if !self.staging_ready.load(Ordering::Relaxed) {
+            let made = match tokio::fs::create_dir(&dir).await {
+                Ok(()) => true,
+                Err(error) => error.kind() == io::ErrorKind::AlreadyExists,
+            };
+            // A directory of its own, not a link planted at the name.
+            let usable = made
+                && tokio::fs::symlink_metadata(&dir)
+                    .await
+                    .is_ok_and(|metadata| metadata.is_dir());
+            if !usable {
+                return temporary_name(target);
+            }
+            self.staging_ready.store(true, Ordering::Relaxed);
+            if !self.staging_swept.swap(true, Ordering::Relaxed) {
+                drop(tokio::spawn(sweep(dir.clone())));
+            }
+        }
+        temporary_name(&dir.join("file"))
     }
 
     async fn write(&self, mut out: tokio::fs::File, mut body: Body) -> Result<(), Response<Body>> {
@@ -235,23 +334,29 @@ impl Inner {
         if exchange.path.is_root() {
             return Err(status(StatusCode::FORBIDDEN));
         }
-        let found = self.find(&exchange.path).await?;
-        if !found.exists() {
-            return Err(status(StatusCode::NOT_FOUND));
-        }
-        let conditions = self.check_if(&exchange).await?;
-        self.check_locks(conditions.as_ref(), &[(&exchange.path, Write::Remove)])?;
-        #[cfg(any(feature = "caldav", feature = "carddav"))]
-        self.check_object_match(&exchange, &found).await?;
-        let collection = matches!(found, Found::Collection(_));
         // A collection goes with the typed collections below it, which no
         // other write may change or take as the place of an object
-        // meanwhile.
-        #[cfg(any(feature = "caldav", feature = "carddav"))]
-        let _writing = match collection {
-            true => self.hold_writes().await,
-            false => None,
+        // meanwhile: the writes are held from before it is checked.
+        let mut writing: Writing<'_> = None;
+        let found = loop {
+            let found = self.find(&exchange.path).await?;
+            if !found.exists() {
+                return Err(status(StatusCode::NOT_FOUND));
+            }
+            if matches!(found, Found::Collection(_)) && writing.is_none() {
+                writing = self.hold_writes().await;
+                if writing.is_some() {
+                    // Looked at again under the hold.
+                    continue;
+                }
+            }
+            break found;
         };
+        let conditions = self.check_if(&exchange).await?;
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        self.check_object_match(&exchange, &found).await?;
+        self.check_locks(conditions.as_ref(), &[(&exchange.path, Write::Remove)])?;
+        let collection = matches!(found, Found::Collection(_));
         let removed = remove(&exchange.path.file(&self.root), &found).await;
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         if collection {
@@ -283,27 +388,26 @@ impl Inner {
     }
 
     /// `MKCOL` (RFC 4918 §9.3): creates a collection.
-    pub(super) async fn mkcol(&self, exchange: Exchange) -> Result<Response<Body>, Response<Body>> {
-        let found = self.find(&exchange.path).await?;
-        match found {
-            Found::Missing => {}
-            Found::Orphan => return Err(status(StatusCode::CONFLICT)),
-            _ => return Err(status(StatusCode::METHOD_NOT_ALLOWED)),
-        }
-        let conditions = self.check_if(&exchange).await?;
-        self.check_locks(conditions.as_ref(), &[(&exchange.path, Write::Create)])?;
-        // An extended MKCOL (RFC 5689) has a body; plain WebDAV defines
-        // none (§9.3.1).
+    pub(super) async fn mkcol(
+        &self,
+        mut exchange: Exchange,
+    ) -> Result<Response<Body>, Response<Body>> {
+        // An extended MKCOL (RFC 5689) has a body, read before the writes
+        // are held and the request checked; plain WebDAV defines none
+        // (§9.3.1).
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         if self.typed_collections() {
-            let body = self.xml_body(exchange.body).await?;
+            let body = self.xml_body(exchange.take_body()).await?;
+            let _writing = self.hold_writes().await;
+            self.check_mkcol(&exchange).await?;
             if !super::create::is_blank(&body) {
                 return self.extended_mkcol(&exchange.path, &body).await;
             }
             return self.make_collection(&exchange.path).await;
         }
+        self.check_mkcol(&exchange).await?;
         let body = exchange
-            .body
+            .take_body()
             .collect_limited(0)
             .await
             .map_err(|_| status(StatusCode::UNSUPPORTED_MEDIA_TYPE))?;
@@ -313,15 +417,26 @@ impl Inner {
         self.make_collection(&exchange.path).await
     }
 
-    /// Creates the collection `path`, without properties.
+    /// Checks a `MKCOL`: nothing at its path, the parent a collection,
+    /// the `If` field true and the locks' tokens submitted.
+    async fn check_mkcol(&self, exchange: &Exchange) -> Result<(), Response<Body>> {
+        match self.find(&exchange.path).await? {
+            Found::Missing => {}
+            Found::Orphan => return Err(status(StatusCode::CONFLICT)),
+            _ => return Err(status(StatusCode::METHOD_NOT_ALLOWED)),
+        }
+        let conditions = self.check_if(exchange).await?;
+        self.check_locks(conditions.as_ref(), &[(&exchange.path, Write::Create)])
+    }
+
+    /// Creates the collection `path`, without properties. With typed
+    /// collections, the caller holds the writes, so that a typed
+    /// collection made under a temporary name and renamed here finds the
+    /// name free.
     pub(super) async fn make_collection(
         &self,
         path: &DavPath,
     ) -> Result<Response<Body>, Response<Body>> {
-        // Held so that a typed collection made under a temporary name
-        // and renamed here finds the name free.
-        #[cfg(any(feature = "caldav", feature = "carddav"))]
-        let _writing = self.hold_writes().await;
         tokio::fs::create_dir(path.file(&self.root))
             .await
             .map_err(io_error)?;
@@ -396,8 +511,32 @@ pub(super) struct Member {
     pub(super) metadata: Metadata,
 }
 
+/// A file written for a `PUT`, removed when dropped unless renamed into
+/// place.
+#[derive(Debug)]
+pub(super) struct Staged(Temporary);
+
+impl Staged {
+    fn path(&self) -> &Path {
+        self.0.0.as_deref().unwrap_or(Path::new(""))
+    }
+
+    /// Keeps the file, which was renamed into place.
+    fn keep(mut self) {
+        self.0.0 = None;
+    }
+
+    /// Removes the file now.
+    pub(super) async fn discard(mut self) {
+        if let Some(file) = self.0.0.take() {
+            let _ = tokio::fs::remove_file(file).await;
+        }
+    }
+}
+
 /// A temporary file, removed when dropped unless taken.
-struct Temporary(Option<PathBuf>);
+#[derive(Debug)]
+pub(super) struct Temporary(pub(super) Option<PathBuf>);
 
 impl Drop for Temporary {
     fn drop(&mut self) {
@@ -407,6 +546,44 @@ impl Drop for Temporary {
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => drop(runtime.spawn_blocking(move || std::fs::remove_file(file))),
             Err(_) => drop(std::fs::remove_file(file)),
+        }
+    }
+}
+
+/// A directory made for a request, removed with its content when
+/// dropped unless kept.
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+#[derive(Debug)]
+pub(super) struct TemporaryDir(pub(super) Option<PathBuf>);
+
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+impl TemporaryDir {
+    pub(super) fn path(&self) -> &Path {
+        self.0.as_deref().unwrap_or(Path::new(""))
+    }
+
+    /// Keeps the directory, which is in place.
+    pub(super) fn keep(mut self) {
+        self.0 = None;
+    }
+
+    /// Removes the directory now.
+    pub(super) async fn remove(mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = tokio::fs::remove_dir_all(dir).await;
+        }
+    }
+}
+
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+impl Drop for TemporaryDir {
+    fn drop(&mut self) {
+        let Some(dir) = self.0.take() else {
+            return;
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(move || std::fs::remove_dir_all(dir))),
+            Err(_) => drop(std::fs::remove_dir_all(dir)),
         }
     }
 }
@@ -440,6 +617,43 @@ pub(super) async fn remove(file: &Path, found: &Found) -> io::Result<()> {
     match found {
         Found::Collection(_) => tokio::fs::remove_dir_all(file).await,
         _ => tokio::fs::remove_file(file).await,
+    }
+}
+
+/// The staging directory at the root, where `PUT` writes files before
+/// they are renamed into place; hidden as the temporary files are.
+pub(super) const STAGING: &str = ".~whitetext-staging";
+
+/// How long a file stays in the staging directory before the next run
+/// of the server takes it for one left by a write that stopped.
+const STALE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// The file system of `path`.
+#[cfg(unix)]
+async fn device(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    tokio::fs::metadata(path).await.ok().map(|m| m.dev())
+}
+
+/// Removes the files of the staging directory `dir` older than
+/// [`STALE`].
+async fn sweep(dir: PathBuf) {
+    let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
+        return;
+    };
+    let now = SystemTime::now();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let Ok(metadata) = entry.metadata().await else {
+            continue;
+        };
+        let old = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > STALE);
+        if metadata.is_file() && old {
+            let _ = tokio::fs::remove_file(entry.path()).await;
+        }
     }
 }
 
