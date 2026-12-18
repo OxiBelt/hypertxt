@@ -806,6 +806,7 @@ impl<'a> Converter<'a> {
     }
 
     /// The zones.
+    #[cfg_attr(not(feature = "caldav"), allow(dead_code))]
     pub(crate) fn zones(&self) -> &'a Timezones {
         self.zones
     }
