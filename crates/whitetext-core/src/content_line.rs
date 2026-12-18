@@ -1,14 +1,17 @@
 //! The content lines that iCalendar (RFC 5545 §3.1) and vCard (RFC 6350
-//! §3.3) share: unfolding, names, parameters with RFC 6868 escapes, and
-//! the writing of lines folded at 75 octets. vCard is to use it too.
+//! §3.3, RFC 2426 §4) share: unfolding, names, groups (vCard only),
+//! parameters with RFC 6868 escapes, the writing of lines folded at 75
+//! octets, and the escapes of text values.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
 /// A parameter of a content line: its name, in upper case, and its
-/// values, without quotes and with RFC 6868 escapes (`^n`, `^^`, `^'`)
-/// decoded.
+/// values, without quotes. The escapes of RFC 6868 (`^n`, `^^`, `^'`),
+/// which update iCalendar (RFC 5545) and vCard 4.0 (RFC 6350), are
+/// decoded in those; vCard 3.0 (RFC 2426) has none, so its values are
+/// kept as written.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Parameter {
     /// The name, in upper case.
@@ -51,8 +54,8 @@ pub(crate) struct Line {
 pub struct Limits {
     /// The most content lines.
     pub max_lines: usize,
-    /// The deepest nesting of components (iCalendar) or of objects; the
-    /// outermost is at depth 1.
+    /// The deepest nesting of iCalendar components; the outermost is at
+    /// depth 1. vCards do not nest, so vCard parsing does not use it.
     pub max_depth: usize,
     /// The most parameters on one line.
     pub max_parameters: usize,
@@ -181,11 +184,13 @@ fn is_control(c: char) -> bool {
 }
 
 /// Parses one unfolded line. With `groups`, a name may be preceded by a
-/// group and a dot (vCard, RFC 6350 §3.3).
+/// group and a dot (vCard, RFC 6350 §3.3). With `carets`, the RFC 6868
+/// escapes of parameter values are decoded ([`decode_caret`]).
 pub(crate) fn parse_line(
     bytes: &[u8],
     number: usize,
     groups: bool,
+    carets: bool,
     limits: &Limits,
 ) -> Result<Line, ParseError> {
     let err = |kind| ParseError::new(kind, number);
@@ -258,7 +263,11 @@ pub(crate) fn parse_line(
                 }
                 &text[start..at]
             };
-            parameter.values.push(decode_caret(value));
+            parameter.values.push(if carets {
+                decode_caret(value)
+            } else {
+                String::from(value)
+            });
             if b.get(at) == Some(&b',') {
                 at += 1;
             } else {
@@ -277,7 +286,7 @@ pub(crate) fn parse_line(
 
 /// Decodes the escapes of RFC 6868 §3: `^n` is a line break, `^^` a
 /// caret and `^'` a double quote; any other caret stays as it is.
-fn decode_caret(value: &str) -> String {
+pub(crate) fn decode_caret(value: &str) -> String {
     if !value.contains('^') {
         return String::from(value);
     }
@@ -310,19 +319,22 @@ fn decode_caret(value: &str) -> String {
 }
 
 /// Writes a parameter value, quoted when it holds `;`, `:` or `,` (RFC
-/// 5545 §3.1.1), with RFC 6868 escapes for carets, line breaks and double
-/// quotes. Other control characters are left out, since no content line
-/// may hold them.
-fn write_parameter_value(value: &str, out: &mut String) {
+/// 5545 §3.1.1). With `carets`, carets, line breaks and double quotes are
+/// written with the escapes of RFC 6868; without, carets are written as
+/// they are, and line breaks and double quotes, which no parameter value
+/// can then hold, are left out. Other control characters are always left
+/// out, since no content line may hold them.
+fn write_parameter_value(value: &str, carets: bool, out: &mut String) {
     let quote = value.contains([';', ':', ',']);
     if quote {
         out.push('"');
     }
     for c in value.chars() {
         match c {
-            '^' => out.push_str("^^"),
-            '\n' => out.push_str("^n"),
-            '"' => out.push_str("^'"),
+            '^' if carets => out.push_str("^^"),
+            '\n' if carets => out.push_str("^n"),
+            '"' if carets => out.push_str("^'"),
+            '\n' | '"' => {}
             '\r' => {}
             c if is_control(c) => {}
             c => out.push(c),
@@ -337,12 +349,14 @@ fn write_parameter_value(value: &str, out: &mut String) {
 /// physical line exceeds 75 octets (RFC 5545 §3.1, RFC 6350 §3.2), never
 /// inside a UTF-8 sequence, and ended with CRLF. Control characters of
 /// the value other than tab are left out: values that need line breaks
-/// carry them escaped.
+/// carry them escaped. `carets` is for the parameter values, as
+/// [`write_parameter_value`] says.
 pub(crate) fn write_line(
     group: Option<&str>,
     name: &str,
     parameters: &[Parameter],
     value: &str,
+    carets: bool,
     out: &mut String,
 ) {
     let mut line = String::new();
@@ -359,7 +373,7 @@ pub(crate) fn write_line(
             if i > 0 {
                 line.push(',');
             }
-            write_parameter_value(value, &mut line);
+            write_parameter_value(value, carets, &mut line);
         }
     }
     line.push(':');
@@ -385,4 +399,77 @@ fn fold(line: &str, out: &mut String) {
 /// Whether `name` is a valid property, parameter or component name.
 pub(crate) fn is_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(is_name_char)
+}
+
+/// Decodes a `TEXT` value (RFC 5545 §3.3.11, RFC 6350 §3.4): `\\`, `\;`,
+/// `\,` and `\n` or `\N`. A backslash before anything else is kept, as is
+/// a lone one at the end.
+pub fn unescape_text(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.peek() {
+                Some('n' | 'N') => {
+                    out.push('\n');
+                    chars.next();
+                    continue;
+                }
+                Some(&e @ ('\\' | ';' | ',')) => {
+                    out.push(e);
+                    chars.next();
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Encodes a `TEXT` value (RFC 5545 §3.3.11, RFC 6350 §3.4): backslashes,
+/// semicolons, commas and line breaks escaped; carriage returns before
+/// line breaks dropped.
+pub fn escape_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            ';' => out.push_str("\\;"),
+            ',' => out.push_str("\\,"),
+            '\n' => out.push_str("\\n"),
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\r' => out.push_str("\\n"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Splits a list value at the commas that are not escaped (RFC 5545
+/// §3.1.1, RFC 6350 §3.4), without decoding the parts.
+pub fn split_list(value: &str) -> Vec<&str> {
+    split_unescaped(value, ',')
+}
+
+/// Splits `value` at the `separator`s that a backslash does not escape,
+/// without decoding the parts.
+pub(crate) fn split_unescaped(value: &str, separator: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut escaped = false;
+    for (i, c) in value.char_indices() {
+        match c {
+            '\\' if !escaped => escaped = true,
+            c if c == separator && !escaped => {
+                parts.push(&value[start..i]);
+                start = i + c.len_utf8();
+            }
+            _ => escaped = false,
+        }
+    }
+    parts.push(&value[start..]);
+    parts
 }
