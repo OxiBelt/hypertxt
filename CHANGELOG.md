@@ -21,7 +21,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `whitetext::server::ResumableUploads` wraps a service with upload
   resources kept in memory: it announces them in 104 responses, answers
   offset retrievals, appends and cancellations, and hands the complete
-  representation to the wrapped service.
+  representation to the wrapped service. `Client::upload` uploads a
+  representation optimistically or carefully (`client::UploadOptions`),
+  resumes it after interruptions and 409, 413, 429 and 5xx responses, and
+  cancels it when it gives up (`ErrorKind::Upload`).
 - `whitetext-core`: the new `no-vary-search` feature (passed through by
   `whitetext`) adds `no_vary_search`, the `No-Vary-Search` response field
   (draft-ietf-httpbis-no-vary-search-11): `VariationConfig` read from a

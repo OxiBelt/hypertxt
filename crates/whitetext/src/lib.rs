@@ -111,7 +111,7 @@
 //! requests and responses, and with `h1` `client::Client::send_binary`;
 //! `resumable-upload` adds `whitetext::resumable_upload`, resumable uploads
 //! (draft-ietf-httpbis-resumable-upload-16), and with `h1`
-//! `server::ResumableUploads`;
+//! `server::ResumableUploads` and `client::Client::upload`;
 //! `no-vary-search` adds `whitetext::no_vary_search`, the `No-Vary-Search`
 //! field (draft-ietf-httpbis-no-vary-search-11), and with `h1` the client's
 //! `client::MemoryCache` serves stored responses for equivalent URIs;

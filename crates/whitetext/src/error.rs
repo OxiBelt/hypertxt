@@ -98,6 +98,12 @@ pub enum ErrorKind {
     /// trusted.
     #[cfg(feature = "unencoded-digest")]
     Integrity(crate::integrity::IntegrityError),
+    /// A resumable upload (draft-ietf-httpbis-resumable-upload-16) could
+    /// not be completed by [`Client::upload`].
+    ///
+    /// [`Client::upload`]: crate::client::Client::upload
+    #[cfg(all(feature = "resumable-upload", feature = "h1"))]
+    Upload(crate::client::UploadError),
 }
 
 impl Error {
@@ -230,6 +236,8 @@ impl fmt::Display for Error {
             ErrorKind::BinaryMessage(error) => error.fmt(f),
             #[cfg(feature = "unencoded-digest")]
             ErrorKind::Integrity(error) => write!(f, "integrity check failed: {error}"),
+            #[cfg(all(feature = "resumable-upload", feature = "h1"))]
+            ErrorKind::Upload(error) => error.fmt(f),
         }
     }
 }
@@ -260,6 +268,8 @@ impl std::error::Error for Error {
             ErrorKind::BinaryMessage(error) => Some(error),
             #[cfg(feature = "unencoded-digest")]
             ErrorKind::Integrity(error) => Some(error),
+            #[cfg(all(feature = "resumable-upload", feature = "h1"))]
+            ErrorKind::Upload(error) => Some(error),
             _ => None,
         }
     }

@@ -112,6 +112,8 @@ mod scram;
     feature = "scram"
 ))]
 mod space;
+#[cfg(feature = "resumable-upload")]
+mod upload;
 #[cfg(feature = "ws")]
 mod websocket;
 #[cfg(feature = "well-known")]
@@ -156,6 +158,8 @@ pub use scram::ScramAuthenticator;
     feature = "scram"
 ))]
 pub use space::ProtectionSpace;
+#[cfg(feature = "resumable-upload")]
+pub use upload::{UploadError, UploadOptions};
 
 /// What the caller of [`Client::request_with_informational`] does with
 /// interim responses.
