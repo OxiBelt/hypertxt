@@ -6,6 +6,20 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- Docker end-to-end tests: groupware scenarios (`tests/e2e/groupware.py`)
+  of CalDAV, CardDAV, collection synchronization and CalDAV scheduling,
+  in the jobs of the nginx suite. A Python client on the `caldav` library
+  runs against Radicale 3.9 and against `whitetext-e2e caldav-server`, a
+  `webdav::FileSystem` with every extension on and two calendar users;
+  the `DavClient` of whitetext runs against Radicale (with `Basic`
+  authentication) and, over HTTP/1.1 and h2c, against that server:
+  discovery, `MKCALENDAR` and extended `MKCOL`, conditional writes, the
+  calendar and address book queries (with `expand`) and multigets,
+  `free-busy-query`, initial and incremental `sync-collection`, and
+  implicit scheduling between the two users with schedule tags, Inbox
+  messages and an Outbox busy time request. `whitetext-e2e
+  capabilities` also names the extensions it runs: `caldav`, `carddav`,
+  `webdav-sync` and `caldav-scheduling`.
 - `whitetext-core`: `carddav` and `caldav` write the `content-type` of
   address and calendar data requests and data in any case other than
   the default's exact spelling (`Text/vcard`), so that a request that is

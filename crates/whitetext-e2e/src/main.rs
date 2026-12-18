@@ -36,6 +36,11 @@
 //!   responses first ([`hints`]);
 //! - `dav-server <protocol> <port> <root>` and
 //!   `dav-client <protocol> <url> <profile>`: WebDAV ([`webdav`]);
+//! - `caldav-server <protocol> <port> <root>`: CalDAV, CardDAV,
+//!   collection synchronization and scheduling ([`groupware`]), with
+//!   the clients `caldav-client <protocol> <base> <peer>` ([`caldav`]),
+//!   `carddav-client <protocol> <base> <peer>` ([`carddav`]) and
+//!   `schedule-client <protocol> <base>` ([`schedule`]);
 //! - `proxy-server <protocol> <port>` and
 //!   `udp-client <protocol> <template> <target>`: the proxy and tunnel
 //!   scenarios ([`proxy`]);
@@ -50,6 +55,9 @@
 //!   `Unencoded-Digest`, `No-Vary-Search` and 419 (Purpose Declined)
 //!   ([`drafts`]).
 //!
+//! `capabilities` also names the extensions of [`FEATURES`] after the
+//! protocols, which the harness runs over each of them.
+//!
 //! The WebSocket capabilities are `ws` (RFC 6455 over HTTP/1.1) and
 //! `ws-h2c` (RFC 8441 over `h2c` with prior knowledge). Their client takes
 //! a `ws://` URL and prints the server's greeting in the same shape, the
@@ -58,10 +66,14 @@
 //! other requests like the `http/1.1` or `h2c` server.
 
 mod auth;
+mod caldav;
+mod carddav;
 mod drafts;
 mod fields;
+mod groupware;
 mod hints;
 mod proxy;
+mod schedule;
 mod semantics;
 mod webdav;
 mod websocket;
@@ -81,6 +93,12 @@ use whitetext::{
 /// TCP, `h2c`, the WebSocket ones `ws` and `ws-h2c`, and the TLS ones
 /// `http/1.1-tls` and `h2`).
 const CAPABILITIES: &[&str] = &["http/1.1", "h2c", "ws", "ws-h2c"];
+
+/// Extensions this peer can run over its protocols, in the harness's
+/// names (`tests/e2e/groupware.py`): CalDAV (RFC 4791), CardDAV (RFC 6352),
+/// collection synchronization (RFC 6578) and CalDAV scheduling (RFC
+/// 6638), each as client and as server.
+const FEATURES: &[&str] = &["caldav", "carddav", "webdav-sync", "caldav-scheduling"];
 
 /// The capability of HTTP/2 over cleartext TCP.
 const H2C: &str = "h2c";
@@ -111,6 +129,10 @@ const USAGE: &str = "usage: whitetext-e2e <capabilities | version | \
                      server <protocol> <port> | hints <protocol> <url> | \
                      dav-client <protocol> <url> <basic | class2> | \
                      dav-server <protocol> <port> <root> | \
+                     caldav-server <protocol> <port> <root> | \
+                     caldav-client <protocol> <base> <whitetext | radicale> | \
+                     carddav-client <protocol> <base> <whitetext | radicale> | \
+                     schedule-client <protocol> <base> | \
                      semantics-client <protocol> <base> | \
                      semantics-server <protocol> <port> | \
                      auth-client <protocol> <scheme> <url> <secret> | \
@@ -123,8 +145,8 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["capabilities"] => {
-            for protocol in CAPABILITIES {
-                println!("{protocol}");
+            for name in CAPABILITIES.iter().chain(FEATURES) {
+                println!("{name}");
             }
             ExitCode::SUCCESS
         }
@@ -177,6 +199,44 @@ fn main() -> ExitCode {
                 Err(code) => code,
             }
         }
+        ["caldav-server", protocol, port, root] => {
+            match check_proxy_protocol(protocol).and_then(|()| parse_port(port)) {
+                Ok(port) => runtime(report(async {
+                    groupware::server(*protocol == H2C, port, root)
+                        .await
+                        .map_err(|error| format!("groupware server failed: {error}"))
+                })),
+                Err(code) => code,
+            }
+        }
+        [
+            command @ ("caldav-client" | "carddav-client"),
+            protocol,
+            base,
+            peer,
+        ] => {
+            if let Err(code) = check_proxy_protocol(protocol) {
+                return code;
+            }
+            let Some(peer) = groupware::Peer::parse(peer) else {
+                eprintln!("unknown peer `{peer}`\n{USAGE}");
+                return ExitCode::from(2);
+            };
+            let http2 = *protocol == H2C;
+            runtime(steps(async move |passed: &mut Vec<&'static str>| {
+                if *command == "caldav-client" {
+                    caldav::client(http2, base, peer, passed).await
+                } else {
+                    carddav::client(http2, base, peer, passed).await
+                }
+            }))
+        }
+        ["schedule-client", protocol, base] => match check_proxy_protocol(protocol) {
+            Ok(()) => runtime(steps(async |passed: &mut Vec<&'static str>| {
+                schedule::client(*protocol == H2C, base, passed).await
+            })),
+            Err(code) => code,
+        },
         ["proxy-server", protocol, port] => {
             match check_proxy_protocol(protocol).and_then(|()| parse_port(port)) {
                 Ok(port) => runtime(proxy::server(*protocol == H2C, port)),
@@ -256,6 +316,26 @@ async fn report(task: impl Future<Output = Result<(), String>>) -> ExitCode {
     }
 }
 
+/// Runs the steps of a client command, then prints the name of each step
+/// that passed, one per line, and the failure, if any.
+async fn steps<F>(run: F) -> ExitCode
+where
+    F: AsyncFnOnce(&mut Vec<&'static str>) -> Result<(), webdav::Failure>,
+{
+    let mut passed = Vec::new();
+    let result = run(&mut passed).await;
+    for step in passed {
+        println!("{step}");
+    }
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            eprintln!("{failure}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Refuses a protocol the peer cannot run.
 fn check_protocol(protocol: &str) -> Result<(), ExitCode> {
     if CAPABILITIES.contains(&protocol) {
@@ -266,11 +346,11 @@ fn check_protocol(protocol: &str) -> Result<(), ExitCode> {
     }
 }
 
-/// The proxy scenarios run over `http/1.1` and `h2c` only.
+/// The proxy and groupware scenarios run over `http/1.1` and `h2c` only.
 fn check_proxy_protocol(protocol: &str) -> Result<(), ExitCode> {
     check_protocol(protocol)?;
     if protocol == WS || protocol == WS_H2C {
-        eprintln!("no proxy scenarios over {protocol}");
+        eprintln!("no proxy or groupware scenarios over {protocol}");
         return Err(ExitCode::from(2));
     }
     Ok(())

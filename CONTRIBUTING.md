@@ -212,9 +212,11 @@ pull requests and commits.
 
 The Docker end-to-end matrix runs HTTP clients and servers in separate
 containers: nginx and Apache httpd with curl as the reference client, over
-HTTP/1.1, h2c and h2, on Linux x86-64 and Linux aarch64 runners only; it does
-not run on Windows or macOS. Its whitetext scenarios run for the protocols
-whitetext implements (HTTP/1.1 over TCP so far) and are pending for the others.
+HTTP/1.1, h2c and h2, and Radicale and a client on the Python `caldav` library
+for CalDAV, CardDAV and collection synchronization, on Linux x86-64 and Linux
+aarch64 runners only; it does not run on Windows or macOS. Its whitetext
+scenarios run for the protocols whitetext implements (HTTP/1.1 over TCP so
+far) and are pending for the others.
 It needs a Linux host with Docker, OpenSSL and the musl target of the host;
 see [Docker end-to-end tests](tests/e2e/README.md):
 
