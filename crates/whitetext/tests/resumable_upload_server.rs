@@ -25,6 +25,15 @@ use whitetext::{
 type Received = Arc<Mutex<Vec<(Method, Vec<u8>, bool)>>>;
 
 async fn start(limits: Limits) -> (SocketAddr, Received) {
+    start_with(limits, "/uploads", 64, Duration::from_secs(3600)).await
+}
+
+async fn start_with(
+    limits: Limits,
+    prefix: &str,
+    max_uploads: usize,
+    lifetime: Duration,
+) -> (SocketAddr, Received) {
     let server = Server::bind("127.0.0.1:0").await.unwrap();
     let addr = server.local_addr().unwrap();
     let received = Received::default();
@@ -44,8 +53,10 @@ async fn start(limits: Limits) -> (SocketAddr, Received) {
             Response::new(head, Body::from(format!("{size} bytes")))
         }
     };
-    let service = ResumableUploads::new(files, "/uploads")
+    let service = ResumableUploads::new(files, prefix)
         .limits(limits)
+        .max_uploads(max_uploads)
+        .lifetime(lifetime)
         .progress_interval(1);
     tokio::spawn(server.serve(service));
     (addr, received)
@@ -115,12 +126,31 @@ async fn optimistic_upload_announces_the_resource() {
         received.lock().unwrap().as_slice(),
         &[(Method::POST, b"0123456789".to_vec(), false)]
     );
-    // The completed upload is forgotten.
-    let gone = Client::new()
+    // The completed upload says so, without its data.
+    let done = Client::new()
         .request(request(addr, Method::HEAD, &resource, &[VERSION], b""))
         .await
         .unwrap();
-    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+    assert_eq!(done.status(), StatusCode::NO_CONTENT);
+    assert_eq!(upload_complete(done.headers()), Some(true));
+    assert_eq!(upload_offset(done.headers()), Some(10));
+    // Appending to it is refused.
+    let late = Client::new()
+        .request(request(
+            addr,
+            Method::PATCH,
+            &resource,
+            &[
+                (HeaderName::CONTENT_TYPE, PARTIAL_UPLOAD),
+                (HeaderName::UPLOAD_OFFSET, "10"),
+                (HeaderName::UPLOAD_COMPLETE, "?1"),
+            ],
+            b"x",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(late.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(received.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -259,7 +289,13 @@ async fn cancellation_and_methods() {
         .unwrap();
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
     let unknown = client
-        .request(request(addr, Method::HEAD, "/uploads/0000", &[], b""))
+        .request(request(
+            addr,
+            Method::HEAD,
+            "/uploads/00000000000000000000000000000000",
+            &[],
+            b"",
+        ))
         .await
         .unwrap();
     assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
@@ -427,4 +463,254 @@ async fn a_new_request_ends_the_transfer() {
     let _ = stream.write_all(b"efghij").await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(offset_of(&client, addr, &resource).await, Some(4));
+}
+
+#[tokio::test]
+async fn partial_creation_without_room() {
+    let (addr, received) = start_with(Limits::none(), "/uploads", 0, Duration::from_secs(60)).await;
+    let client = Client::new();
+    // Part of a representation must not reach the target as a whole one.
+    let partial = client
+        .request(request(
+            addr,
+            Method::POST,
+            "/files",
+            &[(HeaderName::UPLOAD_COMPLETE, "?0"), VERSION],
+            b"first part",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(partial.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(upload_complete(partial.headers()), Some(false));
+    assert!(partial.headers().contains(HeaderName::RETRY_AFTER));
+    assert!(received.lock().unwrap().is_empty());
+    // A whole one is a conventional upload.
+    let whole = client
+        .request(request(
+            addr,
+            Method::POST,
+            "/files",
+            &[(HeaderName::UPLOAD_COMPLETE, "?1"), VERSION],
+            b"all of it",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(whole.status(), StatusCode::CREATED);
+    assert_eq!(received.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn root_prefix_claims_only_upload_resources() {
+    let (addr, received) = start_with(Limits::none(), "/", 4, Duration::from_secs(60)).await;
+    let client = Client::new();
+    let page = client
+        .request(request(addr, Method::GET, "/index.html", &[], b""))
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::CREATED);
+    assert_eq!(received.lock().unwrap().len(), 1);
+    let unknown = "/0123456789abcdef0123456789abcdef";
+    let gone = client
+        .request(request(addr, Method::HEAD, unknown, &[VERSION], b""))
+        .await
+        .unwrap();
+    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+    // A huge lifetime neither overflows nor panics.
+    let (addr, _) = start_with(Limits::none(), "/u", 4, Duration::MAX).await;
+    let created = client
+        .request(request(
+            addr,
+            Method::POST,
+            "/files",
+            &[(HeaderName::UPLOAD_COMPLETE, "?0"), VERSION],
+            b"abc",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert!(location(&created.head).starts_with("/u/"));
+}
+
+#[tokio::test]
+async fn lifetime_ends_a_transfer_in_progress() {
+    let (addr, received) =
+        start_with(Limits::none(), "/uploads", 4, Duration::from_millis(400)).await;
+    let (mut stream, _resource) = interrupted_creation(addr, b"abcd", 10).await;
+    // The rest never comes; the upload expires and the request ends.
+    let mut read = Vec::new();
+    let mut buf = [0; 1024];
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !String::from_utf8_lossy(&read).contains("HTTP/1.1 404") {
+            let n = stream.read(&mut buf).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            read.extend_from_slice(&buf[..n]);
+        }
+    })
+    .await
+    .unwrap();
+    assert!(String::from_utf8_lossy(&read).contains("HTTP/1.1 404"));
+    assert!(received.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn chunked_append_past_max_append_size_is_413() {
+    let limits = Limits {
+        max_append_size: Some(4),
+        ..Limits::none()
+    };
+    let (addr, received) = start(limits).await;
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "POST /files HTTP/1.1\r\nHost: {addr}\r\nTransfer-Encoding: chunked\r\n\
+         Upload-Complete: ?1\r\nUpload-Draft-Interop-Version: 11\r\n\r\n\
+         a\r\n0123456789\r\n0\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut read = Vec::new();
+    let mut buf = [0; 1024];
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !String::from_utf8_lossy(&read).contains("HTTP/1.1 4") {
+            let n = stream.read(&mut buf).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            read.extend_from_slice(&buf[..n]);
+        }
+    })
+    .await
+    .unwrap();
+    let text = String::from_utf8_lossy(&read).to_ascii_lowercase();
+    let at = text.find("http/1.1 413").expect(&text);
+    // The final response's own fields, not the 104's.
+    assert!(text[at..].contains("upload-limit: max-size="), "{text}");
+    assert!(received.lock().unwrap().is_empty());
+}
+
+/// Completes an upload in one optimistic request; its upload resource.
+async fn optimistic(addr: SocketAddr, data: &'static [u8]) -> String {
+    let interims = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&interims);
+    let response = Client::new()
+        .request_with_informational(
+            request(
+                addr,
+                Method::POST,
+                "/files",
+                &[(HeaderName::UPLOAD_COMPLETE, "?1"), VERSION],
+                data,
+            ),
+            move |head| kept.lock().unwrap().push(head),
+        )
+        .await
+        .unwrap();
+    assert_eq!(upload_complete(response.headers()), Some(true));
+    let announce = interims.lock().unwrap()[0].clone();
+    location(&announce)
+}
+
+#[tokio::test]
+async fn completed_uploads_kept_are_bounded() {
+    let (addr, _received) =
+        start_with(Limits::none(), "/uploads", 1, Duration::from_secs(60)).await;
+    let first = optimistic(addr, b"one").await;
+    let second = optimistic(addr, b"two").await;
+    let client = Client::new();
+    let head = |resource: String| {
+        let client = client.clone();
+        async move {
+            client
+                .request(request(addr, Method::HEAD, &resource, &[VERSION], b""))
+                .await
+                .unwrap()
+        }
+    };
+    // Only the newest completed upload is kept.
+    assert_eq!(head(first).await.status(), StatusCode::NOT_FOUND);
+    let kept = head(second).await;
+    assert_eq!(kept.status(), StatusCode::NO_CONTENT);
+    assert_eq!(upload_complete(kept.headers()), Some(true));
+}
+
+#[tokio::test]
+async fn partial_creation_below_min_size() {
+    let limits = Limits {
+        min_size: Some(100),
+        ..Limits::none()
+    };
+    let (addr, received) = start(limits).await;
+    let response = Client::new()
+        .request(request(
+            addr,
+            Method::POST,
+            "/files",
+            &[
+                (HeaderName::UPLOAD_COMPLETE, "?0"),
+                (HeaderName::UPLOAD_LENGTH, "10"),
+                VERSION,
+            ],
+            b"01234",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(upload_complete(response.headers()), Some(false));
+    assert!(response.headers().contains(HeaderName::UPLOAD_LIMIT));
+    assert!(received.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn append_past_max_size_frees_the_upload() {
+    let limits = Limits {
+        max_size: Some(100),
+        ..Limits::none()
+    };
+    // One upload at a time: the refused one must free its slot.
+    let (addr, _received) = start_with(limits, "/uploads", 1, Duration::from_secs(60)).await;
+    let client = Client::new();
+    let created = client
+        .request(request(
+            addr,
+            Method::POST,
+            "/files",
+            &[(HeaderName::UPLOAD_COMPLETE, "?0"), VERSION],
+            b"abc",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let resource = location(&created.head);
+    let refused = client
+        .request(request(
+            addr,
+            Method::PATCH,
+            &resource,
+            &[
+                (HeaderName::CONTENT_TYPE, PARTIAL_UPLOAD),
+                (HeaderName::UPLOAD_OFFSET, "3"),
+                (HeaderName::UPLOAD_COMPLETE, "?0"),
+                (HeaderName::UPLOAD_LENGTH, "1000"),
+            ],
+            b"d",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::CONTENT_TOO_LARGE);
+    let gone = client
+        .request(request(addr, Method::HEAD, &resource, &[VERSION], b""))
+        .await
+        .unwrap();
+    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+    let again = client
+        .request(request(
+            addr,
+            Method::POST,
+            "/files",
+            &[(HeaderName::UPLOAD_COMPLETE, "?0"), VERSION],
+            b"abc",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(again.status(), StatusCode::CREATED);
 }

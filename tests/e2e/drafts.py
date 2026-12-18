@@ -92,7 +92,7 @@ CURL_CHECKS: tuple[tuple[CurlCheck, tuple[str, ...]], ...] = (
         (("upload-limit", "max-size="),),
     ), ()),
     (CurlCheck(
-        "upload resource unknown", "/uploads/0123", ("--head",), 404,
+        "upload resource unknown", "/uploads/" + "0" * 32, ("--head",), 404,
         fields=(("cache-control", "no-store"),),
     ), ()),
     (CurlCheck(

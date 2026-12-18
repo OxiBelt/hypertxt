@@ -60,7 +60,7 @@ use std::future::Future;
 use whitetext_core::{HeaderMap, Method, Request, Response, StatusCode};
 use whitetext_security::crypto::CryptoProvider;
 use whitetext_security::digest_fields::{
-    self, Algorithm, DigestHasher, Digests, IntegrityField, is_unencoded,
+    self, Algorithm, DigestHasher, Digests, IntegrityField, VerifyError, is_unencoded,
     unencoded_digest_is_sensitive,
 };
 
@@ -110,6 +110,9 @@ struct Scope {
     unencoded: bool,
     /// The representation has an encrypting content coding.
     sensitive: bool,
+    /// The message has no content whatever its body: a response to
+    /// `HEAD`, a 1xx, 204 or 304 response (RFC 9530 §2, Appendix B.2).
+    no_content: bool,
 }
 
 impl Scope {
@@ -121,8 +124,12 @@ impl Scope {
     }
 
     fn of_response(method: &Method, status: StatusCode, headers: &HeaderMap) -> Self {
-        let partial = matches!(status.as_u16(), 204 | 206 | 304) || status.is_informational();
-        Self::new(*method != Method::HEAD && !partial, headers)
+        let no_content = *method == Method::HEAD
+            || matches!(status.as_u16(), 204 | 304)
+            || status.is_informational();
+        let mut scope = Self::new(!no_content && status.as_u16() != 206, headers);
+        scope.no_content = no_content;
+        scope
     }
 
     fn new(whole: bool, headers: &HeaderMap) -> Self {
@@ -130,6 +137,7 @@ impl Scope {
             whole,
             unencoded: is_unencoded(headers),
             sensitive: unencoded_digest_is_sensitive(headers),
+            no_content: false,
         }
     }
 
@@ -228,7 +236,13 @@ impl Integrity {
         let scope = Scope::of_request(request.headers());
         let plan = self.plan(scope, fields.iter().map(|&f| (f, self.algorithms.clone())));
         let (mut head, body) = request.into_parts();
-        let body = add(self.provider, &mut head.headers, body, plan);
+        let body = add(
+            self.provider,
+            &mut head.headers,
+            body,
+            plan,
+            scope.no_content,
+        );
         Request::new(head, body)
     }
 
@@ -243,7 +257,13 @@ impl Integrity {
         let scope = Scope::of_response(method, response.status(), response.headers());
         let plan = self.plan(scope, fields.iter().map(|&f| (f, self.algorithms.clone())));
         let (mut head, body) = response.into_parts();
-        let body = add(self.provider, &mut head.headers, body, plan);
+        let body = add(
+            self.provider,
+            &mut head.headers,
+            body,
+            plan,
+            scope.no_content,
+        );
         Response::new(head, body)
     }
 
@@ -271,7 +291,13 @@ impl Integrity {
         });
         let plan = self.plan(scope, wanted);
         let (mut head, body) = response.into_parts();
-        let body = add(self.provider, &mut head.headers, body, plan);
+        let body = add(
+            self.provider,
+            &mut head.headers,
+            body,
+            plan,
+            scope.no_content,
+        );
         Response::new(head, body)
     }
 
@@ -378,10 +404,13 @@ impl Check {
                 let Some(computed) = &computed else {
                     continue;
                 };
-                received
-                    .verify(computed)
-                    .map_err(|_| IntegrityError::Mismatch(field))?;
-                usable = true;
+                match received.verify(computed) {
+                    Ok(_) => usable = true,
+                    Err(VerifyError::Mismatch(_)) => return Err(IntegrityError::Mismatch(field)),
+                    // Digests this side cannot compute (`NotComputed`,
+                    // `NoSupportedDigest`) are ignored (RFC 9530 §6.6).
+                    Err(_) => {}
+                }
             }
             if required && !usable {
                 return Err(if self.scope.applies(field) {
@@ -402,6 +431,7 @@ fn add(
     headers: &mut HeaderMap,
     body: Body,
     plan: Vec<(IntegrityField, Vec<Algorithm>)>,
+    no_content: bool,
 ) -> Body {
     if plan.is_empty() {
         return body;
@@ -410,6 +440,11 @@ fn add(
     let Ok(mut hasher) = DigestHasher::new(provider, &all) else {
         return body;
     };
+    if no_content {
+        // The body is never sent: the content is empty.
+        insert(headers, &hasher.finish(), &plan);
+        return body;
+    }
     if let Some(data) = body.full_data() {
         hasher.update(data);
         insert(headers, &hasher.finish(), &plan);

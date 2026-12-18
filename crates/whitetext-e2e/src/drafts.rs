@@ -163,8 +163,9 @@ async fn read(response: Response<Body>) -> Result<(StatusCode, ResponseHead, Str
     ))
 }
 
-/// An upload of [`representation`], optimistic or careful.
-async fn upload(client: &Client, base: &str, careful: bool) -> Result<(), Failure> {
+/// An upload of [`representation`], optimistic or careful; `direct` when
+/// no proxy may hide the 104 response.
+async fn upload(client: &Client, base: &str, careful: bool, direct: bool) -> Result<(), Failure> {
     let data = representation();
     let expected = format!("{} bytes {}\n", data.len(), checksum(&data));
     let head = RequestHead::from_uri(Method::POST, uri(base, "/files")?);
@@ -179,12 +180,10 @@ async fn upload(client: &Client, base: &str, careful: bool) -> Result<(), Failur
     if status != StatusCode::CREATED || body != expected {
         return Err(format!("{status} {body:?}, expected 201 {expected:?}"));
     }
-    if upload_complete(&head.headers) != Some(true) {
-        // A proxy may drop the 104 response; the final one still comes from
-        // the target resource, without the field when nothing was resumed.
-        if careful {
-            return Err("the final response lacks Upload-Complete: ?1".into());
-        }
+    // Behind a proxy that hides the interop version, an optimistic upload
+    // is a conventional one, whose response has no Upload-Complete.
+    if upload_complete(&head.headers) != Some(true) && (careful || direct) {
+        return Err("the final response lacks Upload-Complete: ?1".into());
     }
     Ok(())
 }
@@ -196,6 +195,8 @@ async fn prefetch(client: &Client, base: &str) -> Result<(), Failure> {
         .request(Request::new(head, Body::empty()))
         .await
         .map_err(|error| format!("request failed: {error}"))?;
+    // The client empties 419 bodies itself, so the content is checked by
+    // curl (`tests/e2e/drafts.py`).
     let (status, head, body) = read(response).await?;
     if status != StatusCode::PURPOSE_DECLINED || !body.is_empty() {
         return Err(format!("{status} {body:?}, expected 419 and no content"));
@@ -287,8 +288,8 @@ pub(crate) async fn client(h2: bool, base: &str, set: &str) -> Result<(), Failur
     let checks = async {
         let client = Client::builder().http2_prior_knowledge(h2).build();
         let mut results = vec![
-            ("upload optimistic", upload(&client, base, false).await),
-            ("upload careful", upload(&client, base, true).await),
+            ("upload optimistic", upload(&client, base, false, all).await),
+            ("upload careful", upload(&client, base, true, all).await),
         ];
         if all {
             results.push(("prefetch", prefetch(&client, base).await));

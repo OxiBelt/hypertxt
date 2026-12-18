@@ -135,7 +135,7 @@ impl Entry {
     fn serves_equivalent(&self, key: &CacheKey) -> bool {
         self.variation.as_ref().is_some_and(|variation| {
             self.key.content_digest() == key.content_digest()
-                && variation.equivalent(self.key.uri(), key.uri())
+                && variation.equivalent_normalized(self.key.uri(), key.uri())
         })
     }
 
@@ -255,8 +255,7 @@ impl MemoryCache {
         let clock = store.clock;
         store.bytes += size;
         #[cfg(feature = "no-vary-search")]
-        let variation = Some(VariationConfig::from_headers(&policy.head().headers))
-            .filter(|config| !config.is_default());
+        let variation = variation_of(&policy);
         store.entries.push(Entry {
             id: clock,
             key,
@@ -278,6 +277,11 @@ impl MemoryCache {
             let size = entry.body.len() + head_size(policy.head()) + key_size(&entry.key);
             grown = size as isize - entry.size as isize;
             entry.size = size;
+            // A 304 may change `No-Vary-Search` too (§7).
+            #[cfg(feature = "no-vary-search")]
+            {
+                entry.variation = variation_of(&policy);
+            }
             entry.policy = policy;
         }
         store.bytes = store.bytes.saturating_add_signed(grown);
@@ -302,6 +306,13 @@ impl MemoryCache {
             entry.key.uri() == uri
         });
     }
+}
+
+/// The URL variation config of a stored response, unless the default
+/// (draft-ietf-httpbis-no-vary-search-11).
+#[cfg(feature = "no-vary-search")]
+fn variation_of(policy: &CachePolicy) -> Option<VariationConfig> {
+    Some(VariationConfig::from_headers(&policy.head().headers)).filter(|c| !c.is_default())
 }
 
 impl Store {

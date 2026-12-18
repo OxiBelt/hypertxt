@@ -8,7 +8,7 @@ use std::time::Duration;
 use whitetext_core::resumable_upload::client::{ClientUpload, Failure, Next};
 use whitetext_core::uri::Reference;
 use whitetext_core::{
-    HeaderName, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri,
+    HeaderName, HeaderValue, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri,
 };
 
 use super::Client;
@@ -63,6 +63,10 @@ impl UploadOptions {
     /// request, which an upload resource announced in a 104 response lets
     /// the client resume; when that request is refused with 413 (Content
     /// Too Large) and `Upload-Limit`, the upload is created carefully.
+    /// Choose it only for servers known to support resumable uploads: a
+    /// server without them takes the empty creation request for the whole
+    /// representation, which the client then reports as
+    /// [`Failure::NoResource`].
     pub fn careful(mut self, careful: bool) -> Self {
         self.careful = careful;
         self
@@ -244,6 +248,12 @@ impl Uploader<'_> {
     async fn retrieve_offset(&self) -> Result<Next, Error> {
         let mut head = RequestHead::from_uri(Method::HEAD, self.resource()?);
         lock(&self.state).offset_headers(&mut head.headers);
+        // The offset changes with every append: never from a cache, even
+        // when the server forgets `no-store` (§7.2).
+        head.headers.insert(
+            HeaderName::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache, no-store"),
+        );
         match self.send(head, Body::empty()).await {
             Ok(response) => Ok(lock(&self.state).on_offset(&response.head)),
             Err(error) if is_interruption(&error) => Ok(Next::RetrieveOffset),
@@ -257,7 +267,8 @@ impl Uploader<'_> {
             return;
         }
         if let Ok(uri) = self.resource() {
-            let head = RequestHead::from_uri(Method::DELETE, uri);
+            let mut head = RequestHead::from_uri(Method::DELETE, uri);
+            lock(&self.state).cancel_headers(&mut head.headers);
             let _ = self.send(head, Body::empty()).await;
         }
     }
@@ -314,9 +325,10 @@ impl Uploader<'_> {
             if self.retries > self.options.max_retries {
                 return Err(self.fail(UploadError::Retries).await);
             }
+            let retries = u32::try_from(self.retries).unwrap_or(u32::MAX);
             let wait = delay
                 .take()
-                .unwrap_or(self.options.retry_delay * self.retries as u32);
+                .unwrap_or_else(|| self.options.retry_delay.saturating_mul(retries));
             tokio::time::sleep(wait).await;
             next = self.retrieve_offset().await?;
             if lock(&self.state).offset() > before {
@@ -344,8 +356,15 @@ impl Client {
     /// [`max_retries`](UploadOptions::max_retries) attempts in a row
     /// without progress, or when the server breaks the protocol, the
     /// upload resource is cancelled (`DELETE`, §9.1) and the error is
-    /// [`ErrorKind::Upload`]. Without an upload resource, a transport
-    /// error is returned as it is.
+    /// [`ErrorKind::Upload`]. A creation request refused before any upload
+    /// resource exists (such as a 503 for want of room) fails with
+    /// [`Failure::NoResource`] and is not retried, apart from the careful
+    /// creation that follows a 413 with `Upload-Limit`. Without an upload
+    /// resource, a transport
+    /// error is returned as it is; so is any other error that is no
+    /// interruption (an invalid URI, for one), without cancelling the
+    /// upload resource, which the server drops when its lifetime ends, as
+    /// it does when the returned future is dropped.
     ///
     /// Each request is sent with the client's authenticator, if any; the
     /// upload resource may have another origin (§20.7), which the
