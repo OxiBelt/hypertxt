@@ -55,6 +55,20 @@ fn digits(text: &str, n: usize) -> Result<u32, InvalidValue> {
 }
 
 impl Date {
+    /// The first date, 0000-01-01.
+    pub const MIN: Self = Self {
+        year: 0,
+        month: 1,
+        day: 1,
+    };
+
+    /// The last date, 9999-12-31.
+    pub const MAX: Self = Self {
+        year: 9999,
+        month: 12,
+        day: 31,
+    };
+
     /// The date, if it exists and its year is at most 9999.
     pub fn new(year: u16, month: u8, day: u8) -> Option<Self> {
         (year <= 9999
