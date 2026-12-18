@@ -75,6 +75,19 @@ pub const TARGETS: &[Target] = &[
     ("webdav_xml", crate::webdav_xml, webdav_xml),
     ("webdav_fields", crate::webdav_fields, webdav_fields),
     (
+        "webdav_sync",
+        crate::webdav_sync,
+        crate::seeds_dav::webdav_sync,
+    ),
+    ("icalendar", crate::icalendar, crate::seeds_dav::icalendar),
+    ("caldav", crate::caldav, crate::seeds_dav::caldav),
+    ("carddav", crate::carddav, crate::seeds_dav::carddav),
+    (
+        "caldav_scheduling",
+        crate::caldav_scheduling,
+        crate::seeds_dav::caldav_scheduling,
+    ),
+    (
         "negotiation_fields",
         crate::negotiation_fields,
         negotiation_fields,
