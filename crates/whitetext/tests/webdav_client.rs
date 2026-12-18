@@ -14,6 +14,7 @@ use whitetext::{ErrorKind, Method, StatusCode};
 
 const TOKEN: &str = "urn:uuid:e71d4fae-5dec-22d6-fea5-00a0c91e6be4";
 
+#[allow(dead_code)]
 mod dav_script;
 
 use dav_script::start;

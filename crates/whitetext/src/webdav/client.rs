@@ -44,8 +44,9 @@ pub enum DavError {
     },
     /// The server answered 207 (Multi-Status) to a request on several
     /// resources, such as `DELETE` of a collection, and some failed; or
-    /// a `PROPPATCH` failed for some property, and so for all (RFC 4918
-    /// §9.2, §9.6.1, §9.8.5). The body says which.
+    /// a `PROPPATCH` or `MKCALENDAR` failed for some property, and so for
+    /// all (RFC 4918 §9.2, §9.6.1, §9.8.5, RFC 4791 §5.3.1.1). The body
+    /// says which.
     Partial(MultiStatus),
     /// The response body is not the XML the method answers with.
     Body(BodyError),
@@ -128,7 +129,8 @@ pub struct Granted {
 /// Found) for a `DELETE` or `MOVE` that succeeded, 405 (Method Not
 /// Allowed) for a `MKCOL`, [`Transfer::Replaced`] for a `COPY` that
 /// created its destination. Applications that need to tell these apart
-/// check the resource after such an error.
+/// check the resource after such an error. `POST` is not sent again;
+/// `REPORT`, `MKCALENDAR` and `PUT` are.
 ///
 /// ```no_run
 /// # async fn run() -> Result<(), whitetext::webdav::DavError> {
@@ -488,7 +490,7 @@ impl DavClient {
         Ok(created_or_replaced(&response))
     }
 
-    async fn send(
+    pub(crate) async fn send(
         &self,
         method: Method,
         uri: &str,
@@ -509,7 +511,7 @@ impl DavClient {
     }
 
     /// Sends a request with `body` as it is; `headers` describe it.
-    async fn send_body(
+    pub(crate) async fn send_body(
         &self,
         method: Method,
         uri: &str,
@@ -523,10 +525,39 @@ impl DavClient {
         Ok(self.client.request(Request::new(head, body)).await?)
     }
 
+    /// Sends a `REPORT` (RFC 3253 §3.6) with `body`, and `Depth` if
+    /// given, and returns the body of its 207 (Multi-Status) answer,
+    /// read up to the size limit; other statuses are errors as for
+    /// [`expect`](Self::expect).
+    #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
+    pub(crate) async fn report_body(
+        &self,
+        uri: &str,
+        depth: Option<Depth>,
+        body: Element,
+    ) -> Result<Vec<u8>, DavError> {
+        let mut headers = HeaderMap::new();
+        if let Some(depth) = depth {
+            headers.insert(HeaderName::DEPTH, HeaderValue::from_static(depth.as_str()));
+        }
+        let response = self.send(Method::REPORT, uri, headers, Some(body)).await?;
+        let status = response.status();
+        if status.as_u16() != 207 {
+            return Err(self.error(response).await);
+        }
+        self.read(response).await
+    }
+
+    /// The XML limits of response bodies.
+    #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
+    pub(crate) fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
     /// Returns the response if its status is one of `expected`; turns a
     /// 207 into [`DavError::Partial`] and other statuses into
     /// [`DavError::Status`].
-    async fn expect(
+    pub(crate) async fn expect(
         &self,
         response: Response<Body>,
         expected: &[u16],
@@ -549,23 +580,28 @@ impl DavClient {
         Err(DavError::Status { status, conditions })
     }
 
-    async fn multistatus(&self, response: Response<Body>) -> Result<MultiStatus, DavError> {
+    /// The error that a response with an unexpected status reports, as
+    /// [`expect`](Self::expect) makes it with no status expected.
+    pub(crate) async fn error(&self, response: Response<Body>) -> DavError {
         let status = response.status();
-        if status.as_u16() != 207 {
-            return Err(self
-                .expect(response, &[])
-                .await
-                .err()
-                .unwrap_or(DavError::Status {
-                    status,
-                    conditions: Vec::new(),
-                }));
+        self.expect(response, &[])
+            .await
+            .err()
+            .unwrap_or(DavError::Status {
+                status,
+                conditions: Vec::new(),
+            })
+    }
+
+    async fn multistatus(&self, response: Response<Body>) -> Result<MultiStatus, DavError> {
+        if response.status().as_u16() != 207 {
+            return Err(self.error(response).await);
         }
         let body = self.read(response).await?;
         Ok(MultiStatus::parse(&body, &self.limits)?)
     }
 
-    async fn read(&self, response: Response<Body>) -> Result<Vec<u8>, DavError> {
+    pub(crate) async fn read(&self, response: Response<Body>) -> Result<Vec<u8>, DavError> {
         Ok(response.body.collect_limited(self.max_body).await?)
     }
 }
