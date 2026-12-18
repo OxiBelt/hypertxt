@@ -128,6 +128,8 @@ impl Inner {
             .and_then(|value| value.to_str().ok())
             .unwrap_or("");
         let uid = self.validate(&collection, &data, content_type)?;
+        #[cfg(feature = "caldav-scheduling")]
+        let kind = collection.kind;
         let (Some(dir), Some(name)) = (path.parent(), path.segments().last()) else {
             return Err(status(StatusCode::METHOD_NOT_ALLOWED));
         };
@@ -149,6 +151,20 @@ impl Inner {
                 return Err(response);
             }
         };
+        #[cfg(feature = "caldav-scheduling")]
+        match self.schedule_put(&path, kind, &data, &head.headers).await {
+            Ok(None) => {}
+            Ok(Some(scheduled)) => {
+                staged.discard().await;
+                return self
+                    .commit_scheduled(&path, uid, created, conditions.as_ref(), scheduled)
+                    .await;
+            }
+            Err(response) => {
+                staged.discard().await;
+                return Err(response);
+            }
+        }
         let write = if created {
             Write::Create
         } else {
@@ -352,6 +368,20 @@ impl Inner {
             }
             None => Ok(()),
         }
+    }
+
+    /// The name of the object of `dir`, other than those named in
+    /// `except`, that has `uid`, if any. The caller holds the writes.
+    #[cfg(feature = "caldav-scheduling")]
+    pub(super) async fn uid_holder(
+        &self,
+        dir: &DavPath,
+        kind: Kind,
+        uid: &str,
+        except: &[&str],
+    ) -> Result<Option<String>, Response<Body>> {
+        self.refresh_uids(dir, kind).await?;
+        Ok(self.uids().conflict(dir, uid, except))
     }
 
     /// Brings the `UID` index of `dir` up to date with a listing of it:

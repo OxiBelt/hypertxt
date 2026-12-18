@@ -30,6 +30,27 @@ impl Inner {
             return Err(status(StatusCode::NOT_FOUND));
         }
         self.check_if(&exchange).await?;
+        // A scheduling object resource is read once, for its schedule tag
+        // (RFC 6638 §3.2.10) and content.
+        #[cfg(feature = "caldav-scheduling")]
+        if matches!(found, Found::File(_))
+            && let Some(object) = self.scheduling_object(&exchange.path).await?
+        {
+            let length = object.data.len() as u64;
+            let body = if with_body {
+                Body::full(object.data)
+            } else {
+                Body::empty()
+            };
+            let mut response = Response::new(ResponseHead::new(StatusCode::OK), body);
+            if !with_body {
+                let headers = response.headers_mut();
+                headers.insert(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(length));
+            }
+            insert_validators(response.headers_mut(), &object.metadata);
+            super::implicit::insert_tag(&mut response, &object.tag);
+            return Ok(response);
+        }
         let (body, length, metadata) = match found {
             Found::File(_) if with_body => {
                 let file = tokio::fs::File::open(exchange.path.file(&self.root))
@@ -107,6 +128,8 @@ impl Inner {
         if exchange.path.is_root() {
             return Err(status(StatusCode::METHOD_NOT_ALLOWED));
         }
+        #[cfg(feature = "caldav-scheduling")]
+        self.check_mailbox_write(&exchange.path, false)?;
         let conditions = self.check_if(&exchange).await?;
         let write = if created {
             Write::Create
@@ -360,7 +383,10 @@ impl Inner {
             if !found.exists() {
                 return Err(status(StatusCode::NOT_FOUND));
             }
-            if matches!(found, Found::Collection(_)) && writing.is_none() {
+            // With scheduling, the removal of an object delivers
+            // messages, which the hold keeps consistent too.
+            let held = matches!(found, Found::Collection(_)) || self.schedules();
+            if held && writing.is_none() {
                 writing = self.hold_writes().await;
                 if writing.is_some() {
                     // Looked at again under the hold.
@@ -373,6 +399,8 @@ impl Inner {
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         self.check_object_match(&exchange, &found).await?;
         self.check_locks(conditions.as_ref(), &[(&exchange.path, Write::Remove)])?;
+        #[cfg(feature = "caldav-scheduling")]
+        let scheduled = self.schedule_delete(&exchange, &found).await?;
         let collection = matches!(found, Found::Collection(_));
         let removed = remove(&exchange.path.file(&self.root), &found).await;
         #[cfg(any(feature = "caldav", feature = "carddav"))]
@@ -401,6 +429,10 @@ impl Inner {
         }
         self.dead().remove_tree(&exchange.path);
         self.drop_locks(&exchange.path);
+        #[cfg(feature = "caldav-scheduling")]
+        if let Some(plan) = scheduled {
+            self.apply(plan).await;
+        }
         Ok(status(StatusCode::NO_CONTENT))
     }
 
@@ -437,6 +469,8 @@ impl Inner {
     /// Checks a `MKCOL`: nothing at its path, the parent a collection,
     /// the `If` field true and the locks' tokens submitted.
     async fn check_mkcol(&self, exchange: &Exchange) -> Result<(), Response<Body>> {
+        #[cfg(feature = "caldav-scheduling")]
+        self.check_mailbox_write(&exchange.path, true)?;
         match self.find(&exchange.path).await? {
             Found::Missing => {}
             Found::Orphan => return Err(status(StatusCode::CONFLICT)),

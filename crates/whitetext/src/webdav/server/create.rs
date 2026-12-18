@@ -174,6 +174,11 @@ impl Inner {
         properties: Vec<Element>,
         answer: Answer,
     ) -> Result<Response<Body>, Response<Body>> {
+        // An Inbox or Outbox holds no typed collection, nor is one.
+        #[cfg(feature = "caldav-scheduling")]
+        if kind.is_some() {
+            self.check_mailbox_write(path, false)?;
+        }
         let mut kept = Vec::new();
         let mut dead = Vec::new();
         let mut failed = Vec::new();
@@ -184,7 +189,7 @@ impl Inner {
                     Err(name) => failed.push((
                         element.name.clone(),
                         StatusCode::CONFLICT,
-                        Some(Condition::new(name)),
+                        name.map(Condition::new),
                     )),
                 }
             } else if self.is_protected(&element.name) {

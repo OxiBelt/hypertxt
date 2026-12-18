@@ -129,6 +129,10 @@ impl Kind {
             #[cfg(feature = "caldav")]
             Self::Calendar => {
                 use whitetext_core::caldav::property as cal;
+                #[cfg(feature = "caldav-scheduling")]
+                if *name == whitetext_core::caldav_scheduling::property::SCHEDULE_CALENDAR_TRANSP {
+                    return true;
+                }
                 [
                     cal::CALENDAR_DESCRIPTION,
                     cal::CALENDAR_TIMEZONE,
@@ -146,8 +150,9 @@ impl Kind {
     /// Checks the value of a kept property: the precondition it breaks,
     /// if any. A `CALDAV:calendar-timezone` must be an iCalendar object
     /// with one readable `VTIMEZONE`, a
-    /// `CALDAV:supported-calendar-component-set` name components.
-    pub(super) fn check(self, value: &Element) -> Result<(), Name> {
+    /// `CALDAV:supported-calendar-component-set` name components, a
+    /// `CALDAV:schedule-calendar-transp` one value (no condition).
+    pub(super) fn check(self, value: &Element) -> Result<(), Option<Name>> {
         match self {
             #[cfg(feature = "caldav")]
             Self::Calendar => {
@@ -158,11 +163,19 @@ impl Kind {
                         &value.text(),
                         &icalendar::Limits::DEFAULT,
                     )
-                    .map_err(|_| condition::VALID_CALENDAR_DATA)?;
+                    .map_err(|_| Some(condition::VALID_CALENDAR_DATA))?;
                 }
                 if value.name == property::SUPPORTED_CALENDAR_COMPONENT_SET {
                     SupportedCalendarComponentSet::from_element(value)
-                        .map_err(|_| condition::SUPPORTED_CALENDAR_COMPONENT)?;
+                        .map_err(|_| Some(condition::SUPPORTED_CALENDAR_COMPONENT))?;
+                }
+                #[cfg(feature = "caldav-scheduling")]
+                {
+                    use whitetext_core::caldav_scheduling::ScheduleCalendarTransp;
+                    use whitetext_core::caldav_scheduling::property::SCHEDULE_CALENDAR_TRANSP;
+                    if value.name == SCHEDULE_CALENDAR_TRANSP {
+                        ScheduleCalendarTransp::from_element(value).map_err(|_| None)?;
+                    }
                 }
                 Ok(())
             }

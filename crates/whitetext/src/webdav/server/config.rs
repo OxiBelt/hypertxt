@@ -54,6 +54,9 @@ pub(super) struct Extensions {
     /// `UID` and no write goes by a type that changed meanwhile.
     #[cfg(any(feature = "caldav", feature = "carddav"))]
     pub(super) object_writes: tokio::sync::Mutex<()>,
+    /// The calendar users that schedule (RFC 6638) and its limits.
+    #[cfg(feature = "caldav-scheduling")]
+    pub(super) scheduling: super::scheduling::Scheduling,
 }
 
 impl Extensions {
@@ -84,13 +87,15 @@ impl Extensions {
             uids: Mutex::new(super::uid::UidIndex::new(16 * 1024 * 1024)),
             #[cfg(any(feature = "caldav", feature = "carddav"))]
             object_writes: tokio::sync::Mutex::new(()),
+            #[cfg(feature = "caldav-scheduling")]
+            scheduling: super::scheduling::Scheduling::new(),
         }
     }
 }
 
 /// The path of a builder argument; `None`, which leaves the setting
 /// off, for one that is not an absolute path of valid names.
-fn configured(path: &str) -> Option<DavPath> {
+pub(super) fn configured(path: &str) -> Option<DavPath> {
     let parsed = DavPath::parse(path);
     debug_assert!(parsed.is_some(), "invalid path {path:?}");
     parsed
@@ -157,7 +162,11 @@ impl FileSystem {
     /// [`with_principal`](Self::with_principal).
     #[cfg(feature = "caldav")]
     pub fn with_calendar_home(mut self, path: &str) -> Self {
-        self.inner_mut().ext.calendar_home = configured(path);
+        let ext = &mut self.inner_mut().ext;
+        ext.calendar_home = configured(path);
+        #[cfg(feature = "caldav-scheduling")]
+        ext.scheduling
+            .set_principal_home(ext.calendar_home.as_ref());
         self
     }
 
@@ -327,6 +336,15 @@ impl Inner {
         false
     }
 
+    /// Whether calendar users schedule (RFC 6638): calendars are served
+    /// and at least one calendar user is configured.
+    pub(super) fn schedules(&self) -> bool {
+        #[cfg(feature = "caldav-scheduling")]
+        return self.calendars() && self.ext.scheduling.any();
+        #[cfg(not(feature = "caldav-scheduling"))]
+        false
+    }
+
     /// Whether collections synchronize.
     pub(super) fn synchronizes(&self) -> bool {
         #[cfg(feature = "webdav-sync")]
@@ -353,6 +371,9 @@ impl Inner {
         if self.calendars() || self.address_books() {
             value.push_str(", extended-mkcol");
         }
+        if self.schedules() {
+            value.push_str(", calendar-auto-schedule");
+        }
         HeaderValue::from_vec(value.into_bytes()).unwrap_or(HeaderValue::from_static("1, 2"))
     }
 
@@ -364,6 +385,9 @@ impl Inner {
         }
         if self.reports() {
             value.push_str(", REPORT");
+        }
+        if self.schedules() {
+            value.push_str(", POST");
         }
         HeaderValue::from_vec(value.into_bytes()).unwrap_or(HeaderValue::from_static(ALLOW))
     }

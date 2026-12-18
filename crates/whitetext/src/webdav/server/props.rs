@@ -302,7 +302,7 @@ impl Inner {
                     return Ok(Err(Failure {
                         names: Some(vec![name]),
                         code: StatusCode::CONFLICT,
-                        conditions: vec![Condition::new(broken)],
+                        conditions: broken.into_iter().map(Condition::new).collect(),
                     }));
                 }
                 kept.push(name.clone());

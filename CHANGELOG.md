@@ -6,6 +6,36 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`caldav-scheduling`, with `h1`): CalDAV scheduling (RFC
+  6638) on `webdav::FileSystem`, opt-in. `with_scheduling` names the
+  calendar user addresses of the principal and `with_calendar_user` adds
+  other calendar users of the server, each a calendar home whose
+  calendar members are its calendars and whose `inbox/` and `outbox/`
+  members are its scheduling Inbox and Outbox (the application makes
+  them; client writes into them are refused, the owner deletes messages);
+  the `calendar-auto-schedule` class, `POST` in `Allow`, the principal's
+  `CALDAV:calendar-user-address-set`, `CALDAV:schedule-inbox-URL` and
+  `CALDAV:schedule-outbox-URL`, the Inbox's
+  `CALDAV:schedule-default-calendar-URL` (its first calendar by name) and
+  `CALDAV:schedule-calendar-transp` kept on calendars. Implicit
+  scheduling on the `PUT`, `DELETE` (also of a whole calendar), `COPY`
+  and `MOVE` of a calendar user's objects, through
+  `caldav_scheduling::Scheduler`: messages delivered to the Inboxes of
+  the calendar users of the server only (no iMIP: others get 3.7) and
+  processed into their copies, replies forwarded to the other attendees,
+  `SCHEDULE-STATUS`, `SCHEDULE-AGENT`, `Schedule-Reply`, the
+  preconditions of §3.2.4 with `unique-scheduling-object-resource` across
+  the owner's calendars, all planned in memory under the hold on the
+  writes before anything is written. Schedule tags are kept in the
+  objects (`X-WHITETEXT-SCHEDULE-TAG`) for `Schedule-Tag`,
+  `CALDAV:schedule-tag` and `If-Schedule-Tag-Match` (412, and the merge
+  of other attendees' changes); a `PUT` of a scheduling object answers
+  without `ETag`. Busy time requests `POST`ed to an Outbox (§5) are
+  answered from the opaque calendars of the recipients on the server.
+  Limits: `with_max_attendees` (1000) and `with_max_inbox_messages`
+  (1000, then 5.3), the object size limit for messages and copies, 4 000
+  000 steps, 32 MiB and 10 000 deliveries per request (507), the report
+  limits for busy time. No `ADD`, `REFRESH` or `COUNTER`, no ACL.
 - `whitetext`: with `h1`, the WebDAV extensions on the server side of
   `webdav::FileSystem`, each turned on by a builder method so that a
   plain WebDAV server is unchanged. `with_sync` (`webdav-sync`): the

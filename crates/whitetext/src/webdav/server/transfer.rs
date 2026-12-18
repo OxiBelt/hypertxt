@@ -52,6 +52,9 @@ impl Inner {
             return Err(status(StatusCode::BAD_REQUEST));
         }
         let from = exchange.path.clone();
+        // An Inbox or Outbox holds only what the server delivers.
+        #[cfg(feature = "caldav-scheduling")]
+        self.check_mailbox_write(&to, false)?;
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         let prepared = self.prepare_transfer(&from, &to).await;
         // Objects of calendars and address books are checked before they
@@ -92,9 +95,15 @@ impl Inner {
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         self.check_transfer(&from, &to, &source, moving, prepared)
             .await?;
+        #[cfg(feature = "caldav-scheduling")]
+        let scheduled = self
+            .schedule_transfer(&exchange, (&from, &to), &source, &target, moving)
+            .await?;
         let result = self
             .transfer_checked(&from, &to, &source, &target, moving, depth, replaced)
             .await;
+        #[cfg(feature = "caldav-scheduling")]
+        let result = self.finish_transfer(result, scheduled).await;
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         if self.typed_collections() && matches!(source, Found::Collection(_)) {
             let mut uids = self.uids();

@@ -13,7 +13,8 @@
 //! `caldav-scheduling` (RFC 6638). `FileSystem` serves the same
 //! extensions when its builder methods turn them on: collection
 //! synchronization, calendar and address book collections with their
-//! reports, and a principal with its homes.
+//! reports, a principal with its homes, and the scheduling of
+//! `caldav-scheduling` between its calendar users.
 
 #[cfg(all(feature = "h1", feature = "caldav"))]
 pub(crate) mod caldav;
