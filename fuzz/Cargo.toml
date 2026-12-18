@@ -38,13 +38,16 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "iri",
   "link-template",
   "negotiation",
+  "no-vary-search",
   "origin",
   "patch",
+  "pre-denied",
   "problem-details",
   "proxy-status",
   "query",
   "range",
   "redirect",
+  "resumable-upload",
   "sunset",
   "tcn",
   "webdav",
@@ -63,6 +66,7 @@ whitetext-security = { path = "../crates/whitetext-security", features = [
   "precis",
   "scram",
   "signatures",
+  "unencoded-digest",
 ] }
 whitetext-ws = { path = "../crates/whitetext-ws" }
 libfuzzer-sys = "0.4"
@@ -428,6 +432,20 @@ bench = false
 [[bin]]
 name = "bhttp_message"
 path = "fuzz_targets/bhttp_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "draft_fields"
+path = "fuzz_targets/draft_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "upload_state"
+path = "fuzz_targets/upload_state.rs"
 test = false
 doc = false
 bench = false

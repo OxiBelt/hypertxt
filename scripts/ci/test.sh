@@ -33,16 +33,21 @@ run -p whitetext --no-default-features --features h1,connect-udp --locked
 run -p whitetext --no-default-features --features h1,connect-tcp --locked
 run -p whitetext --no-default-features --features h1,connect-ip --locked
 run -p whitetext --no-default-features --features h1,bhttp --locked
+run -p whitetext --no-default-features --features h1,pre-denied --locked
+run -p whitetext --no-default-features --features h1,no-vary-search --locked
+run -p whitetext --no-default-features --features h1,resumable-upload --locked
 run -p whitetext --no-default-features --features h1,basic --locked
 run -p whitetext --no-default-features --features h1,bearer --locked
 run -p whitetext --no-default-features --features h1,digest-auth,rustcrypto --locked
 run -p whitetext --no-default-features --features h1,scram,rustcrypto --locked
 run -p whitetext --no-default-features --features h1,mutual,rustcrypto --locked
+run -p whitetext --no-default-features --features h1,unencoded-digest,rustcrypto --locked
 run -p whitetext-security --no-default-features --locked
 run -p whitetext-security --no-default-features --features basic --locked
 run -p whitetext-security --no-default-features --features bearer --locked
 run -p whitetext-security --no-default-features --features digest-auth --locked
 run -p whitetext-security --no-default-features --features digest-fields --locked
+run -p whitetext-security --no-default-features --features unencoded-digest,rustcrypto --locked
 run -p whitetext-security --no-default-features --features ece --locked
 run -p whitetext-security --no-default-features --features precis --locked
 run -p whitetext-security --no-default-features --features signatures --locked
