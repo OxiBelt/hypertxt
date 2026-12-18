@@ -7,6 +7,8 @@ use whitetext_core::cache::{
     BeforeRequest, CacheControl, CacheKey, CacheOptions, CachePolicy, Revalidation, invalidated,
 };
 use whitetext_core::date::HttpDate;
+#[cfg(feature = "no-vary-search")]
+use whitetext_core::no_vary_search::VariationConfig;
 use whitetext_core::uri::Reference;
 use whitetext_core::{
     HeaderName, Method, Request, RequestHead, Response, ResponseHead, StatusCode, Uri,
@@ -73,6 +75,16 @@ const OWN_PRECONDITIONS: [HeaderName; 6] = [
 /// (an error or a `5xx`), a stale response is served only within the
 /// `stale-if-error` of the request, else of the response.
 ///
+/// With the `no-vary-search` feature, a stored response with a
+/// `No-Vary-Search` field (draft-ietf-httpbis-no-vary-search-11) also
+/// serves requests for URIs equivalent to its own modulo the field: the
+/// same URI but for query parameters, or their order, that the field says
+/// the response does not vary on (§6, §7). Among stored responses that can
+/// serve a request, the most recently received one is chosen, whether its
+/// URI is the request's or an equivalent one. A response replaces the
+/// stored ones its request would have been served, and invalidation drops
+/// the equivalent ones too.
+///
 /// A private cache serves stored responses whatever the request's
 /// credentials: do not share one between users. When the cache holds
 /// more than its size, the least recently used responses are dropped.
@@ -105,6 +117,32 @@ struct Entry {
     body: Arc<Vec<u8>>,
     size: usize,
     used: u64,
+    /// The URL variation config of the stored response, if it has one
+    /// other than the default (draft-ietf-httpbis-no-vary-search-11).
+    #[cfg(feature = "no-vary-search")]
+    variation: Option<VariationConfig>,
+}
+
+impl Entry {
+    /// Whether the entry is stored for `key`: under it, or with the
+    /// `No-Vary-Search` field, under a URI equivalent to its URI modulo
+    /// the stored response's config, for the same request content (§7).
+    fn serves(&self, key: &CacheKey) -> bool {
+        self.key == *key || self.serves_equivalent(key)
+    }
+
+    #[cfg(feature = "no-vary-search")]
+    fn serves_equivalent(&self, key: &CacheKey) -> bool {
+        self.variation.as_ref().is_some_and(|variation| {
+            self.key.content_digest() == key.content_digest()
+                && variation.equivalent(self.key.uri(), key.uri())
+        })
+    }
+
+    #[cfg(not(feature = "no-vary-search"))]
+    fn serves_equivalent(&self, _key: &CacheKey) -> bool {
+        false
+    }
 }
 
 /// A stored response chosen for a request.
@@ -182,7 +220,7 @@ impl MemoryCache {
         let entry = store
             .entries
             .iter_mut()
-            .filter(|entry| entry.key == *key)
+            .filter(|entry| entry.serves(key))
             .map(|entry| {
                 let decision = entry.policy.before_request(request, now);
                 (entry, decision)
@@ -210,11 +248,15 @@ impl MemoryCache {
         }
         let now = policy.times().1;
         store.remove_where(|entry| {
-            entry.key == key && entry.policy.before_request(request, now) != BeforeRequest::Mismatch
+            entry.serves(&key)
+                && entry.policy.before_request(request, now) != BeforeRequest::Mismatch
         });
         store.clock += 1;
         let clock = store.clock;
         store.bytes += size;
+        #[cfg(feature = "no-vary-search")]
+        let variation = Some(VariationConfig::from_headers(&policy.head().headers))
+            .filter(|config| !config.is_default());
         store.entries.push(Entry {
             id: clock,
             key,
@@ -222,6 +264,8 @@ impl MemoryCache {
             body: Arc::new(body),
             size,
             used: clock,
+            #[cfg(feature = "no-vary-search")]
+            variation,
         });
         store.evict();
     }
@@ -245,9 +289,18 @@ impl MemoryCache {
     }
 
     /// Drops the responses stored for `uri`, whatever their request
-    /// content.
+    /// content, and with `No-Vary-Search` those stored for equivalent
+    /// URIs, which draft-ietf-httpbis-no-vary-search-11 §7 allows.
     fn invalidate(&self, uri: &Reference) {
-        self.lock().remove_where(|entry| entry.key.uri() == uri);
+        self.lock().remove_where(|entry| {
+            #[cfg(feature = "no-vary-search")]
+            if let Some(variation) = &entry.variation
+                && variation.equivalent(entry.key.uri(), uri)
+            {
+                return true;
+            }
+            entry.key.uri() == uri
+        });
     }
 }
 

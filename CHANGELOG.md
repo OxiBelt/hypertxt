@@ -10,7 +10,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `whitetext`) adds `no_vary_search`, the `No-Vary-Search` response field
   (draft-ietf-httpbis-no-vary-search-11): `VariationConfig` read from a
   response or built by an origin, equivalence of URIs modulo the config, and
-  simplified queries for indexing a cache.
+  simplified queries for indexing a cache. With `h1`, the feature (which
+  enables `cache`) makes `client::MemoryCache` serve a stored response with
+  the field for URIs equivalent to its own.
 - `whitetext-security`: the new `unencoded-digest` feature (passed through by
   `whitetext`) adds `Unencoded-Digest` and `Want-Unencoded-Digest`
   (draft-ietf-httpbis-unencoded-digest-05) to `digest_fields`:
