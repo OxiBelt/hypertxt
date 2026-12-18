@@ -13,7 +13,8 @@
 //! as in every real zone.
 //!
 //! The work is bounded whatever the `VTIMEZONE` says. Reading a zone
-//! refuses ([`InvalidValue`]) more than [`TimeZone::MAX_OBSERVANCES`]
+//! refuses ([`InvalidValue`]) a `TZID` longer than
+//! [`TimeZone::MAX_TZID`], more than [`TimeZone::MAX_OBSERVANCES`]
 //! observances, more than one `RRULE` in an observance (§3.6.5 says it
 //! SHOULD NOT occur more than once), an `RRULE` more frequent than
 //! `DAILY` (real zones use `YEARLY`) or with more than one `BYHOUR`,
@@ -48,6 +49,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -320,10 +322,16 @@ impl TimeZone {
     /// [`to_local`]: Self::to_local
     /// [`to_utc`]: Self::to_utc
     pub const LOOKUP_STEPS: usize = 100_000;
+    /// The longest `TZID`, in bytes once its escapes are decoded: longer
+    /// than any real one (such as the Windows names of Outlook,
+    /// `(UTC-05:00) Eastern Time (US & Canada)`), so that a `TZID`
+    /// that values copy and lookups compare stays small.
+    pub const MAX_TZID: usize = 1024;
 
-    /// Reads a `VTIMEZONE`: one `TZID` and at least one observance, each
-    /// well formed ([`Observance::from_component`]), within the limits of
-    /// the [module](self). Other subcomponents are ignored.
+    /// Reads a `VTIMEZONE`: one `TZID` of at most
+    /// [`MAX_TZID`](Self::MAX_TZID) bytes and at least one observance,
+    /// each well formed ([`Observance::from_component`]), within the
+    /// limits of the [module](self). Other subcomponents are ignored.
     pub fn from_component(component: &Component) -> Result<Self, InvalidValue> {
         if component.name != "VTIMEZONE" {
             return Err(InvalidValue);
@@ -331,6 +339,9 @@ impl TimeZone {
         // `TZID` is TEXT (§3.8.3.1), so its escapes are decoded to match
         // the `TZID` parameter values that refer to it.
         let tzid = super::unescape_text(&single(component, "TZID")?.value);
+        if tzid.len() > Self::MAX_TZID {
+            return Err(InvalidValue);
+        }
         let mut observances = Vec::new();
         for child in &component.components {
             if child.name == "STANDARD" || child.name == "DAYLIGHT" {
@@ -410,8 +421,12 @@ impl TimeZone {
         })
     }
 
-    /// A zone with one offset at all times.
-    pub fn fixed(tzid: &str, offset: UtcOffset) -> Self {
+    /// A zone with one offset at all times; a `TZID` longer than
+    /// [`MAX_TZID`](Self::MAX_TZID) is refused.
+    pub fn fixed(tzid: &str, offset: UtcOffset) -> Result<Self, InvalidValue> {
+        if tzid.len() > Self::MAX_TZID {
+            return Err(InvalidValue);
+        }
         let observance = Observance {
             kind: ObservanceKind::Standard,
             start: clamp_local(FIRST_SECOND),
@@ -421,7 +436,7 @@ impl TimeZone {
             dates: Vec::new(),
             names: Vec::new(),
         };
-        Self {
+        Ok(Self {
             tzid: String::from(tzid),
             listed: alloc::vec![(observance.instant(observance.start), 0)],
             observances: alloc::vec![observance],
@@ -430,7 +445,7 @@ impl TimeZone {
             from_high: 0,
             initial: offset,
             offsets: alloc::vec![offset.0],
-        }
+        })
     }
 
     /// The `TZID`.
@@ -712,7 +727,7 @@ impl Timezones {
             Zone::Floating => Ok(self.floating.as_ref()),
             Zone::Tzid(tzid) => self
                 .zones
-                .get(tzid)
+                .get(&**tzid)
                 .map(Some)
                 .ok_or(TzError::UnknownTimeZone),
         }
@@ -749,12 +764,32 @@ impl Timezones {
     }
 }
 
+/// The steps of a lookup or insertion of a key of `key` bytes in an
+/// ordered map of `entries`: the bytes of the key, and one, for each key
+/// of a node that the search may compare (at most 11 in a B-tree of
+/// `alloc`, and at most the entries) and each level (at most the bits of
+/// the entries, one for an empty map), as many as comparing may read.
+pub(crate) fn lookup_steps(key: usize, entries: usize) -> usize {
+    let levels = ((usize::BITS - entries.leading_zeros()) as usize).max(1);
+    key.saturating_add(1)
+        .saturating_mul(levels)
+        .saturating_mul(entries.clamp(1, 11))
+}
+
 /// Conversions that share one step budget and the rule onsets found, so
 /// that each year of each zone is computed once.
+///
+/// A `TZID` is looked up among the zones for the steps of
+/// [`lookup_steps`], unless it is the one looked up last, shared
+/// ([`Zone::Tzid`] holds it so), known or not: the values of one
+/// property, and the instances of a recurrence set, cost one lookup.
 pub(crate) struct Converter<'a> {
     zones: &'a Timezones,
     floating: Onsets,
-    named: BTreeMap<&'a str, Onsets>,
+    /// The onsets of the named zones, by the address of the zone.
+    named: BTreeMap<usize, Onsets>,
+    /// The `TZID` looked up last, and its zone if known.
+    last: Option<(Arc<str>, Option<&'a TimeZone>)>,
     pub(crate) meter: Meter,
 }
 
@@ -765,44 +800,63 @@ impl<'a> Converter<'a> {
             zones,
             floating: Onsets::default(),
             named: BTreeMap::new(),
+            last: None,
             meter: Meter::new(max_steps),
         }
     }
 
     /// The zones.
+    #[cfg_attr(not(feature = "caldav"), allow(dead_code))]
     pub(crate) fn zones(&self) -> &'a Timezones {
         self.zones
     }
 
-    /// The zone of `zone` and its onsets; `None` for UTC.
-    fn zone(&mut self, zone: &Zone) -> Result<Option<(&'a TimeZone, &mut Onsets)>, TzError> {
-        match zone {
-            Zone::Utc => Ok(None),
-            Zone::Floating => Ok(self
-                .zones
-                .floating
-                .as_ref()
-                .map(|tz| (tz, &mut self.floating))),
-            Zone::Tzid(tzid) => {
-                let (key, tz) = self
+    /// The zone of `zone`, its onsets and the meter; `None` for UTC.
+    fn zone(
+        &mut self,
+        zone: &Zone,
+    ) -> Result<Option<(&'a TimeZone, &mut Onsets, &mut Meter)>, TzError> {
+        let tz = match zone {
+            Zone::Utc => return Ok(None),
+            Zone::Floating => {
+                return Ok(self
                     .zones
-                    .zones
-                    .get_key_value(tzid)
-                    .ok_or(TzError::UnknownTimeZone)?;
-                Ok(Some((tz, self.named.entry(key.as_str()).or_default())))
+                    .floating
+                    .as_ref()
+                    .map(|tz| (tz, &mut self.floating, &mut self.meter)));
             }
-        }
+            Zone::Tzid(tzid) => match &self.last {
+                Some((last, tz)) if Arc::ptr_eq(last, tzid) => *tz,
+                _ => {
+                    self.meter
+                        .charge(lookup_steps(tzid.len(), self.zones.zones.len()))?;
+                    let tz = self.zones.zones.get(&**tzid);
+                    self.last = Some((Arc::clone(tzid), tz));
+                    tz
+                }
+            },
+        };
+        let tz = tz.ok_or(TzError::UnknownTimeZone)?;
+        let key = core::ptr::from_ref(tz) as usize;
+        Ok(Some((
+            tz,
+            self.named.entry(key).or_default(),
+            &mut self.meter,
+        )))
+    }
+
+    /// The [`TimeZone::spread`] of `zone`, 0 for UTC, its `TZID` looked
+    /// up as for a conversion.
+    pub(crate) fn spread(&mut self, zone: &Zone) -> Result<i64, TzError> {
+        Ok(self.zone(zone)?.map_or(0, |(tz, _, _)| tz.spread()))
     }
 
     /// The offset of `zone` at the instant `utc`.
     pub(crate) fn offset_at(&mut self, zone: &Zone, utc: i64) -> Result<UtcOffset, TzError> {
-        let mut meter = self.meter;
-        let result = match self.zone(zone)? {
+        match self.zone(zone)? {
             None => Ok(UtcOffset(0)),
-            Some((tz, onsets)) => tz.offset_with(onsets, &mut meter, utc),
-        };
-        self.meter = meter;
-        Ok(result?)
+            Some((tz, onsets, meter)) => Ok(tz.offset_with(onsets, meter, utc)?),
+        }
     }
 
     /// The instant of a wall clock reading in `zone`.
@@ -811,13 +865,10 @@ impl<'a> Converter<'a> {
         zone: &Zone,
         local: LocalDateTime,
     ) -> Result<i64, TzError> {
-        let mut meter = self.meter;
-        let result = match self.zone(zone)? {
+        match self.zone(zone)? {
             None => Ok(local.seconds()),
-            Some((tz, onsets)) => tz.utc_with(onsets, &mut meter, local),
-        };
-        self.meter = meter;
-        Ok(result?)
+            Some((tz, onsets, meter)) => Ok(tz.utc_with(onsets, meter, local)?),
+        }
     }
 
     /// The instant of a `DATE` (midnight, floating) or `DATE-TIME` value.

@@ -33,10 +33,28 @@
 //! (Forbidden); [`CalendarQuery::parse`] tells the two apart
 //! ([`QueryError`]).
 //!
-//! Evaluating filters against calendar data, shaping the calendar data
-//! that a request asks for (including `CALDAV:expand`) and computing free
-//! busy time are not here yet; they build on these types and on
-//! [`icalendar::instances`](crate::icalendar::instances).
+//! On calendar data, parsed into
+//! [`icalendar::Component`](crate::icalendar::Component)s:
+//!
+//! - [`Filter::matches`] evaluates a filter against a calendar object
+//!   (§9.7, with the time ranges of §9.9 tested on every recurrence
+//!   instance), after [`Filter::unsupported_collation`] has checked its
+//!   collations (the [`SUPPORTED_COLLATION`](condition::SUPPORTED_COLLATION)
+//!   precondition);
+//! - [`CalendarDataRequest::shape`] returns the parts of a calendar object
+//!   that a `CALDAV:calendar-data` request asks for (§9.6), with
+//!   `CALDAV:expand`, `CALDAV:limit-recurrence-set` and
+//!   `CALDAV:limit-freebusy-set`;
+//! - [`FreeBusy`] computes the `VFREEBUSY` of a `CALDAV:free-busy-query`
+//!   report (§7.10).
+//!
+//! They read floating times and dates in the zone that the caller gives
+//! (the `CALDAV:timezone` of the request or the `CALDAV:calendar-timezone`
+//! of the collection) and share an [`EvalBudget`] that bounds their work
+//! and output whatever the data: one for a whole report
+//! ([`EvalBudget::for_report`]), of which each calendar object takes a
+//! share capped at [`EvalBudget::DEFAULT`]; past it they fail with
+//! [`EvalError::Exhausted`].
 //!
 //! The `MKCALENDAR` method is
 //! [`Method::MKCALENDAR`](crate::Method::MKCALENDAR) in the crate root.
@@ -44,11 +62,16 @@
 
 pub mod condition;
 mod data;
+mod evaluate;
 mod filter;
+mod freebusy;
 mod matching;
 mod object;
 pub mod property;
 mod request;
+mod shape;
+mod window;
+mod work;
 mod xml;
 
 use alloc::borrow::Cow;
@@ -61,6 +84,7 @@ pub use filter::{
     CompCondition, CompFilter, Filter, InvalidFilter, ParamCondition, ParamFilter, PropCondition,
     PropFilter, PropTest,
 };
+pub use freebusy::{BusyPeriod, BusyType, FreeBusy};
 pub use matching::{Collation, TextMatch, TimeRange};
 pub use object::{ObjectInfo, validate_object};
 pub use property::{
@@ -71,6 +95,7 @@ pub use request::{
     CalendarMultiget, CalendarQuery, FreeBusyQuery, InvalidTimezone, MkCalendar,
     MkCalendarResponse, QueryError, parse_timezone,
 };
+pub use work::{EvalBudget, EvalError};
 
 /// The namespace of the CalDAV elements (RFC 4791 §1.2, §12.1).
 pub const CALDAV_NAMESPACE: &str = "urn:ietf:params:xml:ns:caldav";

@@ -61,7 +61,9 @@
 //! which no budget can compute; the instances that only touch the range
 //! count against `max_instances` too. When the steps run out, the expansion
 //! stops there and keeps the instances found, and an error in what it did
-//! not read is not reported.
+//! not read is not reported. The instances share the `TZID` of the value
+//! they come from ([`Zone::Tzid`] holds it shared), which is looked up
+//! among the zones once, rather than copied and compared per instance.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
@@ -426,9 +428,52 @@ pub fn expand(
     range: Range<i64>,
     budget: Budget,
 ) -> Result<Expansion, InstanceError> {
-    let mut out = Expansion::default();
+    expand_metered(components, zones, range, budget).result
+}
+
+/// An expansion as [`expand_metered`] returns it.
+#[cfg_attr(not(feature = "caldav"), allow(dead_code))]
+pub(crate) struct Metered {
+    pub(crate) result: Result<Expansion, InstanceError>,
+    /// The steps spent, also on failure, so that a caller can share one
+    /// budget among several expansions.
+    pub(crate) spent: usize,
+    /// By component index, an instant at or after the start of every
+    /// instance that the component describes, whatever the range:
+    /// `i64::MAX` for the one that the master's rules may extend without
+    /// end (the master, or its last `RANGE=THISANDFUTURE` override), so
+    /// that a caller that expands over growing windows knows when the
+    /// others have all their instances. Empty when the times cannot be
+    /// read.
+    pub(crate) reach: Vec<i64>,
+}
+
+/// As [`expand`], with the steps spent and the reach of each component.
+pub(crate) fn expand_metered(
+    components: &[&Component],
+    zones: &Timezones,
+    range: Range<i64>,
+    budget: Budget,
+) -> Metered {
     let mut tz = Converter::new(zones, budget.max_steps);
-    match collect(components, &mut tz, &range, budget, &mut out) {
+    let mut reach = Vec::new();
+    let result = expand_with(components, &mut tz, range, budget, &mut reach);
+    Metered {
+        result,
+        spent: budget.max_steps.saturating_sub(tz.meter.remaining()),
+        reach,
+    }
+}
+
+fn expand_with(
+    components: &[&Component],
+    tz: &mut Converter<'_>,
+    range: Range<i64>,
+    budget: Budget,
+    reach: &mut Vec<i64>,
+) -> Result<Expansion, InstanceError> {
+    let mut out = Expansion::default();
+    match collect(components, tz, &range, budget, &mut out, reach) {
         Ok(()) => {}
         Err(Stop::Exhausted) => out.truncated = true,
         Err(Stop::Error(error)) => return Err(error),
@@ -448,6 +493,7 @@ fn collect(
     range: &Range<i64>,
     budget: Budget,
     out: &mut Expansion,
+    reach: &mut Vec<i64>,
 ) -> Result<(), Stop> {
     let mut master = None;
     let mut ids = Vec::new();
@@ -499,6 +545,8 @@ fn collect(
             explicit: own.explicit,
         });
     }
+    let generates = master.filter(|_| master_timing.is_some());
+    *reach = reaches(components.len(), generates, &overrides, dates == Some(true));
     if let (Some(timing), Some(index)) = (master_timing, master) {
         let component = components.get(index).ok_or(InstanceError::Structure)?;
         let mut generator = Generator::new(component, &timing, tz, &overrides, range)?;
@@ -521,6 +569,46 @@ fn collect(
     Ok(())
 }
 
+/// The reach of each of `count` components (see [`Metered::reach`]),
+/// with `master`, the index of the master if it generates instances, and
+/// its `overrides`; `dates` when the keys are days.
+fn reaches(count: usize, master: Option<usize>, overrides: &[Override], dates: bool) -> Vec<i64> {
+    let mut reach = alloc::vec![i64::MIN; count];
+    for o in overrides {
+        if let Some(slot) = reach.get_mut(o.index) {
+            *slot = o.start;
+        }
+    }
+    let Some(master) = master else {
+        return reach;
+    };
+    // The generated instances before the key of the first future
+    // override are the master's, those from one to the next the
+    // earlier's, moved by its delta: their keys, and so their original
+    // starts, are before the next key (a day starts within a day of its
+    // midnight in UTC, offsets being less than a day).
+    let bound = |key: i64| {
+        if dates {
+            key.saturating_add(2).saturating_mul(DAY)
+        } else {
+            key
+        }
+    };
+    let mut futures: Vec<&Override> = overrides.iter().filter(|o| o.future).collect();
+    futures.sort_by_key(|f| f.key);
+    let (mut owner, mut delta) = (master, 0);
+    for f in futures {
+        if let Some(slot) = reach.get_mut(owner) {
+            *slot = (*slot).max(bound(f.key).saturating_add(delta));
+        }
+        (owner, delta) = (f.index, f.delta);
+    }
+    if let Some(slot) = reach.get_mut(owner) {
+        *slot = i64::MAX;
+    }
+    reach
+}
+
 /// The generation of the master's instances.
 struct Generator<'o> {
     dates: bool,
@@ -539,7 +627,7 @@ impl<'o> Generator<'o> {
     ) -> Result<Self, Stop> {
         let dates = matches!(timing.start, DateOrDateTime::Date(_));
         let (_, clock) = clock_of(&timing.start);
-        let spread = tz.zones().spread(&clock)?;
+        let spread = tz.spread(&clock)?;
         let mut futures: Vec<&Override> = overrides.iter().filter(|o| o.future).collect();
         futures.sort_by_key(|f| f.key);
         let mut collector = Collector {

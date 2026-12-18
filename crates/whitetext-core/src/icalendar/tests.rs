@@ -66,7 +66,7 @@ fn parses_a_calendar() {
                 date: Date::new(2006, 1, 2).unwrap(),
                 time: Time::new(10, 0, 0).unwrap(),
             },
-            zone: Zone::Tzid(String::from("US-Eastern")),
+            zone: Zone::Tzid("US-Eastern".into()),
         })
     );
     assert_eq!(

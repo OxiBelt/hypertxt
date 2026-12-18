@@ -114,32 +114,44 @@ impl Property {
     /// The value as a `DATE` (with `VALUE=DATE`) or a `DATE-TIME`, the
     /// latter in the zone of the `TZID` parameter, if any.
     pub fn date_or_date_time(&self) -> Result<DateOrDateTime, InvalidValue> {
-        self.date_or_date_time_of(&self.value)
+        let kind = self.value_type();
+        self.date_or_date_time_of(kind.as_deref(), &self.value, &self.zone())
     }
 
-    fn date_or_date_time_of(&self, text: &str) -> Result<DateOrDateTime, InvalidValue> {
-        match self.value_type().as_deref() {
+    /// The zone of the date-times of the property: that of its `TZID`
+    /// parameter, floating without one.
+    pub fn zone(&self) -> Zone {
+        Zone::of_tzid(self.parameter_value("TZID"))
+    }
+
+    fn date_or_date_time_of(
+        &self,
+        kind: Option<&str>,
+        text: &str,
+        zone: &Zone,
+    ) -> Result<DateOrDateTime, InvalidValue> {
+        match kind {
             Some("DATE") => Ok(DateOrDateTime::Date(Date::parse(text)?)),
-            None | Some("DATE-TIME") => Ok(DateOrDateTime::DateTime(DateTime::parse(
-                text,
-                self.parameter_value("TZID"),
-            )?)),
+            None | Some("DATE-TIME") => {
+                Ok(DateOrDateTime::DateTime(DateTime::parse_in(text, zone)?))
+            }
             Some(_) => Err(InvalidValue),
         }
     }
 
     /// The values of a list of dates, date-times or periods, such as
-    /// `RDATE` and `EXDATE` hold (RFC 5545 §3.8.5).
+    /// `RDATE` and `EXDATE` hold (RFC 5545 §3.8.5). The date-times share
+    /// one copy of the `TZID`.
     pub fn date_list(&self) -> Result<Vec<DateOrPeriod>, InvalidValue> {
-        let periods = self.value_type().as_deref() == Some("PERIOD");
+        let kind = self.value_type();
+        let zone = self.zone();
         self.value
             .split(',')
-            .map(|item| {
-                if periods {
-                    Period::parse(item, self.parameter_value("TZID")).map(DateOrPeriod::Period)
-                } else {
-                    self.date_or_date_time_of(item).map(DateOrPeriod::Date)
-                }
+            .map(|item| match kind.as_deref() {
+                Some("PERIOD") => Period::parse_in(item, &zone).map(DateOrPeriod::Period),
+                kind => self
+                    .date_or_date_time_of(kind, item, &zone)
+                    .map(DateOrPeriod::Date),
             })
             .collect()
     }

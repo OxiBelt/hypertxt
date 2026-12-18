@@ -474,7 +474,7 @@ fn until_can_be_replaced() {
     let rule = Recur::parse("FREQ=DAILY;UNTIL=20240103T000000Z").unwrap();
     let start = DateOrDateTime::DateTime(DateTime {
         local: local("20240101T090000"),
-        zone: Zone::Tzid(String::from("Asia/Tokyo")),
+        zone: Zone::Tzid("Asia/Tokyo".into()),
     });
     assert_eq!(rule.occurrences(&start).count(), 2);
     let until = Some(local("20240103T090000"));
