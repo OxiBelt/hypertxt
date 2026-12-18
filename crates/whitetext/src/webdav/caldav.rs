@@ -11,7 +11,6 @@ use whitetext_core::etag::EntityTag;
 use whitetext_core::icalendar::{self, Component};
 use whitetext_core::webdav::{Depth, IfHeader, MultiStatus, Response as DavResponse};
 
-use super::client::report_method;
 use super::{DavClient, DavError};
 use crate::{Body, HeaderMap, HeaderName, HeaderValue, Method, Response};
 
@@ -212,7 +211,7 @@ impl DavClient {
         let mut headers = HeaderMap::new();
         headers.insert(HeaderName::DEPTH, HeaderValue::from_static(depth.as_str()));
         let response = self
-            .send(report_method()?, uri, headers, Some(request.to_element()))
+            .send(Method::REPORT, uri, headers, Some(request.to_element()))
             .await?;
         let response = self.expect(response, &[200]).await?;
         self.calendar(response).await
