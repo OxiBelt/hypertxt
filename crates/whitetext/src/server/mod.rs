@@ -111,12 +111,16 @@ mod informational;
 mod mutual;
 #[cfg(feature = "negotiation")]
 mod negotiation;
+#[cfg(feature = "pre-denied")]
+mod pre_denied;
 #[cfg(feature = "query")]
 pub mod query;
 #[cfg(feature = "range")]
 mod range;
 #[cfg(feature = "scram")]
 mod scram;
+#[cfg(feature = "resumable-upload")]
+mod upload;
 #[cfg(feature = "well-known")]
 mod well_known;
 
@@ -164,10 +168,17 @@ pub use informational::Informational;
 pub use mutual::{DEFAULT_MAX_MUTUAL_SESSIONS, RequireMutual};
 #[cfg(feature = "negotiation")]
 pub use negotiation::choose_media_type;
+#[cfg(feature = "pre-denied")]
+pub use pre_denied::DeclinePurpose;
 #[cfg(feature = "range")]
 pub use range::{MAX_RANGES, respond_with_ranges};
 #[cfg(feature = "scram")]
 pub use scram::{DEFAULT_MAX_SESSIONS, MAX_CLIENT_FIRST_LEN, RequireScram};
+#[cfg(feature = "resumable-upload")]
+pub use upload::{
+    DEFAULT_MAX_UPLOAD_SIZE, DEFAULT_MAX_UPLOADS, DEFAULT_PROGRESS_INTERVAL,
+    DEFAULT_UPLOAD_LIFETIME, ResumableUploads,
+};
 #[cfg(feature = "well-known")]
 pub use well_known::WellKnownRoutes;
 
