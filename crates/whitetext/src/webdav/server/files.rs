@@ -211,10 +211,11 @@ impl Inner {
             .commit_staged(staged.path(), path, conditions, write, place)
             .await;
         match committed {
-            Ok(()) => staged.keep(),
-            Err(_) => staged.discard().await,
+            Ok(Committed::Renamed) => staged.keep(),
+            // A copy went in its place: the staged file is left.
+            Ok(Committed::Copied) | Err(_) => staged.discard().await,
         }
-        committed
+        committed.map(|_| ())
     }
 
     async fn commit_staged(
@@ -224,7 +225,7 @@ impl Inner {
         conditions: Option<&IfHeader>,
         write: Write,
         place: Place,
-    ) -> Result<(), Response<Body>> {
+    ) -> Result<Committed, Response<Body>> {
         // The collection may have become a typed one, by a `MOVE` or
         // `COPY` onto it, since the request looked; its writes are held
         // while it is checked again and the file goes in.
@@ -259,9 +260,9 @@ impl Inner {
                 if copied.is_err() {
                     let _ = tokio::fs::remove_file(&copy).await;
                 }
-                copied.map_err(io_error)
+                copied.map(|()| Committed::Copied).map_err(io_error)
             }
-            renamed => renamed.map_err(io_error),
+            renamed => renamed.map(|()| Committed::Renamed).map_err(io_error),
         }
     }
 
@@ -291,10 +292,19 @@ impl Inner {
                 return temporary_name(target);
             }
         }
+        if self.staging_unusable.load(Ordering::Relaxed) {
+            return temporary_name(target);
+        }
         if !self.staging_ready.load(Ordering::Relaxed) {
             let made = match tokio::fs::create_dir(&dir).await {
                 Ok(()) => true,
-                Err(error) => error.kind() == io::ErrorKind::AlreadyExists,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => true,
+                Err(_) => {
+                    // A read-only root, say: not tried again for each
+                    // write.
+                    self.staging_unusable.store(true, Ordering::Relaxed);
+                    false
+                }
             };
             // A directory of its own, not a link planted at the name.
             let usable = made
@@ -515,6 +525,14 @@ pub(super) struct Member {
 /// place.
 #[derive(Debug)]
 pub(super) struct Staged(Temporary);
+
+/// How a staged file went in place of its target.
+enum Committed {
+    /// It was renamed there.
+    Renamed,
+    /// It was copied there, from another file system, and is left.
+    Copied,
+}
 
 impl Staged {
     fn path(&self) -> &Path {

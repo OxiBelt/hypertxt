@@ -103,9 +103,11 @@ const ALLOW: &str =
 /// reach) and renames it into place, so that a failed or interrupted
 /// transfer leaves the old content, and a `MOVE` or `DELETE` of the
 /// collection meanwhile leaves no file behind. Where the target is on
-/// another file system than the root, the file is written next to it
-/// instead. Files a stopped server left in the staging directory are
-/// removed after a day by the next one.
+/// another file system than the root, or the staging directory cannot
+/// be made (a read-only root), the file is written next to it instead.
+/// A `LOCK` refresh waits, as other writes do, for a `COPY`, `MOVE` or
+/// `DELETE` in progress. Files a stopped server left in the staging
+/// directory are removed after a day by the next one.
 ///
 /// The server checks for symbolic links before it opens, renames or
 /// removes a file, by path; a local user who can write in the tree could
@@ -203,6 +205,9 @@ struct Inner {
     staging_swept: std::sync::atomic::AtomicBool,
     /// Whether the staging directory was made and checked.
     staging_ready: std::sync::atomic::AtomicBool,
+    /// Whether the staging directory could not be made: files are then
+    /// staged next to their targets.
+    staging_unusable: std::sync::atomic::AtomicBool,
     /// The file system of the root, once known.
     #[cfg(unix)]
     root_device: std::sync::OnceLock<Option<u64>>,
@@ -227,6 +232,7 @@ impl FileSystem {
                 epoch: Instant::now(),
                 staging_swept: std::sync::atomic::AtomicBool::new(false),
                 staging_ready: std::sync::atomic::AtomicBool::new(false),
+                staging_unusable: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(unix)]
                 root_device: std::sync::OnceLock::new(),
                 ext: Extensions::new(),

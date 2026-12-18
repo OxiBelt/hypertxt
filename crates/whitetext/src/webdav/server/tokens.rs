@@ -42,6 +42,12 @@ impl SyncState {
         format!("{}{}", self.base, self.index.last_revision(collection))
     }
 
+    /// The revision a token of this log names, without checking that
+    /// the log still accepts it.
+    pub(super) fn revision(&self, token: &str) -> Option<u64> {
+        token.strip_prefix(self.base.as_str())?.parse().ok()
+    }
+
     /// Records that `path` was mapped or changed.
     pub(super) fn changed(&mut self, path: &str) {
         self.log.changed(path);

@@ -112,7 +112,7 @@ impl Inner {
                 // and the client asks again from the token returned.
                 let most = limit.unwrap_or(usize::MAX).min(self.ext.max_report_results);
                 let changes = self.changes(&collection, token, level, most)?;
-                let mut sync_token = changes.sync_token;
+                let mut sync_token = changes.sync_token.clone();
                 let mut truncated = changes.truncated;
                 for (i, member) in changes.members.iter().enumerate() {
                     let response = self
@@ -120,8 +120,13 @@ impl Inner {
                         .await;
                     let size = response_size(&response);
                     if i > 0 && answer.full(size) {
-                        sync_token =
-                            self.token_after(&collection, token, level, &changes.members[..i]);
+                        sync_token = self.token_after(
+                            &collection,
+                            token,
+                            level,
+                            &changes.members[..i],
+                            &changes.sync_token,
+                        );
                         truncated = true;
                         break;
                     }
@@ -181,21 +186,38 @@ impl Inner {
     /// `token`, when the answer is truncated before the others: that of
     /// the log if its first changes are still those, else `token` itself,
     /// from which the client reads them again.
+    ///
+    /// The members were described after `snapshot`, the token of the
+    /// changes they came from, was taken; one that changed meanwhile has
+    /// a later revision in the log, even if it is again among the first
+    /// changes (it and those after it changed in the same order), and
+    /// what was reported may be its earlier state. The log's token is
+    /// taken only if no revision of the reported changes is past
+    /// `snapshot`.
     fn token_after(
         &self,
         collection: &str,
         token: &str,
         level: SyncLevel,
         reported: &[(Member, bool)],
+        snapshot: &str,
     ) -> String {
-        match self.changes(collection, token, level, reported.len()) {
-            Ok(again)
-                if again.members.len() == reported.len()
-                    && again.members.iter().zip(reported).all(|(a, b)| a.0 == b.0) =>
-            {
-                again.sync_token
+        let again = self.changes(collection, token, level, reported.len());
+        let Ok(again) = again else {
+            return token.to_owned();
+        };
+        let same = again.members.len() == reported.len()
+            && again.members.iter().zip(reported).all(|(a, b)| a.0 == b.0);
+        let unchanged = self.sync_log().is_some_and(|state| {
+            match (state.revision(&again.sync_token), state.revision(snapshot)) {
+                (Some(after), Some(snapshot)) => after <= snapshot,
+                _ => false,
             }
-            _ => token.to_owned(),
+        });
+        if same && unchanged {
+            again.sync_token
+        } else {
+            token.to_owned()
         }
     }
 
@@ -249,5 +271,57 @@ impl Inner {
             }
         }
         Ok(found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::FileSystem;
+    use super::*;
+
+    fn record(inner: &Inner, path: &str) {
+        if let Some(mut state) = inner.sync_log() {
+            state.changed(path);
+        }
+    }
+
+    /// The first members of a truncated answer changed again, in the
+    /// same order, while they were described: the log's first changes
+    /// are the same paths, at later revisions, and the client must read
+    /// them again.
+    #[test]
+    fn truncated_token_ignores_changes_after_the_snapshot() {
+        let server = FileSystem::new(".").with_sync();
+        let inner = &server.inner;
+        let start = inner.sync_log().map(|state| state.token("/c/"));
+        let start = start.unwrap_or_default();
+        for path in ["/c/f0", "/c/f1", "/c/f2"] {
+            record(inner, path);
+        }
+        let snapshot = inner.changes("/c/", &start, SyncLevel::One, 10);
+        let Ok(snapshot) = snapshot else {
+            panic!("the token is refused");
+        };
+        assert_eq!(snapshot.members.len(), 3);
+        let reported = &snapshot.members[..1];
+        let token = |inner: &Inner| {
+            inner.token_after(
+                "/c/",
+                &start,
+                SyncLevel::One,
+                reported,
+                &snapshot.sync_token,
+            )
+        };
+        // Nothing changed meanwhile: the token after `f0`.
+        let after = token(inner);
+        assert_ne!(after, start);
+        let again = inner.changes("/c/", &after, SyncLevel::One, 10);
+        assert_eq!(again.map(|c| c.members.len()).ok(), Some(2));
+        // `f0` and the others changed again, in the same order.
+        for path in ["/c/f0", "/c/f1", "/c/f2"] {
+            record(inner, path);
+        }
+        assert_eq!(token(inner), start);
     }
 }
