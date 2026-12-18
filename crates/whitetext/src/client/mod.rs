@@ -90,6 +90,8 @@ mod bhttp;
 mod cache;
 #[cfg(feature = "capsule")]
 mod capsule;
+#[cfg(feature = "connect-tcp")]
+mod connect_tcp;
 #[cfg(feature = "connect-udp")]
 mod connect_udp;
 #[cfg(feature = "digest-auth")]
@@ -112,6 +114,8 @@ mod scram;
     feature = "scram"
 ))]
 mod space;
+#[cfg(feature = "resumable-upload")]
+mod upload;
 #[cfg(feature = "ws")]
 mod websocket;
 #[cfg(feature = "well-known")]
@@ -156,6 +160,8 @@ pub use scram::ScramAuthenticator;
     feature = "scram"
 ))]
 pub use space::ProtectionSpace;
+#[cfg(feature = "resumable-upload")]
+pub use upload::{UploadError, UploadOptions};
 
 /// What the caller of [`Client::request_with_informational`] does with
 /// interim responses.
@@ -603,6 +609,16 @@ impl Client {
         let (mut head, body) = request.into_parts();
         let key = self.prepare(&mut head, &body)?;
         let response = self.dispatch(&key, head, body, on_informational).await;
+        // A 419 (Purpose Declined) is not for display: its content, which
+        // should be empty, is discarded (draft-ietf-httpbis-pre-denied-01
+        // §2). Dropping a body the server did send closes the connection.
+        #[cfg(feature = "pre-denied")]
+        let response = response.map(|mut response| {
+            if whitetext_core::pre_denied::discards_content(response.status()) {
+                response.body = Body::empty();
+            }
+            response
+        });
         #[cfg(feature = "alt-svc")]
         if let Ok(response) = &response {
             self.inner
