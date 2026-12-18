@@ -184,6 +184,9 @@ basic = ["security", "auth", "dep:zeroize", "whitetext-security/basic"]
 bearer = ["security", "auth", "whitetext-security/bearer"]
 digest-auth = ["security", "auth", "dep:zeroize", "whitetext-security/digest-auth"]
 digest-fields = ["security", "whitetext-security/digest-fields"]
+# `Unencoded-Digest` (draft-ietf-httpbis-unencoded-digest-05) in
+# `whitetext::security::digest_fields`, and `whitetext::integrity`, which adds
+# and checks the integrity fields of bodies.
 unencoded-digest = ["digest-fields", "whitetext-security/unencoded-digest"]
 ece = ["security", "whitetext-security/ece"]
 hoba = ["security", "whitetext-security/hoba"]
