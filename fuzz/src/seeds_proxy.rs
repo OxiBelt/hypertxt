@@ -1,6 +1,6 @@
 //! Seeds of the proxy and tunnel targets (`proxy_fields`,
-//! `capsule_stream`, `masque_templates`, `connect_ip_packets`,
-//! `bhttp_message`).
+//! `capsule_stream`, `connect_tcp_stream`, `masque_templates`,
+//! `connect_ip_packets`, `bhttp_message`).
 
 use crate::input::put_short_field;
 
@@ -77,6 +77,29 @@ pub(crate) fn capsule_stream() -> Vec<Vec<u8>> {
     ]
 }
 
+pub(crate) fn connect_tcp_stream() -> Vec<Vec<u8>> {
+    let seed = |max: u16, a: u16, b: u16, stream: &[u8]| {
+        let mut out = max.to_be_bytes().to_vec();
+        out.extend_from_slice(&a.to_be_bytes());
+        out.extend_from_slice(&b.to_be_bytes());
+        out.extend_from_slice(stream);
+        out
+    };
+    vec![
+        // DATA "abc" (Figure 1), an empty DATA, FINAL_DATA "end".
+        seed(16, 2, 6, b"\x08\x03abc\x08\x00\x09\x03end"),
+        // An unknown capsule, one skipped across the splits, an empty
+        // FINAL_DATA, and another capsule after it.
+        seed(4, 3, 9, b"\x2a\x02hi\x2b\x08abcdefgh\x09\x00\x2c\x00"),
+        // A DATA capsule with a two-byte length, cut short.
+        seed(0, 1, 40, b"\x08\x40\x40abcdef"),
+        // DATA after FINAL_DATA.
+        seed(0, 0, 0, b"\x09\x01z\x08\x01y"),
+        // No FINAL_DATA: an abrupt end.
+        seed(0, 5, 5, b"\x08\x05hello"),
+    ]
+}
+
 pub(crate) fn masque_templates() -> Vec<Vec<u8>> {
     let seed = |selector: u8, template: &[u8], path: &[u8]| {
         let mut out = vec![selector];
@@ -114,6 +137,17 @@ pub(crate) fn masque_templates() -> Vec<Vec<u8>> {
             1,
             b"https://proxy.example/ip",
             b"/.well-known/masque/ip/2001%3Adb8%3A%3A%2F32/6/",
+        ),
+        // Figure 2 and Figure 5 of draft-ietf-httpbis-connect-tcp-18.
+        seed(
+            2,
+            b"https://example.com/proxy{?target_host,target_port}",
+            b"/proxy?target_host=192.0.2.1&target_port=443",
+        ),
+        seed(
+            2,
+            b"https://example.com/proxy{?target_host,target_port}",
+            b"/.well-known/masque/tcp/2001%3Adb8%3A%3A1/443/",
         ),
     ]
 }
