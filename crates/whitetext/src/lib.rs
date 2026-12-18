@@ -111,15 +111,30 @@
 //! adds `whitetext::connect_ip`, proxying IP in HTTP (RFC 9484) without
 //! I/O, since IP proxying requires TLS; `bhttp` adds `whitetext::bhttp`,
 //! binary HTTP messages (RFC 9292) and their conversions from and to
-//! requests and responses, and with `h1` `client::Client::send_binary`.
+//! requests and responses, and with `h1` `client::Client::send_binary`;
+//! `resumable-upload` adds `whitetext::resumable_upload`, resumable uploads
+//! (draft-ietf-httpbis-resumable-upload-16), and with `h1`
+//! `server::ResumableUploads` and `client::Client::upload`;
+//! `no-vary-search` adds `whitetext::no_vary_search`, the `No-Vary-Search`
+//! field (draft-ietf-httpbis-no-vary-search-11), and with `h1` the client's
+//! `client::MemoryCache` serves stored responses for equivalent URIs;
+//! `pre-denied` adds `whitetext::pre_denied`, the 419 (Purpose Declined)
+//! status code and the `Sec-Purpose` field
+//! (draft-ietf-httpbis-pre-denied-01), and with `h1`
+//! `server::DeclinePurpose`, which declines requests by their purpose,
+//! and a client that discards the content of 419 responses.
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
 //! provider of the `rustcrypto` feature (on by default). Each mechanism is
 //! a feature of the same name that turns `security` on: `basic`, `bearer`,
 //! `digest-auth`, `digest-fields`, `ece`, `hoba`, `mutual`, `precis`,
-//! `scram` and `signatures`. With `h1`, the authentication schemes also
-//! reach the client and the server:
+//! `scram` and `signatures`, and `unencoded-digest`
+//! (draft-ietf-httpbis-unencoded-digest-05), which enables
+//! `digest-fields` and adds `whitetext::integrity`, which adds the
+//! integrity fields to bodies as they are sent and checks them as they
+//! are read. With `h1`, the authentication schemes also reach the
+//! client and the server:
 //!
 //! | Feature | Client | Server |
 //! |---|---|---|
@@ -162,6 +177,8 @@ pub mod connect_udp;
 mod error;
 #[cfg(all(feature = "h1", feature = "h2"))]
 mod http2;
+#[cfg(feature = "unencoded-digest")]
+pub mod integrity;
 #[cfg(feature = "proxy-status")]
 pub mod proxy_status;
 #[cfg(all(feature = "forwarded", feature = "h1"))]
@@ -196,6 +213,7 @@ pub use whitetext_security as security;
 pub use whitetext_ws as ws;
 
 // `ws` without `h1` only re-exports `whitetext-ws`; the client that draws
-// its keys and masks from `getrandom` needs `h1`.
-#[cfg(all(feature = "ws", not(feature = "h1")))]
+// its keys and masks from `getrandom` needs `h1`, as does the server of
+// `resumable-upload`, which draws upload resource identifiers from it.
+#[cfg(all(any(feature = "ws", feature = "resumable-upload"), not(feature = "h1")))]
 use getrandom as _;
