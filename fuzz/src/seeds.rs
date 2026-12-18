@@ -90,6 +90,19 @@ pub const TARGETS: &[Target] = &[
         crate::seeds_webdav::webdav_ext_eval,
     ),
     (
+        "webdav_sync",
+        crate::webdav_sync,
+        crate::seeds_dav::webdav_sync,
+    ),
+    ("icalendar", crate::icalendar, crate::seeds_dav::icalendar),
+    ("caldav", crate::caldav, crate::seeds_dav::caldav),
+    ("carddav", crate::carddav, crate::seeds_dav::carddav),
+    (
+        "caldav_scheduling",
+        crate::caldav_scheduling,
+        crate::seeds_dav::caldav_scheduling,
+    ),
+    (
         "negotiation_fields",
         crate::negotiation_fields,
         negotiation_fields,
@@ -142,6 +155,11 @@ pub const TARGETS: &[Target] = &[
         crate::seeds_proxy::capsule_stream,
     ),
     (
+        "connect_tcp_stream",
+        crate::connect_tcp_stream,
+        crate::seeds_proxy::connect_tcp_stream,
+    ),
+    (
         "masque_templates",
         crate::masque_templates,
         crate::seeds_proxy::masque_templates,
@@ -155,6 +173,16 @@ pub const TARGETS: &[Target] = &[
         "bhttp_message",
         crate::bhttp_message,
         crate::seeds_proxy::bhttp_message,
+    ),
+    (
+        "draft_fields",
+        crate::draft_fields,
+        crate::seeds_drafts::draft_fields,
+    ),
+    (
+        "upload_state",
+        crate::upload_state,
+        crate::seeds_drafts::upload_state,
     ),
 ];
 

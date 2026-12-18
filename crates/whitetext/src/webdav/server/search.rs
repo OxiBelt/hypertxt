@@ -15,8 +15,9 @@ use whitetext_core::webdav_search::{
     query_schema_response,
 };
 
+use super::live::Parents;
 use super::path::{Base, DavPath};
-use super::props::{Costly, multistatus};
+use super::props::multistatus;
 use super::{Exchange, Found, Inner, error, status, xml};
 use crate::{Body, Response, StatusCode};
 
@@ -63,12 +64,13 @@ impl Inner {
             Select::Prop(names) => PropFind::Prop(names.clone()),
         };
         let (resources, truncated) = self.scan(&query, &base).await?;
-        let costly = self.costly(&select).await;
         // Up to MAX_CANDIDATES resources to describe, test and sort: work
-        // for a blocking thread.
+        // for a blocking thread, which waits on the runtime for the
+        // descriptions.
         let inner = self.clone();
+        let runtime = tokio::runtime::Handle::current();
         let answer = tokio::task::spawn_blocking(move || {
-            inner.evaluate(&query, &select, resources, &costly)
+            inner.evaluate(&query, &select, resources, &runtime)
         })
         .await;
         let mut responses = match answer {
@@ -94,14 +96,18 @@ impl Inner {
         query: &BasicSearch,
         select: &PropFind,
         resources: Vec<(DavPath, Metadata)>,
-        costly: &Costly,
+        runtime: &tokio::runtime::Handle,
     ) -> Result<Vec<DavResponse>, Response<Body>> {
         let all = PropFind::AllProp {
             include: Vec::new(),
         };
+        let mut parents = Parents::default();
+        let mut describe = |path: &DavPath, metadata: &Metadata, request: &PropFind| {
+            runtime.block_on(self.describe_member(path, metadata, request, &mut parents))
+        };
         let mut matches = Vec::new();
         for (path, metadata) in resources {
-            let response = self.describe(&path, &metadata, &all, costly);
+            let response = describe(&path, &metadata, &all);
             let candidate = Resource::new(response, path, metadata);
             match query.evaluate(&candidate) {
                 Ok(Truth::True) => matches.push(candidate),
@@ -117,7 +123,7 @@ impl Inner {
             .into_iter()
             .map(|m| match select {
                 PropFind::AllProp { .. } => m.response,
-                _ => self.describe(&m.path, &m.metadata, select, costly),
+                _ => describe(&m.path, &m.metadata, select),
             })
             .collect())
     }
