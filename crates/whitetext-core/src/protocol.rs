@@ -44,6 +44,10 @@ impl Protocol {
     /// `connect-ip`: proxying IP in HTTP (RFC 9484 §4.4).
     pub const CONNECT_IP: Self = Self(ProtocolRepr::Static("connect-ip"));
 
+    /// `connect-tcp`: template-driven TCP proxying
+    /// (draft-ietf-httpbis-connect-tcp-18 §3.3).
+    pub const CONNECT_TCP: Self = Self(ProtocolRepr::Static("connect-tcp"));
+
     /// The protocol `bytes`, which must be a token (RFC 9110 §5.6.2).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, InvalidProtocol> {
         if !is_token(bytes) {
