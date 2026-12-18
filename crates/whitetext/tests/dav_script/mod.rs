@@ -1,8 +1,5 @@
-//! A scripted HTTP server for the WebDAV client tests: it answers with
-//! canned responses, in order, and records the requests it sees.
-
-// Each test crate that includes this module uses a part of it.
-#![allow(dead_code)]
+//! A scripted HTTP server for the WebDAV client tests: it answers each
+//! request with the next canned answer and keeps the requests it saw.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -24,11 +21,17 @@ pub(crate) struct Seen {
 }
 
 impl Seen {
+    /// The value of the field `name`, if the request had it.
     pub(crate) fn field(&self, name: &str) -> Option<&str> {
         self.fields
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
+    }
+
+    /// The body as text.
+    pub(crate) fn text(&self) -> &str {
+        std::str::from_utf8(&self.body).unwrap()
     }
 }
 
@@ -43,6 +46,7 @@ pub(crate) struct Script {
 }
 
 impl Script {
+    /// Queues an answer.
     pub(crate) fn answer(&self, status: u16, fields: &[(&'static str, &str)], body: &str) {
         let fields = fields.iter().map(|(n, v)| (*n, (*v).to_owned())).collect();
         self.answers
@@ -51,16 +55,19 @@ impl Script {
             .push_back((status, fields, body.to_owned()));
     }
 
-    /// The number of requests seen.
-    pub(crate) fn count(&self) -> usize {
-        self.seen.lock().unwrap().len()
-    }
-
+    /// The last request seen.
     pub(crate) fn last(&self) -> Seen {
         self.seen.lock().unwrap().pop().unwrap()
     }
+
+    /// How many requests the server saw and has not handed out.
+    pub(crate) fn count(&self) -> usize {
+        self.seen.lock().unwrap().len()
+    }
 }
 
+/// Starts a server on 127.0.0.1 and returns a client, the script and the
+/// base URI.
 pub(crate) async fn start() -> (DavClient, Arc<Script>, String) {
     let script = Arc::new(Script::default());
     let shared = script.clone();
@@ -94,3 +101,6 @@ pub(crate) async fn start() -> (DavClient, Arc<Script>, String) {
     }));
     (DavClient::new(Client::new()), script, base)
 }
+
+/// The fields of an XML answer.
+pub(crate) const XML: &[(&str, &str)] = &[("content-type", "application/xml; charset=\"utf-8\"")];
