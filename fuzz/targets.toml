@@ -253,6 +253,60 @@ sources = ["crates/whitetext-core/src/**"]
 topic = "extensions"
 sources = ["crates/whitetext-core/src/**"]
 
+[targets.webdav_sync]
+topic = "dav"
+sources = [
+  "crates/whitetext-core/src/webdav_sync.rs",
+  "crates/whitetext-core/src/webdav_sync/**",
+  "crates/whitetext-core/src/webdav/body.rs",
+  "crates/whitetext-core/src/webdav/multistatus.rs",
+  "crates/whitetext-core/src/webdav/xml/**",
+]
+
+[targets.icalendar]
+topic = "dav"
+sources = [
+  "crates/whitetext-core/src/icalendar.rs",
+  "crates/whitetext-core/src/icalendar/**",
+  "crates/whitetext-core/src/content_line.rs",
+]
+
+[targets.caldav]
+topic = "dav"
+sources = [
+  "crates/whitetext-core/src/caldav.rs",
+  "crates/whitetext-core/src/caldav/**",
+  "crates/whitetext-core/src/icalendar.rs",
+  "crates/whitetext-core/src/icalendar/**",
+  "crates/whitetext-core/src/content_line.rs",
+  "crates/whitetext-core/src/webdav/body.rs",
+  "crates/whitetext-core/src/webdav/xml/**",
+]
+
+[targets.carddav]
+topic = "dav"
+sources = [
+  "crates/whitetext-core/src/vcard.rs",
+  "crates/whitetext-core/src/vcard/**",
+  "crates/whitetext-core/src/carddav.rs",
+  "crates/whitetext-core/src/carddav/**",
+  "crates/whitetext-core/src/content_line.rs",
+  "crates/whitetext-core/src/webdav/body.rs",
+  "crates/whitetext-core/src/webdav/xml/**",
+]
+
+[targets.caldav_scheduling]
+topic = "dav"
+sources = [
+  "crates/whitetext-core/src/caldav_scheduling.rs",
+  "crates/whitetext-core/src/caldav_scheduling/**",
+  "crates/whitetext-core/src/caldav.rs",
+  "crates/whitetext-core/src/caldav/**",
+  "crates/whitetext-core/src/icalendar.rs",
+  "crates/whitetext-core/src/icalendar/**",
+  "crates/whitetext-core/src/content_line.rs",
+]
+
 [targets.negotiation_fields]
 topic = "extensions"
 sources = ["crates/whitetext-core/src/**"]
