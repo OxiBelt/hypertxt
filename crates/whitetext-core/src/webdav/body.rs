@@ -41,7 +41,7 @@ impl core::error::Error for BodyError {
 }
 
 /// Parses `body` and checks that its root is `DAV:<root>`.
-pub(super) fn parse_root(
+pub(crate) fn parse_root(
     body: &[u8],
     limits: &Limits,
     root: &'static str,
@@ -52,7 +52,7 @@ pub(super) fn parse_root(
 }
 
 /// Checks that `element` is `DAV:<local>`.
-pub(super) fn expect(element: &Element, local: &'static str) -> Result<(), BodyError> {
+pub(crate) fn expect(element: &Element, local: &'static str) -> Result<(), BodyError> {
     if element.name.is_dav(local) {
         Ok(())
     } else {
@@ -62,7 +62,7 @@ pub(super) fn expect(element: &Element, local: &'static str) -> Result<(), BodyE
 
 /// The only `DAV:<local>` child of `element`, if any: a second one is an
 /// error, since WebDAV defines at most one there.
-pub(super) fn single<'e>(
+pub(crate) fn single<'e>(
     element: &'e Element,
     local: &'static str,
 ) -> Result<Option<&'e Element>, BodyError> {
@@ -77,7 +77,7 @@ pub(super) fn single<'e>(
 /// `property` with the `xml:lang` in scope where it was found: its own,
 /// or the one of the nearest of `ancestors` (innermost last) that has one
 /// (RFC 4918 §4.3: the language applies to the property value).
-pub(super) fn with_language(property: &Element, ancestors: &[&Element]) -> Element {
+pub(crate) fn with_language(property: &Element, ancestors: &[&Element]) -> Element {
     let lang = Name::new(XML_NAMESPACE, "lang");
     let mut property = property.clone();
     if property.attribute(&lang).is_none()
@@ -92,7 +92,7 @@ pub(super) fn with_language(property: &Element, ancestors: &[&Element]) -> Eleme
 }
 
 /// The `DAV:<local>` child of `element`, which must be there, once.
-pub(super) fn required<'e>(
+pub(crate) fn required<'e>(
     element: &'e Element,
     local: &'static str,
 ) -> Result<&'e Element, BodyError> {
@@ -101,7 +101,7 @@ pub(super) fn required<'e>(
 
 /// The text of an element whose content is a value, such as `DAV:href`,
 /// without the whitespace around it.
-pub(super) fn value_text(element: &Element) -> String {
+pub(crate) fn value_text(element: &Element) -> String {
     String::from(
         element
             .text()
@@ -110,7 +110,7 @@ pub(super) fn value_text(element: &Element) -> String {
 }
 
 /// The `DAV:href` children of `element`, in order.
-pub(super) fn hrefs(element: &Element) -> Vec<String> {
+pub(crate) fn hrefs(element: &Element) -> Vec<String> {
     element
         .elements()
         .filter(|e| e.name.is_dav("href"))
@@ -119,17 +119,17 @@ pub(super) fn hrefs(element: &Element) -> Vec<String> {
 }
 
 /// A `DAV:<local>` element holding `text`.
-pub(super) fn text_element(local: &'static str, text: impl Into<String>) -> Element {
+pub(crate) fn text_element(local: &'static str, text: impl Into<String>) -> Element {
     Element::new(Name::dav(local)).with_text(text)
 }
 
 /// A `DAV:href` element.
-pub(super) fn href(uri: impl Into<String>) -> Element {
+pub(crate) fn href(uri: impl Into<String>) -> Element {
     text_element("href", uri)
 }
 
 /// A `DAV:<local>` element holding `DAV:<child>`, such as
 /// `<D:lockscope><D:exclusive/></D:lockscope>`.
-pub(super) fn wrapping(local: &'static str, child: &'static str) -> Element {
+pub(crate) fn wrapping(local: &'static str, child: &'static str) -> Element {
     Element::new(Name::dav(local)).with_child(Element::new(Name::dav(child)))
 }

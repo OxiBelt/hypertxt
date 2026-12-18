@@ -23,7 +23,10 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "auth",
   "bhttp",
   "cache",
+  "caldav",
+  "caldav-scheduling",
   "capsule",
+  "carddav",
   "cdn-loop",
   "client-hints",
   "conditional",
@@ -51,6 +54,7 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "sunset",
   "tcn",
   "webdav",
+  "webdav-sync",
   "well-known",
 ] }
 whitetext-h1 = { path = "../crates/whitetext-h1" }
@@ -313,6 +317,41 @@ bench = false
 [[bin]]
 name = "webdav_fields"
 path = "fuzz_targets/webdav_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webdav_sync"
+path = "fuzz_targets/webdav_sync.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icalendar"
+path = "fuzz_targets/icalendar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "caldav"
+path = "fuzz_targets/caldav.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "carddav"
+path = "fuzz_targets/carddav.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "caldav_scheduling"
+path = "fuzz_targets/caldav_scheduling.rs"
 test = false
 doc = false
 bench = false
