@@ -31,6 +31,39 @@ const EXPAND_BUDGET: usize = 100_000;
 /// the answer.
 const EXPAND_MAX_OUTPUT: usize = 16 * 1024 * 1024;
 
+/// How many requests may read the tree at once on threads of their own
+/// ([`read_tree`]); the others wait for one to finish.
+const MAX_TREE_READERS: usize = 4;
+
+/// The permits of [`read_tree`], shared by every server of the process.
+static TREE_READERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_TREE_READERS);
+
+/// Runs `work` on a thread of its own, which may wait on the runtime
+/// (with the handle it gets) for work that reads the tree, and returns its
+/// result; `None` if no thread could be started or `work` panicked. At
+/// most [`MAX_TREE_READERS`] run at once.
+///
+/// Not on the runtime's blocking threads: the descriptions of resources
+/// read files through [`tokio::fs`], which needs those threads, so a
+/// blocking thread waiting for a description could wait forever once
+/// every blocking thread did the same.
+pub(super) async fn read_tree<T, F>(work: F) -> Option<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&tokio::runtime::Handle) -> T + Send + 'static,
+{
+    let _permit = TREE_READERS.acquire().await.ok()?;
+    let runtime = tokio::runtime::Handle::current();
+    let (send, receive) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("whitetext-webdav-tree".to_owned())
+        .spawn(move || {
+            let _ = send.send(work(&runtime));
+        })
+        .ok()?;
+    receive.await.ok()
+}
+
 #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
 /// `DAV:number-of-matches-within-limits` (RFC 3744 §9.2, RFC 4791 §7.8,
 /// RFC 6352 §8.6.2, RFC 6578 §3.6).
@@ -381,8 +414,7 @@ impl Inner {
         // Property values can name any resource, so the expansion reads
         // the tree as it goes, off the runtime's threads.
         let inner = self.clone();
-        let runtime = tokio::runtime::Handle::current();
-        let answer = tokio::task::spawn_blocking(move || {
+        let answer = read_tree(move |runtime| {
             let mut source = Source::new(&inner, runtime, authority.as_deref(), &base);
             let share = (EXPAND_BUDGET / hrefs.len().max(1)).max(1);
             let responses = hrefs
@@ -393,11 +425,11 @@ impl Inner {
         })
         .await;
         let responses = match answer {
-            Ok((_, true)) => return Err(status(StatusCode::INSUFFICIENT_STORAGE)),
-            Ok((Ok(responses), false)) => responses,
+            Some((_, true)) => return Err(status(StatusCode::INSUFFICIENT_STORAGE)),
+            Some((Ok(responses), false)) => responses,
             // Too much to build in memory.
-            Ok((Err(_), false)) => return Err(status(StatusCode::INSUFFICIENT_STORAGE)),
-            Err(_) => return Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
+            Some((Err(_), false)) => return Err(status(StatusCode::INSUFFICIENT_STORAGE)),
+            None => return Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
         };
         let mut answer = MultiStatus {
             responses,
@@ -433,9 +465,9 @@ impl Inner {
 /// answer.
 struct Source<'a> {
     inner: &'a Inner,
-    /// The runtime, on which the blocking task that reads the tree waits
-    /// for the descriptions of resources.
-    runtime: tokio::runtime::Handle,
+    /// The runtime, on which the thread that reads the tree
+    /// ([`read_tree`]) waits for the descriptions of resources.
+    runtime: &'a tokio::runtime::Handle,
     /// The kinds of the collections looked up so far.
     parents: Parents,
     /// The request URI, against which references resolve.
@@ -448,7 +480,7 @@ struct Source<'a> {
 impl<'a> Source<'a> {
     fn new(
         inner: &'a Inner,
-        runtime: tokio::runtime::Handle,
+        runtime: &'a tokio::runtime::Handle,
         authority: Option<&str>,
         href: &str,
     ) -> Self {

@@ -753,3 +753,37 @@ mod add_member {
         assert_eq!(resources.len(), 1);
     }
 }
+
+/// The expansion waits on the runtime for descriptions that read files
+/// through the runtime's blocking threads (the types of collections, with
+/// CalDAV): it must not hold one of those threads while it waits, or a
+/// runtime with one blocking thread would never answer.
+#[cfg(feature = "caldav")]
+#[test]
+fn expands_with_one_blocking_thread() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let fx = start_with(FileSystem::with_caldav).await;
+        fx.dav.mkcol(&fx.url("/docs/"), None).await.unwrap();
+        assert_eq!(fx.put("/docs/a.txt", b"a").await, StatusCode::CREATED);
+        fx.link("/docs/", &owner_of(), "a.txt").await;
+        let request = ExpandProperty(vec![ExpandItem::expanding(
+            owner_of(),
+            vec![ExpandItem::new(property::GETCONTENTLENGTH)],
+        )]);
+        let answer = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            fx.dav
+                .expand_property(&fx.url("/docs/"), Some(Depth::One), &request),
+        )
+        .await
+        .expect("the expansion answered")
+        .unwrap();
+        assert_eq!(answer.responses.len(), 2);
+    });
+}
