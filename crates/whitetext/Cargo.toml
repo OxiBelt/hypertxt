@@ -119,6 +119,18 @@ alt-svc = ["whitetext-core/alt-svc", "whitetext-h2?/alt-svc"]
 # Extensions, passed on to `whitetext-core`; see its manifest.
 # WebDAV (RFC 4918) and bindings (RFC 5842): `whitetext::webdav`.
 webdav = ["whitetext-core/webdav", "tokio/fs"]
+# The iCalendar data format (RFC 5545): `whitetext::icalendar`.
+icalendar = ["whitetext-core/icalendar"]
+# Collection synchronization for WebDAV (RFC 6578): `whitetext::webdav_sync`.
+webdav-sync = ["webdav", "whitetext-core/webdav-sync"]
+# Calendaring extensions to WebDAV, CalDAV (RFC 4791): `whitetext::caldav`.
+caldav = ["webdav", "icalendar", "whitetext-core/caldav"]
+# Scheduling extensions to CalDAV (RFC 6638): `whitetext::caldav_scheduling`.
+caldav-scheduling = ["caldav", "whitetext-core/caldav-scheduling"]
+# The vCard data format (RFC 6350, RFC 2426): `whitetext::vcard`.
+vcard = ["whitetext-core/vcard"]
+# vCard extensions to WebDAV, CardDAV (RFC 6352): `whitetext::carddav`.
+carddav = ["webdav", "vcard", "whitetext-core/carddav"]
 # PATCH (RFC 5789): `whitetext::patch`.
 patch = ["whitetext-core/patch"]
 # Early data (RFC 8470): `whitetext::early_data` and, with `h1`,
@@ -157,10 +169,35 @@ connect-udp = ["capsule", "proxy-status", "whitetext-core/connect-udp"]
 # client and server wait for TLS, which IP proxying requires (§4); enables
 # `capsule`.
 connect-ip = ["capsule", "whitetext-core/connect-ip"]
+# Template-driven TCP proxying (CONNECT-TCP,
+# draft-ietf-httpbis-connect-tcp-18): `whitetext::connect_tcp`, and with
+# `h1` TCP tunnels: `Client::connect_tcp` and the `server::TcpProxy`
+# service, which reports outcomes in `Proxy-Status`; enables `capsule` and
+# `proxy-status`.
+connect-tcp = ["capsule", "proxy-status", "whitetext-core/connect-tcp"]
 # Binary Representation of HTTP Messages (RFC 9292): `whitetext::bhttp`,
 # with conversions from and to requests and responses, and with `h1`
 # `Client::send_binary`.
 bhttp = ["whitetext-core/bhttp"]
+# Resumable uploads (draft-ietf-httpbis-resumable-upload-16):
+# `whitetext::resumable_upload`; enables `sf` and `problem-details`. With
+# `h1`, `server::ResumableUploads` keeps upload resources whose URIs come
+# from `getrandom`.
+resumable-upload = [
+    "sf",
+    "problem-details",
+    "whitetext-core/resumable-upload",
+    "dep:getrandom",
+]
+# The `No-Vary-Search` field (draft-ietf-httpbis-no-vary-search-11):
+# `whitetext::no_vary_search`, and `client::MemoryCache` serves stored
+# responses for equivalent URIs; enables `sf` and `cache`.
+no-vary-search = ["sf", "cache", "whitetext-core/no-vary-search"]
+# The 419 (Purpose Declined) status code and the `Sec-Purpose` field
+# (draft-ietf-httpbis-pre-denied-01): `whitetext::pre_denied`, and with `h1`
+# `server::DeclinePurpose` and a client that discards the content of 419
+# responses; enables `sf`.
+pre-denied = ["sf", "whitetext-core/pre-denied"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `whitetext::security`
@@ -179,6 +216,10 @@ basic = ["security", "auth", "dep:zeroize", "whitetext-security/basic"]
 bearer = ["security", "auth", "whitetext-security/bearer"]
 digest-auth = ["security", "auth", "dep:zeroize", "whitetext-security/digest-auth"]
 digest-fields = ["security", "whitetext-security/digest-fields"]
+# `Unencoded-Digest` (draft-ietf-httpbis-unencoded-digest-05) in
+# `whitetext::security::digest_fields`, and `whitetext::integrity`, which adds
+# and checks the integrity fields of bodies.
+unencoded-digest = ["digest-fields", "whitetext-security/unencoded-digest"]
 ece = ["security", "whitetext-security/ece"]
 hoba = ["security", "whitetext-security/hoba"]
 mutual = ["security", "auth", "dep:zeroize", "whitetext-security/mutual"]
@@ -198,7 +239,8 @@ whitetext-ws = { workspace = true, optional = true }
 # `digest-auth`, `mutual`, `scram`).
 zeroize = { version = "1.8", default-features = false, features = ["alloc"], optional = true }
 # Operating-system randomness for the `Sec-WebSocket-Key` nonces and the
-# masking keys of WebSocket clients (RFC 6455 §10.3; `ws`).
+# masking keys of WebSocket clients (RFC 6455 §10.3; `ws`), and for the
+# upload resource URIs of `server::ResumableUploads` (`resumable-upload`).
 getrandom = { version = "0.4", default-features = false, optional = true }
 # The asynchronous runtime of the high-level API: TCP sockets, I/O traits,
 # tasks, channels and timers. The application starts the runtime.
