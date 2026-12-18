@@ -4,6 +4,11 @@
 //! RFC 9530 obsoletes the `Digest` and `Want-Digest` fields of RFC 3230,
 //! which this module does not implement.
 //!
+//! With the `unencoded-digest` feature, the module also has
+//! `Unencoded-Digest` and `Want-Unencoded-Digest`
+//! (draft-ietf-httpbis-unencoded-digest-05): see [Unencoded
+//! digests](#unencoded-digests).
+//!
 //! The integrity fields carry digests of message bytes, one per hash
 //! algorithm, as a Structured Field Dictionary (RFC 9651) of algorithm keys
 //! to Byte Sequences:
@@ -49,6 +54,48 @@
 //! of a trailer field are not known while the content arrives, such a
 //! recipient hashes with every algorithm it supports
 //! ([`DigestHasher::supported_by`]) and verifies when the trailer comes.
+//!
+//! # Unencoded digests
+//!
+//! `Unencoded-Digest` (feature `unencoded-digest`) has the syntax of
+//! `Repr-Digest` and is read with [`DigestField`] and built with
+//! [`Digests`] the same way, but covers the selected representation data
+//! with no content coding applied (draft-ietf-httpbis-unencoded-digest-05
+//! §3): the bytes before `Content-Encoding` was applied, which a recipient
+//! gets back by decoding every coding in order (§5). Without a content
+//! coding it equals `Repr-Digest` ([`is_unencoded`]), and it stays the same
+//! whatever coding a server picks, so a client can check a representation
+//! put together from ranges with different codings (§1, §6).
+//! `Want-Unencoded-Digest` is read and built with [`WantDigest`].
+//!
+//! [`IntegrityField`] names the three integrity fields and their preference
+//! fields and reads them from a header or trailer section. A sender leaves
+//! `Unencoded-Digest` out of an `aes128gcm` message, whose digest would leak
+//! information about the plaintext ([`unencoded_digest_is_sensitive`],
+//! §7). Decoding to verify feeds attacker-controlled data to a decoder: a
+//! recipient can verify `Content-Digest` or `Repr-Digest` first (§7).
+//!
+//! ```
+//! # #[cfg(all(feature = "rustcrypto", feature = "unencoded-digest"))] {
+//! use whitetext_security::crypto::rustcrypto::provider;
+//! use whitetext_security::digest_fields::{Algorithm, DigestHasher, IntegrityField};
+//! use whitetext_core::header::{HeaderMap, HeaderName, HeaderValue};
+//!
+//! // The example of draft §3: "An unexceptional string" and a line feed.
+//! let mut hasher = DigestHasher::new(provider(), &[Algorithm::Sha256])?;
+//! hasher.update(b"An unexceptional string\n");
+//! let value = hasher.finish().to_header_value()?;
+//! assert_eq!(value, "sha-256=:5Bv3NIx05BPnh0jMph6v1RJ5Q7kl9LKMtQxmvc9+Z7Y=:");
+//!
+//! let mut headers = HeaderMap::new();
+//! headers.insert(IntegrityField::Unencoded.name(), value);
+//! headers.insert(HeaderName::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+//! let field = IntegrityField::Unencoded.from_headers(&headers).unwrap()?;
+//! assert!(field.has_supported());
+//! assert!(!whitetext_security::digest_fields::is_unencoded(&headers));
+//! # }
+//! # Ok::<(), Box<dyn core::error::Error>>(())
+//! ```
 //!
 //! # Algorithms
 //!
@@ -115,9 +162,18 @@ mod compute;
 mod field;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "unencoded-digest")]
+mod unencoded;
+#[cfg(all(test, feature = "unencoded-digest"))]
+mod unencoded_tests;
 
 pub use compute::{DigestHasher, Digests, Verified, VerifyError};
 pub use field::{DigestField, FieldError, WantDigest};
+#[cfg(feature = "unencoded-digest")]
+pub use unencoded::{
+    IntegrityField, UNENCODED_DIGEST, WANT_UNENCODED_DIGEST, content_codings, is_unencoded,
+    unencoded_digest_is_sensitive,
+};
 
 /// `content-digest` (RFC 9530 §2).
 pub const CONTENT_DIGEST: HeaderName = HeaderName::from_static("content-digest");

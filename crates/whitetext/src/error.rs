@@ -99,6 +99,18 @@ pub enum ErrorKind {
     /// sent as a request or response.
     #[cfg(feature = "bhttp")]
     BinaryMessage(whitetext_core::bhttp::InvalidMessage),
+    /// A body failed the check of its integrity fields (RFC 9530,
+    /// draft-ietf-httpbis-unencoded-digest-05): a digest does not match,
+    /// or a required field is unusable. The data read so far is not to be
+    /// trusted.
+    #[cfg(feature = "unencoded-digest")]
+    Integrity(crate::integrity::IntegrityError),
+    /// A resumable upload (draft-ietf-httpbis-resumable-upload-16) could
+    /// not be completed by [`Client::upload`].
+    ///
+    /// [`Client::upload`]: crate::client::Client::upload
+    #[cfg(all(feature = "resumable-upload", feature = "h1"))]
+    Upload(crate::client::UploadError),
 }
 
 impl Error {
@@ -238,6 +250,10 @@ impl fmt::Display for Error {
             ErrorKind::TcpStream(error) => write!(f, "CONNECT-TCP stream error: {error}"),
             #[cfg(feature = "bhttp")]
             ErrorKind::BinaryMessage(error) => error.fmt(f),
+            #[cfg(feature = "unencoded-digest")]
+            ErrorKind::Integrity(error) => write!(f, "integrity check failed: {error}"),
+            #[cfg(all(feature = "resumable-upload", feature = "h1"))]
+            ErrorKind::Upload(error) => error.fmt(f),
         }
     }
 }
@@ -268,6 +284,10 @@ impl std::error::Error for Error {
             ErrorKind::TcpStream(error) => Some(error),
             #[cfg(feature = "bhttp")]
             ErrorKind::BinaryMessage(error) => Some(error),
+            #[cfg(feature = "unencoded-digest")]
+            ErrorKind::Integrity(error) => Some(error),
+            #[cfg(all(feature = "resumable-upload", feature = "h1"))]
+            ErrorKind::Upload(error) => Some(error),
             _ => None,
         }
     }
