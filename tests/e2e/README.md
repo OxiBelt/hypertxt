@@ -173,6 +173,88 @@ is the name the clients reach it by (Mutual binds its verifiers to it), and
 status, a newline, the HTTP version, a newline and the body, and exits with
 1 only when no response came or the authenticator refused the response.
 
+## Groupware scenarios
+
+[`groupware.py`](groupware.py) defines the scenarios of CalDAV (RFC 4791)
+with scheduling (RFC 6638), CardDAV (RFC 6352) and collection
+synchronization (RFC 6578). Their third-party peers are the same on every
+suite, so they run in the jobs of the `nginx` suite only, once per
+architecture. The groupware image
+([groupware.Dockerfile](peer/groupware.Dockerfile), the official
+`python` image pinned by digest) holds Radicale 3.9, a CalDAV and CardDAV
+server ([radicale.conf](peer/radicale.conf)), and
+[groupware_client.py](peer/groupware_client.py), a client on python-caldav
+3.7, the `caldav` library; its packages are pinned with their hashes in
+[groupware-requirements.txt](peer/groupware-requirements.txt), compiled
+from [groupware-requirements.in](peer/groupware-requirements.in) with
+pip-tools, and installed from wheels only.
+
+| Client | Server | Protocols | Kinds |
+|---|---|---|---|
+| Python | Radicale | `http1` | `caldav`, `carddav` |
+| Python | whitetext | `http1` | `caldav`, `carddav`, `scheduling` |
+| whitetext | Radicale | `http1` | `caldav`, `carddav` |
+| whitetext | whitetext | `http1`, `h2c` | `caldav`, `carddav`, `scheduling` |
+
+The whitetext server is `whitetext-e2e caldav-server`, a
+`webdav::FileSystem` with every extension on, one per client and
+protocol (reachable as `groupware-<client>-<protocol>` on port 8092, on an
+empty tmpfs): the principal `/principals/alice/` with the calendar home
+`/calendars/alice/` and the address book home `/addressbooks/alice/`, and
+a second calendar user, `mailto:bob@example.com`, with the home
+`/calendars/bob/`; it makes the homes, Inboxes and Outboxes before it
+serves. The whitetext clients are `caldav-client`, `carddav-client` and
+`schedule-client` on `webdav::DavClient`; Radicale asks them for `Basic`
+credentials, the test user of the authentication scenarios. Each client
+runs the steps of its kind (`STEPS` in `groupware.py`) and prints the
+name of each that passed:
+
+- **caldav**: discovery of the principal and calendar home
+  (`DAV:current-user-principal`, `CALDAV:calendar-home-set`),
+  `MKCALENDAR`, `PUT` of a single event, a weekly one with a `VTIMEZONE`
+  and one outside the range, `If-None-Match: *` and `If-Match` conflicts
+  (412), a `calendar-query` with a time range, the same with `expand` (the
+  weekly event's three instances in the range, in UTC), a
+  `calendar-multiget` with a missing member (404), a `free-busy-query`
+  (four busy periods), a conditional `DELETE`, and a `sync-collection`
+  from scratch and from its token, which reports the changed event and
+  the removed one (404).
+- **carddav**: discovery of the address book home
+  (`CARDDAV:addressbook-home-set`), an address book made with an extended
+  `MKCOL` (RFC 5689), `PUT` of two vCards with the same conflicts, an
+  `addressbook-query` on `FN`, an `addressbook-multiget` with a missing
+  member, a conditional `DELETE` and an initial and incremental
+  `sync-collection`. The Python client sends raw requests through the
+  session of the `caldav` library (there is no maintained Python CardDAV
+  client library) and writes and reads the vCards with `vobject`.
+- **scheduling**: the principal's Inbox and Outbox, an event of the
+  principal inviting the second user (a `Schedule-Tag` and
+  `SCHEDULE-STATUS=1.2`), the `REQUEST` in the attendee's Inbox and its
+  copy, the attendee's acceptance with `If-Schedule-Tag-Match` and the
+  same with the old tag (412), the `REPLY` in the organizer's Inbox and
+  its `PARTSTAT` in the organizer's copy, whose schedule tag stays, a busy
+  time `POST` to the Outbox, and the `CANCEL` that the organizer's
+  `DELETE` sends.
+
+Radicale has no scheduling, so its scheduling scenarios are logged as
+`SKIP`. Radicale and the Python client speak HTTP/1.1 only: Radicale's
+default server answers HTTP/1.0 and closes every connection, so it runs on
+cheroot, and its hypercorn server, the only one with h2c, answers 500 to
+`MKCALENDAR` in Radicale 3.9.3. Radicale's delays after a request without
+credentials are off: the whitetext client sends credentials only to
+answer a challenge. The scenarios with whitetext stay pending until
+`whitetext-e2e capabilities` names the extensions they need after its
+protocols: `caldav`, `carddav`, `webdav-sync` and `caldav-scheduling`.
+
+The peer's groupware commands are `caldav-server <capability> <port>
+<root>`, and `caldav-client <capability> <base> <whitetext | radicale>`,
+`carddav-client` with the same arguments and `schedule-client <capability>
+<base>`, which print the name of each step that passed; the third
+argument of the first two says which server's credentials and HTTP
+version to expect. The client script runs as `python
+/opt/whitetext-e2e/groupware_client.py <caldav | carddav | scheduling>
+<base> [<user> <password>]`.
+
 ## Extension scenarios
 
 [`extensions.py`](extensions.py) defines scenarios of HTTP extensions. As
@@ -273,6 +355,11 @@ python3 -B -m unittest discover -s tests/e2e -p 'test_*.py'
 rustup target add x86_64-unknown-linux-musl
 python3 -B tests/e2e/e2e.py run --arch amd64 --suite nginx
 ```
+
+The groupware image installs its Python packages from PyPI while it is
+built; behind a proxy that intercepts TLS, give pip the proxy's CA
+(`PIP_CERT`) in a local copy of the Dockerfile and build the images
+yourself before `run --skip-build`.
 
 `run` builds the images first unless `--skip-build` is given (then build them
 with `build --arch` and `build-peer --suite`). `--arch` must match the host;

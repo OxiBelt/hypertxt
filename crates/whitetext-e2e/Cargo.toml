@@ -28,6 +28,13 @@ whitetext = { path = "../whitetext", default-features = false, features = [
     "ws",
     # The WebDAV scenarios (src/webdav.rs).
     "webdav",
+    # The CalDAV, CardDAV, collection synchronization and scheduling
+    # scenarios (src/groupware.rs, src/caldav.rs, src/carddav.rs,
+    # src/schedule.rs).
+    "webdav-sync",
+    "caldav",
+    "caldav-scheduling",
+    "carddav",
     # The header-field scenarios (src/fields.rs).
     "client-hints",
     "content-disposition",

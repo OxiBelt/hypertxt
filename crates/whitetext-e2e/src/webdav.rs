@@ -72,7 +72,7 @@ impl fmt::Display for Failure {
     }
 }
 
-fn fail(step: &'static str, message: impl fmt::Display) -> Failure {
+pub(crate) fn fail(step: &'static str, message: impl fmt::Display) -> Failure {
     Failure {
         step,
         message: message.to_string(),

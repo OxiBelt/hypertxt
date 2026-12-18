@@ -1,0 +1,12 @@
+# The Python packages of the groupware peer image (groupware.Dockerfile):
+# the python-caldav client library, Radicale with its cheroot server, and
+# vobject and lxml, which the client script uses directly. Update
+# groupware-requirements.txt from this file with pip-tools on Linux with
+# the Python of the image:
+#
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras \
+#     --output-file groupware-requirements.txt groupware-requirements.in
+caldav==3.7.0
+radicale[cheroot]==3.9.3
+vobject==0.9.12
+lxml==6.2.1
