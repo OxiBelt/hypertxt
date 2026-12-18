@@ -108,7 +108,10 @@
 //! adds `whitetext::connect_ip`, proxying IP in HTTP (RFC 9484) without
 //! I/O, since IP proxying requires TLS; `bhttp` adds `whitetext::bhttp`,
 //! binary HTTP messages (RFC 9292) and their conversions from and to
-//! requests and responses, and with `h1` `client::Client::send_binary`.
+//! requests and responses, and with `h1` `client::Client::send_binary`;
+//! `pre-denied` adds `whitetext::pre_denied`, the 419 (Purpose Declined)
+//! status code and the `Sec-Purpose` field
+//! (draft-ietf-httpbis-pre-denied-01).
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography

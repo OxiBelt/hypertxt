@@ -71,6 +71,7 @@
 //! | `connect-ip` | [`connect_ip`] | Proxying IP in HTTP (RFC 9484); enables `capsule` and `uri-template` |
 //! | `connect-udp` | [`connect_udp`] | Proxying UDP in HTTP (RFC 9298); enables `capsule` and `uri-template` |
 //! | `proxy-status` | [`proxy_status`] | The `Proxy-Status` field (RFC 9209, RFC 9532); enables `sf` |
+//! | `pre-denied` | [`pre_denied`] | The 419 (Purpose Declined) status code and `Sec-Purpose` (draft-ietf-httpbis-pre-denied-01); enables `sf` |
 //!
 //! Without a feature, since it needs no more than a status code and a
 //! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers
@@ -183,6 +184,8 @@ pub mod negotiation;
 pub mod origin;
 #[cfg(feature = "patch")]
 pub mod patch;
+#[cfg(feature = "pre-denied")]
+pub mod pre_denied;
 #[cfg(feature = "priority")]
 pub mod priority;
 #[cfg(feature = "problem-details")]

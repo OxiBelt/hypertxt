@@ -121,6 +121,9 @@ connect-udp = ["capsule", "uri-template"]
 connect-ip = ["capsule", "uri-template"]
 # Binary Representation of HTTP Messages (RFC 9292): `whitetext_core::bhttp`.
 bhttp = []
+# The 419 (Purpose Declined) status code (draft-ietf-httpbis-pre-denied-01)
+# and the `Sec-Purpose` field it answers: `whitetext_core::pre_denied`.
+pre-denied = ["sf"]
 
 [[test]]
 name = "sf_suite"
