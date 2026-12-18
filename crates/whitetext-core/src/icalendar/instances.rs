@@ -432,6 +432,7 @@ pub fn expand(
 }
 
 /// An expansion as [`expand_metered`] returns it.
+#[cfg_attr(not(feature = "caldav"), allow(dead_code))]
 pub(crate) struct Metered {
     pub(crate) result: Result<Expansion, InstanceError>,
     /// The steps spent, also on failure, so that a caller can share one
