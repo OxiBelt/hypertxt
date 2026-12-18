@@ -49,7 +49,11 @@
 //!   redirects, negotiation and caching ([`semantics`]);
 //! - `auth-client <protocol> <scheme> <url> <secret>` and
 //!   `auth-server <protocol> <port> <host>`: HTTP authentication
-//!   ([`auth`]).
+//!   ([`auth`]);
+//! - `drafts-client <protocol> <base> <all | upload>` and
+//!   `drafts-server <protocol> <port>`: resumable uploads,
+//!   `Unencoded-Digest`, `No-Vary-Search` and 419 (Purpose Declined)
+//!   ([`drafts`]).
 //!
 //! `capabilities` also names the extensions of [`FEATURES`] after the
 //! protocols, which the harness runs over each of them.
@@ -64,6 +68,7 @@
 mod auth;
 mod caldav;
 mod carddav;
+mod drafts;
 mod fields;
 mod groupware;
 mod hints;
@@ -131,7 +136,9 @@ const USAGE: &str = "usage: whitetext-e2e <capabilities | version | \
                      semantics-client <protocol> <base> | \
                      semantics-server <protocol> <port> | \
                      auth-client <protocol> <scheme> <url> <secret> | \
-                     auth-server <protocol> <port> <host>>";
+                     auth-server <protocol> <port> <host> | \
+                     drafts-client <protocol> <base> <all | upload> | \
+                     drafts-server <protocol> <port>>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -278,6 +285,16 @@ fn main() -> ExitCode {
         ["auth-server", protocol, port, host] => {
             match check_protocol(protocol).and_then(|()| parse_port(port)) {
                 Ok(port) => runtime(report(auth::server(protocol, port, host))),
+                Err(code) => code,
+            }
+        }
+        ["drafts-client", protocol, base, set] => match check_proxy_protocol(protocol) {
+            Ok(()) => runtime(report(drafts::client(*protocol == H2C, base, set))),
+            Err(code) => code,
+        },
+        ["drafts-server", protocol, port] => {
+            match check_proxy_protocol(protocol).and_then(|()| parse_port(port)) {
+                Ok(port) => runtime(report(drafts::server(*protocol == H2C, port))),
                 Err(code) => code,
             }
         }

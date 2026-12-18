@@ -22,10 +22,12 @@ redirects, negotiation, HTTP/1.0 and the client cache) run after them;
 (`security.py`) follow, and the groupware scenarios (`groupware.py`:
 CalDAV, CardDAV, collection synchronization and scheduling against
 Radicale and a Python client) run last, in the jobs of one suite.
-Scenarios of HTTP extensions (WebDAV and Early Hints) run the same way as the plain ones, for the HTTP protocols
-whitetext has; `extensions.py` defines their requests and checks. The
+Scenarios of HTTP extensions (WebDAV and Early Hints) run the same way
+as the plain ones, for the HTTP protocols whitetext has; `extensions.py` defines their requests and checks. The
 proxy and tunnel scenarios (Forwarded, Proxy-Status, CDN-Loop, well-known
-URIs, UDP proxying, binary HTTP) are `proxy.py`'s.
+URIs, UDP proxying, binary HTTP) are `proxy.py`'s. The scenarios of
+Internet-Drafts (resumable uploads, 419, `Unencoded-Digest`,
+`No-Vary-Search`) are `drafts.py`'s and run after the authentication ones.
 
 The WebSocket protocols have no server among the peers: the suite's server
 is a proxy to a `whitetext-e2e` server, so their curl scenario through the
@@ -55,6 +57,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import drafts
 import extensions
 import groupware
 import proxy
@@ -970,6 +973,10 @@ def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None)
             failures += security.run(
                 current, suite_name, suite.ports, capabilities, PROTOCOLS,
                 whitetext_image(arch), log,
+            )
+            failures += drafts.run(
+                current, suite_name, suite.ports, capabilities, PROTOCOLS,
+                whitetext_image(arch), CLIENT_IMAGE, log,
             )
             failures += groupware.run(
                 current, suite_name, suite.ports, capabilities, PROTOCOLS,

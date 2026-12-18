@@ -173,6 +173,25 @@ connect-ip = ["capsule", "whitetext-core/connect-ip"]
 # with conversions from and to requests and responses, and with `h1`
 # `Client::send_binary`.
 bhttp = ["whitetext-core/bhttp"]
+# Resumable uploads (draft-ietf-httpbis-resumable-upload-16):
+# `whitetext::resumable_upload`; enables `sf` and `problem-details`. With
+# `h1`, `server::ResumableUploads` keeps upload resources whose URIs come
+# from `getrandom`.
+resumable-upload = [
+    "sf",
+    "problem-details",
+    "whitetext-core/resumable-upload",
+    "dep:getrandom",
+]
+# The `No-Vary-Search` field (draft-ietf-httpbis-no-vary-search-11):
+# `whitetext::no_vary_search`, and `client::MemoryCache` serves stored
+# responses for equivalent URIs; enables `sf` and `cache`.
+no-vary-search = ["sf", "cache", "whitetext-core/no-vary-search"]
+# The 419 (Purpose Declined) status code and the `Sec-Purpose` field
+# (draft-ietf-httpbis-pre-denied-01): `whitetext::pre_denied`, and with `h1`
+# `server::DeclinePurpose` and a client that discards the content of 419
+# responses; enables `sf`.
+pre-denied = ["sf", "whitetext-core/pre-denied"]
 
 # HTTP security mechanisms (authentication schemes, message signatures,
 # digests, encrypted content coding): `whitetext::security`
@@ -191,6 +210,10 @@ basic = ["security", "auth", "dep:zeroize", "whitetext-security/basic"]
 bearer = ["security", "auth", "whitetext-security/bearer"]
 digest-auth = ["security", "auth", "dep:zeroize", "whitetext-security/digest-auth"]
 digest-fields = ["security", "whitetext-security/digest-fields"]
+# `Unencoded-Digest` (draft-ietf-httpbis-unencoded-digest-05) in
+# `whitetext::security::digest_fields`, and `whitetext::integrity`, which adds
+# and checks the integrity fields of bodies.
+unencoded-digest = ["digest-fields", "whitetext-security/unencoded-digest"]
 ece = ["security", "whitetext-security/ece"]
 hoba = ["security", "whitetext-security/hoba"]
 mutual = ["security", "auth", "dep:zeroize", "whitetext-security/mutual"]
@@ -210,7 +233,8 @@ whitetext-ws = { workspace = true, optional = true }
 # `digest-auth`, `mutual`, `scram`).
 zeroize = { version = "1.8", default-features = false, features = ["alloc"], optional = true }
 # Operating-system randomness for the `Sec-WebSocket-Key` nonces and the
-# masking keys of WebSocket clients (RFC 6455 §10.3; `ws`).
+# masking keys of WebSocket clients (RFC 6455 §10.3; `ws`), and for the
+# upload resource URIs of `server::ResumableUploads` (`resumable-upload`).
 getrandom = { version = "0.4", default-features = false, optional = true }
 # The asynchronous runtime of the high-level API: TCP sockets, I/O traits,
 # tasks, channels and timers. The application starts the runtime.
