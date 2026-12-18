@@ -27,7 +27,9 @@
 //!   (RFC 7616) with `MD5`, `SHA-256` and `SHA-512-256`, for clients and
 //!   servers, with `Authentication-Info` and stateless nonces;
 //! - `digest_fields` (feature `digest-fields`): `Content-Digest`,
-//!   `Repr-Digest` and their `Want-*` fields (RFC 9530);
+//!   `Repr-Digest` and their `Want-*` fields (RFC 9530), and with the
+//!   `unencoded-digest` feature `Unencoded-Digest` and
+//!   `Want-Unencoded-Digest` (draft-ietf-httpbis-unencoded-digest-05);
 //! - `ece` (feature `ece`): the `aes128gcm` encrypted content coding (RFC
 //!   8188);
 //! - `hoba` (feature `hoba`): HTTP Origin-Bound Authentication (RFC

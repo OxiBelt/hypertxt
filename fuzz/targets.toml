@@ -319,3 +319,11 @@ sources = ["crates/whitetext-core/src/connect_ip/capsules.rs", "crates/whitetext
 [targets.bhttp_message]
 topic = "proxy"
 sources = ["crates/whitetext-core/src/bhttp/**", "crates/whitetext-core/src/capsule/varint.rs", "crates/whitetext-core/src/header/**", "crates/whitetext-core/src/field.rs", "crates/whitetext-core/src/uri.rs"]
+
+[targets.draft_fields]
+topic = "drafts"
+sources = ["crates/whitetext-core/src/pre_denied/**", "crates/whitetext-core/src/no_vary_search/**", "crates/whitetext-core/src/resumable_upload/fields.rs", "crates/whitetext-core/src/resumable_upload/limits.rs", "crates/whitetext-security/src/digest_fields/unencoded.rs", "crates/whitetext-core/src/sf/**", "crates/whitetext-core/src/uri/**", "crates/whitetext-core/src/field.rs"]
+
+[targets.upload_state]
+topic = "drafts"
+sources = ["crates/whitetext-core/src/resumable_upload/**", "crates/whitetext-core/src/sf/**", "crates/whitetext-core/src/syntax.rs", "crates/whitetext-core/src/problem_details.rs"]
