@@ -566,7 +566,8 @@ impl Driver {
             if let Some(error) = exchange.failed.take() {
                 // The request body failed: the server must not take the
                 // request as complete. A complete response still stands.
-                let _ = self.conn.reset_stream(id, ErrorCode::CANCEL);
+                let code = http2::reset_code(&error, ErrorCode::CANCEL);
+                let _ = self.conn.reset_stream(id, code);
                 exchange.body = None;
                 exchange.pump = None;
                 if !complete {
