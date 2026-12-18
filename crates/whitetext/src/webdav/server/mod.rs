@@ -89,9 +89,11 @@ const ALLOW: &str =
 /// `LOCK` that arrives meanwhile is granted on what the write leaves.
 /// With them, `LOCK` and the writes that hold the others up (below)
 /// check and grant locks in turn, so a lock granted while such a write
-/// waits holds for it. As clients expect, an `If` state token of an
-/// unmapped path inside a depth infinity lock matches that lock, though
-/// RFC 4918 §10.4.4 gives unmapped paths no state.
+/// waits holds for it; a `LOCK` refresh then waits, as other writes do,
+/// for a `COPY`, `MOVE` or `DELETE` in progress. As clients expect, an
+/// `If` state token of an unmapped path inside a depth infinity lock
+/// matches that lock, though RFC 4918 §10.4.4 gives unmapped paths no
+/// state.
 ///
 /// The server does not authenticate: an application that needs it wraps
 /// the service and checks requests before passing them on. Without
@@ -105,8 +107,7 @@ const ALLOW: &str =
 /// collection meanwhile leaves no file behind. Where the target is on
 /// another file system than the root, or the staging directory cannot
 /// be made (a read-only root), the file is written next to it instead.
-/// A `LOCK` refresh waits, as other writes do, for a `COPY`, `MOVE` or
-/// `DELETE` in progress. Files a stopped server left in the staging
+/// Files a stopped server left in the staging
 /// directory are removed after a day by the next one.
 ///
 /// The server checks for symbolic links before it opens, renames or

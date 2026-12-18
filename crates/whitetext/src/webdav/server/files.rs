@@ -250,15 +250,17 @@ impl Inner {
             Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
                 // The target is on another file system than the staging
                 // directory: copied next to it first.
+                // Removed if the copy fails or the request is dropped.
                 let copy = temporary_name(&target);
+                let mut left = Temporary(Some(copy.clone()));
                 let copied = async {
                     tokio::fs::copy(file, &copy).await?;
                     tokio::fs::File::open(&copy).await?.sync_all().await?;
                     tokio::fs::rename(&copy, &target).await
                 }
                 .await;
-                if copied.is_err() {
-                    let _ = tokio::fs::remove_file(&copy).await;
+                if copied.is_ok() {
+                    left.0 = None;
                 }
                 copied.map(|()| Committed::Copied).map_err(io_error)
             }
@@ -299,10 +301,15 @@ impl Inner {
             let made = match tokio::fs::create_dir(&dir).await {
                 Ok(()) => true,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => true,
-                Err(_) => {
-                    // A read-only root, say: not tried again for each
-                    // write.
-                    self.staging_unusable.store(true, Ordering::Relaxed);
+                Err(error) => {
+                    // A root the server may not write: not tried again
+                    // for each write. Other errors may pass.
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                    ) {
+                        self.staging_unusable.store(true, Ordering::Relaxed);
+                    }
                     false
                 }
             };
