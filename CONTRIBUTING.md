@@ -130,6 +130,7 @@ cargo clippy -p whitetext --all-targets --no-default-features --features h1,cdn-
 cargo clippy -p whitetext --all-targets --no-default-features --features h1,well-known --locked -- -D warnings
 cargo clippy -p whitetext --all-targets --no-default-features --features h1,capsule --locked -- -D warnings
 cargo clippy -p whitetext --all-targets --no-default-features --features h1,connect-udp --locked -- -D warnings
+cargo clippy -p whitetext --all-targets --no-default-features --features h1,connect-tcp --locked -- -D warnings
 cargo clippy -p whitetext --all-targets --no-default-features --features h1,connect-ip --locked -- -D warnings
 cargo clippy -p whitetext --all-targets --no-default-features --features h1,bhttp --locked -- -D warnings
 cargo clippy -p whitetext --all-targets --no-default-features --features h1,webdav --locked -- -D warnings

@@ -88,6 +88,13 @@ pub enum ErrorKind {
     /// sent, or it arrived and the tunnel must be aborted.
     #[cfg(feature = "connect-udp")]
     Datagram(whitetext_core::connect_udp::DatagramError),
+    /// A CONNECT-TCP data stream ended abruptly or is invalid
+    /// (draft-ietf-httpbis-connect-tcp-18 §3.5, §3.5.1): it ended without
+    /// `FINAL_DATA` or inside a capsule, or carried TCP payload after
+    /// `FINAL_DATA`. The TCP payload may be cut short; an endpoint passes
+    /// this on as a TCP RST.
+    #[cfg(feature = "connect-tcp")]
+    TcpStream(whitetext_core::connect_tcp::StreamError),
     /// A binary HTTP message (RFC 9292) cannot be encoded, or cannot be
     /// sent as a request or response.
     #[cfg(feature = "bhttp")]
@@ -190,6 +197,13 @@ impl From<whitetext_core::connect_udp::DatagramError> for Error {
     }
 }
 
+#[cfg(feature = "connect-tcp")]
+impl From<whitetext_core::connect_tcp::StreamError> for Error {
+    fn from(error: whitetext_core::connect_tcp::StreamError) -> Self {
+        Self::new(ErrorKind::TcpStream(error))
+    }
+}
+
 #[cfg(feature = "bhttp")]
 impl From<whitetext_core::bhttp::InvalidMessage> for Error {
     fn from(error: whitetext_core::bhttp::InvalidMessage) -> Self {
@@ -232,6 +246,8 @@ impl fmt::Display for Error {
             ErrorKind::TunnelRefused(head) => write!(f, "tunnel refused with {}", head.status),
             #[cfg(feature = "connect-udp")]
             ErrorKind::Datagram(error) => error.fmt(f),
+            #[cfg(feature = "connect-tcp")]
+            ErrorKind::TcpStream(error) => write!(f, "CONNECT-TCP stream error: {error}"),
             #[cfg(feature = "bhttp")]
             ErrorKind::BinaryMessage(error) => error.fmt(f),
             #[cfg(feature = "unencoded-digest")]
@@ -264,6 +280,8 @@ impl std::error::Error for Error {
             ErrorKind::Capsule(error) => Some(error),
             #[cfg(feature = "connect-udp")]
             ErrorKind::Datagram(error) => Some(error),
+            #[cfg(feature = "connect-tcp")]
+            ErrorKind::TcpStream(error) => Some(error),
             #[cfg(feature = "bhttp")]
             ErrorKind::BinaryMessage(error) => Some(error),
             #[cfg(feature = "unencoded-digest")]
