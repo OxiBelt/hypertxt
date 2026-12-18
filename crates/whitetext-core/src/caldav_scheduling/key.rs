@@ -103,7 +103,8 @@ impl InstanceKey {
 pub(super) type Key = Option<InstanceKey>;
 
 /// The time zones of a calendar, its `VTIMEZONE`s read once, charged
-/// their bytes first (as steps and as memory). Each is read on its own:
+/// their bytes first as steps, and each the memory that it holds (a
+/// bound before it is read, the rest given back). Each is read on its own:
 /// one that cannot be read (or a `TZID` that two of them define) leaves
 /// only its `TZID` unresolved ([`InstanceKey::Unresolved`]).
 #[derive(Debug, Default)]
@@ -125,24 +126,44 @@ impl Zones {
         if bytes == 0 {
             return Ok(Self::default());
         }
-        budget.charge(bytes, bytes)?;
+        budget.charge(bytes, 0)?;
         // Each zone by its own `VTIMEZONE`: one that cannot be read, or a
         // `TZID` that two define, leaves that `TZID` unresolved, not the
-        // others.
+        // others. Each is charged a bound of its memory before it is
+        // read, and what it holds once read.
         let mut found: BTreeMap<String, Option<TimeZone>> = BTreeMap::new();
         for component in calendar.components_named("VTIMEZONE") {
+            let bound = zone_bound(component, budget)?;
+            charge_bytes(budget, bound)?;
             let (tzid, zone) = match TimeZone::from_component(component) {
                 Ok(zone) => (String::from(zone.tzid()), Some(zone)),
                 Err(_) => match component.property("TZID") {
                     Some(tzid) => (unescape_text(&tzid.value), None),
-                    None => continue,
+                    None => {
+                        release(budget, bound);
+                        continue;
+                    }
                 },
             };
+            let held = zone
+                .as_ref()
+                .map_or(0, TimeZone::memory)
+                .saturating_add(tzid.len().saturating_add(ALLOCATION).saturating_mul(2))
+                .saturating_add(ZONE_ENTRY);
+            if held > bound {
+                charge_bytes(budget, held - bound)?;
+            } else {
+                release(budget, bound - held);
+            }
             match found.entry(tzid) {
                 Entry::Vacant(entry) => {
                     entry.insert(zone);
                 }
-                Entry::Occupied(mut entry) => *entry.get_mut() = None,
+                // Dropped: what it held is given back.
+                Entry::Occupied(mut entry) => {
+                    *entry.get_mut() = None;
+                    release(budget, held);
+                }
             }
         }
         let mut zones = Timezones::new();
@@ -166,6 +187,37 @@ impl Zones {
             limit,
         }
     }
+}
+
+/// About the memory of a zone in [`Zones`] besides what it holds: the
+/// zone and the entries of the maps that hold it while it is read and
+/// after.
+const ZONE_ENTRY: usize = size_of::<Option<TimeZone>>() + 2 * ENTRY;
+
+/// A bound of the memory that reading `component`, a `VTIMEZONE`, makes
+/// ([`TimeZone::memory`] and [`ZONE_ENTRY`]): its text thrice (its
+/// `TZID`, names and onsets), each observance with its rule and lookup,
+/// and the onsets of a rule with a `COUNT`, up to
+/// [`TimeZone::MAX_LISTED_ONSETS`]. Its subcomponents are walked,
+/// charged.
+fn zone_bound(component: &Component, budget: &mut EvalBudget) -> Result<usize, SchedulingError> {
+    const OBSERVANCE: usize = size_of::<crate::icalendar::tz::Observance>() + 16 * ALLOCATION + 64;
+    charge(budget, component.components.len())?;
+    let mut bound = text_size(component)
+        .saturating_mul(3)
+        .saturating_add(ZONE_ENTRY + 8 * ALLOCATION);
+    let mut counted = false;
+    for child in &component.components {
+        charge(budget, child.properties.len())?;
+        bound = bound.saturating_add(OBSERVANCE);
+        counted |= child
+            .properties_named("RRULE")
+            .any(|p| p.value.to_ascii_uppercase().contains("COUNT"));
+    }
+    if counted {
+        bound = bound.saturating_add(TimeZone::MAX_LISTED_ONSETS * size_of::<(i64, usize)>());
+    }
+    Ok(bound)
 }
 
 /// Reads values into [`InstanceKey`]s, the conversions of zones metered.
@@ -210,6 +262,21 @@ impl Reader<'_> {
     /// `None` when it cannot be read.
     pub(super) fn key_of(&mut self, property: &Property) -> Result<Key, SchedulingError> {
         match property.date_or_date_time() {
+            Ok(value) => self.key(&value).map(Some),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// The key of `id`, the `RECURRENCE-ID` of an override of a master
+    /// that starts on a date when `dated`: a date-time names then the
+    /// instance of its day (as written), as an expansion matches it
+    /// ([`instances`](crate::icalendar::instances)), for the clients that
+    /// write one there; `None` when it cannot be read.
+    pub(super) fn id_key(&mut self, id: &Property, dated: bool) -> Result<Key, SchedulingError> {
+        match id.date_or_date_time() {
+            Ok(value @ DateOrDateTime::DateTime(_)) if dated => {
+                Ok(Some(InstanceKey::Day(value.date().days())))
+            }
             Ok(value) => self.key(&value).map(Some),
             Err(_) => Ok(None),
         }
@@ -417,15 +484,19 @@ pub(super) fn rdate_keys(
 /// [`Object::index`](super::object::Object::index) checks them: a
 /// component with more than one `RECURRENCE-ID`, or one that cannot be
 /// read, is refused with `CALDAV:valid-calendar-data`; two components
-/// that name one instance (in whatever form), or values of different
-/// forms ([`check_forms`]), with `CALDAV:valid-calendar-object-resource`.
-/// The walks and the `RECURRENCE-ID`s read are charged first, and the
-/// memory of the entries.
+/// that name one instance (in whatever form), or, when `check`, values
+/// of different forms ([`check_forms`]), with
+/// `CALDAV:valid-calendar-object-resource`. A date-time `RECURRENCE-ID`
+/// of a master that starts on a date names the instance of its day
+/// ([`Reader::id_key`]). The walks and the `RECURRENCE-ID`s read are
+/// charged first, and the memory of the entries.
 pub(super) fn keyed<'c>(
     calendar: &'c Component,
     zones: &Zones,
+    check: bool,
     budget: &mut EvalBudget,
 ) -> Result<Vec<(usize, &'c Component, Key)>, SchedulingError> {
+    let dated = dated(calendar, budget)?;
     let components = calendar
         .components
         .iter()
@@ -451,7 +522,7 @@ pub(super) fn keyed<'c>(
         let mut ids = component.properties_named("RECURRENCE-ID");
         let key = match (ids.next(), ids.next()) {
             (None, _) => None,
-            (Some(id), None) => match reader.key_of(id)? {
+            (Some(id), None) => match reader.id_key(id, dated)? {
                 Some(key) => Some(key),
                 None => {
                     refused = Some(VALID_CALENDAR_DATA);
@@ -473,8 +544,33 @@ pub(super) fn keyed<'c>(
     if let Some(name) = refused {
         return Err(SchedulingError::Precondition(name));
     }
-    check_forms(out.iter().map(|e| (e.1, e.2)), budget)?;
+    if check {
+        check_forms(out.iter().map(|e| (e.1, e.2)), budget)?;
+    }
     Ok(out)
+}
+
+/// Whether the master of `calendar` (its first component without a
+/// `RECURRENCE-ID`) starts on a date: its `DTSTART` (or `DUE`, without
+/// one) is a `DATE`. Its properties are walked, charged.
+pub(super) fn dated(
+    calendar: &Component,
+    budget: &mut EvalBudget,
+) -> Result<bool, SchedulingError> {
+    charge(budget, calendar.components.len())?;
+    let master = calendar
+        .components
+        .iter()
+        .filter(|c| c.name != "VTIMEZONE")
+        .find(|c| c.property("RECURRENCE-ID").is_none());
+    let Some(master) = master else {
+        return Ok(false);
+    };
+    charge(budget, master.properties.len().saturating_mul(3))?;
+    let start = master
+        .property("DTSTART")
+        .or_else(|| master.property("DUE"));
+    Ok(start.is_some_and(|p| matches!(p.date_or_date_time(), Ok(DateOrDateTime::Date(_)))))
 }
 
 /// Refuses with `CALDAV:valid-calendar-object-resource` the components
@@ -517,13 +613,15 @@ pub(super) fn check_forms<'c>(
 }
 
 /// The components other than `VTIMEZONE` of `calendar`, by recurrence
-/// key, refused as [`keyed`] refuses them, and charged as it says.
+/// key, refused as [`keyed`] refuses them (the forms when `check`), and
+/// charged as it says.
 pub(super) fn by_key<'c>(
     calendar: &'c Component,
     zones: &Zones,
+    check: bool,
     budget: &mut EvalBudget,
 ) -> Result<BTreeMap<Key, &'c Component>, SchedulingError> {
-    Ok(keyed(calendar, zones, budget)?
+    Ok(keyed(calendar, zones, check, budget)?
         .into_iter()
         .map(|(_, component, key)| (key, component))
         .collect())

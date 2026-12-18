@@ -458,6 +458,45 @@ impl TimeZone {
         &self.observances
     }
 
+    /// About the bytes of memory that the zone holds besides itself: its
+    /// `TZID`, its observances (their rules, onsets and names) and what
+    /// its lookups are prepared from, as callers that bound memory charge
+    /// it.
+    pub(crate) fn memory(&self) -> usize {
+        const ALLOCATION: usize = 4 * size_of::<usize>();
+        let observances: usize = self
+            .observances
+            .iter()
+            .map(|o| {
+                let rule = o.rule.as_ref().map_or(0, |r| {
+                    9 * ALLOCATION
+                        + size_of_val(r.by_second.as_slice())
+                        + size_of_val(r.by_minute.as_slice())
+                        + size_of_val(r.by_hour.as_slice())
+                        + size_of_val(r.by_day.as_slice())
+                        + size_of_val(r.by_month_day.as_slice())
+                        + size_of_val(r.by_year_day.as_slice())
+                        + size_of_val(r.by_week_no.as_slice())
+                        + size_of_val(r.by_month.as_slice())
+                        + size_of_val(r.by_set_pos.as_slice())
+                });
+                let names: usize = o
+                    .names
+                    .iter()
+                    .map(|n| n.capacity() + size_of::<String>() + ALLOCATION)
+                    .sum();
+                rule + names + o.dates.capacity() * size_of::<LocalDateTime>() + 2 * ALLOCATION
+            })
+            .sum();
+        self.tzid.capacity()
+            + self.observances.capacity() * size_of::<Observance>()
+            + observances
+            + self.listed.capacity() * size_of::<(i64, usize)>()
+            + self.ruled.capacity() * size_of::<Ruled>()
+            + self.offsets.capacity() * size_of::<i32>()
+            + 5 * ALLOCATION
+    }
+
     /// Computes the rule onsets of `year`, unless done. More than
     /// [`MAX_YEAR_ONSETS`](Self::MAX_YEAR_ONSETS) onsets of one
     /// observance fail as the budget does, and nothing is kept.

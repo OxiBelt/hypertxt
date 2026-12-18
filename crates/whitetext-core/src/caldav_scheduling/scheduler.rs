@@ -323,6 +323,12 @@ impl<'a> Scheduler<'a> {
         let new_object = Object::index(new, &self.limits, budget)?;
         let old_role = old_object.as_ref().and_then(|o| o.classify(self.owner));
         let new_role = new_object.classify(self.owner);
+        // Only a scheduling object that the change brings is refused for
+        // the forms of its RECURRENCE-IDs: the stored one stays as it
+        // was accepted, and others are no matter of scheduling.
+        if new_role.is_some() {
+            new_object.check_forms(budget)?;
+        }
         let new_index = Some(&new_object);
         let mut messages = Vec::new();
         let stored = match (&old_role, &new_role) {

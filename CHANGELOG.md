@@ -30,33 +30,46 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `SCHEDULE-STATUS` per delivery (a client's dropped), and the revision
   that an attendee not sent a `REQUEST` holds kept in a server-owned
   `X-WHITETEXT-SENT-SEQUENCE` parameter (`SENT_SEQUENCE`) that their
-  replies are ordered against; an attendee's
+  replies are ordered against (none for an attendee that the change
+  sends a `REQUEST`, delivered or not, or whose last delivery failed, so
+  that their replies to times that the organizer's copy no longer has
+  are ignored; such an attendee, and every attendee while an override
+  has `RANGE=THISANDFUTURE`, gets a `REQUEST` rather than a `CANCEL` of
+  instances); an attendee's
   `REPLY`s for `PARTSTAT` changes (with the overrides whose status
   differs from a changed master's), added `EXDATE`s (only for instances,
-  each counted once) and removal (`Schedule-Reply: F` honoured), with a
-  change of `ORGANIZER` (whatever its `SCHEDULE-AGENT`) and new overrides
-  of no instance refused, and the stored `SEQUENCE` and `DTSTAMP` kept
-  over the client's (so a `PUT` answers with no strong `ETag`); and the
+  each counted once), overrides that the client removes (the master's
+  status replied for their instance and the override stored back with
+  it, or the instance declined without a master) and removal
+  (`Schedule-Reply: F` honoured), with a change of `ORGANIZER` (whatever
+  its `SCHEDULE-AGENT`), new overrides of no instance, an override given
+  a `RANGE` and an `EXDATE` over one with a `RANGE` refused, and the
+  stored `SEQUENCE`, `DTSTAMP` and `RANGE` kept over the client's (so a
+  `PUT` answers with no strong `ETag`); and the
   processing of `REQUEST`, `CANCEL` and `REPLY` messages into the owner's
   copy, ordered by `SEQUENCE` and `DTSTAMP` (RFC 5546 §2.1.5), keeping
   the attendee's alarms, `TRANSP` and status, raising the copy's
   `SEQUENCE` to a `CANCEL`'s, making overrides from replies only for
   instances of the master, and forwarding replies to the other attendees
-  without a new schedule tag. Instances are keyed, in every copy, by
+  without a new schedule tag (a reply's component whose times are not
+  those of the copy's instance ignored). Instances are keyed, in every copy, by
   what names them as RFC 5545 §3.8.4.4 has it (a `DATE` by its day, a
   floating time by its reading, one in UTC or with a `TZID` by its
-  instant), whatever form each `RECURRENCE-ID`, `EXDATE` or `RDATE`
-  value is written in, so that copies converge; two components naming
-  one instance, and `RECURRENCE-ID`s not of the master's form (date,
-  floating or fixed, RFC 5545 §3.8.4.4), are refused, in `put`,
-  `deliver`, `attendee_change_allowed` and `merge_attendee_changes`
-  alike, so that every object accepted or changed can be expanded; each
-  `VTIMEZONE` is read on its own, one that cannot be read leaving only
-  its `TZID` unresolved; values are checked against the master by
-  expanding its rules in a window around each value, its `RDATE`s read
-  once. `FreeBusyRequest`
-  validates a busy time `POST` to an Outbox (RFC 5546 §3.3.2), each
-  attendee once, and answers each recipient from `caldav::FreeBusy`,
+  instant, a date-time `RECURRENCE-ID` of a master that starts on a date
+  by its day, as expansions match it), whatever form each
+  `RECURRENCE-ID`, `EXDATE` or `RDATE` value is written in, so that
+  copies converge; two components naming one instance are refused, and
+  so are `RECURRENCE-ID`s not of the master's form (floating or fixed,
+  RFC 5545 §3.8.4.4) in a new scheduling object (`put`, `classify`,
+  `attendee_change_allowed`, `merge_attendee_changes`) or a message
+  (`deliver`), not in a stored one or another object, so that every
+  object accepted or changed can be expanded; each `VTIMEZONE` is read
+  on its own, one that cannot be read leaving only its `TZID`
+  unresolved, and charged the memory that its zone holds; values are
+  checked against the master by expanding its rules in a window around
+  each value, its `RDATE`s read once. `FreeBusyRequest` validates a
+  busy time `POST` to an Outbox (RFC 5546 §3.3.2), each attendee once,
+  and answers each recipient from `caldav::FreeBusy`,
   leaving out transparent calendars, in a `ScheduleResponse` that is also
   parsed. Objects are bounded by `Limits` (1000 attendees per component,
   1000 components and 100 instances cancelled or declined per change by

@@ -10,9 +10,9 @@ use alloc::vec::Vec;
 use super::condition::ALLOWED_ATTENDEE_SCHEDULING_OBJECT_CHANGE;
 use super::instance::{id_property, instances_of};
 use super::itip::{
-    ALLOCATION, COMPONENT_OVERHEAD, Canonical, Ignore, PROPERTY_OVERHEAD, Times, charge,
-    charge_bytes, message_calendar, message_calendar_size, property_memory, property_size, release,
-    set_property, size, utc_text,
+    ALLOCATION, COMPONENT_OVERHEAD, Canonical, Ignore, PARAMETER_OVERHEAD, PROPERTY_OVERHEAD,
+    Times, VALUE_OVERHEAD, charge, charge_bytes, message_calendar, message_calendar_size,
+    property_memory, property_size, release, set_property, size, utc_text,
 };
 use super::key::{
     ENTRY, InstanceKey, Key, KeySet, Zones, by_key, instance_keys, keyed, start, values,
@@ -23,16 +23,20 @@ use super::param::{
     ItipMethod, ItipStatus, SCHEDULE_FORCE_SEND, ScheduleForceSend, partstat, remove_parameter,
     set_parameter, set_schedule_status, strip_schedule_parameters,
 };
+use super::retract::taken_back;
 use super::scheduler::{Resolver, Scheduler, SchedulingError, SchedulingMessage};
 use crate::caldav::EvalBudget;
-use crate::icalendar::{Component, Property};
+use crate::icalendar::{Component, Parameter, Property};
 
 /// The `SEQUENCE` and `DTSTAMP` that a component of an attendee's change
-/// keeps of the stored copy ([`stamps`]).
+/// keeps of the stored copy, and the `RANGE` of an override's
+/// `RECURRENCE-ID` ([`stamps`]).
 #[derive(Clone, Copy)]
 struct Stamp<'o> {
     sequence: Option<&'o Property>,
     dtstamp: Option<&'o Property>,
+    /// The `RANGE` of the override's `RECURRENCE-ID`, the organizer's.
+    range: Option<&'o Parameter>,
 }
 
 /// Processes the change of an attendee's object from `old` to `new`
@@ -66,12 +70,15 @@ pub(super) fn change(
             }
         }
     }
-    let reply = replies(s, old, new, &stamps, forced, schedule_reply, budget)?;
+    let (reply, restored) = replies(s, old, new, &stamps, forced, schedule_reply, budget)?;
     let mut stored = match new {
         Some(new) => {
             charge_bytes(budget, size(new.calendar))?;
             let mut stored = new.calendar.clone();
             keep_stamps(&mut stored, new, &stamps, budget)?;
+            // The overrides removed that the master generates again, as
+            // the organizer's copy holds them ([`taken_back`]).
+            stored.components.extend(restored);
             for component in &mut stored.components {
                 for property in &mut component.properties {
                     remove_parameter(property, SCHEDULE_FORCE_SEND);
@@ -118,8 +125,10 @@ pub(super) fn change(
 /// writes (a later `DTSTAMP` from a fast clock, a raised `SEQUENCE`)
 /// would have the organizer's next updates ignored. The change is not
 /// refused for them (§3.2.2.1 lets attendees change `DTSTAMP`); the
-/// server stores its own, as it may (§3.2.10). Each component of `old`
-/// is walked once, charged a step for each property.
+/// server stores its own, as it may (§3.2.10). An override keeps the
+/// `RANGE` of the stored one's `RECURRENCE-ID` too, the organizer's,
+/// which a client that does not know it may leave out. Each component
+/// of `old` is walked once, charged a step for each property.
 fn stamps<'o>(
     new: &Object<'_>,
     old: &Object<'o>,
@@ -130,11 +139,13 @@ fn stamps<'o>(
         let mut stamp = Stamp {
             sequence: None,
             dtstamp: None,
+            range: None,
         };
         for property in &item.component.properties {
             match property.name.as_str() {
                 "SEQUENCE" => stamp.sequence = stamp.sequence.or(Some(property)),
                 "DTSTAMP" => stamp.dtstamp = stamp.dtstamp.or(Some(property)),
+                "RECURRENCE-ID" => stamp.range = stamp.range.or(property.parameter("RANGE")),
                 _ => {}
             }
         }
@@ -186,6 +197,22 @@ fn keep_stamps(
         if let Some(kept) = stamp.dtstamp {
             set_property(component, "DTSTAMP", kept.value.clone());
         }
+        // The organizer's RANGE stays, as a client that does not know it
+        // may write the RECURRENCE-ID without it.
+        if let Some(range) = stamp.range.filter(|_| item.key.is_some()) {
+            let bytes = range.values.iter().map(String::len).sum::<usize>();
+            charge_bytes(
+                budget,
+                bytes.saturating_add(PARAMETER_OVERHEAD + VALUE_OVERHEAD),
+            )?;
+            for id in component
+                .properties
+                .iter_mut()
+                .filter(|p| p.name == "RECURRENCE-ID" && p.parameter("RANGE").is_none())
+            {
+                id.parameters.push(range.clone());
+            }
+        }
     }
     Ok(())
 }
@@ -203,9 +230,14 @@ fn set_organizer_status(calendar: &mut Component, status: ItipStatus) {
     }
 }
 
-/// The organizer's address and the `REPLY` to send, if any. Each
-/// component is charged before it is made; a component of `new` carries
-/// the `SEQUENCE` that the stored copy keeps (`stamps`).
+/// The organizer's address and the `REPLY` to send, if any, and the
+/// overrides of `old` to store back.
+type Replies = (Option<(String, Component)>, Vec<Component>);
+
+/// The organizer's address and the `REPLY` to send, if any, and the
+/// overrides of `old` to store back ([`taken_back`]). Each component is
+/// charged before it is made; a component of `new` carries the
+/// `SEQUENCE` that the stored copy keeps (`stamps`).
 fn replies(
     s: &Scheduler<'_>,
     old: Option<&Object<'_>>,
@@ -214,9 +246,10 @@ fn replies(
     forced: bool,
     schedule_reply: bool,
     budget: &mut EvalBudget,
-) -> Result<Option<(String, Component)>, SchedulingError> {
+) -> Result<Replies, SchedulingError> {
+    let mut restored = Vec::new();
     let Some(source) = new.or(old) else {
-        return Ok(None);
+        return Ok((None, restored));
     };
     // An attendee does not change the ORGANIZER (§3.2.2.1), whatever its
     // SCHEDULE-AGENT.
@@ -226,13 +259,13 @@ fn replies(
         return Err(refused());
     }
     let Some(info) = source.classify(s.owner) else {
-        return Ok(None);
+        return Ok((None, restored));
     };
     let Role::Attendee(address) = info.role else {
-        return Ok(None);
+        return Ok((None, restored));
     };
     if !info.organizer_agent.is_server() {
-        return Ok(None);
+        return Ok((None, restored));
     }
     let owner = address_key(&address);
     charge_bytes(budget, message_calendar_size(source.calendar, s.prodid))?;
@@ -291,7 +324,8 @@ fn replies(
                     .iter()
                     .position(|i| i.key.is_none())
                     .and_then(|at| stamps.get(at).copied().flatten());
-                declines(s, old, new, master_stamp, &owner, &mut calendar, budget)?;
+                let added = declines(s, old, new, master_stamp, &owner, &mut calendar, budget)?;
+                restored = taken_back(s, old, new, &owner, &added, &mut calendar, budget)?;
             }
         }
         None if schedule_reply => {
@@ -312,14 +346,24 @@ fn replies(
         None => {}
     }
     let replying = calendar.components.iter().any(|c| c.name != "VTIMEZONE");
-    Ok(replying.then_some((info.organizer, calendar)))
+    Ok((replying.then_some((info.organizer, calendar)), restored))
 }
 
-fn refused() -> SchedulingError {
+pub(super) fn refused() -> SchedulingError {
     SchedulingError::Precondition(ALLOWED_ATTENDEE_SCHEDULING_OBJECT_CHANGE)
 }
 
-/// Refuses a new override of `new` whose `RECURRENCE-ID` is not an
+/// Whether the `RECURRENCE-ID` of `component` has a `RANGE`.
+fn ranged(component: &Component) -> bool {
+    component
+        .property("RECURRENCE-ID")
+        .is_some_and(|p| p.parameter("RANGE").is_some())
+}
+
+/// Refuses an override of `new` whose `RECURRENCE-ID` has a `RANGE`
+/// that the component of `old` for its instance does not have (an
+/// attendee does not move the instances after one, §3.2.2.1), and a new
+/// override whose `RECURRENCE-ID` is not an
 /// instance of the master of `old` (of `new` when there is no `old`):
 /// it would add, rather than override, an instance (§3.2.2.1 item 11),
 /// and its `REPLY` would make the organizer's copy grow one. Instances
@@ -333,6 +377,20 @@ fn check_new_overrides(
     new: &Object<'_>,
     budget: &mut EvalBudget,
 ) -> Result<(), SchedulingError> {
+    // A RANGE=THISANDFUTURE override would move the instances after it
+    // in the attendee's copy alone: only the organizer's are kept.
+    for item in new.items.iter().filter(|i| i.key.is_some()) {
+        charge(budget, item.component.properties.len())?;
+        if ranged(item.component) {
+            let before = old.and_then(|o| o.get(&item.key));
+            if let Some(before) = before {
+                charge(budget, before.component.properties.len())?;
+            }
+            if !before.is_some_and(|b| ranged(b.component)) {
+                return Err(refused());
+            }
+        }
+    }
     let base = old.unwrap_or(new);
     let Some(master) = base.master() else {
         return Ok(());
@@ -400,14 +458,17 @@ fn added_exdates(
 
 /// Declines, in `calendar`, each instance that an `EXDATE` value added
 /// to the master excludes (§3.2.2.3): as the override of `old` that the
-/// change removes, if any (whatever the form of its `RECURRENCE-ID`), or
-/// from the master, with the instance's `RECURRENCE-ID` as the master
-/// generates it and the `SEQUENCE` that the master keeps
-/// (`master_stamp`). A value that is neither such an override nor an
-/// instance of the master of `old` declines nothing; more than
+/// change removes, if any (whatever the form of its `RECURRENCE-ID`;
+/// refused for one with a `RANGE`, whose instances after it the
+/// attendee's copy would lose), or from the master, with the
+/// instance's `RECURRENCE-ID` as the master generates it and the
+/// `SEQUENCE` that the master keeps (`master_stamp`). A value that is
+/// neither such an override nor an instance of the master of `old`
+/// declines nothing; more than
 /// [`Limits::max_instances_per_change`] distinct values are refused.
 /// The component that declines an instance of the master is made once
-/// and copied for each, its times added.
+/// and copied for each, its times added. The keys of the values added
+/// are returned.
 ///
 /// [`Limits::max_instances_per_change`]: super::Limits::max_instances_per_change
 fn declines(
@@ -418,12 +479,12 @@ fn declines(
     owner: &str,
     calendar: &mut Component,
     budget: &mut EvalBudget,
-) -> Result<(), SchedulingError> {
+) -> Result<Vec<InstanceKey>, SchedulingError> {
     let (Some(master), Some(before)) = (new.master(), old.master()) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let Some((attendee, _)) = master.attendees.get(owner) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let known = instance_keys(before.component, "EXDATE", &old.zones, budget)?;
     let added = added_exdates(
@@ -443,8 +504,12 @@ fn declines(
     let instances = instances_of(&old.zones, before.component, &generated, budget)?;
     // The reply for the instances of the master, made once.
     let mut template: Option<(Component, usize, Times<'_>)> = None;
-    for key in added {
+    for &key in &added {
         if let Some(overridden) = old.get(&Some(key)) {
+            // Its instances after it would lose the organizer's times.
+            if ranged(overridden.component) {
+                return Err(refused());
+            }
             if let Some((attendee, _)) = overridden.attendees.get(owner) {
                 let reply = Reply {
                     source: overridden.component,
@@ -490,7 +555,7 @@ fn declines(
             calendar.components.push(component);
         }
     }
-    Ok(())
+    Ok(added)
 }
 
 /// Where the times of an instance go in a reply that [`Reply::make`]
@@ -505,12 +570,12 @@ fn times_position(reply: &Component) -> usize {
 
 /// A `REPLY` component (RFC 5546 §3.2.3) to make from `source` for
 /// `attendee` at `status`.
-struct Reply<'a> {
-    source: &'a Component,
+pub(super) struct Reply<'a> {
+    pub(super) source: &'a Component,
     /// The `SEQUENCE` to carry: that of the stored copy.
-    sequence: Option<&'a Property>,
-    attendee: &'a Property,
-    status: &'a str,
+    pub(super) sequence: Option<&'a Property>,
+    pub(super) attendee: &'a Property,
+    pub(super) status: &'a str,
 }
 
 impl Reply<'_> {
@@ -520,7 +585,7 @@ impl Reply<'_> {
     /// source, `SUMMARY`, `ORGANIZER`, the attendee (without `CUTYPE`,
     /// `ROLE`, `RSVP` and the scheduling parameters) and
     /// `REQUEST-STATUS:2.0;Success`, as in RFC 6638 Appendix B.4.
-    fn make(
+    pub(super) fn make(
         &self,
         s: &Scheduler<'_>,
         times: bool,
@@ -612,8 +677,8 @@ pub fn attendee_change_allowed(
     ));
     let old_zones = Zones::of(old, budget)?;
     let new_zones = Zones::of(new, budget)?;
-    let before = by_key(old, &old_zones, budget)?;
-    let after = by_key(new, &new_zones, budget)?;
+    let before = by_key(old, &old_zones, false, budget)?;
+    let after = by_key(new, &new_zones, true, budget)?;
     // The master cannot go.
     if before.contains_key(&None) && !after.contains_key(&None) {
         return refuse;
@@ -701,7 +766,7 @@ pub fn merge_attendee_changes(
     const MERGED: [&str; 2] = ["PARTSTAT", super::param::SCHEDULE_STATUS];
     let stored_zones = Zones::of(stored, budget)?;
     let mut before: BTreeMap<Key, BTreeMap<String, &Property>> = BTreeMap::new();
-    for (key, component) in by_key(stored, &stored_zones, budget)? {
+    for (key, component) in by_key(stored, &stored_zones, false, budget)? {
         charge(budget, component.properties.len())?;
         let mut attendees = BTreeMap::new();
         for p in component.properties_named("ATTENDEE") {
@@ -712,7 +777,7 @@ pub fn merge_attendee_changes(
     }
     // The key of each component of `new`, by position.
     let new_zones = Zones::of(new, budget)?;
-    let positions = keyed(new, &new_zones, budget)?;
+    let positions = keyed(new, &new_zones, true, budget)?;
     charge_bytes(budget, size(new))?;
     let mut out = new.clone();
     for (at, _, key) in positions {

@@ -46,7 +46,12 @@
 //! - a `CANCEL` of instances, with their `RECURRENCE-ID`s, when the only
 //!   change they see is instances taken away (an `EXDATE` added, or an
 //!   override that no longer lists them), at most
-//!   [`Limits::max_instances_per_change`] of them (a `REQUEST` past it);
+//!   [`Limits::max_instances_per_change`] of them (a `REQUEST` past it,
+//!   when the server's `SCHEDULE-STATUS` says that their last message
+//!   was not delivered, as their copy may lack revisions that the
+//!   `CANCEL` would raise its master past, and while an override has
+//!   `RANGE=THISANDFUTURE`, whose moves of the instances after it a
+//!   `CANCEL` neither carries nor takes back);
 //! - a `CANCEL` of what they saw when no longer invited (or set to
 //!   `CLIENT` or `NONE`), and with `STATUS:CANCELLED` when the object is
 //!   removed.
@@ -85,7 +90,10 @@
 //!   another attendee, or for them: a `CANCEL` of instances leaves the
 //!   others as they were) gets [`SENT_SEQUENCE`], the revision they
 //!   hold, against which their replies are ordered; a `REQUEST` takes it
-//!   away, and the client's value is not kept;
+//!   away, even one not delivered (their replies to the revision they
+//!   hold then answer times that the organizer's copy no longer has, and
+//!   are ignored as older, RFC 5546 §2.1.5), and the client's value is
+//!   not kept;
 //! - `SCHEDULE-FORCE-SEND` is removed (§7.2).
 //!
 //! A `PARTSTAT` other than `NEEDS-ACTION` that the organizer gives a
@@ -101,7 +109,10 @@
 //! compares with the master; a new object with `NEEDS-ACTION`), each
 //! override whose `PARTSTAT` is not the master's when that changed (the
 //! organizer's copy may give the instance the master's), each
-//! `EXDATE` value added (`DECLINED`, as in Appendix B.8), every component
+//! `EXDATE` value added (`DECLINED`, as in Appendix B.8), each override
+//! that the change removes (with the master's `PARTSTAT`, when that
+//! differs from the override's: the attendee takes back its status for
+//! the instance; `DECLINED` when no master lists them), every component
 //! for `SCHEDULE-FORCE-SEND=REPLY`, and, on removal, unless
 //! `Schedule-Reply: F`, each component not already declined
 //! (`DECLINED`). An `EXDATE` value added declines an override that the
@@ -113,15 +124,23 @@
 //! copy's components (the master's for a new override), not the
 //! client's: they are the organizer's (RFC 5546 §2.1.4), and incoming
 //! messages are ordered against them, so a client's raised `SEQUENCE` or
-//! a clock ahead would have the organizer's updates ignored.
+//! a clock ahead would have the organizer's updates ignored. It keeps
+//! the `RANGE` of an override's `RECURRENCE-ID`, which a client may
+//! leave out, and the overrides that the client removes while the
+//! master lists the owner, with the master's `PARTSTAT`: they hold the
+//! organizer's times and revision of the instance, which the replies
+//! for the master then answer.
 //!
 //! Refused with `CALDAV:allowed-attendee-scheduling-object-change` are a
 //! change of `ORGANIZER` (to the owner too, and whatever its
 //! `SCHEDULE-AGENT`), a new override whose `RECURRENCE-ID` is not an
 //! instance of the stored master (§3.2.2.1 item 11 allows overrides of
-//! instances, not new instances), and more than
+//! instances, not new instances), an override given a `RANGE` (it
+//! would move the instances after it in the attendee's copy alone), an
+//! `EXDATE` value added over an override with one, and more than
 //! [`Limits::max_instances_per_change`] distinct `EXDATE` values added
-//! (counted as they are read) or overrides replied for a changed master;
+//! (counted as they are read), overrides replied for a changed master or
+//! overrides removed;
 //! [`attendee_change_allowed`] checks the
 //! rest of §3.2.2.1 for a server that restricts attendees. An override
 //! that the client writes again with its `RECURRENCE-ID` in another form
@@ -153,7 +172,9 @@
 //!   `SCHEDULE-STATUS` in the organizer's copy (making an override, with
 //!   the `RECURRENCE-ID` as the master generates it, for an instance of
 //!   the master without one; a `RECURRENCE-ID` that names no instance is
-//!   ignored) and forwards the change to the other
+//!   ignored, and so is a component whose `DTSTART` or `DTEND` names
+//!   other times than the copy's instance: it answers times that the
+//!   organizer's copy no longer has) and forwards the change to the other
 //!   attendees (§4.2), without changing the schedule tag. An attendee
 //!   whose `SCHEDULE-AGENT` in the copy is not `SERVER` is left to the
 //!   organizer's client (§7.1).
@@ -173,7 +194,11 @@
 //! # Limits
 //!
 //! Nothing recurses on the data, and `RANGE=THISANDFUTURE` is not
-//! followed. Within an object, and between the copies of one, instances
+//! followed: an attendee's view of §3.2.6 excludes an override that does
+//! not list them, not the instances after it. An override removed by
+//! the organizer gives its instance the master's times and `PARTSTAT`
+//! again, which an attendee that the `REQUEST` did not reach does not
+//! see. Within an object, and between the copies of one, instances
 //! are the components and the values of `EXDATE` and `RDATE`, keyed by
 //! what names them (RFC 5545 §3.8.4.4), read once in the zones of the
 //! object's `VTIMEZONE`s: a `DATE` by its day, a floating `DATE-TIME` by
@@ -182,18 +207,25 @@
 //! `RECURRENCE-ID;TZID=America/Montreal:20090602T150000`). The key is a
 //! number, not the value as written: it holds no copy of a `TZID`. A
 //! value whose `TZID` the object's zones do not hold is keyed by its
-//! reading, apart, and names no instance of a master; a `RECURRENCE-ID`
-//! that cannot be read is refused (`CALDAV:valid-calendar-data`), and two
-//! components that name one instance, in whatever forms, are refused
-//! (`CALDAV:valid-calendar-object-resource`), and so is a `RECURRENCE-ID`
-//! not of the master's form: a `DATE` for a `DATE` `DTSTART`, a floating
-//! time for a floating one, UTC or a `TZID` otherwise (RFC 5545
-//! §3.8.4.4); without a master, all of one form. Within a form, the keys
+//! reading, apart, and names no instance of a master. A date-time
+//! `RECURRENCE-ID` of a master that starts on a date (as some clients
+//! write it) names the instance of its day as written, as an expansion
+//! matches it. A `RECURRENCE-ID` that cannot be read is refused
+//! (`CALDAV:valid-calendar-data`), and two components that name one
+//! instance, in whatever forms, are refused
+//! (`CALDAV:valid-calendar-object-resource`); and so is, in a new
+//! scheduling object or a message, a `RECURRENCE-ID` not of the master's
+//! form: a floating time for a floating `DTSTART`, UTC or a `TZID` for
+//! one in UTC or with a `TZID` (RFC 5545 §3.8.4.4); without a master,
+//! all of one form. A stored object, which was accepted, is not refused
+//! for its forms (its change, its removal), nor an object that is not a
+//! scheduling object resource. Within a form, the keys
 //! of two values agree with an expansion (which takes a floating time
 //! and one in UTC at the same reading for one instance), so the objects
 //! accepted, and those that a reply changes, can be expanded. Each
 //! `VTIMEZONE` is read on its own: one that cannot be read leaves its
-//! `TZID` unresolved, not the others. So an override, a reply,
+//! `TZID` unresolved, not the others; each is charged the memory that
+//! its zone holds (a bound before it is read). So an override, a reply,
 //! a decline, a `CANCEL` or the stamps of an attendee's change reach the
 //! component of the instance whatever form each copy writes it in, and
 //! the override that the server makes takes the master's form.
@@ -272,6 +304,7 @@ mod outbox;
 mod param;
 pub mod property;
 mod response;
+mod retract;
 mod scheduler;
 
 pub use attendee::{attendee_change_allowed, merge_attendee_changes};

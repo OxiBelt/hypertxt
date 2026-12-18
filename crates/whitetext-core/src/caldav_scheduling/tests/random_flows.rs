@@ -5,6 +5,7 @@
 //! UTC or with a `TZID`; the runs are few, so that the test stays fast,
 //! with the seeds of runs that once diverged among them. The other tests
 //! here are flows that once diverged, kept as they were found.
+//! [`random_ops`](super::random_ops) adds steps and deliveries that fail.
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::format;
@@ -21,19 +22,51 @@ use crate::icalendar::instances::{Source, expand};
 use crate::icalendar::tz::Converter;
 use crate::icalendar::{Budget, Component, LocalDateTime, Property, Timezones};
 
-const ORG: &str = "mailto:org@x.com";
-const A: &str = "mailto:a@x.com";
-const B: &str = "mailto:b@x.com";
+pub(super) const ORG: &str = "mailto:org@x.com";
+pub(super) const A: &str = "mailto:a@x.com";
+pub(super) const B: &str = "mailto:b@x.com";
 
 fn all(_: &str, _: ItipMethod) -> Delivery {
     Delivery::Delivered
 }
 
+/// How a run goes beyond every message delivered at once
+/// ([`random_ops`](super::random_ops)).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Config {
+    /// The percentage of `REQUEST`s and `CANCEL`s not delivered
+    /// ([`Delivery::Unavailable`]); a new object then starts above the
+    /// `SEQUENCE` of any before it, as an organizer's client that reuses
+    /// a `UID` does, rather than at 0.
+    pub(super) fail: u64,
+    /// The steps of [`random_ops`](super::random_ops) too.
+    pub(super) more: bool,
+    /// The organizer's client raises `SEQUENCE` itself, at random.
+    pub(super) bumps: bool,
+    /// Overrides with `RANGE=THISANDFUTURE`.
+    pub(super) ranges: bool,
+}
+
+/// The deliveries of a run that fails `fail` percent of the `REQUEST`s
+/// and `CANCEL`s, drawn from `state`.
+fn deliveries(fail: u64, state: &mut u64) -> impl FnMut(&str, ItipMethod) -> Delivery + '_ {
+    move |_: &str, method: ItipMethod| {
+        let mut r = Rng(*state);
+        let v = r.below(100);
+        *state = r.0;
+        if method != ItipMethod::Reply && v < fail {
+            Delivery::Unavailable
+        } else {
+            Delivery::Delivered
+        }
+    }
+}
+
 /// A xorshift generator.
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
-    fn below(&mut self, n: u64) -> u64 {
+    pub(super) fn below(&mut self, n: u64) -> u64 {
         let mut x = self.0;
         x ^= x << 13;
         x ^= x >> 7;
@@ -43,7 +76,7 @@ impl Rng {
     }
 
     /// A form of date-time: with a `TZID` or in UTC.
-    fn form(&mut self) -> &'static str {
+    pub(super) fn form(&mut self) -> &'static str {
         if self.below(2) == 0 { "tz" } else { "utc" }
     }
 }
@@ -51,20 +84,28 @@ impl Rng {
 /// The copies of the calendar users, a clock, the messages delivered by
 /// the last step, and the hour (in Montreal) of the series as the copy
 /// last changed sees it.
-struct World {
-    copies: BTreeMap<String, Component>,
+pub(super) struct World {
+    pub(super) copies: BTreeMap<String, Component>,
     clock: i64,
-    log: Vec<String>,
+    pub(super) log: Vec<String>,
     hour: u64,
+    pub(super) config: Config,
+    /// The state of the deliveries that fail.
+    deliveries: u64,
+    /// The objects that the organizer created.
+    created: u64,
 }
 
 impl World {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             copies: BTreeMap::new(),
             clock: 0,
             log: Vec::new(),
             hour: 15,
+            config: Config::default(),
+            deliveries: 0x1234_5678_9abc_def1,
+            created: 0,
         }
     }
 
@@ -74,24 +115,48 @@ impl World {
         Scheduler::new(owner, now, "p")
     }
 
-    fn put(&mut self, who: &str, new: Component) -> Result<(), String> {
+    pub(super) fn put(&mut self, who: &str, new: Component) -> Result<(), String> {
+        self.try_put(who, new)
+            .map_err(|(e, text)| format!("put {who}: {e:?}\n{text}"))
+    }
+
+    /// [`put`](Self::put), its error kept apart, with the text put.
+    pub(super) fn try_put(
+        &mut self,
+        who: &str,
+        new: Component,
+    ) -> Result<(), (SchedulingError, String)> {
         let owner = Addresses::new([who]);
         let s = self.scheduler(&owner);
         let old = self.copies.get(who).cloned();
+        let mut state = self.deliveries;
+        let mut resolver = deliveries(self.config.fail, &mut state);
         let out = s
-            .put(old.as_ref(), &new, &mut all, &mut EvalBudget::default())
-            .map_err(|e| format!("put {who}: {e:?}\n{}", new.to_text().unwrap()))?;
+            .put(
+                old.as_ref(),
+                &new,
+                &mut resolver,
+                &mut EvalBudget::default(),
+            )
+            .map_err(|e| (e, new.to_text().unwrap()))?;
+        drop(resolver);
+        self.deliveries = state;
         self.store(who, out.store);
         self.route(out.messages)
+            .map_err(|e| (SchedulingError::Exhausted, e))
     }
 
     fn delete(&mut self, who: &str) -> Result<(), String> {
         let owner = Addresses::new([who]);
         let s = self.scheduler(&owner);
         let old = self.copies.get(who).cloned().unwrap();
+        let mut state = self.deliveries;
+        let mut resolver = deliveries(self.config.fail, &mut state);
         let out = s
-            .delete(&old, true, &mut all, &mut EvalBudget::default())
+            .delete(&old, true, &mut resolver, &mut EvalBudget::default())
             .map_err(|e| format!("delete {who}: {e:?}"))?;
+        drop(resolver);
+        self.deliveries = state;
         self.store(who, out.store);
         self.route(out.messages)
     }
@@ -125,14 +190,18 @@ impl World {
                 let owner = Addresses::new([r.as_str()]);
                 let s = self.scheduler(&owner);
                 let copy = self.copies.get(r.as_str()).cloned();
+                let mut state = self.deliveries;
+                let mut resolver = deliveries(self.config.fail, &mut state);
                 let out = s
                     .deliver(
                         copy.as_ref(),
                         &m.calendar,
-                        &mut all,
+                        &mut resolver,
                         &mut EvalBudget::default(),
                     )
                     .map_err(|e| format!("deliver {:?} to {r}: {e:?}\n{text}", m.method))?;
+                drop(resolver);
+                self.deliveries = state;
                 self.log.push(format!("  {:?} -> {r}", m.method));
                 self.store(r, out.store);
                 queue.extend(out.messages);
@@ -142,7 +211,7 @@ impl World {
     }
 
     /// Sets the hour from the master of the copy of `who`, if any.
-    fn sync_hour(&mut self, who: &str) {
+    pub(super) fn sync_hour(&mut self, who: &str) {
         let Some(m) = self
             .copies
             .get(who)
@@ -160,7 +229,7 @@ impl World {
     }
 
     /// The `RECURRENCE-ID` of instance `n` in `form`.
-    fn rid(&self, form: &str, n: u64) -> String {
+    pub(super) fn rid(&self, form: &str, n: u64) -> String {
         let h = self.hour;
         match form {
             "tz" => format!(
@@ -172,7 +241,7 @@ impl World {
     }
 
     /// A new override of instance `n` of the master of `c`.
-    fn override_of(
+    pub(super) fn override_of(
         &self,
         c: &Component,
         form: &str,
@@ -198,9 +267,9 @@ impl World {
 
 /// What a copy says of `who`: by the instant of each instance's
 /// `RECURRENCE-ID`, its start, end and `PARTSTAT`.
-type View = BTreeMap<i64, (i64, i64, String)>;
+pub(super) type View = BTreeMap<i64, (i64, i64, String)>;
 
-fn view(cal: &Component, who: &str) -> Result<View, String> {
+pub(super) fn view(cal: &Component, who: &str) -> Result<View, String> {
     let zones = Timezones::from_calendar(cal).unwrap();
     let comps: Vec<&Component> = cal
         .components
@@ -238,7 +307,7 @@ fn view(cal: &Component, who: &str) -> Result<View, String> {
 /// Whether each attendee's copy says what the organizer's says of them:
 /// the same instances at the same times (but those declined), and the
 /// same `PARTSTAT`s.
-fn check(w: &World) -> Result<(), String> {
+pub(super) fn check(w: &World) -> Result<(), String> {
     let Some(org) = w.copies.get(ORG) else {
         for who in [A, B] {
             if w.copies.contains_key(who) {
@@ -281,14 +350,14 @@ fn check(w: &World) -> Result<(), String> {
     Ok(())
 }
 
-fn prop(text: &str) -> Property {
+pub(super) fn prop(text: &str) -> Property {
     let cal = parse(&format!(
         "BEGIN:VCALENDAR\r\nBEGIN:X\r\n{text}\r\nEND:X\r\nEND:VCALENDAR\r\n"
     ));
     cal.components[0].properties[0].clone()
 }
 
-fn start_line(form: &str, n: u64, hour: u64) -> String {
+pub(super) fn start_line(form: &str, n: u64, hour: u64) -> String {
     match form {
         "tz" => format!(
             "DTSTART;TZID=America/Montreal:2009060{}T{hour:02}0000",
@@ -300,7 +369,7 @@ fn start_line(form: &str, n: u64, hour: u64) -> String {
 
 /// The organizer's object: a daily series of five at 15:00 in Montreal,
 /// its `DTSTART` in `master_form`, inviting `attendees`.
-fn base(master_form: &str, attendees: &[&str]) -> Component {
+pub(super) fn base(master_form: &str, attendees: &[&str]) -> Component {
     let (start, end) = match master_form {
         "tz" => (
             "DTSTART;TZID=America/Montreal:20090601T150000",
@@ -320,32 +389,32 @@ fn base(master_form: &str, attendees: &[&str]) -> Component {
     ))
 }
 
-fn is_master(c: &Component) -> bool {
+pub(super) fn is_master(c: &Component) -> bool {
     c.name == "VEVENT" && c.property("RECURRENCE-ID").is_none()
 }
 
-fn master(c: &mut Component) -> Option<&mut Component> {
+pub(super) fn master(c: &mut Component) -> Option<&mut Component> {
     c.components.iter_mut().find(|c| is_master(c))
 }
 
 /// Whether `c` overrides instance `n`, by its date.
-fn overrides(c: &Component, n: u64) -> bool {
+pub(super) fn overrides(c: &Component, n: u64) -> bool {
     c.property("RECURRENCE-ID")
         .is_some_and(|r| r.value.contains(&format!("2009060{}", n + 1)))
 }
 
-fn override_pos(c: &Component, n: u64) -> Option<usize> {
+pub(super) fn override_pos(c: &Component, n: u64) -> Option<usize> {
     c.components.iter().position(|x| overrides(x, n))
 }
 
-fn excluded(c: &Component, n: u64) -> bool {
+pub(super) fn excluded(c: &Component, n: u64) -> bool {
     c.components.iter().filter(|x| is_master(x)).any(|m| {
         m.properties_named("EXDATE")
             .any(|p| p.value.contains(&format!("2009060{}", n + 1)))
     })
 }
 
-fn set_att_partstat(comp: &mut Component, who: &str, value: &str) {
+pub(super) fn set_att_partstat(comp: &mut Component, who: &str, value: &str) {
     for p in comp.properties.iter_mut().filter(|p| p.name == "ATTENDEE") {
         if same_address(&p.value, who) {
             set_parameter(p, "PARTSTAT", value);
@@ -353,17 +422,17 @@ fn set_att_partstat(comp: &mut Component, who: &str, value: &str) {
     }
 }
 
-fn has_att(comp: &Component, who: &str) -> bool {
+pub(super) fn has_att(comp: &Component, who: &str) -> bool {
     comp.properties_named("ATTENDEE")
         .any(|p| same_address(&p.value, who))
 }
 
-fn remove_att(comp: &mut Component, who: &str) {
+pub(super) fn remove_att(comp: &mut Component, who: &str) {
     comp.properties
         .retain(|p| !(p.name == "ATTENDEE" && same_address(&p.value, who)));
 }
 
-fn add_att(comp: &mut Component, who: &str) {
+pub(super) fn add_att(comp: &mut Component, who: &str) {
     comp.properties
         .push(prop(&format!("ATTENDEE;PARTSTAT=NEEDS-ACTION:{who}")));
 }
@@ -467,6 +536,12 @@ fn organizer_step(
                     c.components.len() - 1
                 }
             };
+            // An attendee taken from a RANGE override would be taken from
+            // the instances after it too, which RFC 6638 §3.2.6 leaves
+            // them (as the server does not follow RANGE).
+            if ranged(&c.components[at]) {
+                return Ok(None);
+            }
             let comp = &mut c.components[at];
             if has_att(comp, who) {
                 remove_att(comp, who);
@@ -499,6 +574,9 @@ fn organizer_step(
             return Ok(Some(String::from("org deletes")));
         }
     };
+    if w.config.bumps {
+        super::random_ops::bump(&mut c, r);
+    }
     w.put(ORG, c)?;
     Ok(Some(label))
 }
@@ -552,7 +630,9 @@ fn attendee_step(
                     format!("{who} sets override {n} {value} (rid maybe {form})")
                 }
                 None => {
-                    if excluded(&c, n) {
+                    // The times of an instance after a RANGE override are
+                    // not the master's, which the new override takes.
+                    if excluded(&c, n) || c.components.iter().any(ranged) {
                         return Ok(None);
                     }
                     let Some(mut ov) = w.override_of(&c, form, n, form2, w.hour) else {
@@ -568,8 +648,9 @@ fn attendee_step(
             }
         }
         11 => {
-            // A decline by EXDATE, its override (if any) removed.
-            if excluded(&c, n) {
+            // A decline by EXDATE, its override (if any) removed: not
+            // one with a RANGE, which is refused (random_ops).
+            if excluded(&c, n) || c.components.iter().any(|x| overrides(x, n) && ranged(x)) {
                 return Ok(None);
             }
             c.components.retain(|x| !overrides(x, n));
@@ -603,7 +684,16 @@ fn step(w: &mut World, r: &mut Rng, master_form: &str) -> Result<Option<String>,
             1 => alloc::vec![B],
             _ => alloc::vec![A, B],
         };
-        w.put(ORG, base(master_form, &atts))?;
+        let mut object = base(master_form, &atts);
+        w.created += 1;
+        if w.config.fail != 0 {
+            // Above the revisions of a copy that a CANCEL did not reach.
+            let sequence = format!("{}", w.created * 100);
+            for comp in object.components.iter_mut().filter(|c| c.name == "VEVENT") {
+                set_property(comp, "SEQUENCE", sequence.clone());
+            }
+        }
+        w.put(ORG, object)?;
         return Ok(Some(format!("org creates {atts:?}")));
     }
     let n = r.below(5);
@@ -611,8 +701,11 @@ fn step(w: &mut World, r: &mut Rng, master_form: &str) -> Result<Option<String>,
     let form = r.form();
     let form2 = r.form();
     let who = if r.below(2) == 0 { A } else { B };
-    let op = r.below(14);
+    let op = r.below(if w.config.more { 20 } else { 14 });
     let what = (n, form, form2, who);
+    if op >= 14 {
+        return super::random_ops::step(w, r, op, what);
+    }
     if op < 8 {
         organizer_step(w, r, op, what)
     } else {
@@ -624,9 +717,24 @@ fn step(w: &mut World, r: &mut Rng, master_form: &str) -> Result<Option<String>,
 /// Runs `steps` random steps from `seed`: the steps and messages, and
 /// what diverged, if anything.
 fn run(seed: u64, steps: usize) -> Result<(), (Vec<String>, String)> {
+    run_with(seed, steps, Config::default())
+}
+
+/// Runs `steps` random steps from `seed` as `config` has it: with
+/// deliveries that fail, the copies are checked as
+/// [`check_fail`](super::random_ops::check_fail) has it, else as
+/// [`check`]; and the server's parameters always
+/// ([`params`](super::random_ops::params)).
+pub(super) fn run_with(
+    seed: u64,
+    steps: usize,
+    config: Config,
+) -> Result<(), (Vec<String>, String)> {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let master_form = r.form();
     let mut w = World::new();
+    w.config = config;
+    w.deliveries = seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1;
     let mut trail = alloc::vec![format!("seed {seed}, master={master_form}")];
     for _ in 0..steps {
         let label = match step(&mut w, &mut r, master_form) {
@@ -636,9 +744,22 @@ fn run(seed: u64, steps: usize) -> Result<(), (Vec<String>, String)> {
         };
         trail.push(label);
         trail.append(&mut w.log);
-        check(&w).map_err(|e| (trail.clone(), e))?;
+        let checked = if config.fail == 0 {
+            check(&w)
+        } else {
+            super::random_ops::check_fail(&w)
+        };
+        checked
+            .and_then(|()| super::random_ops::params(&w))
+            .map_err(|e| (trail.clone(), e))?;
     }
     Ok(())
+}
+
+/// Whether the `RECURRENCE-ID` of `c` has a `RANGE`.
+pub(super) fn ranged(c: &Component) -> bool {
+    c.property("RECURRENCE-ID")
+        .is_some_and(|p| p.parameter("RANGE").is_some())
 }
 
 #[test]

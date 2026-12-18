@@ -49,13 +49,19 @@ pub(super) fn deliver(
         .property("METHOD")
         .and_then(|m| ItipMethod::parse(&m.value))
         .ok_or_else(invalid)?;
-    let incoming = Object::index(message, &s.limits, budget)?;
-    let Some((_, organizer)) = &incoming.organizer else {
-        return Err(invalid());
-    };
+    let mut incoming = Object::index(message, &s.limits, budget)?;
+    incoming.check_forms(budget)?;
     let copy = copy
         .map(|c| Object::index(c, &s.limits, budget))
         .transpose()?;
+    // Overrides without their master answer the copy's: those of a
+    // master that starts on a date name days.
+    if copy.as_ref().is_some_and(|c| c.dated) && incoming.master().is_none() {
+        incoming.key_by_days(budget)?;
+    }
+    let Some((_, organizer)) = &incoming.organizer else {
+        return Err(invalid());
+    };
     if let Some(copy) = &copy {
         let same_uid = copy.items.first().and_then(|i| i.component.property("UID"))
             == incoming
@@ -470,11 +476,14 @@ fn reply_into(
         let target = match (copy.get(&item.key), item.key, master) {
             (Some(existing), _, _) => {
                 charge(budget, existing.component.properties.len())?;
-                (handled(existing) && sequence(item.component) >= revision(existing, &replier))
-                    .then_some(existing.index)
+                let answers = handled(existing)
+                    && sequence(item.component) >= revision(existing, &replier)
+                    && same_times(existing.component, copy, item.component, incoming, budget)?;
+                answers.then_some(existing.index)
             }
             (None, Some(key), Some(master)) if sequence(item.component) >= master_sequence => {
                 match generated.get(&key) {
+                    Some(_) if !starts_at(item.component, key, incoming, budget)? => None,
                     Some(canonical) => {
                         charge_bytes(budget, size(master.component))?;
                         let times = match &mut times {
@@ -547,6 +556,63 @@ fn reply_into(
         schedule_tag_changes: false,
         messages,
     })
+}
+
+/// Whether `reply`, a component of a `REPLY` (in the zones of
+/// `incoming`), answers the times of `component` (in those of `copy`):
+/// its `DTSTART` and `DTEND` name the same instants or days, when both
+/// write them and they can be read. A reply to other times answers a
+/// revision that the attendee holds and the organizer no longer has (a
+/// `REQUEST` that moved the instance and was not delivered), whatever its
+/// `SEQUENCE` (an override that the attendee made takes their master's).
+/// Each value read is charged.
+fn same_times(
+    component: &Component,
+    copy: &Object<'_>,
+    reply: &Component,
+    incoming: &Object<'_>,
+    budget: &mut EvalBudget,
+) -> Result<bool, SchedulingError> {
+    for name in ["DTSTART", "DTEND"] {
+        let (Some(a), Some(b)) = (component.property(name), reply.property(name)) else {
+            continue;
+        };
+        charge(budget, property_size(a).saturating_add(property_size(b)))?;
+        let mut reader = copy.zones.reader(budget);
+        let x = reader.key_of(a)?;
+        reader.done(budget)?;
+        let mut reader = incoming.zones.reader(budget);
+        let y = reader.key_of(b)?;
+        reader.done(budget)?;
+        if let (Some(x), Some(y)) = (x, y)
+            && x != y
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether `reply`, a component of a `REPLY` (in the zones of
+/// `incoming`) for an instance that the copy's master generates, starts
+/// at it, as the master's instances do: its `DTSTART`, if it writes one
+/// that can be read, names the instance `key`. One that starts elsewhere
+/// answers an override that the organizer has since removed (in a
+/// `REQUEST` that was not delivered). The value read is charged.
+fn starts_at(
+    reply: &Component,
+    key: InstanceKey,
+    incoming: &Object<'_>,
+    budget: &mut EvalBudget,
+) -> Result<bool, SchedulingError> {
+    let Some(start) = reply.property("DTSTART") else {
+        return Ok(true);
+    };
+    charge(budget, property_size(start))?;
+    let mut reader = incoming.zones.reader(budget);
+    let at = reader.key_of(start)?;
+    reader.done(budget)?;
+    Ok(at.is_none_or(|at| at == key))
 }
 
 /// The revision of the component of `item` that the attendee `replier`

@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 use super::condition::SAME_ORGANIZER_IN_ALL_COMPONENTS;
 use super::itip::{ALLOCATION, charge, charge_bytes, property_size};
-use super::key::{ENTRY, Key, Zones, check_forms};
+use super::key::{ENTRY, InstanceKey, Key, Zones, check_forms, dated};
 use super::param::ScheduleAgent;
 use super::scheduler::{Limits, SchedulingError};
 use crate::caldav::EvalBudget;
@@ -143,11 +143,14 @@ pub struct SchedulingObject {
 ///   (a `RECURRENCE-ID` in UTC and one with a `TZID` at the same instant,
 ///   RFC 5545 §3.8.4.4) (`CALDAV:valid-calendar-object-resource`), or a
 ///   `RECURRENCE-ID` cannot be read (`CALDAV:valid-calendar-data`);
-/// - a `RECURRENCE-ID` is not of the value type of the master's
-///   `DTSTART`, or is a floating time when that is not, or the reverse
-///   (RFC 5545 §3.8.4.4 requires both); without a master, when the
+/// - a `RECURRENCE-ID` is a floating time when the master's `DTSTART`
+///   is not, or the reverse, or is a `DATE` when that is a `DATE-TIME`
+///   (RFC 5545 §3.8.4.4 requires one form); without a master, when the
 ///   `RECURRENCE-ID`s differ so among themselves
-///   (`CALDAV:valid-calendar-object-resource`). An expansion takes values
+///   (`CALDAV:valid-calendar-object-resource`). A `DATE-TIME`
+///   `RECURRENCE-ID` of a master with a `DATE` `DTSTART` names its day,
+///   as the expansion reads it. Only a scheduling object is checked so:
+///   an object without `ORGANIZER` is not refused. An expansion takes values
 ///   of different forms that name one instance (a floating time and one
 ///   in UTC at the same reading) for one, so that an object with both
 ///   could not be expanded; [`validate_object`](crate::caldav::validate_object)
@@ -168,7 +171,11 @@ pub fn classify(
     budget: &mut EvalBudget,
 ) -> Result<Option<SchedulingObject>, SchedulingError> {
     let object = Object::index(calendar, limits, budget)?;
-    Ok(object.classify(owner))
+    let classified = object.classify(owner);
+    if classified.is_some() {
+        object.check_forms(budget)?;
+    }
+    Ok(classified)
 }
 
 /// A calendar object indexed for scheduling: its components other than
@@ -183,6 +190,11 @@ pub(super) struct Object<'c> {
     /// Item positions by recurrence key.
     pub(super) by_key: BTreeMap<Key, usize>,
     pub(super) organizer: Option<(&'c Property, String)>,
+    /// Whether its master starts on a date: a date-time `RECURRENCE-ID`
+    /// names the instance of its day ([`Reader::id_key`]).
+    ///
+    /// [`Reader::id_key`]: super::key::Reader::id_key
+    pub(super) dated: bool,
 }
 
 /// A component of an [`Object`].
@@ -222,6 +234,7 @@ impl<'c> Object<'c> {
             items: Vec::new(),
             by_key: BTreeMap::new(),
             organizer: None,
+            dated: dated(calendar, budget)?,
         };
         let mut uid: Option<&str> = None;
         let mut organizers = 0;
@@ -243,7 +256,7 @@ impl<'c> Object<'c> {
                 Some(id) => {
                     charge(budget, property_size(id))?;
                     let mut reader = object.zones.reader(budget);
-                    let key = reader.key_of(id)?.ok_or(not_valid())?;
+                    let key = reader.id_key(id, object.dated)?.ok_or(not_valid())?;
                     reader.done(budget)?;
                     Some(key)
                 }
@@ -295,8 +308,42 @@ impl<'c> Object<'c> {
         if organizers != 0 && organizers != object.items.len() {
             return refuse(SAME_ORGANIZER_IN_ALL_COMPONENTS);
         }
-        check_forms(object.items.iter().map(|i| (i.component, i.key)), budget)?;
         Ok(object)
+    }
+
+    /// Refuses the object when its `RECURRENCE-ID`s are not of the form
+    /// of its master's start ([`check_forms`]): done for the scheduling
+    /// objects that a change brings and the messages delivered, not for
+    /// the stored ones, nor others, which stay as they were accepted.
+    pub(super) fn check_forms(&self, budget: &mut EvalBudget) -> Result<(), SchedulingError> {
+        check_forms(self.items.iter().map(|i| (i.component, i.key)), budget)
+    }
+
+    /// Reads the date-time `RECURRENCE-ID`s of the overrides again as the
+    /// days they name, as those of the master of a copy that starts on a
+    /// date do: for a message without a master, whose overrides answer
+    /// such a copy. Each is charged.
+    pub(super) fn key_by_days(&mut self, budget: &mut EvalBudget) -> Result<(), SchedulingError> {
+        charge(budget, self.items.len())?;
+        let mut by_key = BTreeMap::new();
+        for (at, item) in self.items.iter_mut().enumerate() {
+            if let Some(key) = item.key
+                && key.form() != super::key::Form::Date
+                && let Some(id) = item.component.property("RECURRENCE-ID")
+            {
+                charge(budget, property_size(id))?;
+                if let Ok(value) = id.date_or_date_time() {
+                    item.key = Some(InstanceKey::Day(value.date().days()));
+                }
+            }
+            if by_key.insert(item.key, at).is_some() {
+                return Err(SchedulingError::Precondition(
+                    VALID_CALENDAR_OBJECT_RESOURCE,
+                ));
+            }
+        }
+        self.by_key = by_key;
+        Ok(())
     }
 
     /// The role of the owner, as [`classify`] reports it.

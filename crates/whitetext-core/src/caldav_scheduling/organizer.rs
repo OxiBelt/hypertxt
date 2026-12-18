@@ -130,17 +130,21 @@ pub(super) fn change(
             remove_parameter(property, SCHEDULE_FORCE_SEND);
         }
     }
-    // The attendees whose copies the messages bring to the new revision:
-    // those sent a REQUEST, which replaces their copy. A CANCEL of
-    // instances leaves the others as they were, and the overrides that
-    // the attendee made of them at the revision they held: their replies
-    // at that revision still answer them.
-    let mut current: BTreeSet<&str> = BTreeSet::new();
-    for (action, recipients) in &sent {
-        if let Action::Request(_) = action {
-            current.extend(recipients.iter().map(|r| r.1.as_str()));
-        }
-    }
+    // The attendees held at the new revision: those that the change
+    // sends a REQUEST, which replaces their copy, whether or not it is
+    // delivered. One not delivered leaves the attendee's copy at an
+    // earlier revision, whose times the organizer's no longer has: its
+    // replies are older than the component and ignored (RFC 5546
+    // §2.1.5), not applied to the new times. A CANCEL of instances
+    // leaves the others as they were, and the overrides that the
+    // attendee made of them at the revision they held: their replies at
+    // that revision still answer them.
+    let current: BTreeSet<&str> = plan
+        .actions
+        .iter()
+        .filter(|(_, (action, _))| matches!(action, Action::Request(_)))
+        .map(|(key, _)| key.as_str())
+        .collect();
     apply(&mut stored, &plan, &statuses, &ignored, &current, s);
     let object = Object::index(&stored, &s.limits, budget)?;
     let mut messages = Vec::new();
@@ -257,6 +261,7 @@ fn plan(
     }
     // What each attendee is sent.
     let masters = MasterExdates::of(old, new, budget)?;
+    let ranged = ranged(old, budget)? || ranged(Some(new), budget)?;
     let mut bump_master = false;
     let mut cancelled = i64::MIN;
     let mut bump = BTreeSet::new();
@@ -273,7 +278,7 @@ fn plan(
             Some(Action::Request(keys(&new.items, &inc.new)))
         } else {
             let old = old.map_or(&[][..], |o| &o.items);
-            decide(
+            let action = decide(
                 old,
                 new,
                 inc,
@@ -281,7 +286,24 @@ fn plan(
                 &masters,
                 s.limits.max_instances_per_change,
                 budget,
-            )?
+            )?;
+            match action {
+                // An attendee whose last delivery failed may hold an
+                // earlier revision than the one a CANCEL of instances
+                // would raise their master to (it carries the master's
+                // SEQUENCE): their next replies would then answer
+                // components that they never got. A REQUEST brings them
+                // up to date.
+                // A RANGE=THISANDFUTURE override moves the instances
+                // after it, which a CANCEL of instances does not carry,
+                // nor take back: a REQUEST holds them all.
+                Some(Action::CancelInstances(_))
+                    if ranged || undelivered(old, &inc.old, key, budget)? =>
+                {
+                    Some(Action::Request(keys(&new.items, &inc.new)))
+                }
+                action => action,
+            }
         };
         if let Some(action) = action {
             charge_bytes(budget, action.memory())?;
@@ -367,8 +389,9 @@ fn plan(
 /// [`SENT_SEQUENCE`] that the server kept there. The attendees that the
 /// change sends a `REQUEST` lose it ([`apply`]); the others keep it, so
 /// that their replies to the revision they hold are not taken for
-/// replies to an earlier one (RFC 5546 §2.1.5). The walks and the
-/// entries are charged.
+/// replies to an earlier one (RFC 5546 §2.1.5). An attendee whose last
+/// delivery failed (their `SCHEDULE-STATUS`) gets none: their copy may
+/// lack the component. The walks and the entries are charged.
 fn revisions(
     old: Option<&Object<'_>>,
     new: &Object<'_>,
@@ -409,6 +432,13 @@ fn revisions(
             let Some((before, _)) = base.attendees.get(key) else {
                 continue;
             };
+            // An attendee whose last delivery failed may not hold the
+            // component at all: they are held at its revision, so that
+            // their replies to what they hold are ignored, not taken for
+            // replies to it.
+            if failed(before) {
+                continue;
+            }
             let held = held_sequence(before, base.component);
             if held < now {
                 charge_bytes(budget, key.len().saturating_add(REVISION_MEMORY))?;
@@ -417,6 +447,51 @@ fn revisions(
         }
     }
     Ok(())
+}
+
+/// Whether an override of `object` has a `RECURRENCE-ID` with a `RANGE`
+/// (RFC 5545 §3.2.13), read once, charged.
+fn ranged(object: Option<&Object<'_>>, budget: &mut EvalBudget) -> Result<bool, SchedulingError> {
+    for item in object.iter().flat_map(|o| &o.items) {
+        if item.key.is_none() {
+            continue;
+        }
+        charge(budget, item.component.properties.len())?;
+        let id = item.component.property("RECURRENCE-ID");
+        if id.is_some_and(|p| p.parameter("RANGE").is_some()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the server's `SCHEDULE-STATUS` of the attendee `key` in a
+/// component of `items` at `positions` says that the last message was
+/// not delivered (a class above 2). Each component's attendee is read
+/// once, charged.
+fn undelivered(
+    items: &[Item<'_>],
+    positions: &[usize],
+    key: &str,
+    budget: &mut EvalBudget,
+) -> Result<bool, SchedulingError> {
+    charge(budget, positions.len())?;
+    for item in positions.iter().filter_map(|&i| items.get(i)) {
+        let Some((attendee, _)) = item.attendees.get(key) else {
+            continue;
+        };
+        charge(budget, attendee.parameters.len())?;
+        if failed(attendee) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the `SCHEDULE-STATUS` of `attendee` holds a code above class 2:
+/// the last message to them was not delivered.
+fn failed(attendee: &crate::icalendar::Property) -> bool {
+    ItipStatus::of(attendee).is_some_and(|codes| codes.iter().any(|c| c.class > 2))
 }
 
 /// The positions of the components that include each attendee handled
@@ -735,8 +810,9 @@ fn excluded(items: &[Item<'_>], own: &BTreeSet<Key>) -> BTreeSet<InstanceKey> {
 /// `SEQUENCE`s raised, `SCHEDULE-STATUS` set for the attendees sent a
 /// message (§3.2.9), 2.3 for an unknown `SCHEDULE-FORCE-SEND` (§7.2), and
 /// kept for the others; [`SENT_SEQUENCE`] for the attendees that hold an
-/// earlier revision than the component's and are not sent a `REQUEST`
-/// (`current`, [`change`]), and taken away from the others.
+/// earlier revision than the component's and to whom the change sends
+/// no `REQUEST`, delivered or not (`current`, [`change`]), and taken
+/// away from the others.
 fn apply(
     stored: &mut Component,
     plan: &Plan,

@@ -16,6 +16,8 @@ mod bounds;
 mod convergence;
 mod flows;
 mod random_flows;
+mod random_ops;
+mod revisions;
 mod zones;
 
 pub(super) fn parse(text: &str) -> Component {
