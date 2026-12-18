@@ -30,6 +30,14 @@ pub(super) struct Facts {
     /// the request asks for what depends on it.
     #[cfg(any(feature = "caldav", feature = "carddav"))]
     pub(super) parent: Option<super::collection::Kind>,
+    /// For a scheduling object resource, its schedule tag (RFC 6638
+    /// §3.2.10), when the request asks for it.
+    #[cfg(feature = "caldav-scheduling")]
+    pub(super) schedule_tag: Option<whitetext_core::caldav_scheduling::ScheduleTag>,
+    /// For a scheduling Inbox, whether the request asks for its default
+    /// calendar (RFC 6638 §9.2), which is none.
+    #[cfg(feature = "caldav-scheduling")]
+    pub(super) default_calendar: bool,
 }
 
 /// The kinds of the collections a request looked up, so that the
@@ -38,6 +46,10 @@ pub(super) struct Facts {
 pub(super) struct Parents {
     #[cfg(any(feature = "caldav", feature = "carddav"))]
     kinds: std::collections::HashMap<DavPath, Option<super::collection::Kind>>,
+    /// The bytes of objects read for their schedule tags, which count
+    /// against the input limit of reports.
+    #[cfg(feature = "caldav-scheduling")]
+    pub(super) read: u64,
 }
 
 impl Parents {
@@ -82,12 +94,14 @@ impl Inner {
         request: &PropFind,
         parents: &mut Parents,
     ) -> Result<Facts, Response<Body>> {
+        #[cfg_attr(not(any(feature = "caldav", feature = "carddav")), allow(unused_mut))]
+        let mut facts = Facts::default();
+        #[cfg(feature = "caldav-scheduling")]
+        self.scheduling_facts(path, collection, request, &mut facts, parents)
+            .await?;
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         if collection {
-            return Ok(Facts {
-                collection: self.collection(path).await?,
-                parent: None,
-            });
+            facts.collection = self.collection(path).await?;
         } else if self.typed_collections()
             && wants(request, &SUPPORTED_REPORT_SET)
             && let Some(parent) = path.parent()
@@ -106,13 +120,10 @@ impl Inner {
                     kind
                 }
             };
-            return Ok(Facts {
-                collection: None,
-                parent: kind,
-            });
+            facts.parent = kind;
         }
         let _ = (path, collection, request, parents);
-        Ok(Facts::default())
+        Ok(facts)
     }
 
     /// Adds the live properties of the extensions to `live`.
@@ -137,6 +148,8 @@ impl Inner {
         if let Some(kind) = facts.parent {
             reports.extend(kind.reports());
         }
+        #[cfg(feature = "caldav-scheduling")]
+        self.scheduling_properties(path, facts, live, &mut types);
         #[cfg(not(any(feature = "caldav", feature = "carddav")))]
         let _ = facts;
         if collection && self.synchronizes() {
@@ -215,8 +228,10 @@ impl Inner {
             Kind::Calendar => {
                 use whitetext_core::caldav::{self, property as cal};
                 for element in &typed.properties {
-                    // Not for allprop (RFC 4791 §5.2.3).
-                    if element.name == cal::SUPPORTED_CALENDAR_COMPONENT_SET {
+                    // Not for allprop (RFC 4791 §5.2.3, RFC 6638 §9.1).
+                    if element.name == cal::SUPPORTED_CALENDAR_COMPONENT_SET
+                        || schedule_transp(&element.name)
+                    {
                         live.named.push(element.clone());
                     } else {
                         live.all.push(element.clone());
@@ -263,6 +278,10 @@ impl Inner {
         if self.synchronizes() && *name == SYNC_TOKEN {
             return true;
         }
+        #[cfg(feature = "caldav-scheduling")]
+        if self.scheduling_protects(name) {
+            return true;
+        }
         #[cfg(feature = "caldav")]
         if self.calendars() {
             use whitetext_core::caldav::property as cal;
@@ -298,6 +317,19 @@ impl Inner {
                 return true;
             }
         }
+        false
+    }
+}
+
+/// Whether `name` is `CALDAV:schedule-calendar-transp` (RFC 6638 §9.1),
+/// which `DAV:allprop` leaves out.
+#[cfg(feature = "caldav")]
+fn schedule_transp(name: &Name) -> bool {
+    #[cfg(feature = "caldav-scheduling")]
+    return *name == whitetext_core::caldav_scheduling::property::SCHEDULE_CALENDAR_TRANSP;
+    #[cfg(not(feature = "caldav-scheduling"))]
+    {
+        let _ = name;
         false
     }
 }

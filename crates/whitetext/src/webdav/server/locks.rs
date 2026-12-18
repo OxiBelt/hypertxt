@@ -18,7 +18,8 @@ use crate::{Body, HeaderName, HeaderValue, Response, StatusCode};
 impl Inner {
     /// `LOCK`: a new lock with a `DAV:lockinfo` body, or a refresh of the
     /// lock whose token the `If` field submits without one (§9.10.2). A
-    /// lock of an unmapped path creates an empty file (§7.3).
+    /// lock of an unmapped path creates an empty file (§7.3), but in or
+    /// at the place of a scheduling Inbox or Outbox (403, Forbidden).
     pub(super) async fn lock(
         &self,
         mut exchange: Exchange,
@@ -78,6 +79,10 @@ impl Inner {
             if path.is_root() {
                 return Err(status(StatusCode::CONFLICT));
             }
+            // Inboxes and Outboxes hold only what the server delivers,
+            // and an unmapped one's place takes no file.
+            #[cfg(feature = "caldav-scheduling")]
+            self.check_mailbox_write(&path, false)?;
             // An empty file is no calendar or address object.
             #[cfg(any(feature = "caldav", feature = "carddav"))]
             if self.parent_collection(&path).await?.is_some() {

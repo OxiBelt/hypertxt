@@ -4,6 +4,7 @@
 use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -30,6 +31,27 @@ impl Inner {
             return Err(status(StatusCode::NOT_FOUND));
         }
         self.check_if(&exchange).await?;
+        // A scheduling object resource is read once, for its schedule tag
+        // (RFC 6638 §3.2.10) and content.
+        #[cfg(feature = "caldav-scheduling")]
+        if matches!(found, Found::File(_))
+            && let Some(object) = self.scheduling_object(&exchange.path).await?
+        {
+            let length = object.data.len() as u64;
+            let body = if with_body {
+                Body::full(object.data)
+            } else {
+                Body::empty()
+            };
+            let mut response = Response::new(ResponseHead::new(StatusCode::OK), body);
+            if !with_body {
+                let headers = response.headers_mut();
+                headers.insert(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(length));
+            }
+            insert_validators(response.headers_mut(), &object.metadata);
+            super::implicit::insert_tag(&mut response, &object.tag);
+            return Ok(response);
+        }
         let (body, length, metadata) = match found {
             Found::File(_) if with_body => {
                 let file = tokio::fs::File::open(exchange.path.file(&self.root))
@@ -82,7 +104,10 @@ impl Inner {
 
     /// `PUT`: writes the body to a staged file and renames it over the
     /// target, so a failed transfer leaves the old content.
-    pub(super) async fn put(&self, exchange: Exchange) -> Result<Response<Body>, Response<Body>> {
+    pub(super) async fn put(
+        self: &Arc<Self>,
+        exchange: Exchange,
+    ) -> Result<Response<Body>, Response<Body>> {
         // A partial `PUT` would be taken for the whole content (RFC 9110
         // §14.5).
         if exchange.head.headers.contains(CONTENT_RANGE) {
@@ -107,6 +132,8 @@ impl Inner {
         if exchange.path.is_root() {
             return Err(status(StatusCode::METHOD_NOT_ALLOWED));
         }
+        #[cfg(feature = "caldav-scheduling")]
+        self.check_mailbox_write(&exchange.path, false)?;
         let conditions = self.check_if(&exchange).await?;
         let write = if created {
             Write::Create
@@ -345,7 +372,7 @@ impl Inner {
     /// `DELETE` (RFC 4918 §9.6): removes a file, or a collection and all
     /// its members.
     pub(super) async fn delete(
-        &self,
+        self: &Arc<Self>,
         exchange: Exchange,
     ) -> Result<Response<Body>, Response<Body>> {
         if exchange.path.is_root() {
@@ -354,13 +381,16 @@ impl Inner {
         // A collection goes with the typed collections below it, which no
         // other write may change or take as the place of an object
         // meanwhile: the writes are held from before it is checked.
-        let mut writing: Writing<'_> = None;
+        let mut writing: Writing = None;
         let found = loop {
             let found = self.find(&exchange.path).await?;
             if !found.exists() {
                 return Err(status(StatusCode::NOT_FOUND));
             }
-            if matches!(found, Found::Collection(_)) && writing.is_none() {
+            // With scheduling, the removal of an object of a calendar
+            // home delivers messages, which the hold keeps consistent too.
+            let held = matches!(found, Found::Collection(_)) || self.near_home(&exchange.path);
+            if held && writing.is_none() {
                 writing = self.hold_writes().await;
                 if writing.is_some() {
                     // Looked at again under the hold.
@@ -373,35 +403,53 @@ impl Inner {
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         self.check_object_match(&exchange, &found).await?;
         self.check_locks(conditions.as_ref(), &[(&exchange.path, Write::Remove)])?;
+        #[cfg(feature = "caldav-scheduling")]
+        if let Some(plan) = self.schedule_delete(&exchange, &found).await? {
+            // Removed and delivered to the end, even if the request goes.
+            let inner = Arc::clone(self);
+            let path = exchange.path;
+            return super::implicit::detached(async move {
+                let _writing = writing;
+                inner.remove_found(&path, &found).await?;
+                inner.apply(plan).await;
+                Ok(status(StatusCode::NO_CONTENT))
+            })
+            .await;
+        }
+        self.remove_found(&exchange.path, &found).await?;
+        drop(writing);
+        Ok(status(StatusCode::NO_CONTENT))
+    }
+
+    /// Removes `found`, the resource at `path`, for a `DELETE`, with its
+    /// properties, locks and `UID` indexes.
+    async fn remove_found(&self, path: &DavPath, found: &Found) -> Result<(), Response<Body>> {
         let collection = matches!(found, Found::Collection(_));
-        let removed = remove(&exchange.path.file(&self.root), &found).await;
+        let removed = remove(&path.file(&self.root), found).await;
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         if collection {
-            self.uids().forget_tree(&exchange.path);
+            self.uids().forget_tree(path);
         }
         if removed.is_ok() || collection {
-            self.record_removed(&exchange.path, collection);
+            self.record_removed(path, collection);
         }
-        if removed.is_err()
-            && collection
-            && self.find(&exchange.path).await.is_ok_and(|f| f.exists())
-        {
+        if removed.is_err() && collection && self.find(path).await.is_ok_and(|f| f.exists()) {
             // Some members may have gone: the collection that stays is
             // another one for synchronization, which starts over.
-            self.record_changed(&exchange.path);
+            self.record_changed(path);
         }
         if let Err(error) = removed {
             // Properties of members that went stay until a new resource
             // takes the name, which drops them.
-            if matches!(self.find(&exchange.path).await, Ok(Found::Missing)) {
-                self.dead().remove_tree(&exchange.path);
-                self.drop_locks(&exchange.path);
+            if matches!(self.find(path).await, Ok(Found::Missing)) {
+                self.dead().remove_tree(path);
+                self.drop_locks(path);
             }
             return Err(io_error(error));
         }
-        self.dead().remove_tree(&exchange.path);
-        self.drop_locks(&exchange.path);
-        Ok(status(StatusCode::NO_CONTENT))
+        self.dead().remove_tree(path);
+        self.drop_locks(path);
+        Ok(())
     }
 
     /// `MKCOL` (RFC 4918 §9.3): creates a collection.
@@ -437,6 +485,8 @@ impl Inner {
     /// Checks a `MKCOL`: nothing at its path, the parent a collection,
     /// the `If` field true and the locks' tokens submitted.
     async fn check_mkcol(&self, exchange: &Exchange) -> Result<(), Response<Body>> {
+        #[cfg(feature = "caldav-scheduling")]
+        self.check_mailbox_write(&exchange.path, true)?;
         match self.find(&exchange.path).await? {
             Found::Missing => {}
             Found::Orphan => return Err(status(StatusCode::CONFLICT)),

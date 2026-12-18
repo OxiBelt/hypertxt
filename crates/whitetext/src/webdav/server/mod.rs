@@ -1,6 +1,6 @@
 //! A WebDAV server of a directory tree, with the extensions it serves
 //! when they are enabled: collection synchronization (RFC 6578), CalDAV
-//! (RFC 4791) and CardDAV (RFC 6352).
+//! (RFC 4791) with its scheduling (RFC 6638) and CardDAV (RFC 6352).
 
 #[cfg(feature = "caldav")]
 mod calendar;
@@ -13,14 +13,22 @@ mod config;
 mod create;
 mod dead;
 mod files;
+#[cfg(feature = "caldav-scheduling")]
+mod implicit;
 mod live;
 mod locks;
 #[cfg(any(feature = "caldav", feature = "carddav"))]
 mod objects;
+#[cfg(feature = "caldav-scheduling")]
+mod outbox;
 mod path;
+#[cfg(feature = "caldav-scheduling")]
+mod plan;
 mod props;
 #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
 mod report;
+#[cfg(feature = "caldav-scheduling")]
+mod scheduling;
 #[cfg(feature = "webdav-sync")]
 mod sync;
 #[cfg(feature = "webdav-sync")]
@@ -83,10 +91,11 @@ const ALLOW: &str =
 /// `urn:uuid:` URIs, unique but not secret: `DAV:lockdiscovery` shows
 /// them to every client (RFC 4918 §6.5). Locks protect request paths: on
 /// a file system that ignores case, another spelling of a locked path is
-/// not locked. The server checks locks before a write and, for `PUT`,
-/// again before the new content replaces the old. Without calendars or
-/// address books it does not hold them during the file operation: a
-/// `LOCK` that arrives meanwhile is granted on what the write leaves.
+/// not locked (nor, with scheduling, scheduled: see below). The server
+/// checks locks before a write and, for `PUT`, again before the new
+/// content replaces the old. Without calendars or address books it
+/// does not hold them during the file operation: a `LOCK` that arrives
+/// meanwhile is granted on what the write leaves.
 /// With them, `LOCK` and the writes that hold the others up (below)
 /// check and grant locks in turn, so a lock granted while such a write
 /// waits holds for it; a `LOCK` refresh then waits, as other writes do,
@@ -144,6 +153,9 @@ const ALLOW: &str =
 /// - [`with_principal`](Self::with_principal): one principal (RFC 5397,
 ///   RFC 3744) that every request acts as, with its calendar and address
 ///   book homes.
+/// - `with_scheduling` (`caldav-scheduling`): CalDAV scheduling (RFC
+///   6638) between the calendar users of the server; see
+///   [Scheduling](#scheduling).
 ///
 /// The type of a calendar or address book collection and the properties
 /// it was made with (`DAV:displayname`, its description, the
@@ -170,10 +182,118 @@ const ALLOW: &str =
 /// `MOVE` put in place meanwhile, no two objects of one take the same
 /// `UID`, and no lock is granted between the lock check of such a write
 /// and the write. Reads (`GET`, `PROPFIND`, `REPORT`) and the `DELETE`
-/// or `PROPPATCH` of a file do not take it. The cost is that a long
+/// or `PROPPATCH` of a file do not take it, but for the `DELETE` of a
+/// file in a calendar home with scheduling (below). The cost is that a long
 /// copy, move across file systems or removal of a tree holds up every
 /// other write and `LOCK` for its whole duration; serve large trees, or
 /// many users, from servers of their own.
+///
+/// # Scheduling
+///
+/// With `caldav-scheduling`, `with_scheduling` names the calendar user
+/// addresses of the principal and `with_calendar_user` adds other
+/// calendar users, each a calendar home and its addresses; the server
+/// then has the `calendar-auto-schedule` compliance class and answers
+/// `POST`. A calendar user's calendars are the calendar collections
+/// that are members of its home, its scheduling Inbox and Outbox
+/// (`CALDAV:schedule-inbox`, `CALDAV:schedule-outbox`) the members
+/// `inbox/` and `outbox/` of the home, which the application makes as
+/// plain collections, as it makes the homes. The principal has
+/// `CALDAV:calendar-user-address-set`, `CALDAV:schedule-inbox-URL` and
+/// `CALDAV:schedule-outbox-URL`; the other users have no principal
+/// resource. An Inbox has an empty `CALDAV:schedule-default-calendar-URL`,
+/// which cannot be set: there is no default calendar (RFC 6638 §9.2),
+/// so every calendar may be removed (§4.3), and new copies go to the
+/// first calendar of the home by name that holds their components.
+/// Calendars keep `CALDAV:schedule-calendar-transp`,
+/// which leaves their objects out of busy time when transparent. Inboxes
+/// and Outboxes hold no client writes, nor a file that a `LOCK` would
+/// make in or at the place of one (403, Forbidden): their owner reads
+/// and deletes the messages of an Inbox. Access control is not
+/// served: no `DAV:acl`, privileges or `DAV:current-user-privilege-set`,
+/// and the scheduling privileges (RFC 6638 §6) are granted to all; an
+/// Inbox and Outbox answer no report.
+///
+/// Implicit scheduling (RFC 6638 §3.2) runs on the `PUT`, `DELETE`,
+/// `COPY` and `MOVE` of the objects of the calendars of a calendar user,
+/// its owner, as `whitetext_core::caldav_scheduling::Scheduler` has it:
+/// an organizer's change sends `REQUEST`s and `CANCEL`s to the
+/// attendees, an attendee's a `REPLY` to the organizer, removals decline
+/// (unless `Schedule-Reply: F`); `SCHEDULE-AGENT=CLIENT` or `NONE`
+/// leaves a recipient to the client, `SCHEDULE-STATUS` tells each
+/// recipient's delivery, and the preconditions of RFC 6638 §3.2.4 are
+/// checked (`CALDAV:unique-scheduling-object-resource` across the
+/// owner's calendars). Messages go only to the calendar users of the
+/// server: there is no iMIP, other addresses get 3.7. Each message is
+/// kept in the recipient's Inbox and processed into the recipient's copy
+/// of the object (a new one in the first calendar that holds it); a
+/// `REPLY` updates the organizer's copy and is forwarded to the other
+/// attendees. `ADD`, `REFRESH`, `COUNTER` and `DECLINECOUNTER` are not
+/// served. The `DELETE`
+/// of a calendar, or of a collection that is or holds calendar homes,
+/// removes each scheduling object of their calendars so, as the removal
+/// of the others left it (one that it removed sends nothing); a `COPY` or
+/// `MOVE` of an object into a calendar of a user from elsewhere stores
+/// as a `PUT`, a `MOVE` out of one removes as a `DELETE`, and between
+/// calendars only the schedule tag changes. A `COPY` or `MOVE` of a
+/// collection into, over or out of a calendar home, or of a resource
+/// over a collection there, is refused (403): its objects would not be
+/// scheduled, and could repeat a `UID` or carry a schedule tag of a
+/// client; so is the renaming of a calendar by a `MOVE` inside its
+/// home. Deliveries take the hold on the writes (as does the `DELETE`
+/// of any resource in a calendar home) and are planned in memory before
+/// anything is written, so a failure leaves nothing done; then the
+/// resource of the request and the deliveries are written by a task of
+/// their own, which ends even if the request is dropped, and whatever
+/// the locks on the recipients' resources. A write that fails there (a
+/// full disk, a calendar removed meanwhile by other means than the
+/// server) leaves the others done. A `DELETE`, `COPY` or `MOVE` that
+/// fails, even partly (an error, or 207 for a transfer), applies
+/// nothing of its plan: the objects it removed send no messages. The
+/// task is not tracked: the end of the runtime may stop it with the
+/// deliveries partly written, and a panic in it answers 500 (Internal
+/// Server Error) with those written so far.
+///
+/// Scheduling knows a calendar user's resources by the spelling of
+/// their paths, as configured: on a file system that ignores case
+/// (as macOS and Windows have by default), another spelling of a home,
+/// calendar, Inbox or Outbox reaches the same files without scheduling
+/// or the checks that keep collections out of homes. Serve scheduling
+/// from a file system that tells case apart.
+///
+/// A scheduling object resource keeps its schedule tag in its data, as
+/// the `VCALENDAR` property `X-WHITETEXT-SCHEDULE-TAG`, which a write
+/// replaces: `Schedule-Tag` answers `GET`, `HEAD`, `PUT`, `COPY` and
+/// `MOVE`, `CALDAV:schedule-tag` is reported when named, and
+/// `If-Schedule-Tag-Match` (RFC 6638 §3.2.10, §8.3) is evaluated for
+/// `PUT`, `DELETE`, `COPY` and `MOVE` (412 for a resource that is no
+/// scheduling object). A `PUT` of a scheduling object stores what the
+/// scheduler made, not the body, and answers with `Schedule-Tag` and no
+/// `ETag`. A `POST` of a busy time request (RFC 6638 §5) to an Outbox,
+/// whose `ORGANIZER` must be its owner's, answers the busy time of each
+/// recipient that is a calendar user, from the objects of its calendars
+/// that are not transparent.
+///
+/// Scheduling is bounded: at most `with_max_attendees` attendees per
+/// component and recipients per busy time request (1000 by default,
+/// else `CALDAV:max-attendees-per-instance`); at most
+/// `with_max_inbox_messages` messages per Inbox (1000 by default), past
+/// which recipients get 5.3 and nothing, as do users without an Inbox or
+/// a calendar; each message and stored object
+/// within [`with_max_object_size`](Self::with_max_object_size) and each
+/// request within 4 000 000 steps, 32 MiB of output and 10 000
+/// deliveries, else 507 (Insufficient Storage) and nothing done; busy
+/// time within the report limits. The `DELETE` of a calendar or home
+/// reads all of its objects (each within the object size limit) and
+/// gets 507 when its scheduling objects together are past
+/// [`with_max_report_input`](Self::with_max_report_input); plain
+/// objects do not count. A request looks up its recipients' copies of
+/// its own objects only, by `UID`, in their calendars' `UID` indexes:
+/// it gets 507 when the copies it finds, in all, are past
+/// [`with_max_uid_index`](Self::with_max_uid_index), as a calendar
+/// removal may when many recipients hold copies of its many events. A
+/// `PROPFIND` that names `CALDAV:schedule-tag` reads its objects within
+/// [`with_max_report_input`](Self::with_max_report_input).
 ///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
@@ -404,6 +524,8 @@ impl Inner {
             #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
             m if m.as_str() == "REPORT" && self.reports() => self.report(exchange).await,
             m if m == Method::COPY || m == Method::MOVE => self.transfer(exchange).await,
+            #[cfg(feature = "caldav-scheduling")]
+            m if m == Method::POST && self.schedules() => self.post(exchange).await,
             m if m == Method::PROPFIND => self.propfind(exchange).await,
             m if m == Method::PROPPATCH => self.proppatch(exchange).await,
             m if m == Method::LOCK => self.lock(exchange).await,

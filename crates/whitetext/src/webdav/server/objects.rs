@@ -4,6 +4,7 @@
 //! objects, and the reading of objects for reports.
 
 use std::fs::Metadata;
+use std::sync::Arc;
 
 use tokio::io::AsyncReadExt;
 use whitetext_core::webdav::{Condition, IfHeader, Write};
@@ -101,7 +102,7 @@ impl Inner {
     /// it was checked against (else it is checked again), no other object
     /// of the collection has its `UID` and the locks still let it.
     pub(super) async fn put_object(
-        &self,
+        self: &Arc<Self>,
         exchange: Exchange,
         collection: Collection,
         conditions: Option<IfHeader>,
@@ -128,6 +129,8 @@ impl Inner {
             .and_then(|value| value.to_str().ok())
             .unwrap_or("");
         let uid = self.validate(&collection, &data, content_type)?;
+        #[cfg(feature = "caldav-scheduling")]
+        let kind = collection.kind;
         let (Some(dir), Some(name)) = (path.parent(), path.segments().last()) else {
             return Err(status(StatusCode::METHOD_NOT_ALLOWED));
         };
@@ -138,7 +141,7 @@ impl Inner {
         // Written and synced before too; renamed into place under the
         // hold if the checks still pass.
         let staged = self.stage(&path, Body::full(data.clone())).await?;
-        let _writing = self.hold_writes().await;
+        let writing = self.hold_writes().await;
         let checked = self
             .recheck_object(&path, &head.headers, collection, &data, content_type, uid)
             .await;
@@ -149,6 +152,21 @@ impl Inner {
                 return Err(response);
             }
         };
+        #[cfg(feature = "caldav-scheduling")]
+        match self.schedule_put(&path, kind, &data, &head.headers).await {
+            Ok(None) => {}
+            Ok(Some(scheduled)) => {
+                staged.discard().await;
+                let conditions = conditions.as_ref();
+                return self
+                    .commit_scheduled(path, uid, created, conditions, scheduled, writing)
+                    .await;
+            }
+            Err(response) => {
+                staged.discard().await;
+                return Err(response);
+            }
+        }
         let write = if created {
             Write::Create
         } else {
@@ -175,6 +193,7 @@ impl Inner {
             };
             self.uids().written(&dir, name, uid, &member);
         }
+        drop(writing);
         Ok(response)
     }
 
@@ -344,14 +363,48 @@ impl Inner {
         uid: &str,
         except: &[&str],
     ) -> Result<(), Response<Body>> {
-        self.refresh_uids(dir, kind).await?;
-        match self.uids().conflict(dir, uid, except) {
+        // Looked up under the same lock as the refresh, so that another
+        // collection's refresh does not evict this one in between.
+        let found = self
+            .refreshed_uids(dir, kind, |uids| uids.conflict(dir, uid, except))
+            .await?;
+        match found {
             Some(name) => {
                 let condition = kind.uid_conflict(dir.join(&name).href(false));
                 Err(error(StatusCode::FORBIDDEN, &[condition]))
             }
             None => Ok(()),
         }
+    }
+
+    /// The name of the object of `dir`, other than those named in
+    /// `except`, that has `uid`, if any. The caller holds the writes.
+    #[cfg(feature = "caldav-scheduling")]
+    pub(super) async fn uid_holder(
+        &self,
+        dir: &DavPath,
+        kind: Kind,
+        uid: &str,
+        except: &[&str],
+    ) -> Result<Option<String>, Response<Body>> {
+        self.refreshed_uids(dir, kind, |uids| uids.conflict(dir, uid, except))
+            .await
+    }
+
+    /// The objects of `dir` that have one of the `UID`s of `wanted`, by
+    /// name: their `UID` and name, as the index has them once brought up
+    /// to date. The caller holds the writes.
+    #[cfg(feature = "caldav-scheduling")]
+    pub(super) async fn named_uids<V>(
+        &self,
+        dir: &DavPath,
+        kind: Kind,
+        wanted: &std::collections::HashMap<String, V>,
+    ) -> Result<Vec<(String, String)>, Response<Body>> {
+        // Read under the lock that refreshed it, before another
+        // collection's refresh may drop it to make room.
+        self.refreshed_uids(dir, kind, |uids| uids.named_uids(dir, wanted))
+            .await
     }
 
     /// Brings the `UID` index of `dir` up to date with a listing of it:
@@ -362,6 +415,16 @@ impl Inner {
     /// under them, which reads only what changed in between. 507
     /// (Insufficient Storage) if the index of `dir` does not fit.
     async fn refresh_uids(&self, dir: &DavPath, kind: Kind) -> Result<(), Response<Body>> {
+        self.refreshed_uids(dir, kind, |_| ()).await
+    }
+
+    /// [`refresh_uids`](Self::refresh_uids), then `then` of the index.
+    async fn refreshed_uids<T>(
+        &self,
+        dir: &DavPath,
+        kind: Kind,
+        then: impl FnOnce(&UidIndex) -> T,
+    ) -> Result<T, Response<Body>> {
         let members = self.members(dir, true).await?.members;
         let stale: Vec<Member> = self
             .uids()
@@ -388,9 +451,10 @@ impl Inner {
                 member,
             });
         }
-        self.uids()
-            .refresh(dir, &members, read)
-            .map_err(|_| status(StatusCode::INSUFFICIENT_STORAGE))
+        let mut uids = self.uids();
+        uids.refresh(dir, &members, read)
+            .map_err(|_| status(StatusCode::INSUFFICIENT_STORAGE))?;
+        Ok(then(&uids))
     }
 
     pub(super) fn uids(&self) -> std::sync::MutexGuard<'_, UidIndex> {
