@@ -596,15 +596,22 @@ impl Inner {
 }
 
 /// Whether `a` and `b` are the same file, unchanged: the record of a
-/// transfer compares the destination before and after.
+/// transfer compares the destination before and after. Without file
+/// identities (other than Unix), a copy keeps the source's length and
+/// modification time (Windows `CopyFile`), so a file replaced by an
+/// equal one would look unchanged: there the destination counts as
+/// changed, and a transfer that failed may record a change it did not
+/// make, which only makes clients read the resource again.
 fn same(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
-    a.len() == b.len() && a.modified().ok() == b.modified().ok() && a.is_dir() == b.is_dir() && {
-        #[cfg(unix)]
-        {
-            same_file(a, b)
-        }
-        #[cfg(not(unix))]
-        true
+    #[cfg(unix)]
+    return a.len() == b.len()
+        && a.modified().ok() == b.modified().ok()
+        && a.is_dir() == b.is_dir()
+        && same_file(a, b);
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        false
     }
 }
 
