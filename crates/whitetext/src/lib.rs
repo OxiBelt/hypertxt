@@ -109,6 +109,8 @@
 //! I/O, since IP proxying requires TLS; `bhttp` adds `whitetext::bhttp`,
 //! binary HTTP messages (RFC 9292) and their conversions from and to
 //! requests and responses, and with `h1` `client::Client::send_binary`;
+//! `no-vary-search` adds `whitetext::no_vary_search`, the `No-Vary-Search`
+//! field (draft-ietf-httpbis-no-vary-search-11);
 //! `pre-denied` adds `whitetext::pre_denied`, the 419 (Purpose Declined)
 //! status code and the `Sec-Purpose` field
 //! (draft-ietf-httpbis-pre-denied-01), and with `h1`
