@@ -877,3 +877,29 @@ async fn calendars_synchronize() {
     let reports = property(&answer, &Name::dav("supported-report-set")).unwrap();
     assert_eq!(reports.elements().count(), 5);
 }
+
+/// Calendar objects count against the quota like other files.
+#[cfg(feature = "webdav-quota")]
+#[tokio::test]
+async fn objects_keep_to_the_quota() {
+    let (first, data) = APPENDIX_B[0];
+    let (second, more) = APPENDIX_B[1];
+    let limit = (data.len() + more.len() - 1) as u64;
+    let fx = start(|fs| fs.with_caldav().with_quota(limit)).await;
+    fx.mkcol("/bernard/").await;
+    let request = MkCalendar {
+        properties: Vec::new(),
+    };
+    fx.dav
+        .mkcalendar(&fx.url("/bernard/work/"), &request, None)
+        .await
+        .unwrap();
+    let answer = fx.put(&format!("/bernard/work/{first}"), ICS, data).await;
+    assert_eq!(answer.status.as_u16(), 201, "{}", answer.text());
+    let answer = fx.put(&format!("/bernard/work/{second}"), ICS, more).await;
+    assert_eq!(answer.status.as_u16(), 507, "{}", answer.text());
+    assert!(answer.text().contains("quota-not-exceeded"));
+    // Replacing the object frees its own size.
+    let answer = fx.put(&format!("/bernard/work/{first}"), ICS, data).await;
+    assert_eq!(answer.status.as_u16(), 204, "{}", answer.text());
+}

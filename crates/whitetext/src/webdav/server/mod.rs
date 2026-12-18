@@ -476,8 +476,9 @@ impl FileSystem {
     /// writes to it get 507. Writes that run at the same time are each
     /// checked against the usage before them, so together they can go
     /// beyond the quota by their sizes. The objects of calendars and
-    /// address books (`PUT`, and the deliveries of scheduling) are not
-    /// checked against it, though their files count in the usage.
+    /// address books count like other files; the deliveries of scheduling
+    /// to other principals' inboxes are not checked against it, though
+    /// their files count in the usage.
     #[cfg(feature = "webdav-quota")]
     pub fn with_quota(mut self, max: u64) -> Self {
         self.inner_mut().quota = Some(max);
