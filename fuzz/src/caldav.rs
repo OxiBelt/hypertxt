@@ -161,8 +161,12 @@ fn evaluate(query: &CalendarQuery, calendar: &Component, zones: &Timezones, budg
         if !exhausted(&shaped) {
             let shaped = shaped.expect("not exhausted");
             let text = shaped.to_text().expect("a shaped object is written");
-            let again = Component::parse(text.as_bytes(), &icalendar::Limits::DEFAULT)
-                .expect("a shaped object reads back");
+            // Expanded instances copy their template's lines: the
+            // output budget bounds them, not the parser's line limit.
+            let mut limits = icalendar::Limits::DEFAULT;
+            limits.max_lines = usize::MAX;
+            let again =
+                Component::parse(text.as_bytes(), &limits).expect("a shaped object reads back");
             assert_eq!(again, shaped, "{text}");
         }
     }

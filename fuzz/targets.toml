@@ -258,9 +258,8 @@ topic = "dav"
 sources = [
   "crates/whitetext-core/src/webdav_sync.rs",
   "crates/whitetext-core/src/webdav_sync/**",
-  "crates/whitetext-core/src/webdav/body.rs",
-  "crates/whitetext-core/src/webdav/multistatus.rs",
-  "crates/whitetext-core/src/webdav/xml/**",
+  "crates/whitetext-core/src/webdav/**",
+  "fuzz/src/webdav_xml.rs",
 ]
 
 [targets.icalendar]
@@ -279,8 +278,8 @@ sources = [
   "crates/whitetext-core/src/icalendar.rs",
   "crates/whitetext-core/src/icalendar/**",
   "crates/whitetext-core/src/content_line.rs",
-  "crates/whitetext-core/src/webdav/body.rs",
-  "crates/whitetext-core/src/webdav/xml/**",
+  "crates/whitetext-core/src/webdav/**",
+  "fuzz/src/webdav_xml.rs",
 ]
 
 [targets.carddav]
@@ -291,8 +290,8 @@ sources = [
   "crates/whitetext-core/src/carddav.rs",
   "crates/whitetext-core/src/carddav/**",
   "crates/whitetext-core/src/content_line.rs",
-  "crates/whitetext-core/src/webdav/body.rs",
-  "crates/whitetext-core/src/webdav/xml/**",
+  "crates/whitetext-core/src/webdav/**",
+  "fuzz/src/webdav_xml.rs",
 ]
 
 [targets.caldav_scheduling]
@@ -305,6 +304,8 @@ sources = [
   "crates/whitetext-core/src/icalendar.rs",
   "crates/whitetext-core/src/icalendar/**",
   "crates/whitetext-core/src/content_line.rs",
+  "crates/whitetext-core/src/webdav/**",
+  "fuzz/src/webdav_xml.rs",
 ]
 
 [targets.negotiation_fields]
