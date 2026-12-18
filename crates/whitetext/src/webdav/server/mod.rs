@@ -23,6 +23,8 @@ mod props;
 mod report;
 #[cfg(feature = "webdav-sync")]
 mod sync;
+#[cfg(feature = "webdav-sync")]
+mod tokens;
 mod transfer;
 #[cfg(any(feature = "caldav", feature = "carddav"))]
 mod uid;
@@ -63,13 +65,16 @@ const ALLOW: &str =
 /// Paths are percent-decoded once into names that must be valid file
 /// names on every platform; `.` and `..` segments, separators, control
 /// characters, symbolic links below the root and, on Windows, its device
-/// names are refused, so a request never reaches outside the root.
+/// names and names shaped like its short (8.3) names are refused, so a
+/// request never reaches outside the root.
 /// Listings and copies leave out files the server does not serve (links,
 /// names it refuses); they go with their collection when it is deleted,
 /// and a `MOVE` across file systems that would leave them behind is
 /// refused. Dead properties are kept in memory, within a size limit, and
 /// are lost when the server stops. Entity tags come from the file length
-/// and modification time.
+/// and modification time, so they tell writes apart only as finely as the
+/// file system keeps times: two writes of the same length within one
+/// tick of a coarse clock (a second, or two on FAT) share a tag.
 ///
 /// Write locks (`LOCK`, `UNLOCK`, exclusive and shared, depth 0 and
 /// infinity) are kept in memory and lost when the server stops; a
@@ -131,7 +136,21 @@ const ALLOW: &str =
 /// are kept on disk, in a hidden file of the collection (named like the
 /// temporary files, so requests cannot reach it), which `COPY` and
 /// `MOVE` take along; other dead properties stay in memory. A collection
-/// made by other means than the server is a plain collection.
+/// made by other means than the server is a plain collection. A typed
+/// collection is made under a temporary name, with that file, and renamed
+/// into place. Properties whose file the server could not read back (too
+/// large, or past the limits of its XML parser) are refused with 507
+/// (Insufficient Storage); a listing reports a member whose file cannot
+/// be read with 500 (Internal Server Error) in its own response.
+///
+/// With calendars or address books served, the writes whose checks
+/// depend on the types of collections take one lock in turn: `PUT` (to
+/// rename the file into place, after the body is read), the `LOCK` of an
+/// unmapped path, `MKCOL`, `MKCALENDAR`, `COPY`, `MOVE`, the `DELETE` of
+/// a collection and the `PROPPATCH` of a typed one, so that no unchecked
+/// file lands in a calendar or address book that a `MOVE` put in place
+/// meanwhile, and no two objects of one take the same `UID`. A long copy
+/// or removal of a tree holds the other writes up.
 ///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {

@@ -3,13 +3,18 @@
 //! §5.3.2.1, RFC 6352 §6.3.2.1).
 //!
 //! The index of a collection is built when a write first needs it, from
-//! the objects themselves, and kept up to date from their length and
-//! modification time, which each check compares with a listing of the
-//! collection: an object changed by other means than the server is read
-//! again. The whole index is bounded in bytes; collections are forgotten
-//! to make room, and one that does not fit alone fails the write.
+//! the objects themselves, and kept up to date from their length,
+//! modification time and, on Unix, inode number, which each check
+//! compares with a listing of the collection: an object changed by other
+//! means than the server is read again. Building it reads and parses
+//! every object of the collection, which writes do before they hold the
+//! other writes. A `UID` is at most [`MAX_UID`] bytes long; writes of
+//! longer ones are refused. The whole index is bounded in bytes;
+//! collections are forgotten to make room, and one that does not fit
+//! alone fails the write.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fs::Metadata;
 use std::time::SystemTime;
 
 use super::files::Member;
@@ -18,6 +23,10 @@ use super::path::DavPath;
 /// The overhead of an entry besides its texts, counted in its size.
 const ENTRY: usize = 64;
 
+/// The longest `UID` the index holds, in bytes. RFC 4791 and RFC 6352 set
+/// no limit; this one is far above the identifiers clients make.
+pub(super) const MAX_UID: usize = 4096;
+
 /// What is known of an object.
 #[derive(Clone, Debug)]
 struct Entry {
@@ -25,6 +34,9 @@ struct Entry {
     uid: Option<String>,
     len: u64,
     modified: Option<SystemTime>,
+    /// The inode number, on Unix, which a new file of the same length
+    /// and time does not share with the one it replaced.
+    file: Option<u64>,
 }
 
 impl Entry {
@@ -32,9 +44,41 @@ impl Entry {
         ENTRY + name.len() + self.uid.as_ref().map_or(0, String::len)
     }
 
-    fn is_current(&self, member: &Member) -> bool {
-        self.len == member.metadata.len() && self.modified == member.metadata.modified().ok()
+    fn new(uid: Option<String>, metadata: &Metadata) -> Self {
+        Self {
+            uid,
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+            file: file_number(metadata),
+        }
     }
+
+    fn is_current(&self, member: &Member) -> bool {
+        let metadata = &member.metadata;
+        self.len == metadata.len()
+            && self.modified == metadata.modified().ok()
+            && self.file == file_number(metadata)
+    }
+}
+
+/// The inode number of a file, on Unix.
+fn file_number(metadata: &Metadata) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(metadata.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        None
+    }
+}
+
+/// Whether `a` and `b` describe the same state of a file: its length,
+/// modification time and, on Unix, inode number.
+pub(super) fn same_state(a: &Metadata, b: &Metadata) -> bool {
+    a.len() == b.len() && a.modified().ok() == b.modified().ok() && file_number(a) == file_number(b)
 }
 
 /// The `UID` index of every typed collection the server wrote into.
@@ -95,11 +139,7 @@ impl UidIndex {
         let mut entries = BTreeMap::new();
         for member in members.iter().filter(|m| m.metadata.is_file()) {
             let entry = match read.remove(&member.name) {
-                Some(fresh) => Entry {
-                    uid: fresh.uid,
-                    len: fresh.member.metadata.len(),
-                    modified: fresh.member.metadata.modified().ok(),
-                },
+                Some(fresh) => Entry::new(fresh.uid, &fresh.member.metadata),
                 None => match old.get(&member.name) {
                     Some(entry) => entry.clone(),
                     None => continue,
@@ -139,16 +179,23 @@ impl UidIndex {
         let Some(mut entries) = self.remove(collection) else {
             return;
         };
-        entries.insert(
-            name.to_owned(),
-            Entry {
-                uid,
-                len: member.metadata.len(),
-                modified: member.metadata.modified().ok(),
-            },
-        );
+        entries.insert(name.to_owned(), Entry::new(uid, &member.metadata));
         // Without room the collection is read again next time.
         let _ = self.insert(collection, entries);
+    }
+
+    /// Forgets the indexes of `path` and the collections below it, whose
+    /// objects a `COPY`, `MOVE` or `DELETE` of a collection replaced.
+    pub(super) fn forget_tree(&mut self, path: &DavPath) {
+        let below: Vec<DavPath> = self
+            .collections
+            .keys()
+            .filter(|c| c.starts_with(path))
+            .cloned()
+            .collect();
+        for collection in below {
+            self.remove(&collection);
+        }
     }
 
     fn remove(&mut self, collection: &DavPath) -> Option<BTreeMap<String, Entry>> {

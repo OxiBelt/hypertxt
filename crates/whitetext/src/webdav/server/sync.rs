@@ -1,5 +1,5 @@
 //! Collection synchronization (RFC 6578): the `DAV:sync-collection`
-//! report from the server's [`SyncLog`].
+//! report from the server's `SyncLog`.
 
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::MutexGuard;
@@ -8,11 +8,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use whitetext_core::webdav::xml::Element;
 use whitetext_core::webdav::{Condition, Depth, MultiStatus, PropFind};
 use whitetext_core::webdav_sync::{
-    Change, SyncCollection, SyncLevel, SyncLog, SyncResponse, VALID_SYNC_TOKEN,
+    Change, SyncCollection, SyncLevel, SyncResponse, VALID_SYNC_TOKEN,
 };
 
+use super::live::Parents;
 use super::path::DavPath;
 use super::report::{Answer, Target, too_many, unsupported_report};
+use super::tokens::SyncState;
 use super::{Found, Inner, error, status, xml};
 use crate::{Body, Response, StatusCode};
 
@@ -36,7 +38,7 @@ pub(super) fn token_base() -> String {
 
 impl Inner {
     /// The sync log, when collections synchronize.
-    pub(super) fn sync_log(&self) -> Option<MutexGuard<'_, SyncLog>> {
+    pub(super) fn sync_log(&self) -> Option<MutexGuard<'_, SyncState>> {
         let log = self.ext.sync.as_ref()?;
         Some(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
     }
@@ -72,6 +74,7 @@ impl Inner {
         let properties = PropFind::Prop(request.properties.clone());
         let collection = target.path.href(false);
         let mut answer = Answer::new(self);
+        let mut parents = Parents::default();
         let sync_token = match &request.sync_token {
             None => {
                 // Taken first: what changes while the members are read
@@ -86,8 +89,8 @@ impl Inner {
                         return Err(too_many());
                     }
                     answer.push(
-                        self.describe(&path, &metadata, &properties, Vec::new())
-                            .await?,
+                        self.describe_member(&path, &metadata, &properties, &mut parents)
+                            .await,
                         0,
                     );
                 }
@@ -96,7 +99,7 @@ impl Inner {
             Some(token) => {
                 let changes = self
                     .sync_log()
-                    .map(|log| log.since(&collection, token, level, limit))
+                    .map(|state| state.log.since(&collection, token, level, limit))
                     .and_then(Result::ok)
                     .ok_or_else(|| {
                         error(StatusCode::FORBIDDEN, &[Condition::new(VALID_SYNC_TOKEN)])
@@ -112,8 +115,8 @@ impl Inner {
                     match found {
                         Some(Found::File(metadata) | Found::Collection(metadata)) => {
                             let response = self
-                                .describe(&path, &metadata, &properties, Vec::new())
-                                .await?;
+                                .describe_member(&path, &metadata, &properties, &mut parents)
+                                .await;
                             answer.push(response, 0);
                         }
                         _ => answer.not_found(path.href(false)),

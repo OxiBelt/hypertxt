@@ -9,9 +9,9 @@ use tokio::io::AsyncReadExt;
 use whitetext_core::webdav::{Condition, IfHeader, Write};
 
 use super::collection::{Collection, Kind};
-use super::files::Member;
+use super::files::{Member, Place};
 use super::path::DavPath;
-use super::uid::{Read, UidIndex};
+use super::uid::{MAX_UID, Read, UidIndex};
 use super::{ETAG_FIELD, Exchange, Found, Inner, error, etag, io_error, status};
 use crate::{Body, HeaderMap, HeaderName, HeaderValue, Response, StatusCode};
 
@@ -51,8 +51,9 @@ impl Inner {
     }
 
     /// Checks `data`, sent with `content_type`, as an object of
-    /// `collection`: 403 (Forbidden) with the precondition it breaks.
-    /// Returns its `UID`.
+    /// `collection`: 403 (Forbidden) with the precondition it breaks,
+    /// the validity of the object for a `UID` longer than [`MAX_UID`]
+    /// bytes, which the `UID` index would not hold. Returns its `UID`.
     pub(super) fn validate(
         &self,
         collection: &Collection,
@@ -75,22 +76,33 @@ impl Inner {
                 .map(|info| Some(info.uid))
             }
         };
-        checked.map_err(|name| error(StatusCode::FORBIDDEN, &[Condition::new(name)]))
+        let uid = checked.map_err(|name| error(StatusCode::FORBIDDEN, &[Condition::new(name)]))?;
+        if uid.as_ref().is_some_and(|uid| uid.len() > MAX_UID) {
+            let name = match collection.kind {
+                #[cfg(feature = "caldav")]
+                Kind::Calendar => whitetext_core::caldav::condition::VALID_CALENDAR_OBJECT_RESOURCE,
+                #[cfg(feature = "carddav")]
+                Kind::AddressBook => whitetext_core::carddav::condition::VALID_ADDRESS_DATA,
+            };
+            return Err(error(StatusCode::FORBIDDEN, &[Condition::new(name)]));
+        }
+        Ok(uid)
     }
 
     /// `PUT` of an object into the typed collection `collection`, once
     /// the `If` field and the locks were checked: the body is read up to
     /// the object size limit, checked, and stored as sent while no other
-    /// object write runs, if `If-Match` and `If-None-Match` hold and no
-    /// other object of the collection has its `UID`.
+    /// write runs, if `If-Match` and `If-None-Match` hold, the collection
+    /// is still what it was checked against (else it is checked again)
+    /// and no other object of the collection has its `UID`.
     pub(super) async fn put_object(
         &self,
         exchange: Exchange,
-        collection: Collection,
+        mut collection: Collection,
         conditions: Option<IfHeader>,
     ) -> Result<Response<Body>, Response<Body>> {
-        let kind = collection.kind;
-        let too_large = || error(StatusCode::FORBIDDEN, &[Condition::new(kind.max_size())]);
+        let too_large =
+            |kind: Kind| error(StatusCode::FORBIDDEN, &[Condition::new(kind.max_size())]);
         let Exchange {
             path, head, body, ..
         } = exchange;
@@ -100,19 +112,36 @@ impl Inner {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<u64>().ok());
         if declared.is_some_and(|length| length > self.ext.max_object_size) {
-            return Err(too_large());
+            return Err(too_large(collection.kind));
         }
         let data = read_body(body, self.ext.max_object_size)
             .await?
-            .ok_or_else(too_large)?;
+            .ok_or_else(|| too_large(collection.kind))?;
         let content_type = head
             .headers
             .get(HeaderName::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .unwrap_or("");
-        let uid = self.validate(&collection, &data, content_type)?;
+        let mut uid = self.validate(&collection, &data, content_type)?;
+        let (Some(dir), Some(name)) = (path.parent(), path.segments().last()) else {
+            return Err(status(StatusCode::METHOD_NOT_ALLOWED));
+        };
+        // The index is read before the writes are held, so that its
+        // first reading of the objects does not hold other writes up;
+        // what changes meanwhile is read again below.
+        let _ = self.refresh_uids(&dir, collection.kind).await;
         let _writing = self.ext.object_writes.lock().await;
-        // The state once other object writes are done.
+        // The state once other writes are done.
+        match self.collection(&dir).await? {
+            Some(fresh)
+                if fresh.kind == collection.kind && fresh.properties == collection.properties => {}
+            Some(fresh) => {
+                uid = self.validate(&fresh, &data, content_type)?;
+                collection = fresh;
+            }
+            None => return Err(status(StatusCode::CONFLICT)),
+        }
+        let kind = collection.kind;
         let current = self.find(&path).await?;
         let created = match &current {
             Found::File(_) => false,
@@ -121,9 +150,6 @@ impl Inner {
             Found::Orphan => return Err(status(StatusCode::CONFLICT)),
         };
         check_match(&head.headers, current.metadata().map(etag).as_deref())?;
-        let (Some(dir), Some(name)) = (path.parent(), path.segments().last()) else {
-            return Err(status(StatusCode::METHOD_NOT_ALLOWED));
-        };
         if let Some(uid) = &uid {
             self.check_uid(&dir, kind, uid, &[name]).await?;
         }
@@ -132,8 +158,14 @@ impl Inner {
         } else {
             Write::Content
         };
-        self.replace_file(&path, Body::full(data), conditions.as_ref(), write)
-            .await?;
+        self.replace_file(
+            &path,
+            Body::full(data),
+            conditions.as_ref(),
+            write,
+            Place::Typed,
+        )
+        .await?;
         if created {
             self.dead().remove_tree(&path);
         }
@@ -177,8 +209,9 @@ impl Inner {
     /// For a `COPY` or `MOVE` of `from` to `to`: a collection may not go
     /// below a typed collection, and a file going into one must be an
     /// object of it whose `UID` no other object there has (RFC 4791
-    /// §5.3.2.1, RFC 6352 §6.3.2.1). Returns the hold on object writes
-    /// for the transfer of an object.
+    /// §5.3.2.1, RFC 6352 §6.3.2.1). Returns the hold on the writes,
+    /// under which the checks hold, for the whole transfer; the `UID`
+    /// indexes of the collections at and below both paths are dropped.
     pub(super) async fn check_transfer(
         &self,
         from: &DavPath,
@@ -190,22 +223,51 @@ impl Inner {
             return Ok(None);
         }
         if matches!(source, Found::Collection(_)) {
+            let writing = self.hold_writes().await;
             if let Some(collection) = self.typed_ancestor(to).await? {
                 let condition = Condition::new(collection.kind.location_ok());
                 return Err(error(StatusCode::FORBIDDEN, &[condition]));
             }
-            return Ok(None);
+            let mut uids = self.uids();
+            uids.forget_tree(to);
+            if moving {
+                uids.forget_tree(from);
+            }
+            return Ok(writing);
         }
-        let Some(collection) = self.parent_collection(to).await? else {
-            return Ok(None);
+        // Checked first without holding the writes, then again under
+        // them if the collection or the object changed meanwhile.
+        let early = match self.parent_collection(to).await? {
+            Some(collection) => {
+                let checked = self.check_object(from, &collection).await?;
+                if checked.0.is_some()
+                    && let Some(dir) = to.parent()
+                {
+                    let _ = self.refresh_uids(&dir, collection.kind).await;
+                }
+                Some((collection, checked))
+            }
+            None => None,
         };
-        let kind = collection.kind;
-        let object = self
-            .read_object(from)
-            .await?
-            .ok_or_else(|| error(StatusCode::FORBIDDEN, &[Condition::new(kind.max_size())]))?;
-        let uid = self.validate(&collection, &object.data, media_type(kind))?;
-        let writing = self.ext.object_writes.lock().await;
+        let writing = self.hold_writes().await;
+        let Some(collection) = self.parent_collection(to).await? else {
+            return Ok(writing);
+        };
+        let now = tokio::fs::symlink_metadata(from.file(&self.root))
+            .await
+            .ok();
+        let (uid, _) = match early {
+            Some((before, checked))
+                if before.kind == collection.kind
+                    && before.properties == collection.properties
+                    && now
+                        .as_ref()
+                        .is_some_and(|now| super::uid::same_state(now, &checked.1)) =>
+            {
+                checked
+            }
+            _ => self.check_object(from, &collection).await?,
+        };
         if let (Some(uid), Some(dir), Some(name)) = (&uid, to.parent(), to.segments().last()) {
             let mut except = vec![name.as_str()];
             if moving
@@ -214,14 +276,30 @@ impl Inner {
             {
                 except.push(source);
             }
-            self.check_uid(&dir, kind, uid, &except).await?;
+            self.check_uid(&dir, collection.kind, uid, &except).await?;
         }
-        Ok(Some(writing))
+        Ok(writing)
+    }
+
+    /// Reads the file `from` and checks it as an object of `collection`:
+    /// its `UID` and the state of the file read.
+    async fn check_object(
+        &self,
+        from: &DavPath,
+        collection: &Collection,
+    ) -> Result<(Option<String>, Metadata), Response<Body>> {
+        let kind = collection.kind;
+        let object = self
+            .read_object(from)
+            .await?
+            .ok_or_else(|| error(StatusCode::FORBIDDEN, &[Condition::new(kind.max_size())]))?;
+        let uid = self.validate(collection, &object.data, media_type(kind))?;
+        Ok((uid, object.metadata))
     }
 
     /// Checks that no object of `dir` but those named in `except` has
     /// `uid`: 403 (Forbidden) with `no-uid-conflict` and the URL of the
-    /// one that has. The caller holds the object writes.
+    /// one that has. The caller holds the writes.
     async fn check_uid(
         &self,
         dir: &DavPath,
@@ -229,6 +307,24 @@ impl Inner {
         uid: &str,
         except: &[&str],
     ) -> Result<(), Response<Body>> {
+        self.refresh_uids(dir, kind).await?;
+        match self.uids().conflict(dir, uid, except) {
+            Some(name) => {
+                let condition = kind.uid_conflict(dir.join(&name).href(false));
+                Err(error(StatusCode::FORBIDDEN, &[condition]))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Brings the `UID` index of `dir` up to date with a listing of it:
+    /// the objects it does not know, or that changed, are read, at most
+    /// the object size limit each. The first time, that is every object
+    /// of the collection, which costs a reading and parsing of all of
+    /// them; writes call it before they hold the other writes, and again
+    /// under them, which reads only what changed in between. 507
+    /// (Insufficient Storage) if the index of `dir` does not fit.
+    async fn refresh_uids(&self, dir: &DavPath, kind: Kind) -> Result<(), Response<Body>> {
         let members = self.members(dir, true).await?.members;
         let stale: Vec<Member> = self
             .uids()
@@ -255,19 +351,12 @@ impl Inner {
                 member,
             });
         }
-        let mut uids = self.uids();
-        uids.refresh(dir, &members, read)
-            .map_err(|_| status(StatusCode::INSUFFICIENT_STORAGE))?;
-        match uids.conflict(dir, uid, except) {
-            Some(name) => {
-                let condition = kind.uid_conflict(dir.join(&name).href(false));
-                Err(error(StatusCode::FORBIDDEN, &[condition]))
-            }
-            None => Ok(()),
-        }
+        self.uids()
+            .refresh(dir, &members, read)
+            .map_err(|_| status(StatusCode::INSUFFICIENT_STORAGE))
     }
 
-    fn uids(&self) -> std::sync::MutexGuard<'_, UidIndex> {
+    pub(super) fn uids(&self) -> std::sync::MutexGuard<'_, UidIndex> {
         self.ext
             .uids
             .lock()
@@ -337,8 +426,14 @@ fn essence(content_type: &str) -> &str {
         .trim_matches([' ', '\t'])
 }
 
-/// The `UID` of a stored object, if it can be read.
+/// The `UID` of a stored object, if it can be read and is at most
+/// [`MAX_UID`] bytes long: a longer one, which only another writer than
+/// the server can store, conflicts with no object the server accepts.
 fn object_uid(kind: Kind, data: &[u8]) -> Option<String> {
+    stored_uid(kind, data).filter(|uid| uid.len() <= MAX_UID)
+}
+
+fn stored_uid(kind: Kind, data: &[u8]) -> Option<String> {
     match kind {
         #[cfg(feature = "caldav")]
         Kind::Calendar => {

@@ -7,6 +7,8 @@
 //! `CARDDAV:supported-address-data-conversion` condition for that
 //! resource's `CARDDAV:address-data`.
 
+use std::collections::{HashMap, HashSet};
+
 use whitetext_core::carddav::condition::{SUPPORTED_ADDRESS_DATA, SUPPORTED_COLLATION};
 use whitetext_core::carddav::property::ADDRESS_DATA;
 use whitetext_core::carddav::{
@@ -17,8 +19,10 @@ use whitetext_core::webdav::Condition;
 use whitetext_core::webdav::xml::{Element, Name};
 
 use super::collection::Kind;
+use super::live::Parents;
 use super::objects::supported_address_data;
-use super::report::{Answer, Target, fail_property, names, properties, too_many};
+use super::path::DavPath;
+use super::report::{Answer, Input, Target, fail_property, names, properties, too_many};
 use super::{Found, Inner, error, status};
 use crate::{Body, Response, StatusCode};
 
@@ -52,11 +56,18 @@ impl Inner {
             .map_or(usize::MAX, |l| usize::try_from(l).unwrap_or(usize::MAX));
         let filter = query.filter.prepare();
         let mut answer = Answer::new(self);
+        let mut input = Input::new(self);
+        let mut parents = Parents::default();
+        parents.known(&target.path, Some(Kind::AddressBook));
         let mut found = 0usize;
         for (path, _) in objects {
             let Some(object) = self.read_object(&path).await? else {
                 continue;
             };
+            if !input.charge(object.data.len()) {
+                answer.truncate(target.href());
+                break;
+            }
             let Ok(card) = VCard::parse(&object.data, &vcard::Limits::DEFAULT) else {
                 continue;
             };
@@ -77,7 +88,7 @@ impl Inner {
             }
             found += 1;
             answer.push(
-                self.respond(&path, &object.metadata, &request, data)
+                self.respond(&path, &object.metadata, &request, data, &mut parents)
                     .await?,
                 size,
             );
@@ -85,8 +96,11 @@ impl Inner {
         answer.into_response()
     }
 
-    /// `CARDDAV:addressbook-multiget` (RFC 6352 §8.7): the objects the
-    /// request lists; more than the report limits allow fail with 507.
+    /// `CARDDAV:addressbook-multiget` (RFC 6352 §8.7) on an address
+    /// book or one of its objects: the objects the request lists, each
+    /// once, below the request URI or the request URI itself (others get
+    /// 403); more than the report limits allow, or than the bytes of
+    /// objects a report reads, fail with 507.
     pub(super) async fn addressbook_multiget(
         &self,
         target: &Target,
@@ -98,14 +112,28 @@ impl Inner {
         if request.hrefs.len() > self.ext.max_report_results {
             return Err(too_many());
         }
+        self.multiget_scope(target, Kind::AddressBook).await?;
         let wants_data = names(request.properties.as_ref(), &ADDRESS_DATA);
         let properties = properties(request.properties.as_ref());
         let mut answer = Answer::new(self);
+        let mut input = Input::new(self);
+        let mut parents = Parents::default();
+        // Whether each parent is an address book, read once.
+        let mut books: HashMap<DavPath, bool> = HashMap::new();
+        let mut seen: HashSet<Result<DavPath, &str>> = HashSet::new();
         for href in &request.hrefs {
-            let Some(path) = target.resolve(href) else {
+            let path = target.resolve(href);
+            if !seen.insert(path.clone().ok_or(href.as_str())) {
+                continue;
+            }
+            let Some(path) = path else {
                 answer.not_found(href.clone());
                 continue;
             };
+            if !target.holds(&path) {
+                answer.status(href.clone(), StatusCode::FORBIDDEN);
+                continue;
+            }
             let mut metadata = match self.find(&path).await {
                 Ok(Found::File(metadata) | Found::Collection(metadata)) => metadata,
                 _ => {
@@ -116,16 +144,27 @@ impl Inner {
             let mut data = None;
             if metadata.is_file()
                 && wants_data
-                && self
-                    .parent_collection(&path)
-                    .await?
-                    .is_some_and(|c| c.kind == Kind::AddressBook)
-                && let Some(object) = self.read_object(&path).await?
-                && let Ok(card) = VCard::parse(&object.data, &vcard::Limits::DEFAULT)
+                && let Some(parent) = path.parent()
             {
-                let request = request.address_data.clone().unwrap_or_default();
-                data = Some(address_data(&request, explicit, &card, &object.data));
-                metadata = object.metadata;
+                if !books.contains_key(&parent) {
+                    let kind = self.collection(&parent).await?.map(|c| c.kind);
+                    parents.known(&parent, kind);
+                    books.insert(parent.clone(), kind == Some(Kind::AddressBook));
+                }
+                let object = match books.get(&parent) {
+                    Some(true) => self.read_object(&path).await?,
+                    _ => None,
+                };
+                if let Some(object) = object {
+                    if !input.charge(object.data.len()) {
+                        return Err(too_many());
+                    }
+                    if let Ok(card) = VCard::parse(&object.data, &vcard::Limits::DEFAULT) {
+                        let request = request.address_data.clone().unwrap_or_default();
+                        data = Some(address_data(&request, explicit, &card, &object.data));
+                        metadata = object.metadata;
+                    }
+                }
             }
             let size = match &data {
                 Some(Ok(element)) => element.text().len(),
@@ -135,7 +174,8 @@ impl Inner {
                 return Err(too_many());
             }
             answer.push(
-                self.respond(&path, &metadata, &properties, data).await?,
+                self.respond(&path, &metadata, &properties, data, &mut parents)
+                    .await?,
                 size,
             );
         }
@@ -146,17 +186,20 @@ impl Inner {
     /// condition that kept it out.
     async fn respond(
         &self,
-        path: &super::path::DavPath,
+        path: &DavPath,
         metadata: &std::fs::Metadata,
         request: &whitetext_core::webdav::PropFind,
         data: Option<Result<Element, Name>>,
+        parents: &mut Parents,
     ) -> Result<whitetext_core::webdav::Response, Response<Body>> {
         let (extra, failure) = match data {
             Some(Ok(element)) => (vec![element], None),
             Some(Err(condition)) => (Vec::new(), Some(condition)),
             None => (Vec::new(), None),
         };
-        let mut response = self.describe(path, metadata, request, extra).await?;
+        let mut response = self
+            .describe(path, metadata, request, extra, parents)
+            .await?;
         if let Some(condition) = failure {
             let condition = Condition::new(condition);
             fail_property(

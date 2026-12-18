@@ -74,6 +74,27 @@ impl Kind {
         }
     }
 
+    /// The reports the collections of this kind and their objects
+    /// answer (RFC 4791 §7, RFC 6352 §8).
+    pub(super) fn reports(self) -> Vec<Name> {
+        match self {
+            #[cfg(feature = "caldav")]
+            Self::Calendar => {
+                use whitetext_core::caldav;
+                vec![
+                    caldav::CALENDAR_QUERY,
+                    caldav::CALENDAR_MULTIGET,
+                    caldav::FREE_BUSY_QUERY,
+                ]
+            }
+            #[cfg(feature = "carddav")]
+            Self::AddressBook => {
+                use whitetext_core::carddav;
+                vec![carddav::ADDRESSBOOK_QUERY, carddav::ADDRESSBOOK_MULTIGET]
+            }
+        }
+    }
+
     /// The precondition of an object larger than the limit.
     pub(super) fn max_size(self) -> Name {
         match self {
@@ -242,6 +263,23 @@ impl Inner {
         self.calendars() || self.address_books()
     }
 
+    /// The hold on the writes that depend on the types of collections,
+    /// when typed collections are served: a `PUT`, the `LOCK` of an
+    /// unmapped path, `MKCOL`, `MKCALENDAR`, `COPY`, `MOVE`, the
+    /// `DELETE` of a collection and the `PROPPATCH` of a typed one take
+    /// it to check the type of the collections they write in and to
+    /// write, so that the type cannot change in between: no unchecked
+    /// file goes into a calendar or address book, no typed collection
+    /// goes below another, and no two objects of one take a `UID`.
+    /// Bodies are read before it is taken.
+    pub(super) async fn hold_writes(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        if self.typed_collections() {
+            Some(self.ext.object_writes.lock().await)
+        } else {
+            None
+        }
+    }
+
     /// Whether collections of `kind` are served.
     pub(super) fn serves(&self, kind: Kind) -> bool {
         match kind {
@@ -320,34 +358,30 @@ impl Inner {
         Ok(None)
     }
 
-    /// Writes the type file of the collection `path`: to a temporary
-    /// file renamed over it, so a failure leaves the old one.
+    /// The [`METADATA`] document of `collection`, if the server can read
+    /// it back: within the size it reads and the limits of its XML
+    /// parser, which properties set one at a time can each meet and
+    /// together pass. `None` means no room for the properties: the
+    /// request that sets them fails with 507 (Insufficient Storage).
+    pub(super) fn storable(&self, collection: &Collection) -> Option<String> {
+        let document = collection.to_document()?;
+        if document.len() as u64 > MAX_METADATA {
+            return None;
+        }
+        let read = Collection::parse(document.as_bytes(), &self.limits)?;
+        (read.kind == collection.kind && read.properties.len() == collection.properties.len())
+            .then_some(document)
+    }
+
+    /// Writes `document`, from [`storable`](Self::storable), as the type
+    /// file of the collection `path`: to a temporary file renamed over
+    /// it, so a failure leaves the old one.
     pub(super) async fn write_collection(
         &self,
         path: &DavPath,
-        collection: &Collection,
+        document: &str,
     ) -> Result<(), Response<Body>> {
-        let document = collection
-            .to_document()
-            .ok_or_else(|| status(StatusCode::INTERNAL_SERVER_ERROR))?;
-        let target = path.file(&self.root).join(METADATA);
-        let temporary = temporary_name(&target);
-        let written = async {
-            let mut out = tokio::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)
-                .await?;
-            tokio::io::AsyncWriteExt::write_all(&mut out, document.as_bytes()).await?;
-            out.sync_all().await?;
-            tokio::fs::rename(&temporary, &target).await
-        }
-        .await;
-        if let Err(error) = written {
-            let _ = tokio::fs::remove_file(&temporary).await;
-            return Err(io_error(error));
-        }
-        Ok(())
+        write_metadata(&path.file(&self.root), document).await
     }
 
     /// Copies the type file of the collection `from`, if it has one, to
@@ -369,4 +403,30 @@ impl Inner {
             .map(drop)
             .map_err(io_error)
     }
+}
+
+/// Writes `document` as the type file of the directory `dir`, through a
+/// temporary file renamed over it.
+pub(super) async fn write_metadata(
+    dir: &std::path::Path,
+    document: &str,
+) -> Result<(), Response<Body>> {
+    let target = dir.join(METADATA);
+    let temporary = temporary_name(&target);
+    let written = async {
+        let mut out = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .await?;
+        tokio::io::AsyncWriteExt::write_all(&mut out, document.as_bytes()).await?;
+        out.sync_all().await?;
+        tokio::fs::rename(&temporary, &target).await
+    }
+    .await;
+    if let Err(error) = written {
+        let _ = tokio::fs::remove_file(&temporary).await;
+        return Err(io_error(error));
+    }
+    Ok(())
 }

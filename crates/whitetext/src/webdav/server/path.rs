@@ -5,8 +5,10 @@
 //! or `..`, and without `/`, `\`, NUL, other control characters or, on
 //! every platform so that a tree moves between them, the characters
 //! Windows refuses; on Windows its device names too (`CON`, `nul.txt`),
-//! which elsewhere are common file names (`aux.c`). Names of the
-//! server's own temporary files are refused too, in any case. The file
+//! which elsewhere are common file names (`aux.c`), and on Windows names
+//! of the form of its short (8.3) names (`WHITET~1.COL`), which may open
+//! another file. Names of the server's own temporary files are refused
+//! too, in any case (with the simple Unicode case mappings). The file
 //! is the root joined with the segments, and no segment may be a
 //! symbolic link, so a request never leaves the root.
 
@@ -179,7 +181,7 @@ pub(super) fn is_name(name: &str) -> bool {
         && name != "."
         && name != ".."
         && !is_temporary(name)
-        && !(cfg!(windows) && is_device(name))
+        && !(cfg!(windows) && (is_device(name) || is_short_name(name)))
         && !name.ends_with(['.', ' '])
         && name.chars().all(|c| {
             !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
@@ -187,10 +189,46 @@ pub(super) fn is_name(name: &str) -> bool {
 }
 
 /// Whether `name` is the name of one of the server's temporary files, in
-/// any case, since file systems may ignore it.
+/// any case, since file systems may ignore it: each of its first
+/// characters is the prefix's or maps to it by a simple (one character)
+/// Unicode case mapping, as the case tables of file systems do, so that
+/// `\u{131}` (dotless i), which Windows upper-cases to `I`, is caught too.
 pub(super) fn is_temporary(name: &str) -> bool {
-    name.get(..TEMPORARY.len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(TEMPORARY))
+    let mut chars = name.chars();
+    TEMPORARY.chars().all(|expected| {
+        chars
+            .next()
+            .is_some_and(|found| same_letter(found, expected))
+    })
+}
+
+/// Whether `found` is `expected`, an ASCII character, in some case.
+fn same_letter(found: char, expected: char) -> bool {
+    fn one(mut chars: impl Iterator<Item = char>) -> Option<char> {
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => Some(c),
+            _ => None,
+        }
+    }
+    found == expected
+        || one(found.to_lowercase()) == Some(expected.to_ascii_lowercase())
+        || one(found.to_uppercase()) == Some(expected.to_ascii_uppercase())
+}
+
+/// Whether `name` has the form of a short (8.3) name that Windows makes
+/// for a long one, such as `WHITET~1.COL`: a base of at most eight
+/// characters ending in `~` and digits, and an extension of at most
+/// three. Such a name may open another file than the one it spells (the
+/// server's hidden files among them), so it is refused on Windows.
+fn is_short_name(name: &str) -> bool {
+    let (base, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+    let Some((_, number)) = base.rsplit_once('~') else {
+        return false;
+    };
+    (1..=8).contains(&base.chars().count())
+        && extension.chars().count() <= 3
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Whether `name` is a device name of Windows, with any extension, which
@@ -282,6 +320,7 @@ mod tests {
             "/a ",
             "/.~whitetext-x",
             "/.~WhiteText-x",
+            "/.~wh%C4%B1tetext-x",
         ] {
             assert_eq!(DavPath::parse(bad), None, "{bad}");
         }
@@ -302,6 +341,22 @@ mod tests {
         for name in ["CONSOLE", "COM10", "xcon", "LPT", "nul_"] {
             assert!(!is_device(name), "{name}");
         }
+    }
+
+    #[test]
+    fn short_names() {
+        for name in ["WHITET~1", "~WHITE~1.COL", "a~12.x", "PROGRA~1"] {
+            assert!(is_short_name(name), "{name}");
+            let path = format!("/{name}");
+            assert_eq!(DavPath::parse(&path).is_none(), cfg!(windows), "{name}");
+        }
+        for name in ["~", "a~", "LONGNAME~1", "a~1.long", "a~b", "x~1y"] {
+            assert!(!is_short_name(name), "{name}");
+        }
+        assert!(is_temporary(".~WHITETEXT-collection"));
+        assert!(is_temporary(".~wh\u{131}tetext-x"));
+        assert!(!is_temporary(".~whitetext"));
+        assert!(!is_temporary(".~whitetexts"));
     }
 
     #[test]

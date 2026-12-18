@@ -39,8 +39,28 @@ published crate of the workspace (docs/Maintenance.md#releases).
   properties of CalDAV and CardDAV are live and protected. Limits:
   `with_max_object_size` (1 MiB), `with_max_report_results` (10 000) and
   `with_max_report_bytes` (32 MiB), past which queries are truncated with
-  `DAV:number-of-matches-within-limits` and multigets fail with 507, and
-  `with_max_uid_index` (16 MiB).
+  `DAV:number-of-matches-within-limits` and multigets fail with 507,
+  `with_max_report_input` (64 MiB of objects read and parsed per report,
+  past which queries are truncated and multigets and `free-busy-query`
+  fail with 507) and `with_max_uid_index` (16 MiB). Multigets answer each
+  resource once, only on a typed collection or one of its objects, and
+  refuse with 403 the hrefs outside the request URI (RFC 4791 §7.9);
+  objects advertise the reports in `DAV:supported-report-set`.
+  `MKCALENDAR` answers with `Cache-Control: no-cache`; a property named
+  twice when a collection is made keeps its last value. Kept properties
+  whose file the server could not read back get 507; a listing reports a
+  member whose file is unreadable with 500 in its own response. Typed
+  collections are made under a temporary name and renamed into place, and
+  the writes that depend on collection types (`PUT`, `LOCK` of an unmapped
+  path, `MKCOL`, `MKCALENDAR`, `COPY`, `MOVE`, `DELETE` of a collection,
+  `PROPPATCH` of a typed one) take one lock in turn, after reading their
+  bodies. `UID`s are at most 4 KiB; the `UID` index also compares inode
+  numbers on Unix and is first built before the lock is taken.
+  `DAV:sync-token` is computed only when a request names it, from an index
+  of the latest change below each collection. Names that match the hidden
+  files' prefix under simple Unicode case mappings are refused, and on
+  Windows names shaped like short (8.3) names. Entity tags stay length
+  and modification time, as fine as the file system's times.
 
 - `whitetext`: with `h1`, the Tokio side of the WebDAV extensions on
   `webdav::DavClient`. `current_user_principal` reads

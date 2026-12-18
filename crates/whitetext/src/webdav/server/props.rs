@@ -9,7 +9,7 @@ use whitetext_core::webdav::{
     condition, property,
 };
 
-use super::live::{Facts, Live};
+use super::live::{Facts, Live, Parents};
 use super::path::DavPath;
 use super::{Exchange, Found, Inner, error, etag, status, xml};
 use crate::{Body, HeaderName, Response, StatusCode};
@@ -53,9 +53,10 @@ impl Inner {
         let request =
             PropFind::parse(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
         let mut responses = Vec::new();
+        let mut parents = Parents::default();
         if let Some(metadata) = found.metadata() {
             responses.push(
-                self.describe(&exchange.path, metadata, &request, Vec::new())
+                self.describe(&exchange.path, metadata, &request, Vec::new(), &mut parents)
                     .await?,
             );
         }
@@ -63,8 +64,8 @@ impl Inner {
             for member in self.members(&exchange.path, true).await?.members {
                 let path = exchange.path.join(&member.name);
                 responses.push(
-                    self.describe(&path, &member.metadata, &request, Vec::new())
-                        .await?,
+                    self.describe_member(&path, &member.metadata, &request, &mut parents)
+                        .await,
                 );
             }
         }
@@ -86,9 +87,34 @@ impl Inner {
         metadata: &Metadata,
         request: &PropFind,
         extra: Vec<Element>,
+        parents: &mut Parents,
     ) -> Result<DavResponse, Response<Body>> {
-        let facts = self.facts(path, metadata.is_dir()).await?;
+        let facts = self
+            .facts(path, metadata.is_dir(), request, parents)
+            .await?;
         Ok(self.describe_with(path, metadata, &facts, request, extra))
+    }
+
+    /// [`describe`](Self::describe) for a member of a listing: a member
+    /// that cannot be described, such as a collection whose type file
+    /// cannot be read, gets a response with the failure's status, so
+    /// that it does not fail the listing.
+    pub(super) async fn describe_member(
+        &self,
+        path: &DavPath,
+        metadata: &Metadata,
+        request: &PropFind,
+        parents: &mut Parents,
+    ) -> DavResponse {
+        match self
+            .describe(path, metadata, request, Vec::new(), parents)
+            .await
+        {
+            Ok(response) => response,
+            Err(failure) => {
+                DavResponse::status(vec![path.href(metadata.is_dir())], failure.status())
+            }
+        }
     }
 
     /// [`describe`](Self::describe) with the facts known.
@@ -106,7 +132,7 @@ impl Inner {
             named: extra,
         };
         live.all.extend(self.lock_properties(path));
-        self.extension_properties(path, collection, facts, &mut live);
+        self.extension_properties(path, collection, facts, request, &mut live);
         let dead = self.dead();
         let mut found = Vec::new();
         let mut missing = Vec::new();
@@ -180,8 +206,8 @@ impl Inner {
             match self.apply_patch(&path, collection, changes).await? {
                 Ok(()) => (Vec::new(), StatusCode::OK, Vec::new()),
                 Err(failure) => {
-                    let failed = match &failure.name {
-                        Some(name) => names.iter().filter(|n| *n == name).collect(),
+                    let failed = match &failure.names {
+                        Some(failed) => names.iter().filter(|n| failed.contains(n)).collect(),
                         None => names.iter().collect(),
                     };
                     (failed, failure.code, failure.conditions)
@@ -234,7 +260,7 @@ impl Inner {
         changes: Vec<(Name, Option<Element>)>,
     ) -> Result<Result<(), Failure>, Response<Body>> {
         let full = || Failure {
-            name: None,
+            names: None,
             code: StatusCode::INSUFFICIENT_STORAGE,
             conditions: Vec::new(),
         };
@@ -245,6 +271,7 @@ impl Inner {
             if let Some(mut typed) = self.collection(path).await? {
                 let original = typed.clone();
                 let mut dead = Vec::new();
+                let mut kept = Vec::new();
                 for (name, value) in changes {
                     if !typed.kind.keeps(&name) {
                         dead.push((name, value));
@@ -252,16 +279,31 @@ impl Inner {
                     }
                     if let Some(Err(broken)) = value.as_ref().map(|v| typed.kind.check(v)) {
                         return Ok(Err(Failure {
-                            name: Some(name),
+                            names: Some(vec![name]),
                             code: StatusCode::CONFLICT,
                             conditions: vec![Condition::new(broken)],
                         }));
                     }
+                    kept.push(name.clone());
                     typed.set(&name, value);
                 }
-                self.write_collection(path, &typed).await?;
+                if !kept.is_empty() {
+                    // Refused if the server could not read the file back.
+                    let Some(document) = self.storable(&typed) else {
+                        return Ok(Err(Failure {
+                            names: Some(kept),
+                            code: StatusCode::INSUFFICIENT_STORAGE,
+                            conditions: Vec::new(),
+                        }));
+                    };
+                    self.write_collection(path, &document).await?;
+                }
                 if self.dead().apply(path, dead).is_err() {
-                    let _ = self.write_collection(path, &original).await;
+                    if !kept.is_empty()
+                        && let Some(old) = self.storable(&original)
+                    {
+                        let _ = self.write_collection(path, &old).await;
+                    }
                     return Ok(Err(full()));
                 }
                 self.record_changed(path);
@@ -279,8 +321,8 @@ impl Inner {
 
 /// Why the changes of a `PROPPATCH` failed.
 struct Failure {
-    /// The property that failed; `None` for all.
-    name: Option<Name>,
+    /// The properties that failed; `None` for all.
+    names: Option<Vec<Name>>,
     code: StatusCode,
     conditions: Vec<Condition>,
 }

@@ -68,6 +68,13 @@ impl Inner {
         let info =
             LockInfo::parse(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
         let created = !found.exists();
+        // Held until the empty file is made, so that its collection does
+        // not become a typed one meanwhile.
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        let _writing = match created {
+            true => self.hold_writes().await,
+            false => None,
+        };
         if created {
             if path.is_root() {
                 return Err(status(StatusCode::CONFLICT));

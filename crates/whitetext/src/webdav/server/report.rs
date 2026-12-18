@@ -48,6 +48,17 @@ impl Target {
         let reference = whitetext_core::webdav::SimpleRef::parse(href.trim().as_bytes()).ok()?;
         super::path::local(&reference, self.authority.as_deref())
     }
+
+    /// Whether a multiget may name `path` (RFC 4791 §7.9, RFC 6352
+    /// §8.7): a resource below the request URI if it is a collection,
+    /// or the request URI itself.
+    #[cfg(any(feature = "caldav", feature = "carddav"))]
+    pub(super) fn holds(&self, path: &DavPath) -> bool {
+        match self.found {
+            Found::Collection(_) => path.starts_with(&self.path) && *path != self.path,
+            _ => *path == self.path,
+        }
+    }
 }
 
 impl Inner {
@@ -153,6 +164,60 @@ impl Inner {
     }
 }
 
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+impl Inner {
+    /// Checks the request URI of a multiget of `kind`: a collection of
+    /// that kind or an object of one, which advertise the report (RFC
+    /// 4791 §7, RFC 6352 §8); 403 (Forbidden) with
+    /// `DAV:supported-report` otherwise.
+    pub(super) async fn multiget_scope(
+        &self,
+        target: &Target,
+        kind: super::collection::Kind,
+    ) -> Result<(), Response<Body>> {
+        let collection = match &target.found {
+            Found::File(_) => self.parent_collection(&target.path).await?,
+            Found::Collection(_) => self.collection(&target.path).await?,
+            _ => None,
+        };
+        match collection {
+            Some(collection) if collection.kind == kind => Ok(()),
+            _ => Err(unsupported_report()),
+        }
+    }
+}
+
+/// The bytes of stored objects a report may read and parse, so that the
+/// work of one request is bounded however many objects it names.
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+pub(super) struct Input {
+    left: u64,
+}
+
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+impl Input {
+    pub(super) fn new(inner: &Inner) -> Self {
+        Self {
+            left: inner.ext.max_report_input,
+        }
+    }
+
+    /// Takes `bytes` read from an object; `false`, before they are
+    /// parsed, when the budget does not hold them.
+    pub(super) fn charge(&mut self, bytes: usize) -> bool {
+        match self.left.checked_sub(bytes as u64) {
+            Some(left) => {
+                self.left = left;
+                true
+            }
+            None => {
+                self.left = 0;
+                false
+            }
+        }
+    }
+}
+
 /// 403 (Forbidden) with `DAV:supported-report`.
 pub(super) fn unsupported_report() -> Response<Body> {
     error(StatusCode::FORBIDDEN, &[Condition::new(SUPPORTED_REPORT)])
@@ -199,7 +264,12 @@ impl Answer {
 
     /// Adds a 404 (Not Found) response for `href`.
     pub(super) fn not_found(&mut self, href: String) {
-        let response = DavResponse::status(vec![href], StatusCode::NOT_FOUND);
+        self.status(href, StatusCode::NOT_FOUND);
+    }
+
+    /// Adds a response with `code` and no properties for `href`.
+    pub(super) fn status(&mut self, href: String, code: StatusCode) {
+        let response = DavResponse::status(vec![href], code);
         self.push(response, 0);
     }
 

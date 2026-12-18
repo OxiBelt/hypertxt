@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 
 #[cfg(feature = "webdav-sync")]
-use whitetext_core::webdav_sync::SyncLog;
+use super::tokens::SyncState;
 
 use super::path::DavPath;
 use super::{ALLOW, FileSystem, Inner};
@@ -30,7 +30,7 @@ pub(super) struct Extensions {
     pub(super) addressbook_home: Option<DavPath>,
     /// The changes of the tree, when collections synchronize (RFC 6578).
     #[cfg(feature = "webdav-sync")]
-    pub(super) sync: Option<Mutex<SyncLog>>,
+    pub(super) sync: Option<Mutex<SyncState>>,
     /// The most changes the sync log keeps.
     #[cfg(feature = "webdav-sync")]
     pub(super) max_sync_changes: usize,
@@ -43,11 +43,15 @@ pub(super) struct Extensions {
     /// The most bytes of data a report answers with, roughly.
     #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
     pub(super) max_report_bytes: usize,
+    /// The most bytes of stored objects a report reads.
+    #[cfg(any(feature = "caldav", feature = "carddav"))]
+    pub(super) max_report_input: u64,
     /// The `UID`s of the objects of each typed collection.
     #[cfg(any(feature = "caldav", feature = "carddav"))]
     pub(super) uids: Mutex<super::uid::UidIndex>,
-    /// Held while an object is checked and stored in a typed collection,
-    /// so that two writes do not both take a `UID`.
+    /// The hold on the writes that depend on the types of collections
+    /// (see `Inner::hold_writes`), so that two writes do not both take a
+    /// `UID` and no write goes by a type that changed meanwhile.
     #[cfg(any(feature = "caldav", feature = "carddav"))]
     pub(super) object_writes: tokio::sync::Mutex<()>,
 }
@@ -74,6 +78,8 @@ impl Extensions {
             max_report_results: 10_000,
             #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
             max_report_bytes: 32 * 1024 * 1024,
+            #[cfg(any(feature = "caldav", feature = "carddav"))]
+            max_report_input: 64 * 1024 * 1024,
             #[cfg(any(feature = "caldav", feature = "carddav"))]
             uids: Mutex::new(super::uid::UidIndex::new(16 * 1024 * 1024)),
             #[cfg(any(feature = "caldav", feature = "carddav"))]
@@ -124,11 +130,21 @@ impl FileSystem {
     /// `whitetext_core::caldav::validate_object`, the components the
     /// collection supports, its size
     /// ([`with_max_object_size`](Self::with_max_object_size)) and that
-    /// no other object of the collection has its `UID`; the objects are
-    /// stored as they were sent, so their entity tags are strong, and
-    /// writes to them honour `If-Match` and `If-None-Match`. A calendar
-    /// collection holds no calendar or address book collection at any
-    /// depth, and nothing but its objects is copied or moved into it.
+    /// no other object of the collection has its `UID` (a `UID` of more
+    /// than 4 KiB is refused with `CALDAV:valid-calendar-object-resource`);
+    /// the objects are stored as they were sent, so their entity tags are
+    /// strong (within the resolution of file times, see
+    /// [`FileSystem`]), and writes to them honour `If-Match` and
+    /// `If-None-Match`. A calendar collection holds no calendar or address
+    /// book collection at any depth, and nothing but its objects is
+    /// copied or moved into it.
+    ///
+    /// The reports are answered by calendars and their objects, which
+    /// advertise them in `DAV:supported-report-set` (RFC 4791 §7); a
+    /// `calendar-multiget` answers each resource once however often it is
+    /// named, and refuses with 403 (Forbidden) those that are not below
+    /// its request URI (§7.9). The objects a report reads count against
+    /// [`with_max_report_input`](Self::with_max_report_input).
     #[cfg(feature = "caldav")]
     pub fn with_caldav(mut self) -> Self {
         self.inner_mut().ext.caldav = true;
@@ -154,7 +170,8 @@ impl FileSystem {
     /// `whitetext_core::carddav::validate_object` says (§6.3.2.1), with
     /// the size of
     /// [`with_max_object_size`](Self::with_max_object_size), and so that
-    /// no other object of the collection has its `UID`, as
+    /// no other object of the collection has its `UID` (of at most 4 KiB,
+    /// else `CARDDAV:valid-address-data`); the reports behave as
     /// [`with_caldav`](Self::with_caldav) says of calendars.
     #[cfg(feature = "carddav")]
     pub fn with_carddav(mut self) -> Self {
@@ -180,15 +197,16 @@ impl FileSystem {
     /// The server records the members that its own methods map, change
     /// and unmap in a log kept in memory, of at most
     /// [`with_max_sync_changes`](Self::with_max_sync_changes) paths;
-    /// changes made to the tree by other means are not seen. Tokens are
-    /// URIs of the form `http://whitetext.invalid/sync/<run>/<revision>`
+    /// changes made to the tree by other means are not seen.
+    /// `DAV:sync-token` is returned only when a request names it. Tokens
+    /// are URIs of the form `http://whitetext.invalid/sync/<run>/<revision>`
     /// with a random `<run>`, so those of an earlier run, and those older
     /// than the log, are refused with `DAV:valid-sync-token` and the
     /// client synchronizes again from scratch, as RFC 6578 §3.2 allows.
     #[cfg(feature = "webdav-sync")]
     pub fn with_sync(mut self) -> Self {
         let inner = self.inner_mut();
-        let log = SyncLog::new(super::sync::token_base(), inner.ext.max_sync_changes);
+        let log = SyncState::new(super::sync::token_base(), inner.ext.max_sync_changes);
         inner.ext.sync = Some(Mutex::new(log));
         self
     }
@@ -200,7 +218,7 @@ impl FileSystem {
         let inner = self.inner_mut();
         inner.ext.max_sync_changes = max.max(1);
         if inner.ext.sync.is_some() {
-            let log = SyncLog::new(super::sync::token_base(), inner.ext.max_sync_changes);
+            let log = SyncState::new(super::sync::token_base(), inner.ext.max_sync_changes);
             inner.ext.sync = Some(Mutex::new(log));
         }
         self
@@ -237,10 +255,26 @@ impl FileSystem {
         self
     }
 
+    /// Sets how many bytes of stored objects a calendar or address book
+    /// report may read and parse, 64 MiB by default, which bounds the
+    /// work of one report however many objects it names. A query that
+    /// reaches it is truncated as for
+    /// [`with_max_report_results`](Self::with_max_report_results); a
+    /// multiget or `free-busy-query` fails with 507 (Insufficient
+    /// Storage) and `DAV:number-of-matches-within-limits`.
+    #[cfg(any(feature = "caldav", feature = "carddav"))]
+    pub fn with_max_report_input(mut self, max: u64) -> Self {
+        self.inner_mut().ext.max_report_input = max.max(1);
+        self
+    }
+
     /// Sets how many bytes the index of the `UID`s of the objects of
     /// calendar and address book collections may take, 16 MiB by
-    /// default. The index is built as writes need it; a collection whose
-    /// index does not fit gets 507 (Insufficient Storage) for writes.
+    /// default. The index is built as writes need it, by reading every
+    /// object of the collection (before the write holds other writes up),
+    /// and built again when it was dropped to make room; a collection
+    /// whose index does not fit gets 507 (Insufficient Storage) for
+    /// writes.
     #[cfg(any(feature = "caldav", feature = "carddav"))]
     pub fn with_max_uid_index(mut self, max: usize) -> Self {
         self.inner_mut().ext.uids = Mutex::new(super::uid::UidIndex::new(max));

@@ -7,9 +7,12 @@
 //! with 507 (Insufficient Storage) and
 //! `DAV:number-of-matches-within-limits`, rather than answer from part of
 //! the data. A query that finds more objects than the report limits
-//! allow is truncated, with a 507 response for the request URI.
+//! allow is truncated, with a 507 response for the request URI. The
+//! objects a report reads and parses count against
+//! `with_max_report_input`: a query that reaches it is truncated in the
+//! same way, a multiget or `free-busy-query` fails with 507.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use whitetext_core::caldav::condition::{
@@ -25,8 +28,9 @@ use whitetext_core::webdav::Condition;
 use whitetext_core::webdav::xml::{Element, Name};
 
 use super::collection::Kind;
+use super::live::Parents;
 use super::path::DavPath;
-use super::report::{Answer, Target, names, properties, too_many};
+use super::report::{Answer, Input, Target, names, properties, too_many};
 use super::{Found, Inner, error, status};
 use crate::{Body, HeaderName, HeaderValue, Response, ResponseHead, StatusCode};
 
@@ -59,11 +63,18 @@ impl Inner {
         let wants_data = names(query.properties.as_ref(), &CALENDAR_DATA);
         let request = properties(query.properties.as_ref());
         let mut budget = EvalBudget::for_report(objects.len());
+        let mut input = Input::new(self);
         let mut answer = Answer::new(self);
+        let mut parents = Parents::default();
+        parents.known(&target.path, Some(Kind::Calendar));
         for (path, _) in objects {
             let Some(object) = self.read_object(&path).await? else {
                 continue;
             };
+            if !input.charge(object.data.len()) {
+                answer.truncate(target.href());
+                break;
+            }
             let Ok(calendar) = Component::parse(&object.data, &icalendar::Limits::DEFAULT) else {
                 continue;
             };
@@ -91,6 +102,7 @@ impl Inner {
                     &object.metadata,
                     &request,
                     data.into_iter().collect(),
+                    &mut parents,
                 )
                 .await?;
             answer.push(response, size);
@@ -98,9 +110,11 @@ impl Inner {
         answer.into_response()
     }
 
-    /// `CALDAV:calendar-multiget` (RFC 4791 §7.9): the objects the
-    /// request lists, wherever they are on the server; more than the
-    /// report limits allow fail with 507.
+    /// `CALDAV:calendar-multiget` (RFC 4791 §7.9) on a calendar or one
+    /// of its objects: the objects the request lists, each once, which
+    /// must be below the request URI (or be it); others get 403
+    /// (Forbidden). More than the report limits allow, or than the bytes
+    /// of objects a report reads, fail with 507.
     pub(super) async fn calendar_multiget(
         &self,
         target: &Target,
@@ -112,17 +126,30 @@ impl Inner {
         if request.hrefs.len() > self.ext.max_report_results {
             return Err(too_many());
         }
+        self.multiget_scope(target, Kind::Calendar).await?;
         let wants_data = names(request.properties.as_ref(), &CALENDAR_DATA);
         let properties = properties(request.properties.as_ref());
         let mut budget = EvalBudget::for_report(request.hrefs.len());
+        let mut input = Input::new(self);
         let mut answer = Answer::new(self);
+        let mut parents = Parents::default();
         // The floating zone of each calendar, read once.
         let mut zones: HashMap<DavPath, Option<Option<TimeZone>>> = HashMap::new();
+        // Each resource is answered once, however often it is named.
+        let mut seen: HashSet<Result<DavPath, &str>> = HashSet::new();
         for href in &request.hrefs {
-            let Some(path) = target.resolve(href) else {
+            let path = target.resolve(href);
+            if !seen.insert(path.clone().ok_or(href.as_str())) {
+                continue;
+            }
+            let Some(path) = path else {
                 answer.not_found(href.clone());
                 continue;
             };
+            if !target.holds(&path) {
+                answer.status(href.clone(), StatusCode::FORBIDDEN);
+                continue;
+            }
             let metadata = match self.find(&path).await {
                 Ok(Found::File(metadata) | Found::Collection(metadata)) => metadata,
                 _ => {
@@ -141,12 +168,19 @@ impl Inner {
                         .collection(&parent)
                         .await?
                         .filter(|c| c.kind == Kind::Calendar);
+                    parents.known(&parent, calendar.as_ref().map(|c| c.kind));
                     zones.insert(parent.clone(), calendar.map(|c| c.timezone()));
                 }
                 let object = match zones.get(&parent) {
                     Some(Some(_)) => self.read_object(&path).await?,
                     _ => None,
                 };
+                if object
+                    .as_ref()
+                    .is_some_and(|object| !input.charge(object.data.len()))
+                {
+                    return Err(too_many());
+                }
                 let calendar = object.as_ref().and_then(|object| {
                     Component::parse(&object.data, &icalendar::Limits::DEFAULT).ok()
                 });
@@ -170,8 +204,9 @@ impl Inner {
             if answer.full(size) {
                 return Err(too_many());
             }
+            let extra = data.into_iter().collect();
             let response = self
-                .describe(&path, &metadata, &properties, data.into_iter().collect())
+                .describe(&path, &metadata, &properties, extra, &mut parents)
                 .await?;
             answer.push(response, size);
         }
@@ -199,10 +234,14 @@ impl Inner {
         let floating = collection.timezone();
         let mut busy = FreeBusy::new(range);
         let mut budget = EvalBudget::for_report(objects.len());
+        let mut input = Input::new(self);
         for (path, _) in objects {
             let Some(object) = self.read_object(&path).await? else {
                 continue;
             };
+            if !input.charge(object.data.len()) {
+                return Err(too_many());
+            }
             let Ok(calendar) = Component::parse(&object.data, &icalendar::Limits::DEFAULT) else {
                 continue;
             };

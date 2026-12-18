@@ -116,8 +116,14 @@ impl Inner {
         if let Some(collection) = self.parent_collection(&exchange.path).await? {
             return self.put_object(exchange, collection, conditions).await;
         }
-        self.replace_file(&exchange.path, exchange.body, conditions.as_ref(), write)
-            .await?;
+        self.replace_file(
+            &exchange.path,
+            exchange.body,
+            conditions.as_ref(),
+            write,
+            Place::Plain,
+        )
+        .await?;
         if created {
             // A new resource has no dead properties of an old one.
             self.dead().remove_tree(&exchange.path);
@@ -138,13 +144,15 @@ impl Inner {
     }
 
     /// Writes `body` to a temporary file next to `path` and renames it
-    /// over `path` if the locks still let the request make the `write`.
+    /// over `path` if the locks still let the request make the `write`
+    /// and, for a file going into a plain collection, if it is still plain.
     pub(super) async fn replace_file(
         &self,
         path: &DavPath,
         body: Body,
         conditions: Option<&IfHeader>,
         write: Write,
+        place: Place,
     ) -> Result<(), Response<Body>> {
         let target = path.file(&self.root);
         let file = temporary_name(&target);
@@ -160,10 +168,7 @@ impl Inner {
         let written = match self.write(out, body).await {
             // Checked again, since a lock may have come while the body
             // arrived.
-            Ok(()) => match self.check_locks(conditions, &[(path, write)]) {
-                Ok(()) => tokio::fs::rename(&file, &target).await.map_err(io_error),
-                Err(response) => Err(response),
-            },
+            Ok(()) => self.commit(&file, path, conditions, write, place).await,
             Err(response) => Err(response),
         };
         temporary.0 = None;
@@ -172,6 +177,40 @@ impl Inner {
             return Err(response);
         }
         Ok(())
+    }
+
+    /// Renames the temporary `file` over `path` once the checks of
+    /// [`replace_file`](Self::replace_file) hold.
+    async fn commit(
+        &self,
+        file: &Path,
+        path: &DavPath,
+        conditions: Option<&IfHeader>,
+        write: Write,
+        place: Place,
+    ) -> Result<(), Response<Body>> {
+        // The collection may have become a typed one, by a `MOVE` or
+        // `COPY` onto it, since the request looked; its writes are held
+        // while it is checked again and the file goes in.
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        let _writing = match place {
+            Place::Plain => {
+                let writing = self.hold_writes().await;
+                if writing.is_some() && self.parent_collection(path).await?.is_some() {
+                    return Err(status(StatusCode::CONFLICT));
+                }
+                writing
+            }
+            Place::Typed => None,
+        };
+        #[cfg(not(any(feature = "caldav", feature = "carddav")))]
+        let _ = place;
+        // Checked again, since a lock may have come while the body
+        // arrived.
+        self.check_locks(conditions, &[(path, write)])?;
+        tokio::fs::rename(file, path.file(&self.root))
+            .await
+            .map_err(io_error)
     }
 
     async fn write(&self, mut out: tokio::fs::File, mut body: Body) -> Result<(), Response<Body>> {
@@ -205,7 +244,19 @@ impl Inner {
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         self.check_object_match(&exchange, &found).await?;
         let collection = matches!(found, Found::Collection(_));
+        // A collection goes with the typed collections below it, which no
+        // other write may change or take as the place of an object
+        // meanwhile.
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        let _writing = match collection {
+            true => self.hold_writes().await,
+            false => None,
+        };
         let removed = remove(&exchange.path.file(&self.root), &found).await;
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        if collection {
+            self.uids().forget_tree(&exchange.path);
+        }
         if removed.is_ok() || collection {
             self.record_removed(&exchange.path, collection);
         }
@@ -267,6 +318,10 @@ impl Inner {
         &self,
         path: &DavPath,
     ) -> Result<Response<Body>, Response<Body>> {
+        // Held so that a typed collection made under a temporary name
+        // and renamed here finds the name free.
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        let _writing = self.hold_writes().await;
         tokio::fs::create_dir(path.file(&self.root))
             .await
             .map_err(io_error)?;
@@ -315,6 +370,16 @@ impl Inner {
         members.members.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(members)
     }
+}
+
+/// Where [`Inner::replace_file`] puts a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    /// Into a plain collection, as the request found it.
+    Plain,
+    /// Into a typed collection, the caller holding the writes.
+    #[cfg_attr(not(any(feature = "caldav", feature = "carddav")), allow(dead_code))]
+    Typed,
 }
 
 /// The members of a collection.

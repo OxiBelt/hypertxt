@@ -3,8 +3,8 @@
 //! `DAV:sync-token` (RFC 6578 §4) and those of the principal (RFC 5397,
 //! RFC 3744, RFC 4791 §6.2.1, RFC 6352 §7.1.1).
 
-use whitetext_core::webdav::property;
 use whitetext_core::webdav::xml::{Element, Name, Node};
+use whitetext_core::webdav::{PropFind, property};
 
 use super::path::DavPath;
 use super::{Body, Inner};
@@ -16,13 +16,46 @@ const CURRENT_USER_PRINCIPAL: Name = Name::dav("current-user-principal");
 const PRINCIPAL_URL: Name = Name::dav("principal-URL");
 /// `DAV:supported-report-set` (RFC 3253 §3.1.5).
 const SUPPORTED_REPORT_SET: Name = Name::dav("supported-report-set");
+/// `DAV:sync-token` (RFC 6578 §4).
+const SYNC_TOKEN: Name = Name::dav("sync-token");
 
 /// What the server knows of a resource beyond its file: the type of a
-/// calendar or address book collection.
+/// calendar or address book collection, or of the one that holds an
+/// object.
 #[derive(Debug, Default)]
 pub(super) struct Facts {
     #[cfg(any(feature = "caldav", feature = "carddav"))]
     pub(super) collection: Option<super::collection::Collection>,
+    /// For a file, the kind of the typed collection that holds it, when
+    /// the request asks for what depends on it.
+    #[cfg(any(feature = "caldav", feature = "carddav"))]
+    pub(super) parent: Option<super::collection::Kind>,
+}
+
+/// The kinds of the collections a request looked up, so that the
+/// members of one do not each read its type file again.
+#[derive(Debug, Default)]
+pub(super) struct Parents {
+    #[cfg(any(feature = "caldav", feature = "carddav"))]
+    kinds: std::collections::HashMap<DavPath, Option<super::collection::Kind>>,
+}
+
+impl Parents {
+    /// Records the kind of the collection `path`, known to the caller.
+    #[cfg(any(feature = "caldav", feature = "carddav"))]
+    pub(super) fn known(&mut self, path: &DavPath, kind: Option<super::collection::Kind>) {
+        self.kinds.insert(path.clone(), kind);
+    }
+}
+
+/// Whether `request` asks for the property `name`, by name, by
+/// `DAV:include` or for the names of all properties.
+pub(super) fn wants(request: &PropFind, name: &Name) -> bool {
+    match request {
+        PropFind::PropName => true,
+        PropFind::AllProp { include } => include.contains(name),
+        PropFind::Prop(names) => names.contains(name),
+    }
 }
 
 /// The live properties of a resource: those `DAV:allprop` returns, and
@@ -41,19 +74,44 @@ impl Live {
 }
 
 impl Inner {
-    /// The [`Facts`] of the resource `path`.
+    /// The [`Facts`] of the resource `path` that `request` needs.
     pub(super) async fn facts(
         &self,
         path: &DavPath,
         collection: bool,
+        request: &PropFind,
+        parents: &mut Parents,
     ) -> Result<Facts, Response<Body>> {
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         if collection {
             return Ok(Facts {
                 collection: self.collection(path).await?,
+                parent: None,
+            });
+        } else if self.typed_collections()
+            && wants(request, &SUPPORTED_REPORT_SET)
+            && let Some(parent) = path.parent()
+        {
+            let kind = match parents.kinds.get(&parent) {
+                Some(kind) => *kind,
+                None => {
+                    // A type file that cannot be read advertises nothing.
+                    let kind = self
+                        .collection(&parent)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|c| c.kind);
+                    parents.kinds.insert(parent, kind);
+                    kind
+                }
+            };
+            return Ok(Facts {
+                collection: None,
+                parent: kind,
             });
         }
-        let _ = (path, collection);
+        let _ = (path, collection, request, parents);
         Ok(Facts::default())
     }
 
@@ -63,6 +121,7 @@ impl Inner {
         path: &DavPath,
         collection: bool,
         facts: &Facts,
+        request: &PropFind,
         live: &mut Live,
     ) {
         let mut types = Vec::new();
@@ -72,16 +131,24 @@ impl Inner {
             types.push(typed.kind.resource_type());
             self.typed_properties(typed, live, &mut reports);
         }
+        // The reports of the objects of a typed collection (RFC 4791
+        // §7, RFC 6352 §8).
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        if let Some(kind) = facts.parent {
+            reports.extend(kind.reports());
+        }
         #[cfg(not(any(feature = "caldav", feature = "carddav")))]
         let _ = facts;
         if collection && self.synchronizes() {
             reports.push(Name::dav("sync-collection"));
-            if let Some(token) = self.sync_token(path) {
-                live.named
-                    .push(Element::new(Name::dav("sync-token")).with_text(token));
+            // Only when asked for: finding it takes a lookup in the log.
+            if wants(request, &SYNC_TOKEN)
+                && let Some(token) = self.sync_token(path)
+            {
+                live.named.push(Element::new(SYNC_TOKEN).with_text(token));
             }
         }
-        if collection && !reports.is_empty() {
+        if !reports.is_empty() {
             let mut set = Element::new(SUPPORTED_REPORT_SET);
             for report in reports {
                 let report = Element::new(Name::dav("supported-report"))
@@ -163,11 +230,7 @@ impl Inner {
                     cal::MAX_RESOURCE_SIZE,
                     max_size,
                 ));
-                reports.extend([
-                    caldav::CALENDAR_QUERY,
-                    caldav::CALENDAR_MULTIGET,
-                    caldav::FREE_BUSY_QUERY,
-                ]);
+                reports.extend(typed.kind.reports());
             }
             #[cfg(feature = "carddav")]
             Kind::AddressBook => {
@@ -181,7 +244,7 @@ impl Inner {
                     card::MAX_RESOURCE_SIZE,
                     max_size,
                 ));
-                reports.extend([carddav::ADDRESSBOOK_QUERY, carddav::ADDRESSBOOK_MULTIGET]);
+                reports.extend(typed.kind.reports());
             }
         }
     }
@@ -197,7 +260,7 @@ impl Inner {
         if self.reports() && *name == SUPPORTED_REPORT_SET {
             return true;
         }
-        if self.synchronizes() && *name == Name::dav("sync-token") {
+        if self.synchronizes() && *name == SYNC_TOKEN {
             return true;
         }
         #[cfg(feature = "caldav")]

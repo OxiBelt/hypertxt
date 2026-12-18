@@ -82,13 +82,20 @@ impl Inner {
             writes.push((&from, Write::Remove));
         }
         self.check_locks(conditions.as_ref(), &writes)?;
-        // Objects of calendars and address books are checked, and held
-        // against other object writes, before they move in.
+        // Objects of calendars and address books are checked before they
+        // move in, and collections kept out of typed ones, holding the
+        // writes for the whole transfer.
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         let _writing = self.check_transfer(&from, &to, &source, moving).await?;
         let result = self
             .transfer_checked(&from, &to, &source, &target, moving, depth, replaced)
             .await;
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        if self.typed_collections() && matches!(source, Found::Collection(_)) {
+            let mut uids = self.uids();
+            uids.forget_tree(&to);
+            uids.forget_tree(&from);
+        }
         self.record_transfer(&from, &to, &source, &target, moving)
             .await;
         result
