@@ -6,6 +6,32 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with `h1`, the Tokio side of the WebDAV extensions on
+  `webdav::DavClient`. `current_user_principal` reads
+  `DAV:current-user-principal` (RFC 5397). With `webdav-sync`,
+  `sync_collection` sends the `DAV:sync-collection` report (RFC 6578) with
+  `Depth: 0` and returns its `SyncResponse` (truncation by a 507 response;
+  `DAV:valid-sync-token` and a limit the server cannot keep as
+  `DavError::Status` with their condition). With `caldav`, `mkcalendar`
+  (RFC 4791 §5.3.1; a 207 for a property that cannot be set as
+  `DavError::Partial`), `calendar_query`, `calendar_multiget` (without
+  `Depth`), `free_busy_query` (the `VFREEBUSY` answered with 200),
+  `calendar_home_set`, and `get_calendar_object`, `put_calendar_object` and
+  `delete_calendar_object` with `caldav::ObjectCondition` (`If-None-Match:
+  *`, `If-Match`), `caldav::CalendarObject` and `caldav::Stored` carrying
+  the `ETag`. With `caldav-scheduling`, the `Schedule-Tag` of reads and
+  writes and `If-Schedule-Tag-Match` (RFC 6638 §3.2.10),
+  `schedule_outbox_url`, `schedule_inbox_url`, and `request_free_busy`,
+  which checks a busy time request as a server does, posts it to an Outbox
+  and returns the `ScheduleResponse`. With `carddav`, `addressbook_query`,
+  `addressbook_multiget` (with `Depth: 0`) and `addressbook_home_set` (RFC
+  6352); address books are created with the extended `MKCOL` of RFC 5689,
+  which is not here. Reports are sent with the `REPORT` method of RFC 3253;
+  response bodies are read up to the client's size limit and parsed with
+  its XML limits, and calendar data with the default iCalendar limits.
+  CI runs clippy and the unit tests with `h1` and `webdav`, and with `h1`
+  and each of these features alone.
+
 - `whitetext-core`: scheduling extensions to CalDAV (RFC 6638) in the
   `caldav_scheduling` module and the `caldav-scheduling` feature (passed on
   by `whitetext`, enables `caldav`), without I/O: the Inbox and Outbox

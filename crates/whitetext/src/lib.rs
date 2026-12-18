@@ -86,16 +86,20 @@
 //! Extensions are features as well: `webdav` adds `whitetext::webdav`,
 //! WebDAV (RFC 4918, RFC 5842), with a client on `client::Client` and a
 //! file system server; `webdav-sync` adds `whitetext::webdav_sync`,
-//! collection synchronization (RFC 6578); `icalendar` adds
+//! collection synchronization (RFC 6578), and with `h1` its report on
+//! the WebDAV client; `icalendar` adds
 //! `whitetext::icalendar`, the iCalendar format (RFC 5545);
 //! `caldav` adds `whitetext::caldav`, the protocol elements of
 //! CalDAV (RFC 4791) and the evaluation of its queries, calendar data
-//! and free busy time, with `webdav` and `icalendar`;
+//! and free busy time, with `webdav` and `icalendar`, and with `h1` its
+//! methods, reports and calendar object resources on the WebDAV client;
 //! `caldav-scheduling` adds `whitetext::caldav_scheduling`, implicit
-//! scheduling of CalDAV (RFC 6638) without I/O, with `caldav`; `vcard` adds
-//! `whitetext::vcard`, the vCard format (RFC 6350, RFC 2426);
-//! `carddav` adds `whitetext::carddav`, the protocol elements of
-//! CardDAV (RFC 6352), with `webdav` and `vcard`; `patch` adds
+//! scheduling of CalDAV (RFC 6638) without I/O, with `caldav`, and with
+//! `h1` schedule tags and busy time requests on the WebDAV client;
+//! `vcard` adds `whitetext::vcard`, the vCard format (RFC 6350, RFC
+//! 2426); `carddav` adds `whitetext::carddav`, the protocol elements of
+//! CardDAV (RFC 6352), with `webdav` and `vcard`, and with `h1` its
+//! reports on the WebDAV client; `patch` adds
 //! `whitetext::patch` (RFC 5789); `early-data` adds
 //! `whitetext::early_data` (RFC 8470) and a
 //! server wrapper that answers 425 (Too Early); `delta` adds
@@ -175,6 +179,8 @@
 #[cfg(feature = "bhttp")]
 pub mod bhttp;
 mod body;
+#[cfg(feature = "caldav")]
+pub mod caldav;
 #[cfg(feature = "capsule")]
 pub mod capsule;
 #[cfg(feature = "h1")]
