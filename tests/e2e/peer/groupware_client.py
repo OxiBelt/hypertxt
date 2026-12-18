@@ -488,7 +488,7 @@ def main(argv: list[str]) -> int:
     user, password = (argv[3], argv[4]) if len(argv) == 5 else (None, None)
     steps = Steps()
     try:
-        client = caldav.DAVClient(url=base, username=user, password=password)
+        client = caldav.DAVClient(url=base, username=user, password=password, timeout=60)
         COMMANDS[argv[1]](client, base, steps)
     except Failure as failure:
         print(failure, file=sys.stderr)

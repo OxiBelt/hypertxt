@@ -21,8 +21,8 @@ redirects, negotiation, HTTP/1.0 and the client cache) run after them;
 `semantics.py` defines their checks. The authentication scenarios
 (`security.py`) follow, and the groupware scenarios (`groupware.py`:
 CalDAV, CardDAV, collection synchronization and scheduling against
-Radicale and a Python client) run last, in the jobs of one suite. Scenarios of HTTP extensions (WebDAV
-and Early Hints) run the same way as the plain ones, for the HTTP protocols
+Radicale and a Python client) run last, in the jobs of one suite.
+Scenarios of HTTP extensions (WebDAV and Early Hints) run the same way as the plain ones, for the HTTP protocols
 whitetext has; `extensions.py` defines their requests and checks. The
 proxy and tunnel scenarios (Forwarded, Proxy-Status, CDN-Loop, well-known
 URIs, UDP proxying, binary HTTP) are `proxy.py`'s.

@@ -63,7 +63,7 @@ and checkouts do not persist credentials.
 
 Dependabot proposes weekly updates of the GitHub Actions and Cargo
 dependencies (the workspace and the fuzz project) and of the digest-pinned
-images of the
+images and Python requirements (pinned by hash) of the
 [end-to-end peers](../tests/e2e/README.md) and of the Alpine Linux image of
 the musl jobs (`scripts/ci/alpine.Dockerfile`). The packages that
 `scripts/ci/alpine.sh` installs come unversioned from that Alpine release's

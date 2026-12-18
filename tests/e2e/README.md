@@ -215,10 +215,10 @@ name of each that passed:
   and one outside the range, `If-None-Match: *` and `If-Match` conflicts
   (412), a `calendar-query` with a time range, the same with `expand` (the
   weekly event's three instances in the range, in UTC), a
-  `calendar-multiget` with a missing member (404), a `free-busy-query`
-  (four busy periods), a conditional `DELETE`, and a `sync-collection`
-  from scratch and from its token, which reports the changed event and
-  the removed one (404).
+  `calendar-multiget` (with a missing member, 404, from whitetext), a
+  `free-busy-query` (four busy periods), a conditional `DELETE`, and a
+  `sync-collection` from scratch and from its token, which reports the
+  changed event and the removed one (404).
 - **carddav**: discovery of the address book home
   (`CARDDAV:addressbook-home-set`), an address book made with an extended
   `MKCOL` (RFC 5689), `PUT` of two vCards with the same conflicts, an
@@ -249,9 +249,9 @@ protocols: `caldav`, `carddav`, `webdav-sync` and `caldav-scheduling`.
 The peer's groupware commands are `caldav-server <capability> <port>
 <root>`, and `caldav-client <capability> <base> <whitetext | radicale>`,
 `carddav-client` with the same arguments and `schedule-client <capability>
-<base>`, which print the name of each step that passed; the third
-argument of the first two says which server's credentials and HTTP
-version to expect. The client script runs as `python
+<base>`, which print the name of each step that passed; the
+capability sets the HTTP version and the third argument of the first
+two the server's credentials. The client script runs as `python
 /opt/whitetext-e2e/groupware_client.py <caldav | carddav | scheduling>
 <base> [<user> <password>]`.
 
