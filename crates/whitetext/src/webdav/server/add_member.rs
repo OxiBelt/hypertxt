@@ -11,7 +11,6 @@ use whitetext_core::webdav_add_member::{
     ADD_MEMBER, add_member_element, decode_slug, slug_segment,
 };
 
-use super::files::{Temporary, temporary_name};
 use super::path::{self, DavPath};
 use super::prefer::Wanted;
 use super::{Exchange, Found, Inner, io_error, status, unique};
@@ -51,10 +50,18 @@ impl Inner {
     /// after the `Slug` field when it makes a usable name that is free
     /// (with `-2`, `-3` and so on before its extension otherwise), or a
     /// name the server makes up, and answers 201 (Created) with its
-    /// `Location`. `POST` to a file gets 405 (Method Not Allowed). The
-    /// member is linked to its name, so the file system must support hard
-    /// links.
-    pub(super) async fn post(&self, exchange: Exchange) -> Result<Response<Body>, Response<Body>> {
+    /// `Location`. `POST` to a file, or to a calendar or address book
+    /// collection, gets 405 (Method Not Allowed); to a scheduling Outbox
+    /// it is a busy time request (RFC 6638 §5). The member is linked to
+    /// its name, so the file system must support hard links.
+    pub(super) async fn add_member(
+        &self,
+        exchange: Exchange,
+    ) -> Result<Response<Body>, Response<Body>> {
+        #[cfg(feature = "caldav-scheduling")]
+        if self.schedules() && self.scheduling().mailbox(&exchange.path).is_some() {
+            return self.post(exchange).await;
+        }
         let declared = exchange
             .head
             .headers
@@ -69,41 +76,41 @@ impl Inner {
             Found::File(_) => return Err(status(StatusCode::METHOD_NOT_ALLOWED)),
             _ => return Err(status(StatusCode::NOT_FOUND)),
         }
+        // The objects of typed collections are checked as they are
+        // stored, which a `POST` does not do.
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        if self.typed_collections() && self.collection(&exchange.path).await?.is_some() {
+            return Err(status(StatusCode::METHOD_NOT_ALLOWED));
+        }
+        // The locks of the collection cover its new members.
+        let probe = exchange.path.join(&made_up_name());
+        #[cfg(feature = "caldav-scheduling")]
+        self.check_mailbox_write(&probe, false)?;
         let wanted = Wanted::of(&exchange.head, None);
         let conditions = self.check_if(&exchange).await?;
         let slug = exchange
             .single(HeaderName::SLUG)?
             .and_then(|value| decode_slug(value.as_bytes()))
             .and_then(|text| slug_name(&text));
-        // The locks of the collection cover its new members.
-        let probe = exchange.path.join(&made_up_name());
         self.check_locks(conditions.as_ref(), &[(&probe, Write::Create)])?;
         let allowance = self.allowance_for(0, declared).await?;
-        // The body goes to a temporary file, which then gets a name by a
+        // The body goes to a staged file, which then gets a name by a
         // link that fails when the name is taken: a POST never replaces
         // another resource, and a failed one leaves no member behind.
-        let file = temporary_name(&exchange.path.join("post").file(&self.root));
-        let out = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&file)
-            .await
-            .map_err(io_error)?;
-        // Removed if the request fails or is dropped.
-        let mut temporary = Temporary(Some(file.clone()));
-        let written = self.write(out, exchange.body, allowance).await;
-        let member = match written {
-            Ok(()) => {
-                self.link(&exchange.path, &file, slug.as_deref(), conditions.as_ref())
-                    .await
-            }
-            Err(response) => Err(response),
-        };
-        temporary.0 = None;
-        let _ = tokio::fs::remove_file(&file).await;
+        let staged = self.stage(&probe, exchange.body, allowance).await?;
+        let member = self
+            .link(
+                &exchange.path,
+                staged.path(),
+                slug.as_deref(),
+                conditions.as_ref(),
+            )
+            .await;
+        staged.discard().await;
         let member = member?;
         // A new resource has no dead properties of an old one.
         self.dead().remove_tree(&member);
+        self.record_changed(&member);
         let mut response = self.stored(&member, true, wanted).await;
         if let Ok(location) = HeaderValue::from_vec(member.href(false).into_bytes()) {
             response
@@ -123,6 +130,14 @@ impl Inner {
         slug: Option<&str>,
         conditions: Option<&IfHeader>,
     ) -> Result<DavPath, Response<Body>> {
+        // The collection may have become a typed one, by a `MOVE` or
+        // `COPY` onto it, since the request looked; its writes are held
+        // while it is checked again and the member goes in.
+        let _writing = self.hold_writes().await;
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        if _writing.is_some() && self.collection(path).await?.is_some() {
+            return Err(status(StatusCode::CONFLICT));
+        }
         let from_slug = slug
             .into_iter()
             .flat_map(|slug| (1..=SLUG_TRIES).map(move |n| numbered(slug, n)));

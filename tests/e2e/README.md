@@ -137,7 +137,8 @@ suite, and QUERY and the incremental POST from curl and from whitetext.
 ## Authentication scenarios
 
 [`security.py`](security.py) defines the scenarios of HTTP authentication,
-which run last, for the cleartext protocols whitetext has (`http1`, `h2c`):
+which run after the plain and semantics ones, for the cleartext protocols
+whitetext has (`http1`, `h2c`):
 
 - **Peer servers**: curl and `whitetext-e2e auth-client` against the
   schemes the suite's server has on `/auth/<scheme>`: `Basic` (RFC 7617)
@@ -217,7 +218,8 @@ configuration:
 cleartext protocols whitetext has (`http1`, `h2c`). Their server is
 `whitetext-e2e proxy-server` (`crates/whitetext-e2e/src/proxy.rs`), which
 the harness starts per protocol as `whitetext-proxy-<protocol>`: a CDN-loop
-check, well-known routes and a UDP proxy wrapped around a few routes.
+check, well-known routes and UDP and TCP proxies wrapped around a few
+routes.
 
 - **Well-known URIs** (RFC 8615): curl and the whitetext client `GET
   /.well-known/whitetext-e2e` and get its document; curl's `POST` there gets
@@ -236,14 +238,62 @@ check, well-known routes and a UDP proxy wrapped around a few routes.
   with the default template to the UDP echo on the peer's loopback
   (`127.0.0.1:9000`, the only destination it allows), sends `BODY` and
   expects `echo:` and `BODY` back; over `h2c` with the extended `CONNECT`.
+- **TCP proxying** (CONNECT-TCP, draft-ietf-httpbis-connect-tcp-18):
+  `whitetext-e2e tcp-client` opens a tunnel with the default template to
+  the TCP echo on the peer's loopback (`127.0.0.1:9001`), sends `BODY` in a
+  `DATA` capsule and a `FINAL_DATA` (the client's FIN), and reads `echo:`
+  and `BODY` until the echo's `FINAL_DATA`. It then asks for
+  `127.0.0.1:9`, which the peer prohibits, and expects 403 with
+  `Proxy-Status: whitetext-e2e; error=destination_ip_prohibited`.
 - **Through the suites' proxies**: nginx and httpd proxy port 8083 to
   `whitetext-proxy-http1` over HTTP/1.1, adding a `Forwarded` element
   (RFC 7239: `for` the client's address, `by` an obfuscated `_nginx` or
-  `_httpd`, `proto`) and passing `Upgrade: connect-udp` on (nginx with
-  `$http_upgrade`, httpd with `upgrade=connect-udp`). curl's `GET
-  /forwarded` gets the element as whitetext parsed and wrote it, and the
-  whitetext UDP client tunnels through them. Neither proxy forwards an
-  HTTP/2 extended `CONNECT`, so `h2c` tunnels reach the peer directly.
+  `_httpd`, `proto`) and passing `Upgrade: connect-udp` and `connect-tcp`
+  on (nginx with `$http_upgrade`, httpd with `upgrade=connect-udp` and
+  `upgrade=connect-tcp` on the templates' paths), as a CONNECT-TCP
+  gateway must (§5.3). nginx takes the 100 (Continue) that the peer sends
+  before its 101 for the final response and then never passes the upgrade
+  on, so it sends CONNECT-TCP requests to `/no-continue` and the
+  template's path, where the peer's `TcpProxy` has `send_continue(false)`.
+  curl's `GET /forwarded` gets the element as whitetext parsed and
+  wrote it, and the whitetext UDP and TCP clients tunnel through them.
+  Neither proxy forwards an HTTP/2 extended `CONNECT`, so `h2c` tunnels
+  reach the peer directly.
+
+## Internet-Draft scenarios
+
+[`drafts.py`](drafts.py) defines the scenarios of the HTTP Internet-Drafts
+whitetext implements, for the cleartext protocols whitetext has (`http1`,
+`h2c`). Their server is `whitetext-e2e drafts-server`
+(`crates/whitetext-e2e/src/drafts.rs`), which the harness starts per
+protocol as `whitetext-drafts-<protocol>` on port 8092.
+
+- **Resumable uploads** (draft-ietf-httpbis-resumable-upload-16): the
+  whitetext client uploads 256 KiB to `/files` optimistically and
+  carefully; curl's upload with `Upload-Draft-Interop-Version: 11` must
+  show the 104 (Upload Resumption Supported) response with the upload
+  resource, one without it gets a plain 201, a creation with `Upload-Complete:
+  ?0` gets the resource and its offset, `OPTIONS` gets `Upload-Limit` and
+  an unknown resource gets 404.
+- **419 (Purpose Declined)** (draft-ietf-httpbis-pre-denied-01): a
+  prefetch (`Sec-Purpose: prefetch`) gets an empty, uncacheable 419; a
+  preview does not.
+- **`Unencoded-Digest`** (draft-ietf-httpbis-unencoded-digest-05): the
+  server answers `Want-Unencoded-Digest`, and verifies the field the
+  whitetext client sends.
+- **`No-Vary-Search`** (draft-ietf-httpbis-no-vary-search-11): the
+  whitetext client cache serves `/search?q=...&utm=...` for another `utm`
+  value, and curl sees the field.
+- **Through the suites' proxies**: nginx and httpd proxy port 8084 to
+  `whitetext-drafts-http1` over HTTP/1.1 (nginx streams request bodies).
+  httpd passes the 104 response on. nginx forwards no 1xx response but 100
+  and 103 and takes any other one for the final response, so it removes
+  `Upload-Draft-Interop-Version` and the server sends no 104 (Appendix B);
+  the whitetext client's uploads and curl's must complete either way.
+
+The peer's commands are `drafts-server <capability> <port>` and
+`drafts-client <capability> <base> <all | upload>`, which prints `PASS
+<check>` or `FAIL <check>: <why>` per check and fails if any failed.
 
 The httpd suite uses the Debian image of httpd: mod_dav_fs keeps dead
 properties in a database of APR's default DBM driver, which the Alpine
@@ -251,7 +301,10 @@ image lacks.
 
 The peer's proxy commands are `proxy-server <capability> <port>` and
 `udp-client <capability> <template> <target>`, which prints the echo, a
-newline and the HTTP version.
+newline and the HTTP version, and `tcp-client <capability> <template>
+<target>`, which prints the echo, a newline, the status and
+`Proxy-Status` error of the prohibited destination, a newline and the
+HTTP version.
 
 The peer's extension commands are `dav-server <capability> <port> <root>`
 (the harness starts one per protocol, as `whitetext-dav-<protocol>`, on an
