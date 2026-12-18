@@ -346,6 +346,42 @@ impl<'c> Object<'c> {
         Ok(())
     }
 
+    /// Reads the `RECURRENCE-ID`s with a `TZID` of the items again in
+    /// `zones`, those of the organizer's copy that a `REPLY` answers,
+    /// where they resolve it: the attendee's client writes back the
+    /// organizer's zones, in a form that this crate may not read. Each
+    /// is charged.
+    pub(super) fn key_in(
+        &mut self,
+        zones: &Zones,
+        budget: &mut EvalBudget,
+    ) -> Result<(), SchedulingError> {
+        charge(budget, self.items.len())?;
+        let mut by_key = BTreeMap::new();
+        for (at, item) in self.items.iter_mut().enumerate() {
+            if let Some(key) = item.key
+                && key.form() == super::key::Form::Fixed
+                && let Some(id) = item.component.property("RECURRENCE-ID")
+                && id.parameter("TZID").is_some()
+            {
+                charge(budget, property_size(id))?;
+                let mut reader = zones.reader(budget);
+                let read = reader.id_key(id, false)?;
+                reader.done(budget)?;
+                if let Some(read @ InstanceKey::Instant(_)) = read {
+                    item.key = Some(read);
+                }
+            }
+            if by_key.insert(item.key, at).is_some() {
+                return Err(SchedulingError::Precondition(
+                    VALID_CALENDAR_OBJECT_RESOURCE,
+                ));
+            }
+        }
+        self.by_key = by_key;
+        Ok(())
+    }
+
     /// The role of the owner, as [`classify`] reports it.
     pub(super) fn classify(&self, owner: &Addresses) -> Option<SchedulingObject> {
         let (organizer, organizer_key) = self.organizer.as_ref()?;

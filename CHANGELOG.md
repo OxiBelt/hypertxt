@@ -40,8 +40,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
   differs from a changed master's), added `EXDATE`s (only for instances,
   each counted once), overrides that the client removes (the master's
   status replied for their instance and the override stored back with
-  it, or the instance declined without a master) and removal
-  (`Schedule-Reply: F` honoured), with a change of `ORGANIZER` (whatever
+  it and the `VTIMEZONE`s it names, within `max_components` or the
+  change refused with `max-instances`, or the instance declined without
+  a master) and removal (`Schedule-Reply: F` honoured; never refused for
+  a precondition, an object past lowered limits removed without
+  messages), with a change of `ORGANIZER` (whatever
   its `SCHEDULE-AGENT`), new overrides of no instance, an override given
   a `RANGE` and an `EXDATE` over one with a `RANGE` refused, and the
   stored `SEQUENCE`, `DTSTAMP` and `RANGE` kept over the client's (so a
@@ -52,7 +55,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `SEQUENCE` to a `CANCEL`'s, making overrides from replies only for
   instances of the master, and forwarding replies to the other attendees
   without a new schedule tag (a reply's component whose times are not
-  those of the copy's instance ignored). Instances are keyed, in every copy, by
+  those of the copy's instance ignored, its values read in the copy's
+  zones where they define the `TZID`; `RANGE=THISANDFUTURE` not
+  followed, so a reply at the times that such an override moved a later
+  instance to is ignored). Instances are keyed, in every copy, by
   what names them as RFC 5545 §3.8.4.4 has it (a `DATE` by its day, a
   floating time by its reading, one in UTC or with a `TZID` by its
   instant, a date-time `RECURRENCE-ID` of a master that starts on a date
@@ -65,7 +71,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
   (`deliver`), not in a stored one or another object, so that every
   object accepted or changed can be expanded; each `VTIMEZONE` is read
   on its own, one that cannot be read leaving only its `TZID`
-  unresolved, and charged the memory that its zone holds; values are
+  unresolved, and charged the memory that its zone holds and the steps
+  that its `COUNT` rules take to expand (up to
+  `TimeZone::BUILD_STEPS`); values are
   checked against the master by expanding its rules in a window around
   each value, its `RDATE`s read once. `FreeBusyRequest` validates a
   busy time `POST` to an Outbox (RFC 5546 §3.3.2), each attendee once,
@@ -125,11 +133,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
   (`EvalError::Exhausted` past it): `EvalBudget::for_report` for a report
   (`PER_OBJECT` for each calendar object, at most `REPORT_MAX`), of which
   each object takes a share capped at `EvalBudget::DEFAULT` with `take` and
-  gives back the rest with `restore`. Time ranges without an end test the
-  recurrence sets whose rules have no end, and their alarms, over
-  consecutive growing windows, each expanded once, that stop when every
-  component has a passing instance or all its instances; other sets are
-  expanded once, and the alarms of a recurrence set share one expansion.
+  gives back the rest with `restore`, and in which
+  `Timezones::from_calendar_metered` reads the zones of each object (their
+  bytes and the steps of their `COUNT` rules charged; `from_calendar` is
+  not). Time ranges without an end test the recurrence sets whose rules
+  have no end, and their alarms, over consecutive growing windows, each
+  expanded once, that stop when every component has a passing instance or
+  all its instances; other sets are expanded once, and the alarms of a
+  recurrence set share one expansion.
 - `whitetext-core`: the iCalendar data format (RFC 5545) in the `icalendar`
   module and the `icalendar` feature (passed on by `whitetext`): components
   and properties parsed from content lines (unfolding, also inside UTF-8

@@ -23,7 +23,7 @@ use super::param::{
     ItipMethod, ItipStatus, SCHEDULE_FORCE_SEND, ScheduleForceSend, partstat, remove_parameter,
     set_parameter, set_schedule_status, strip_schedule_parameters,
 };
-use super::retract::taken_back;
+use super::retract::{keep_zones, taken_back};
 use super::scheduler::{Resolver, Scheduler, SchedulingError, SchedulingMessage};
 use crate::caldav::EvalBudget;
 use crate::icalendar::{Component, Parameter, Property};
@@ -77,7 +77,11 @@ pub(super) fn change(
             let mut stored = new.calendar.clone();
             keep_stamps(&mut stored, new, &stamps, budget)?;
             // The overrides removed that the master generates again, as
-            // the organizer's copy holds them ([`taken_back`]).
+            // the organizer's copy holds them ([`taken_back`]), with the
+            // zones they name.
+            if let Some(old) = old {
+                keep_zones(&mut stored, old.calendar, &restored, budget)?;
+            }
             stored.components.extend(restored);
             for component in &mut stored.components {
                 for property in &mut component.properties {

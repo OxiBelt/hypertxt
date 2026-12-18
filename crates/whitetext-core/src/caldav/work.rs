@@ -51,7 +51,13 @@ pub(super) const DAY: i64 = 86_400;
 ///   values from the output bytes, so that the output is bounded too;
 /// - a `CALDAV:comp` selection costs a step per property and component, the
 ///   bytes of the names requested for each level of a sort of them (once
-///   per shaping), and each byte compared in looking a name up.
+///   per shaping), and each byte compared in looking a name up;
+/// - reading the zones of the object with
+///   [`Timezones::from_calendar_metered`] costs the bytes of its
+///   `VTIMEZONE`s and the steps of their `RRULE`s with `COUNT` (up to
+///   [`TimeZone::BUILD_STEPS`](crate::icalendar::TimeZone::BUILD_STEPS)
+///   a zone), as the example below does; [`Timezones::from_calendar`]
+///   is not charged.
 ///
 /// A budget bounds the work it is given to: [`DEFAULT`](Self::DEFAULT)
 /// is the cap of one calendar object (1 000 000 steps take about 0.03 s
@@ -70,13 +76,16 @@ pub(super) const DAY: i64 = 86_400;
 /// # use whitetext_core::icalendar::{Component, Timezones};
 /// fn matching<'c>(
 ///     filter: &Filter,
-///     objects: &'c [(Component, Timezones)],
+///     objects: &'c [Component],
 /// ) -> Result<Vec<&'c Component>, EvalError> {
 ///     let mut report = EvalBudget::for_report(objects.len());
 ///     let mut found = Vec::new();
-///     for (object, zones) in objects {
+///     for object in objects {
 ///         let mut share = report.take(EvalBudget::DEFAULT);
-///         let matched = filter.matches(object, zones, &mut share);
+///         // Zones that cannot be read leave their TZIDs unknown.
+///         let matched = Timezones::from_calendar_metered(object, &mut share)
+///             .map(Result::unwrap_or_default)
+///             .and_then(|zones| filter.matches(object, &zones, &mut share));
 ///         report.restore(share);
 ///         if matched? {
 ///             found.push(object);
@@ -200,10 +209,9 @@ impl EvalBudget {
     }
 
     /// Charges `steps` steps and `output` output bytes for work done
-    /// outside the evaluation of calendar data, such as the comparisons
-    /// and messages of implicit scheduling; past the budget, it is spent
-    /// and the charge fails.
-    #[cfg(feature = "caldav-scheduling")]
+    /// outside the evaluation of calendar data, such as the reading of
+    /// zones and the comparisons and messages of implicit scheduling;
+    /// past the budget, it is spent and the charge fails.
     pub(crate) fn charge(&mut self, steps: usize, output: usize) -> Result<(), EvalError> {
         match (
             self.steps.checked_sub(steps),

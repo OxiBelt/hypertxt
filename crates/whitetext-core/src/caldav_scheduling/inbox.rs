@@ -59,6 +59,12 @@ pub(super) fn deliver(
     if copy.as_ref().is_some_and(|c| c.dated) && incoming.master().is_none() {
         incoming.key_by_days(budget)?;
     }
+    // A reply's instances are read in the organizer's zones ([`reply_key`]).
+    if method == ItipMethod::Reply
+        && let Some(copy) = &copy
+    {
+        incoming.key_in(&copy.zones, budget)?;
+    }
     let Some((_, organizer)) = &incoming.organizer else {
         return Err(invalid());
     };
@@ -483,7 +489,7 @@ fn reply_into(
             }
             (None, Some(key), Some(master)) if sequence(item.component) >= master_sequence => {
                 match generated.get(&key) {
-                    Some(_) if !starts_at(item.component, key, incoming, budget)? => None,
+                    Some(_) if !starts_at(item.component, key, copy, incoming, budget)? => None,
                     Some(canonical) => {
                         charge_bytes(budget, size(master.component))?;
                         let times = match &mut times {
@@ -558,14 +564,16 @@ fn reply_into(
     })
 }
 
-/// Whether `reply`, a component of a `REPLY` (in the zones of
-/// `incoming`), answers the times of `component` (in those of `copy`):
-/// its `DTSTART` and `DTEND` name the same instants or days, when both
-/// write them and they can be read. A reply to other times answers a
-/// revision that the attendee holds and the organizer no longer has (a
-/// `REQUEST` that moved the instance and was not delivered), whatever its
-/// `SEQUENCE` (an override that the attendee made takes their master's).
-/// Each value read is charged.
+/// Whether `reply`, a component of a `REPLY` (its values read as
+/// [`reply_key`] has it), answers the times of `component` (in the zones
+/// of `copy`): its `DTSTART` and `DTEND` name the same instants or days,
+/// when both write them and they can be read (with a `TZID` that the
+/// zones resolve: an attendee's client may write back a `VTIMEZONE` that
+/// cannot be read). A reply to other times answers a revision that the
+/// attendee holds and the organizer no longer has (a `REQUEST` that moved
+/// the instance and was not delivered), whatever its `SEQUENCE` (an
+/// override that the attendee made takes their master's). Each value
+/// read is charged.
 fn same_times(
     component: &Component,
     copy: &Object<'_>,
@@ -577,14 +585,12 @@ fn same_times(
         let (Some(a), Some(b)) = (component.property(name), reply.property(name)) else {
             continue;
         };
-        charge(budget, property_size(a).saturating_add(property_size(b)))?;
+        charge(budget, property_size(a))?;
         let mut reader = copy.zones.reader(budget);
         let x = reader.key_of(a)?;
         reader.done(budget)?;
-        let mut reader = incoming.zones.reader(budget);
-        let y = reader.key_of(b)?;
-        reader.done(budget)?;
-        if let (Some(x), Some(y)) = (x, y)
+        let y = reply_key(b, copy, incoming, budget)?;
+        if let (Some(x), Some(y)) = (resolved(x), resolved(y))
             && x != y
         {
             return Ok(false);
@@ -593,26 +599,56 @@ fn same_times(
     Ok(true)
 }
 
-/// Whether `reply`, a component of a `REPLY` (in the zones of
-/// `incoming`) for an instance that the copy's master generates, starts
-/// at it, as the master's instances do: its `DTSTART`, if it writes one
-/// that can be read, names the instance `key`. One that starts elsewhere
-/// answers an override that the organizer has since removed (in a
-/// `REQUEST` that was not delivered). The value read is charged.
+/// Whether `reply`, a component of a `REPLY` (its values read as
+/// [`reply_key`] has it) for an instance that the copy's master
+/// generates, starts at it, as the master's instances do: its
+/// `DTSTART`, if it writes one that can be read in a known zone, names
+/// the instance `key`. One that starts elsewhere answers an override
+/// that the organizer has since removed (in a `REQUEST` that was not
+/// delivered). The value read is charged.
 fn starts_at(
     reply: &Component,
     key: InstanceKey,
+    copy: &Object<'_>,
     incoming: &Object<'_>,
     budget: &mut EvalBudget,
 ) -> Result<bool, SchedulingError> {
     let Some(start) = reply.property("DTSTART") else {
         return Ok(true);
     };
-    charge(budget, property_size(start))?;
-    let mut reader = incoming.zones.reader(budget);
-    let at = reader.key_of(start)?;
+    let at = reply_key(start, copy, incoming, budget)?;
+    Ok(resolved(at).is_none_or(|at| at == key))
+}
+
+/// The key of `property`, a value of a component of a `REPLY`: read in
+/// the zones of `copy`, the organizer's, when they define its `TZID`
+/// (the attendee's client writes back the organizer's zones, in a form
+/// that this crate may not read), else in those of `incoming`. Each
+/// reading is charged.
+fn reply_key(
+    property: &Property,
+    copy: &Object<'_>,
+    incoming: &Object<'_>,
+    budget: &mut EvalBudget,
+) -> Result<Key, SchedulingError> {
+    charge(budget, property_size(property))?;
+    let mut reader = copy.zones.reader(budget);
+    let key = reader.key_of(property)?;
     reader.done(budget)?;
-    Ok(at.is_none_or(|at| at == key))
+    if !matches!(key, Some(InstanceKey::Unresolved(_))) {
+        return Ok(key);
+    }
+    charge(budget, property_size(property))?;
+    let mut reader = incoming.zones.reader(budget);
+    let key = reader.key_of(property)?;
+    reader.done(budget)?;
+    Ok(key)
+}
+
+/// `key` unless it is unresolved (a `TZID` that the zones do not
+/// resolve), which compares with no other.
+fn resolved(key: Key) -> Key {
+    key.filter(|k| !matches!(k, InstanceKey::Unresolved(_)))
 }
 
 /// The revision of the component of `item` that the attendee `replier`

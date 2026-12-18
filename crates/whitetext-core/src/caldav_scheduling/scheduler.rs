@@ -25,7 +25,11 @@ pub struct Limits {
     pub max_attendees: usize,
     /// The most components other than `VTIMEZONE` (a master and its
     /// overridden instances); past it, the object is refused with
-    /// `CALDAV:max-instances`.
+    /// `CALDAV:max-instances`, and so is an attendee's change whose
+    /// components and the overrides that it stores back
+    /// ([attendee changes](super#attendee-changes)) are more. A removal
+    /// is not refused: an object past it is removed without messages
+    /// ([`Scheduler::delete`]).
     pub max_components: usize,
     /// The most instances that one change cancels or declines one by one,
     /// by `RECURRENCE-ID`: past it, an organizer's change sends the
@@ -212,9 +216,12 @@ pub enum Store {
     /// Nothing: the resource stays as it is (or absent).
     Keep,
     /// Store this calendar object, which may differ from the one of the
-    /// request (`SCHEDULE-STATUS`, `PARTSTAT`, `SEQUENCE`, `DTSTAMP`), so
-    /// that the response to the request carries no strong `ETag` of its
-    /// body ([`Scheduler::put`]); clients fetch it again.
+    /// request (`SCHEDULE-STATUS`, `PARTSTAT`, `SEQUENCE`, `DTSTAMP`, the
+    /// stored `RANGE` of an override's `RECURRENCE-ID`, the overrides
+    /// that an attendee's client removed stored back with the
+    /// `VTIMEZONE`s they name), so that the response to the request
+    /// carries no strong `ETag` ([`Scheduler::put`]); clients fetch it
+    /// again.
     Write(Component),
     /// Delete the resource.
     Delete,
@@ -305,11 +312,14 @@ impl<'a> Scheduler<'a> {
     ///
     /// What is stored may differ from `new`, for an organizer
     /// (`PARTSTAT`, `SEQUENCE`, `SCHEDULE-STATUS`) as for an attendee
-    /// (the stored `SEQUENCE` and `DTSTAMP` kept over the client's,
+    /// (the stored `SEQUENCE`, `DTSTAMP` and `RANGE` of an override's
+    /// `RECURRENCE-ID` kept over the client's, the overrides that the
+    /// client removed stored back with the `VTIMEZONE`s they name,
     /// `SCHEDULE-STATUS`): the caller must not answer the `PUT` with a
-    /// strong `ETag` of the body (RFC 4791 §5.3.4), but with the new
-    /// `Schedule-Tag` (RFC 6638 §3.2.10), and without an `ETag` or with
-    /// that of what it stores; the client fetches the object again.
+    /// strong `ETag` (RFC 4791 §5.3.4 forbids one when what is stored is
+    /// not the body), but with the new `Schedule-Tag` (RFC 6638
+    /// §3.2.10), and without an `ETag` or with a weak one only; the
+    /// client fetches the object again.
     pub fn put(
         &self,
         old: Option<&Component>,
@@ -388,6 +398,12 @@ impl<'a> Scheduler<'a> {
     /// `CANCEL` to the attendees of an organizer's object; for an
     /// attendee's, a `REPLY` that declines to the organizer, unless
     /// `schedule_reply` is false (`Schedule-Reply: F`, §8.1).
+    ///
+    /// A removal is never refused for a precondition: a stored object
+    /// that the scheduler refuses (past [`Limits`] lowered since it was
+    /// stored, or data that it no longer accepts) is removed without
+    /// messages, its attendees or organizer not told. Only
+    /// [`SchedulingError::Exhausted`] fails.
     pub fn delete(
         &self,
         old: &Component,
@@ -395,6 +411,26 @@ impl<'a> Scheduler<'a> {
         resolver: &mut dyn Resolver,
         budget: &mut EvalBudget,
     ) -> Result<Outcome, SchedulingError> {
+        let messages = match self.removal(old, schedule_reply, resolver, budget) {
+            Ok(messages) => messages,
+            Err(SchedulingError::Precondition(_)) => Vec::new(),
+            Err(SchedulingError::Exhausted) => return Err(SchedulingError::Exhausted),
+        };
+        Ok(Outcome {
+            store: Store::Delete,
+            schedule_tag_changes: true,
+            messages,
+        })
+    }
+
+    /// The messages of the removal of `old` ([`delete`](Self::delete)).
+    fn removal(
+        &self,
+        old: &Component,
+        schedule_reply: bool,
+        resolver: &mut dyn Resolver,
+        budget: &mut EvalBudget,
+    ) -> Result<Vec<SchedulingMessage>, SchedulingError> {
         let object = Object::index(old, &self.limits, budget)?;
         let (_, messages) = match object.classify(self.owner).map(|o| o.role) {
             Some(Role::Organizer) => {
@@ -405,11 +441,7 @@ impl<'a> Scheduler<'a> {
             }
             None => (None, Vec::new()),
         };
-        Ok(Outcome {
-            store: Store::Delete,
-            schedule_tag_changes: true,
-            messages,
-        })
+        Ok(messages)
     }
 
     /// Processes `message`, an iTIP message delivered to the owner's

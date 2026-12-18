@@ -13,8 +13,8 @@ use crate::caldav::EvalBudget;
 use crate::caldav::condition::{VALID_CALENDAR_DATA, VALID_CALENDAR_OBJECT_RESOURCE};
 use crate::icalendar::tz::{Converter, TzError};
 use crate::icalendar::{
-    Component, Date, DateOrDateTime, DateOrPeriod, DateTime, LocalDateTime, Period, PeriodEnd,
-    Property, TimeZone, Timezones, Zone, unescape_text,
+    Component, Date, DateOrDateTime, DateOrPeriod, DateTime, InvalidValue, LocalDateTime, Period,
+    PeriodEnd, Property, TimeZone, Timezones, Zone, unescape_text,
 };
 
 /// What names an instance (RFC 5545 §3.8.4.4): a `DATE` its day, a
@@ -135,7 +135,8 @@ impl Zones {
         for component in calendar.components_named("VTIMEZONE") {
             let bound = zone_bound(component, budget)?;
             charge_bytes(budget, bound)?;
-            let (tzid, zone) = match TimeZone::from_component(component) {
+            let read = read_zone(component, budget)?;
+            let (tzid, zone) = match read {
                 Ok(zone) => (String::from(zone.tzid()), Some(zone)),
                 Err(_) => match component.property("TZID") {
                     Some(tzid) => (unescape_text(&tzid.value), None),
@@ -187,6 +188,23 @@ impl Zones {
             limit,
         }
     }
+}
+
+/// Reads `component`, a `VTIMEZONE`, its `COUNT` rules expanded within
+/// the steps left in `budget` (at most [`TimeZone::BUILD_STEPS`]),
+/// which are charged the steps spent: [`SchedulingError::Exhausted`]
+/// when they run out first, the zone refused otherwise.
+pub(super) fn read_zone(
+    component: &Component,
+    budget: &mut EvalBudget,
+) -> Result<Result<TimeZone, InvalidValue>, SchedulingError> {
+    let limit = budget.remaining().max_steps;
+    let mut spent = 0;
+    let zone = TimeZone::from_component_metered(component, limit, &mut spent);
+    // Past the steps left, the charge fails: an expansion cut short by
+    // them is the budget's end, not a zone refused.
+    charge(budget, spent)?;
+    Ok(zone)
 }
 
 /// About the memory of a zone in [`Zones`] besides what it holds: the

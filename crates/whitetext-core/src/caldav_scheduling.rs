@@ -129,7 +129,12 @@
 //! leave out, and the overrides that the client removes while the
 //! master lists the owner, with the master's `PARTSTAT`: they hold the
 //! organizer's times and revision of the instance, which the replies
-//! for the master then answer.
+//! for the master then answer. The `VTIMEZONE`s that they name and that
+//! the client dropped (as one that writes its copy in UTC) are copied
+//! from the stored copy. A change whose components and the overrides
+//! stored back are more than [`Limits::max_components`] is refused
+//! (`CALDAV:max-instances`), so that the stored object stays within the
+//! limits that its next change, delivery and removal index it with.
 //!
 //! Refused with `CALDAV:allowed-attendee-scheduling-object-change` are a
 //! change of `ORGANIZER` (to the owner too, and whatever its
@@ -140,19 +145,21 @@
 //! `EXDATE` value added over an override with one, and more than
 //! [`Limits::max_instances_per_change`] distinct `EXDATE` values added
 //! (counted as they are read), overrides replied for a changed master or
-//! overrides removed;
+//! overrides removed that reply (whose `PARTSTAT` is not the master's;
+//! one only stored back is not counted);
 //! [`attendee_change_allowed`] checks the
 //! rest of §3.2.2.1 for a server that restricts attendees. An override
 //! that the client writes again with its `RECURRENCE-ID` in another form
 //! is the same override (it keeps the stored `SEQUENCE`), not a new one.
 //!
 //! The object stored may thus differ from the body of the `PUT` (the
-//! stamps above, the `SCHEDULE-STATUS` and `SCHEDULE-FORCE-SEND`
-//! parameters, and for an organizer `PARTSTAT` and `SEQUENCE`): the
-//! server must not answer that `PUT` with a strong `ETag`, which would
-//! tell the client that its body is what is stored (RFC 4791 §5.3.4); it
-//! returns the new `Schedule-Tag` (§3.2.10), and the client fetches the
-//! object again.
+//! stamps and `RANGE` above, the overrides stored back with their
+//! zones, the `SCHEDULE-STATUS` and `SCHEDULE-FORCE-SEND` parameters,
+//! and for an organizer `PARTSTAT` and `SEQUENCE`): the server must not
+//! answer that `PUT` with a strong `ETag`, which would tell the client
+//! that its body is what is stored (RFC 4791 §5.3.4), but with a weak
+//! one or none; it returns the new `Schedule-Tag` (§3.2.10), and the
+//! client fetches the object again.
 //!
 //! # Processing incoming messages
 //!
@@ -174,10 +181,14 @@
 //!   the master without one; a `RECURRENCE-ID` that names no instance is
 //!   ignored, and so is a component whose `DTSTART` or `DTEND` names
 //!   other times than the copy's instance: it answers times that the
-//!   organizer's copy no longer has) and forwards the change to the other
-//!   attendees (§4.2), without changing the schedule tag. An attendee
-//!   whose `SCHEDULE-AGENT` in the copy is not `SERVER` is left to the
-//!   organizer's client (§7.1).
+//!   organizer's copy no longer has; the reply's `RECURRENCE-ID`,
+//!   `DTSTART` and `DTEND` are read in the copy's zones where they
+//!   define the `TZID`, as an attendee's client may write the
+//!   organizer's `VTIMEZONE` back in a form that cannot be read, and a
+//!   time that neither resolves is not compared) and forwards the change
+//!   to the other attendees (§4.2), without changing the schedule tag.
+//!   An attendee whose `SCHEDULE-AGENT` in the copy is not `SERVER` is
+//!   left to the organizer's client (§7.1).
 //!
 //! A message whose `ORGANIZER` or `UID` differs from the copy's is
 //! refused (§11.2 item 5), and so is a `REQUEST` or `CANCEL` from the
@@ -195,7 +206,11 @@
 //!
 //! Nothing recurses on the data, and `RANGE=THISANDFUTURE` is not
 //! followed: an attendee's view of §3.2.6 excludes an override that does
-//! not list them, not the instances after it. An override removed by
+//! not list them, not the instances after it, and a `REPLY` for an
+//! instance after such an override, at the times that the override
+//! moved it to (as a client that follows the `RANGE` writes it), names
+//! other times than the organizer's copy holds for that instance (the
+//! master's) and is ignored. An override removed by
 //! the organizer gives its instance the master's times and `PARTSTAT`
 //! again, which an attendee that the `REQUEST` did not reach does not
 //! see. Within an object, and between the copies of one, instances
@@ -225,7 +240,10 @@
 //! accepted, and those that a reply changes, can be expanded. Each
 //! `VTIMEZONE` is read on its own: one that cannot be read leaves its
 //! `TZID` unresolved, not the others; each is charged the memory that
-//! its zone holds (a bound before it is read). So an override, a reply,
+//! its zone holds (a bound before it is read) and the steps that its
+//! `RRULE`s with `COUNT` take to expand, up to
+//! [`TimeZone::BUILD_STEPS`](crate::icalendar::TimeZone::BUILD_STEPS),
+//! within the steps left. So an override, a reply,
 //! a decline, a `CANCEL` or the stamps of an attendee's change reach the
 //! component of the instance whatever form each copy writes it in, and
 //! the override that the server makes takes the master's form.
@@ -243,12 +261,15 @@
 //!
 //! Objects are bounded by [`Limits`] (1000 attendees per component, 1000
 //! components and 100 instances cancelled or declined per change by
-//! default), and the work by an [`EvalBudget`](crate::caldav::EvalBudget),
-//! which busy time requests use as [`FreeBusy`](crate::caldav::FreeBusy)
-//! does: the index of each object, the comparisons, the `EXDATE` and
-//! `RDATE` values read (once for all attendees), the expansions, each
-//! walk of a component's properties, and each component of a message,
-//! and each override and copy made, before it is made. What is made is
+//! default). A removal ([`Scheduler::delete`]) is never refused for a
+//! precondition: a stored object that they refuse (as after they were
+//! lowered) is removed without messages. The work is bounded by an
+//! [`EvalBudget`](crate::caldav::EvalBudget), which busy time requests
+//! use as [`FreeBusy`](crate::caldav::FreeBusy) does: the index of each
+//! object, the comparisons, the `EXDATE` and `RDATE` values read (once
+//! for all attendees), the expansions, each walk of a component's
+//! properties, and each component of a message, and each override and
+//! copy made, before it is made. What is made is
 //! charged as the memory it takes, not the bytes of its text, and so
 //! are the keys and texts held to compare (given back to the output
 //! budget once compared, so that it bounds what is held at once): about
