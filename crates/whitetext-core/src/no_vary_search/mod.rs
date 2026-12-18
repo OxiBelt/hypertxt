@@ -49,6 +49,7 @@
 //! not have anyway: a cache is never required to reuse a response, so
 //! matching fewer URIs is always allowed.
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -246,7 +247,12 @@ impl VariationConfig {
     /// references are compared normalized (RFC 3986 §6.2.2), with
     /// fragments ignored.
     pub fn equivalent(&self, a: &Reference, b: &Reference) -> bool {
-        let (a, b) = (a.normalized(), b.normalized());
+        self.equivalent_normalized(&a.normalized(), &b.normalized())
+    }
+
+    /// [`equivalent`](Self::equivalent) for references that are already
+    /// normalized, as cache keys are: no copies are made.
+    pub fn equivalent_normalized(&self, a: &Reference, b: &Reference) -> bool {
         if a.scheme() != b.scheme()
             || a.userinfo() != b.userinfo()
             || a.host() != b.host()
@@ -278,9 +284,13 @@ impl VariationConfig {
     fn significant(&self, query: Option<&str>) -> Vec<(String, String)> {
         let mut params = query.map_or_else(Vec::new, |q| urlencoded::parse(q.as_bytes()));
         match (&self.no_vary, &self.vary) {
-            (Params::List(names), _) => params.retain(|(name, _)| !names.contains(name)),
+            (Params::List(names), _) => {
+                let names = name_set(names);
+                params.retain(|(name, _)| !names.contains(name.as_str()));
+            }
             (Params::Wildcard, Params::List(names)) => {
-                params.retain(|(name, _)| names.contains(name));
+                let names = name_set(names);
+                params.retain(|(name, _)| names.contains(name.as_str()));
             }
             (Params::Wildcard, Params::Wildcard) => {}
         }
@@ -292,15 +302,29 @@ impl VariationConfig {
     }
 }
 
+/// `names` as a set, for lookups in O(log n).
+fn name_set(names: &[String]) -> BTreeSet<&str> {
+    names.iter().map(String::as_str).collect()
+}
+
 /// The decoded names of an Inner List of Strings, or `None` when the
 /// member is not one (§5.1 steps 7 and 8). Parameters are ignored.
 fn keys(entry: &ListEntry) -> Option<Vec<String>> {
     let list = entry.as_inner_list()?;
+    if list.items.len() > MAX_PARAMS {
+        return None;
+    }
     list.items
         .iter()
         .map(|item| item.bare_item.as_string().map(parse_key))
         .collect()
 }
+
+/// The most parameter names a field's `params` or `except` may list; with
+/// more, the field yields the default config, which only identical queries
+/// match, so a response is never served for a URI it was not meant for.
+/// The bound keeps the work of each cache lookup small.
+pub const MAX_PARAMS: usize = 128;
 
 /// "Parse a key" (§5.3): `+` as a space, percent-decoded, UTF-8 decoded.
 pub fn parse_key(key: &str) -> String {

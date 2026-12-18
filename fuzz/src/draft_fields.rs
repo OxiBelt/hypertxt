@@ -9,9 +9,11 @@
 //! and for `No-Vary-Search` two URI references, for the upload fields
 //! three integers. Whatever parses writes back to a value that parses to
 //! the same thing; a No-Vary-Search config holds each reference
-//! equivalent to itself and is symmetric; upload limits that parse are
-//! consistent; content codings are lowercase, without `identity`, and
-//! `Unencoded-Digest` is sensitive exactly with `aes128gcm`.
+//! equivalent to itself and is symmetric, and two references to one
+//! resource are equivalent exactly when their simplified queries are
+//! equal; upload limits that parse are consistent; content codings are
+//! lowercase, without `identity`, and `Unencoded-Digest` is sensitive
+//! exactly with `aes128gcm`.
 
 use whitetext_core::no_vary_search::VariationConfig;
 use whitetext_core::pre_denied::Purpose;
@@ -92,12 +94,24 @@ fn no_vary_search(lines: &[&[u8]], input: &mut Input<'_>) {
         let _ = config.simplified_query(a.query());
     }
     if let (Ok(a), Ok(b)) = (&a, &b) {
-        assert_eq!(config.equivalent(a, b), config.equivalent(b, a));
-        if config.equivalent(a, b) {
-            assert_eq!(
-                config.simplified_query(a.normalized().query()),
-                config.simplified_query(b.normalized().query()),
-            );
+        let equivalent = config.equivalent(a, b);
+        assert_eq!(equivalent, config.equivalent(b, a));
+        let (na, nb) = (a.normalized(), b.normalized());
+        assert_eq!(equivalent, config.equivalent_normalized(&na, &nb));
+        let simplified = |r: &Reference| config.simplified_query(r.query());
+        if equivalent {
+            assert_eq!(simplified(&na), simplified(&nb));
+        }
+        // The converse, for a non-default config: equal simplified
+        // queries of the same resource are equivalent, so a varied
+        // parameter never matches another value.
+        let same_resource = na.scheme() == nb.scheme()
+            && na.userinfo() == nb.userinfo()
+            && na.host() == nb.host()
+            && na.port() == nb.port()
+            && na.path() == nb.path();
+        if same_resource && !config.is_default() {
+            assert_eq!(equivalent, simplified(&na) == simplified(&nb));
         }
     }
 }

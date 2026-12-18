@@ -384,3 +384,68 @@ fn completing_request_needs_a_completing_answer() {
     assert_eq!(upload.on_final(&wrong), Next::Failed(Failure::Inconsistent));
     assert_eq!(upload.on_final(&wrong), Next::Failed(Failure::Refused));
 }
+
+#[test]
+fn incomplete_success_needs_the_field() {
+    // §6.1: a conventional 201 with a `Location` is no upload resource.
+    let (mut upload, _) = creating(0, false);
+    let conventional = response(201, &[(HeaderName::LOCATION, "/files/1")]);
+    assert_eq!(
+        upload.on_final(&conventional),
+        Next::Failed(Failure::NoResource)
+    );
+    assert!(upload.resource().is_none());
+    // §8.1: an append answer leaves the upload incomplete explicitly.
+    let mut upload = ClientUpload::new(Some(1000));
+    upload.creation_headers(&mut HeaderMap::new(), Some(0), false);
+    let created = response(
+        201,
+        &[
+            (HeaderName::LOCATION, "/upload/a"),
+            (HeaderName::UPLOAD_COMPLETE, "?0"),
+        ],
+    );
+    assert_eq!(upload.on_final(&created), Next::Append(0));
+    upload.append_headers(&mut HeaderMap::new(), Some(400), false);
+    assert_eq!(
+        upload.on_final(&response(204, &[])),
+        Next::Failed(Failure::Inconsistent)
+    );
+}
+
+#[test]
+fn cancellation_fields() {
+    let (mut upload, _) = creating(10, false);
+    let mut headers = HeaderMap::new();
+    upload.cancel_headers(&mut headers);
+    assert!(has_interop_version(&headers));
+    // No request is in flight any more.
+    assert_eq!(
+        upload.on_final(&response(204, &[])),
+        Next::Failed(Failure::Refused)
+    );
+}
+
+#[test]
+fn limits_below_the_acknowledged_offset() {
+    // §5.3: an unknown length, but 300 bytes already acknowledged.
+    let mut upload = ClientUpload::new(None);
+    upload.creation_headers(&mut HeaderMap::new(), Some(300), false);
+    let created = response(
+        201,
+        &[
+            (HeaderName::LOCATION, "/upload/a"),
+            (HeaderName::UPLOAD_COMPLETE, "?0"),
+        ],
+    );
+    assert_eq!(upload.on_final(&created), Next::Append(300));
+    let smaller = response(
+        204,
+        &[
+            (HeaderName::UPLOAD_OFFSET, "300"),
+            (HeaderName::UPLOAD_COMPLETE, "?0"),
+            (HeaderName::UPLOAD_LIMIT, "max-size=100"),
+        ],
+    );
+    assert_eq!(upload.on_offset(&smaller), Next::Failed(Failure::Limits));
+}

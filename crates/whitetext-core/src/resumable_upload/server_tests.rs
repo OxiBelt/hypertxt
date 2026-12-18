@@ -533,3 +533,35 @@ fn offsets_saturate() {
     assert!(upload.accept(&mut append, u64::MAX).is_err());
     assert!(upload.is_deactivated());
 }
+
+#[test]
+fn refused_chunk_ends_the_transfer() {
+    // A completing request with chunked content refused by
+    // `max-append-size` must not complete a truncated representation.
+    let limits = Limits {
+        max_append_size: Some(100),
+        ..Limits::none()
+    };
+    let creation = request(Method::POST, &[(HeaderName::UPLOAD_COMPLETE, "?1")]);
+    let (mut upload, mut append) = Upload::create(&creation, None, limits, location()).unwrap();
+    upload.accept(&mut append, 100).unwrap();
+    assert!(upload.accept(&mut append, 50).is_err());
+    assert!(matches!(
+        upload.finish(append, BodyEnd::Complete),
+        Finished::Interrupted
+    ));
+    assert!(!upload.is_complete());
+    assert_eq!(upload.offset(), 100);
+}
+
+#[test]
+fn offsets_stay_structured_field_integers() {
+    let creation = request(Method::POST, &[(HeaderName::UPLOAD_COMPLETE, "?0")]);
+    let (mut upload, mut append) =
+        Upload::create(&creation, None, Limits::none(), location()).unwrap();
+    let max = crate::sf::MAX_INTEGER as u64;
+    assert_eq!(upload.accept(&mut append, max).ok(), Some(max));
+    let rejection = upload.accept(&mut append, 1).unwrap_err();
+    assert_eq!(rejection.kind(), RejectionKind::TooLarge);
+    assert!(upload.is_deactivated());
+}

@@ -202,6 +202,14 @@ impl ClientUpload {
         self.sent = None;
     }
 
+    /// Sets the fields of the `DELETE` request that cancels the upload
+    /// (§9.1): the interop version (Appendix B). No request is in flight
+    /// afterwards.
+    pub fn cancel_headers(&mut self, headers: &mut HeaderMap) {
+        set_interop_version(headers);
+        self.sent = None;
+    }
+
     /// Sets the fields of the `PATCH` request to the upload resource
     /// (§8.1) that appends `size` bytes (if known) at the acknowledged
     /// offset and `completes` the upload or not: `Content-Type:
@@ -241,10 +249,10 @@ impl ClientUpload {
         let Some(Ok(limits)) = Limits::from_headers(&head.headers) else {
             return Ok(());
         };
-        if self
-            .length
-            .is_some_and(|length| !limits.allows_length(length))
-        {
+        // What was acknowledged, or the whole length when known, must
+        // still fit.
+        let needed = self.length.unwrap_or(self.offset).max(self.offset);
+        if !limits.allows_length(needed) {
             return Err(Failure::Limits);
         }
         self.limits = Some(limits);
@@ -324,7 +332,7 @@ impl ClientUpload {
             }
         }
         if (200..300).contains(&status) {
-            return self.appended(head, sent);
+            return self.appended(head, sent, complete);
         }
         if let Err(failure) = self.take_limits(head) {
             return Next::Failed(failure);
@@ -346,11 +354,23 @@ impl ClientUpload {
 
     /// A 2xx final response that does not complete the upload: the whole
     /// content was appended (§4.1.1).
-    fn appended(&mut self, head: &ResponseHead, sent: Sent) -> Next {
+    fn appended(&mut self, head: &ResponseHead, sent: Sent, complete: Option<bool>) -> Next {
         if sent.completes {
             // Any 2xx response to a completing request marks the upload
             // complete (§6.2, §8.2); this one does not.
             return Next::Failed(Failure::Inconsistent);
+        }
+        if complete != Some(false) {
+            // §6.1 and §8.1: a successful response that leaves the upload
+            // incomplete says so with `Upload-Complete: ?0`. Without it, a
+            // creation response comes from a resource that does not
+            // support resumable uploads, whose `Location` is no upload
+            // resource.
+            return Next::Failed(if sent.creation {
+                Failure::NoResource
+            } else {
+                Failure::Inconsistent
+            });
         }
         if sent.creation {
             match self.take_location(head) {
