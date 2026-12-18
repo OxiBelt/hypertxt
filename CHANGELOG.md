@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: collection synchronization for WebDAV (RFC 6578) in the
+  `webdav_sync` module and the `webdav-sync` feature (passed on by
+  `whitetext`, enables `webdav`): the `DAV:sync-collection` report body
+  (`SyncCollection`, `SyncLevel`, `DAV:limit`), its response with a
+  `DAV:sync-token` (`SyncResponse`), the property and condition names, and
+  `SyncLog`, a server's bounded record of member changes that answers
+  reports and collection tokens.
 - `whitetext-core`: the 104 (Upload Resumption Supported) status code of
   draft-ietf-httpbis-resumable-upload-16 and, with the new `resumable-upload`
   feature (passed through by `whitetext`), `resumable_upload`: the
