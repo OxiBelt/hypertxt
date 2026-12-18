@@ -120,8 +120,10 @@
 //! provider of the `rustcrypto` feature (on by default). Each mechanism is
 //! a feature of the same name that turns `security` on: `basic`, `bearer`,
 //! `digest-auth`, `digest-fields`, `ece`, `hoba`, `mutual`, `precis`,
-//! `scram` and `signatures`. With `h1`, the authentication schemes also
-//! reach the client and the server:
+//! `scram` and `signatures`, and `unencoded-digest`
+//! (draft-ietf-httpbis-unencoded-digest-05), which enables
+//! `digest-fields`. With `h1`, the authentication schemes also reach the
+//! client and the server:
 //!
 //! | Feature | Client | Server |
 //! |---|---|---|

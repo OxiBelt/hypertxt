@@ -766,6 +766,7 @@ feature of the same name, off by default and passed through by
 
 | Feature | Draft | Sans-I/O | Tokio (`whitetext`) | Status |
 |---|---|---|---|---|
+| `unencoded-digest` | draft-ietf-httpbis-unencoded-digest-05 | In `digest_fields` of `whitetext-security` (enables `digest-fields`): `UNENCODED_DIGEST` and `WANT_UNENCODED_DIGEST`, read and built with `DigestField`, `Digests` and `WantDigest` like `Repr-Digest`; `IntegrityField` names the three integrity fields and their preference fields and reads them from a header or trailer section; `content_codings`, `is_unencoded` (no coding: the value equals `Repr-Digest`), `unencoded_digest_is_sensitive` (`aes128gcm`: omit the field, §7) | Planned | Sans-I/O done |
 | `pre-denied` | draft-ietf-httpbis-pre-denied-01 | `pre_denied` in `whitetext-core`: `StatusCode::PURPOSE_DECLINED` (419, always available), the `Sec-Purpose` field of WHATWG Fetch (an Item whose value is a Token, with parameters such as `prerender`), the 419 head with `Cache-Control: no-store`, which parties may send it | `server::DeclinePurpose` answers requests whose purpose a callback refuses (`DeclinePurpose::prefetch`: every prefetch) with 419, no content and `no-store`, before the service; the client discards the content of 419 responses | Done |
 
 ## Security (`whitetext-security`)
