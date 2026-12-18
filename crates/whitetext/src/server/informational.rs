@@ -82,6 +82,18 @@ impl Informational {
             .map_err(|_| Error::new(ErrorKind::Informational))
     }
 
+    /// Queues 100 (Continue), which a service may not send itself, for a
+    /// request that has no content: a CONNECT-TCP proxy sends it once it
+    /// accepted the request, before it connects
+    /// (draft-ietf-httpbis-connect-tcp-18 §4.3).
+    #[cfg(feature = "connect-tcp")]
+    pub(crate) async fn send_continue(&self) -> Result<(), Error> {
+        self.tx
+            .send(ResponseHead::new(StatusCode::CONTINUE))
+            .await
+            .map_err(|_| Error::new(ErrorKind::Informational))
+    }
+
     /// Whether the final response was sent, so that interim responses can
     /// no longer be.
     pub fn is_closed(&self) -> bool {

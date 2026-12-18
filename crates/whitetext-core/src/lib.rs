@@ -58,6 +58,7 @@
 //! | `api-catalog` | [`api_catalog`] | API catalogs (RFC 9727); enables `linkset` |
 //! | `priority` | [`priority`] | The `Priority` field (RFC 9218); enables `sf` |
 //! | `alt-svc` | [`alt_svc`] | The `Alt-Svc` field and a cache of alternative services (RFC 7838) |
+//! | `icalendar` | [`icalendar`] | The iCalendar data format (RFC 5545) |
 //! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
 //! | `prefer` | [`prefer`] | The `Prefer` and `Preference-Applied` fields (RFC 7240) |
 //! | `webdav-prefer` | [`webdav_prefer`] | `Prefer` in WebDAV (RFC 8144); enables `webdav` and `prefer` |
@@ -69,6 +70,12 @@
 //! | `webdav-acl` | [`webdav_acl`] | Access control: principals, privileges, ACLs and their reports (RFC 3744); enables `webdav` |
 //! | `webdav-search` | [`webdav_search`] | `SEARCH` with `DAV:basicsearch` (RFC 5323); enables `webdav` |
 //! | `webdav-versioning` | [`webdav_versioning`] | Versioning (RFC 3253), all packages: version histories, checkout and checkin, labels, merges, baselines, activities and workspaces; enables `webdav` |
+//! | `webdav-versioning` | [`webdav_versioning`] | Versioning (RFC 3253): version histories, checkout and checkin, labels; enables `webdav` |
+//! | `webdav-sync` | [`webdav_sync`] | Collection synchronization for WebDAV (RFC 6578); enables `webdav` |
+//! | `caldav` | [`caldav`] | Calendaring extensions to WebDAV, CalDAV (RFC 4791); enables `webdav` and `icalendar` |
+//! | `caldav-scheduling` | [`caldav_scheduling`] | Scheduling extensions to CalDAV (RFC 6638); enables `caldav` |
+//! | `vcard` | [`vcard`] | The vCard data format (RFC 6350, and RFC 2426 for vCard 3.0) |
+//! | `carddav` | [`carddav`] | vCard extensions to WebDAV, CardDAV (RFC 6352); enables `webdav` and `vcard` |
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
 //! | `early-data` | [`early_data`] | `Early-Data` and 425 (RFC 8470) |
 //! | `delta` | [`delta`] | Delta encoding negotiation (RFC 3229) |
@@ -79,8 +86,12 @@
 //! | `capsule` | [`capsule`] | The Capsule Protocol and HTTP Datagrams (RFC 9297); enables `sf` |
 //! | `bhttp` | [`bhttp`] | Binary Representation of HTTP Messages (RFC 9292) |
 //! | `connect-ip` | [`connect_ip`] | Proxying IP in HTTP (RFC 9484); enables `capsule` and `uri-template` |
+//! | `connect-tcp` | [`connect_tcp`] | Template-driven TCP proxying (draft-ietf-httpbis-connect-tcp-18); enables `capsule` and `uri-template` |
 //! | `connect-udp` | [`connect_udp`] | Proxying UDP in HTTP (RFC 9298); enables `capsule` and `uri-template` |
 //! | `proxy-status` | [`proxy_status`] | The `Proxy-Status` field (RFC 9209, RFC 9532); enables `sf` |
+//! | `resumable-upload` | [`resumable_upload`] | Resumable uploads (draft-ietf-httpbis-resumable-upload-16); enables `sf` and `problem-details` |
+//! | `no-vary-search` | [`no_vary_search`] | The `No-Vary-Search` field (draft-ietf-httpbis-no-vary-search-11); enables `sf` |
+//! | `pre-denied` | [`pre_denied`] | The 419 (Purpose Declined) status code and `Sec-Purpose` (draft-ietf-httpbis-pre-denied-01); enables `sf` |
 //!
 //! Without a feature, since it needs no more than a status code and a
 //! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers
@@ -140,8 +151,14 @@ pub mod bhttp;
 pub mod cache;
 #[cfg(feature = "cache-status")]
 pub mod cache_status;
+#[cfg(feature = "caldav")]
+pub mod caldav;
+#[cfg(feature = "caldav-scheduling")]
+pub mod caldav_scheduling;
 #[cfg(feature = "capsule")]
 pub mod capsule;
+#[cfg(feature = "carddav")]
+pub mod carddav;
 #[cfg(feature = "cdn-loop")]
 pub mod cdn_loop;
 #[cfg(feature = "client-hints")]
@@ -150,10 +167,14 @@ pub mod client_hints;
 pub mod conditional;
 #[cfg(feature = "connect-ip")]
 pub mod connect_ip;
+#[cfg(feature = "connect-tcp")]
+pub mod connect_tcp;
 #[cfg(feature = "connect-udp")]
 pub mod connect_udp;
 #[cfg(feature = "content-disposition")]
 pub mod content_disposition;
+#[cfg(any(feature = "icalendar", feature = "vcard"))]
+mod content_line;
 pub mod date;
 #[cfg(feature = "delta")]
 pub mod delta;
@@ -169,6 +190,8 @@ pub mod field;
 #[cfg(feature = "forwarded")]
 pub mod forwarded;
 pub mod header;
+#[cfg(feature = "icalendar")]
+pub mod icalendar;
 #[cfg(feature = "incremental")]
 pub mod incremental;
 #[cfg(feature = "iri")]
@@ -182,17 +205,25 @@ pub mod link;
 pub mod link_template;
 #[cfg(feature = "linkset")]
 pub mod linkset;
-#[cfg(any(feature = "connect-udp", feature = "connect-ip"))]
+#[cfg(any(
+    feature = "connect-udp",
+    feature = "connect-ip",
+    feature = "connect-tcp"
+))]
 mod masque;
 pub mod media_type;
 mod message;
 mod method;
 #[cfg(feature = "negotiation")]
 pub mod negotiation;
+#[cfg(feature = "no-vary-search")]
+pub mod no_vary_search;
 #[cfg(feature = "origin")]
 pub mod origin;
 #[cfg(feature = "patch")]
 pub mod patch;
+#[cfg(feature = "pre-denied")]
+pub mod pre_denied;
 #[cfg(feature = "prefer")]
 pub mod prefer;
 #[cfg(feature = "priority")]
@@ -208,12 +239,19 @@ pub mod query;
 pub mod range;
 #[cfg(feature = "redirect")]
 pub mod redirect;
+#[cfg(feature = "resumable-upload")]
+pub mod resumable_upload;
 #[cfg(feature = "sf")]
 pub mod sf;
 mod status;
 #[cfg(feature = "sunset")]
 pub mod sunset;
-#[cfg(any(feature = "patch", feature = "delta", feature = "tcn"))]
+#[cfg(any(
+    feature = "patch",
+    feature = "delta",
+    feature = "tcn",
+    feature = "resumable-upload"
+))]
 mod syntax;
 #[cfg(feature = "tcn")]
 pub mod tcn;
@@ -221,6 +259,8 @@ mod token;
 pub mod uri;
 #[cfg(feature = "uri-template")]
 pub mod uri_template;
+#[cfg(feature = "vcard")]
+pub mod vcard;
 mod version;
 #[cfg(feature = "webdav")]
 pub mod webdav;
@@ -240,6 +280,8 @@ pub mod webdav_quota;
 pub mod webdav_redirectref;
 #[cfg(feature = "webdav-search")]
 pub mod webdav_search;
+#[cfg(feature = "webdav-sync")]
+pub mod webdav_sync;
 #[cfg(feature = "webdav-versioning")]
 pub mod webdav_versioning;
 #[cfg(feature = "well-known")]
