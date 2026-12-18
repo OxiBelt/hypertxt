@@ -18,6 +18,7 @@ use whitetext_core::webdav_search::{
 use super::live::Parents;
 use super::path::{Base, DavPath};
 use super::props::multistatus;
+use super::report::read_tree;
 use super::{Exchange, Found, Inner, error, status, xml};
 use crate::{Body, Response, StatusCode};
 
@@ -65,17 +66,14 @@ impl Inner {
         };
         let (resources, truncated) = self.scan(&query, &base).await?;
         // Up to MAX_CANDIDATES resources to describe, test and sort: work
-        // for a blocking thread, which waits on the runtime for the
+        // for a thread of its own, which waits on the runtime for the
         // descriptions.
         let inner = self.clone();
-        let runtime = tokio::runtime::Handle::current();
-        let answer = tokio::task::spawn_blocking(move || {
-            inner.evaluate(&query, &select, resources, &runtime)
-        })
-        .await;
+        let answer =
+            read_tree(move |runtime| inner.evaluate(&query, &select, resources, runtime)).await;
         let mut responses = match answer {
-            Ok(answer) => answer?,
-            Err(_) => return Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
+            Some(answer) => answer?,
+            None => return Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
         };
         if truncated {
             responses.push(DavResponse::status(
@@ -90,7 +88,8 @@ impl Inner {
     }
 
     /// The responses for the `resources` that match `query`, in its order
-    /// and up to its limit, with the properties of `select`. Blocks.
+    /// and up to its limit, with the properties of `select`. Blocks, on a
+    /// thread of its own ([`read_tree`]).
     fn evaluate(
         &self,
         query: &BasicSearch,

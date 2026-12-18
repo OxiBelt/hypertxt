@@ -490,8 +490,9 @@ impl FileSystem {
     /// writes to it get 507. Writes that run at the same time are each
     /// checked against the usage before them, so together they can go
     /// beyond the quota by their sizes. The objects of calendars and
-    /// address books (`PUT`, and the deliveries of scheduling) are not
-    /// checked against it, though their files count in the usage.
+    /// address books count like other files; the deliveries of scheduling
+    /// to other principals' inboxes are not checked against it, though
+    /// their files count in the usage.
     #[cfg(feature = "webdav-quota")]
     pub fn with_quota(mut self, max: u64) -> Self {
         self.inner_mut().quota = Some(max);
@@ -594,6 +595,7 @@ impl Inner {
         let method = exchange.method.clone();
         #[cfg(feature = "webdav-quota")]
         let safe = method.is_safe();
+        let asked = method.clone();
         let result = match method {
             m if m == Method::OPTIONS => Ok(self.options()),
             m if m == Method::GET => self.get(exchange, true).await,
@@ -622,9 +624,12 @@ impl Inner {
             self.changed();
         }
         let mut response = result.unwrap_or_else(|response| response);
-        // Every 405 says what the server answers (RFC 9110 §15.5.6).
+        // Every 405 says what the resource allows (RFC 9110 §15.5.6):
+        // what the server answers, but the method it refused.
         if response.status() == StatusCode::METHOD_NOT_ALLOWED {
-            response.headers_mut().insert(ALLOW_FIELD, self.allow());
+            response
+                .headers_mut()
+                .insert(ALLOW_FIELD, self.allow_except(&asked));
         }
         response
     }

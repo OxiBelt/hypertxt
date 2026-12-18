@@ -199,3 +199,31 @@ async fn selects_costly_properties() {
     let found = properties(&answer, "/", 200);
     assert_eq!(found[0].text(), "16");
 }
+
+/// The search waits on the runtime for descriptions that read files
+/// through the runtime's blocking threads (the types of collections, with
+/// CalDAV): it must not hold one of those threads while it waits.
+#[cfg(feature = "caldav")]
+#[test]
+fn searches_with_one_blocking_thread() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let fx = start_with(whitetext::webdav::FileSystem::with_caldav).await;
+        fx.dav.mkcol(&fx.url("/docs/"), None).await.unwrap();
+        assert_eq!(fx.put("/docs/a.txt", b"1").await, StatusCode::CREATED);
+        let answer = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            fx.dav
+                .basic_search(&fx.url("/"), &query("/", "infinity", "", "")),
+        )
+        .await
+        .expect("the search answered")
+        .unwrap();
+        assert_eq!(hrefs(&answer), ["/", "/docs/", "/docs/a.txt"]);
+    });
+}
