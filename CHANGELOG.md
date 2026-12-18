@@ -32,6 +32,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `suggests_connect_tcp`. `Target`, `TargetHost` and `TargetError` moved
   to the crate-private module shared with `connect_udp`, which re-exports
   them unchanged.
+- Docker end-to-end tests: CONNECT-TCP scenarios (`tests/e2e/proxy.py`)
+  for `http1` and `h2c`. `whitetext-e2e tcp-client` opens a TCP tunnel
+  through `whitetext-e2e proxy-server` (`server::TcpProxy`) to a TCP echo,
+  directly and, over HTTP/1.1, through nginx and httpd (which pass the
+  `connect-tcp` upgrade on), sends `BODY` and `FINAL_DATA` and reads the
+  echo up to the echo's `FINAL_DATA`, then gets 403 with
+  `error=destination_ip_prohibited` for a prohibited destination.
 - `whitetext-core`: `carddav` and `caldav` write the `content-type` of
   address and calendar data requests and data in any case other than
   the default's exact spelling (`Text/vcard`), so that a request that is
