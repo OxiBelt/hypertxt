@@ -88,10 +88,34 @@ pub enum ErrorKind {
     /// sent, or it arrived and the tunnel must be aborted.
     #[cfg(feature = "connect-udp")]
     Datagram(whitetext_core::connect_udp::DatagramError),
+    /// A CONNECT-TCP data stream ended abruptly or is invalid
+    /// (draft-ietf-httpbis-connect-tcp-18 §3.5, §3.5.1): it ended without
+    /// `FINAL_DATA` or inside a capsule, or carried TCP payload after
+    /// `FINAL_DATA`. The TCP payload may be cut short; an endpoint passes
+    /// this on as a TCP RST.
+    #[cfg(feature = "connect-tcp")]
+    TcpStream(whitetext_core::connect_tcp::StreamError),
+    /// This side closed a CONNECT-TCP tunnel abruptly, as a TCP RST does
+    /// (draft-ietf-httpbis-connect-tcp-18 §3.5): the HTTP/2 stream that
+    /// carried it is reset with `CONNECT_ERROR`, and only for this error.
+    #[cfg(feature = "connect-tcp")]
+    TunnelAborted,
     /// A binary HTTP message (RFC 9292) cannot be encoded, or cannot be
     /// sent as a request or response.
     #[cfg(feature = "bhttp")]
     BinaryMessage(whitetext_core::bhttp::InvalidMessage),
+    /// A body failed the check of its integrity fields (RFC 9530,
+    /// draft-ietf-httpbis-unencoded-digest-05): a digest does not match,
+    /// or a required field is unusable. The data read so far is not to be
+    /// trusted.
+    #[cfg(feature = "unencoded-digest")]
+    Integrity(crate::integrity::IntegrityError),
+    /// A resumable upload (draft-ietf-httpbis-resumable-upload-16) could
+    /// not be completed by [`Client::upload`].
+    ///
+    /// [`Client::upload`]: crate::client::Client::upload
+    #[cfg(all(feature = "resumable-upload", feature = "h1"))]
+    Upload(crate::client::UploadError),
 }
 
 impl Error {
@@ -178,6 +202,13 @@ impl From<whitetext_core::connect_udp::DatagramError> for Error {
     }
 }
 
+#[cfg(feature = "connect-tcp")]
+impl From<whitetext_core::connect_tcp::StreamError> for Error {
+    fn from(error: whitetext_core::connect_tcp::StreamError) -> Self {
+        Self::new(ErrorKind::TcpStream(error))
+    }
+}
+
 #[cfg(feature = "bhttp")]
 impl From<whitetext_core::bhttp::InvalidMessage> for Error {
     fn from(error: whitetext_core::bhttp::InvalidMessage) -> Self {
@@ -220,8 +251,16 @@ impl fmt::Display for Error {
             ErrorKind::TunnelRefused(head) => write!(f, "tunnel refused with {}", head.status),
             #[cfg(feature = "connect-udp")]
             ErrorKind::Datagram(error) => error.fmt(f),
+            #[cfg(feature = "connect-tcp")]
+            ErrorKind::TcpStream(error) => write!(f, "CONNECT-TCP stream error: {error}"),
+            #[cfg(feature = "connect-tcp")]
+            ErrorKind::TunnelAborted => f.write_str("tunnel closed abruptly"),
             #[cfg(feature = "bhttp")]
             ErrorKind::BinaryMessage(error) => error.fmt(f),
+            #[cfg(feature = "unencoded-digest")]
+            ErrorKind::Integrity(error) => write!(f, "integrity check failed: {error}"),
+            #[cfg(all(feature = "resumable-upload", feature = "h1"))]
+            ErrorKind::Upload(error) => error.fmt(f),
         }
     }
 }
@@ -248,8 +287,14 @@ impl std::error::Error for Error {
             ErrorKind::Capsule(error) => Some(error),
             #[cfg(feature = "connect-udp")]
             ErrorKind::Datagram(error) => Some(error),
+            #[cfg(feature = "connect-tcp")]
+            ErrorKind::TcpStream(error) => Some(error),
             #[cfg(feature = "bhttp")]
             ErrorKind::BinaryMessage(error) => Some(error),
+            #[cfg(feature = "unencoded-digest")]
+            ErrorKind::Integrity(error) => Some(error),
+            #[cfg(all(feature = "resumable-upload", feature = "h1"))]
+            ErrorKind::Upload(error) => Some(error),
             _ => None,
         }
     }

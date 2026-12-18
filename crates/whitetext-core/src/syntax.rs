@@ -1,9 +1,10 @@
 //! Field value syntax shared by the extension modules (RFC 9110 §5.6):
 //! optional whitespace, lists, quoted strings and parameters.
 
+#[cfg(any(feature = "patch", feature = "delta", feature = "tcn"))]
 use alloc::vec::Vec;
 
-#[cfg(any(feature = "patch", feature = "tcn"))]
+#[cfg(any(feature = "patch", feature = "tcn", feature = "resumable-upload"))]
 use crate::token::{is_tchar, is_token};
 
 /// `bytes` without optional whitespace (spaces and tabs, RFC 9110
@@ -22,7 +23,7 @@ pub(crate) fn trim_ows(bytes: &[u8]) -> &[u8] {
 
 /// Reads an optional `parameter` (`token "=" ( token / quoted-string )`)
 /// at the start of `bytes` and returns what follows.
-#[cfg(any(feature = "patch", feature = "tcn"))]
+#[cfg(any(feature = "patch", feature = "tcn", feature = "resumable-upload"))]
 pub(crate) fn parameter(bytes: &[u8]) -> Option<&[u8]> {
     if bytes.is_empty() || bytes[0] == b';' {
         return Some(bytes);
@@ -65,6 +66,7 @@ pub(crate) fn quoted_end(bytes: &[u8]) -> Option<usize> {
 
 /// Splits a list at the commas outside quoted strings; `None` for an
 /// unterminated quoted string.
+#[cfg(any(feature = "patch", feature = "delta", feature = "tcn"))]
 pub(crate) fn split_list(value: &[u8]) -> Option<Vec<&[u8]>> {
     let mut items = Vec::new();
     let mut start = 0;
@@ -163,7 +165,7 @@ pub(crate) fn split_entity_tags(value: &[u8]) -> Option<Vec<&[u8]>> {
 /// one (RFC 9110 §8.3.1), with optional whitespace around it. Quoted
 /// strings with obs-text (bytes over 0x7F), which RFC 9110 keeps only
 /// for old senders, are refused.
-#[cfg(any(feature = "patch", feature = "tcn"))]
+#[cfg(any(feature = "patch", feature = "tcn", feature = "resumable-upload"))]
 pub(crate) fn media_type_essence(bytes: &[u8]) -> Option<alloc::string::String> {
     let bytes = trim_ows(bytes);
     let end = bytes.iter().position(|&b| b == b';').unwrap_or(bytes.len());

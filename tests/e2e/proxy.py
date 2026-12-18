@@ -1,6 +1,7 @@
 """Scenarios of proxies and tunnels: Forwarded (RFC 7239), Proxy-Status
 (RFC 9209), CDN-Loop (RFC 8586), well-known URIs (RFC 8615), UDP
-proxying (RFC 9297, RFC 9298) and binary HTTP messages (RFC 9292).
+proxying (RFC 9297, RFC 9298), TCP proxying (CONNECT-TCP,
+draft-ietf-httpbis-connect-tcp-18) and binary HTTP messages (RFC 9292).
 
 `e2e.py` adds them to every suite, as `Scenario.extension`, for the
 cleartext protocols whitetext has (`http1`, `h2c`). The server is
@@ -18,15 +19,24 @@ reachable as `whitetext-proxy-<protocol>` on port `WHITETEXT_PORT`:
   response, decoded here, which must be 200 with `BODY`;
 - `connect-udp`: `whitetext-e2e udp-client` opens a UDP tunnel through
   the peer to its own UDP echo and gets `echo:` and `BODY` back;
+- `connect-tcp`: `whitetext-e2e tcp-client` opens a TCP tunnel through
+  the peer to its own TCP echo, sends `BODY` and `FINAL_DATA` (a FIN),
+  reads `echo:` and `BODY` until the echo's `FINAL_DATA`, then asks for a
+  prohibited destination and gets 403 with
+  `Proxy-Status: ...; error=destination_ip_prohibited`;
 - `forwarded`: curl through the suite's server, a reverse proxy on
   `SUITE_PROXY_PORT` that adds `Forwarded` (`peer/nginx.conf`,
   `peer/httpd.conf`), to `/forwarded`, which the peer answers with the
   field as it parsed it.
 
-`connect-udp` also runs through the suite's proxy with HTTP/1.1, which
-passes the `Upgrade: connect-udp` on (nginx with `$http_upgrade`, httpd
-with `upgrade=connect-udp`). Neither proxy speaks the extended `CONNECT`
-of HTTP/2 to a backend, so `h2c` tunnels go to the peer directly.
+`connect-udp` and `connect-tcp` also run through the suite's proxy with
+HTTP/1.1, which passes the `Upgrade` on (nginx with `$http_upgrade`,
+httpd with `upgrade=connect-udp` and `upgrade=connect-tcp` on the
+templates' paths), as a CONNECT-TCP gateway must (§5.3). nginx takes a
+100 (Continue) for the final response, so it sends CONNECT-TCP requests
+to the peer's proxy under `/no-continue`, which sends none. Neither proxy
+speaks the extended `CONNECT` of HTTP/2 to a
+backend, so `h2c` tunnels go to the peer directly.
 
 This module builds commands and checks outputs; `e2e.py` runs them.
 """
@@ -38,7 +48,8 @@ import re
 import subprocess
 
 PROXY_EXTENSIONS = (
-    "well-known", "cdn-loop", "proxy-status", "bhttp", "connect-udp", "forwarded",
+    "well-known", "cdn-loop", "proxy-status", "bhttp", "connect-udp", "connect-tcp",
+    "forwarded",
 )
 
 # The protocols of the scenarios.
@@ -54,6 +65,11 @@ WELL_KNOWN_PATH = "/.well-known/whitetext-e2e"
 WELL_KNOWN_BODY = "whitetext-e2e well-known\n"
 UDP_TARGET = "127.0.0.1:9000"
 TEMPLATE_PATH = "/.well-known/masque/udp/{target_host}/{target_port}/"
+TCP_TARGET = "127.0.0.1:9001"
+TCP_TEMPLATE_PATH = "/.well-known/masque/tcp/{target_host}/{target_port}/"
+# The status and `Proxy-Status` error of the peer's refusal of a
+# prohibited TCP destination (§4.2).
+TCP_REFUSAL = "403 destination_ip_prohibited"
 # The `by` node each suite's proxy names itself with in `Forwarded`.
 SUITE_BY = {"nginx": "_nginx", "httpd": "_httpd"}
 
@@ -74,13 +90,16 @@ def scenarios(suite: str, protocols: list[str]) -> list[tuple[str, str, str, str
         for client, extension in (
             ("curl", "well-known"), ("whitetext", "well-known"), ("curl", "cdn-loop"),
             ("curl", "proxy-status"), ("curl", "bhttp"), ("whitetext", "connect-udp"),
+            ("whitetext", "connect-tcp"),
         ):
             result.append((
                 f"{client} -> whitetext ({protocol}, {extension})",
                 protocol, client, "whitetext", extension,
             ))
     if BACKEND in protocols:
-        for client, extension in (("curl", "forwarded"), ("whitetext", "connect-udp")):
+        for client, extension in (
+            ("curl", "forwarded"), ("whitetext", "connect-udp"), ("whitetext", "connect-tcp"),
+        ):
             result.append((
                 f"{client} -> {suite} -> whitetext ({BACKEND}, {extension})",
                 BACKEND, client, "peer", extension,
@@ -269,6 +288,17 @@ def check_udp(version: str, status: int, output: str, errors: str, body: str) ->
     if status != 0:
         return f"udp-client exited with {status}: {errors.strip()}"
     expected = f"echo:{body}\n{version}"
+    if output != expected:
+        return f"read {output!r}, expected {expected!r}"
+    return None
+
+
+def check_tcp(version: str, status: int, output: str, errors: str, body: str) -> str | None:
+    """The echo of the TCP tunnel, the refusal of the prohibited
+    destination, and the HTTP version."""
+    if status != 0:
+        return f"tcp-client exited with {status}: {errors.strip()}"
+    expected = f"echo:{body}\n{TCP_REFUSAL}\n{version}"
     if output != expected:
         return f"read {output!r}, expected {expected!r}"
     return None
