@@ -102,14 +102,11 @@ impl AddressDataType {
     }
 
     /// Adds the attributes to `element`; unless `explicit`, those with
-    /// their default value are left out.
+    /// their default value, exactly as written, are left out (a media
+    /// type in another case is written, so that it reads back the same).
     pub(crate) fn write(&self, mut element: Element, explicit: bool) -> Element {
         let default = Self::default();
-        if explicit
-            || !self
-                .content_type
-                .eq_ignore_ascii_case(&default.content_type)
-        {
+        if explicit || self.content_type != default.content_type {
             element =
                 element.with_attribute(Name::local("content-type"), self.content_type.as_str());
         }
