@@ -522,7 +522,7 @@ impl Inner {
             #[cfg(feature = "caldav")]
             m if m == Method::MKCALENDAR && self.calendars() => self.mkcalendar(exchange).await,
             #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
-            m if m.as_str() == "REPORT" && self.reports() => self.report(exchange).await,
+            m if m == Method::REPORT && self.reports() => self.report(exchange).await,
             m if m == Method::COPY || m == Method::MOVE => self.transfer(exchange).await,
             #[cfg(feature = "caldav-scheduling")]
             m if m == Method::POST && self.schedules() => self.post(exchange).await,
