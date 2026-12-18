@@ -286,12 +286,15 @@ async fn preconditions_of_put() {
         .await;
     assert_eq!(answer.status.as_u16(), 412);
     let etag = fx.put(path, VCF, V102).await.field("etag").unwrap();
+    // Another length: the entity tag is the length and modification
+    // time, which two quick writes may share.
+    let changed = V102.replace("NICKNAME:me", "NICKNAME:myself");
     let answer = fx
         .send(
             "PUT",
             path,
             &[("content-type", VCF), ("if-match", &etag)],
-            V102.as_bytes(),
+            changed.as_bytes(),
         )
         .await;
     assert_eq!(answer.status.as_u16(), 204);
