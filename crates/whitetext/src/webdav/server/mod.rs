@@ -291,8 +291,8 @@ const ALLOW: &str =
 /// its own objects only, by `UID`, in their calendars' `UID` indexes:
 /// it gets 507 when the copies it finds, in all, are past
 /// [`with_max_uid_index`](Self::with_max_uid_index), as a calendar
-/// removal may whose many events many recipients hold. A `PROPFIND` that names
-/// `CALDAV:schedule-tag` reads its objects within
+/// removal may when many recipients hold copies of its many events. A
+/// `PROPFIND` that names `CALDAV:schedule-tag` reads its objects within
 /// [`with_max_report_input`](Self::with_max_report_input).
 ///
 /// ```no_run

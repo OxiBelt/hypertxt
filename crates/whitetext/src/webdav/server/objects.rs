@@ -363,8 +363,12 @@ impl Inner {
         uid: &str,
         except: &[&str],
     ) -> Result<(), Response<Body>> {
-        self.refresh_uids(dir, kind).await?;
-        match self.uids().conflict(dir, uid, except) {
+        // Looked up under the same lock as the refresh, so that another
+        // collection's refresh does not evict this one in between.
+        let found = self
+            .refreshed_uids(dir, kind, |uids| uids.conflict(dir, uid, except))
+            .await?;
+        match found {
             Some(name) => {
                 let condition = kind.uid_conflict(dir.join(&name).href(false));
                 Err(error(StatusCode::FORBIDDEN, &[condition]))
@@ -383,8 +387,8 @@ impl Inner {
         uid: &str,
         except: &[&str],
     ) -> Result<Option<String>, Response<Body>> {
-        self.refresh_uids(dir, kind).await?;
-        Ok(self.uids().conflict(dir, uid, except))
+        self.refreshed_uids(dir, kind, |uids| uids.conflict(dir, uid, except))
+            .await
     }
 
     /// The objects of `dir` that have one of the `UID`s of `wanted`, by
