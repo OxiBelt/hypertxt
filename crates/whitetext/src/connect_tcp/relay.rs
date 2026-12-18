@@ -1,10 +1,10 @@
 //! Relaying between a CONNECT-TCP tunnel and a TCP connection
 //! (draft-ietf-httpbis-connect-tcp-18 §3.5).
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, Interest};
 use tokio::net::TcpStream;
 use tokio::time::{Instant, sleep_until};
 
@@ -21,6 +21,13 @@ const READ_BUF: usize = 16 * 1024;
 /// went both ways the tunnel closes cleanly. Anything else is an abrupt
 /// closure, passed on: the TCP connection is reset and the tunnel aborted
 /// (§3.5). An idle timeout is a local timeout, which counts as abrupt.
+///
+/// A side that closed its direction is still watched while the other
+/// direction is open, so that an abrupt closure after a FIN (Figure 9) is
+/// passed on at once: a TCP RST after the TCP FIN, and a reset of the
+/// data stream or payload after `FINAL_DATA` (§3.5.1). On Windows the
+/// socket reports no error for an RST after a FIN, which then shows only
+/// when the other direction writes to it.
 pub(crate) async fn relay(
     tunnel: TcpTunnel,
     tcp: TcpStream,
@@ -36,22 +43,41 @@ pub(crate) async fn relay(
         let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
         last.store(elapsed, Ordering::Relaxed);
     };
+    // Which direction is over: each future checks the other's flag when
+    // its own direction ends, so that the second one to end completes.
+    let (sent, received) = (AtomicBool::new(false), AtomicBool::new(false));
     let result = {
-        // The target or local side to the tunnel.
+        // The target or local side to the tunnel; completes once both
+        // directions are over.
         let outgoing = async {
             let mut buf = vec![0; READ_BUF];
             loop {
                 match tcp_read.read(&mut buf).await? {
                     // A TCP FIN.
-                    0 => return sender.finish().await,
+                    0 => break,
                     n => {
                         touch();
                         sender.send(&buf[..n]).await?;
                     }
                 }
             }
+            sender.finish().await?;
+            sent.store(true, Ordering::Relaxed);
+            if received.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            // Reading again would return the FIN at once: wait for an
+            // error, such as an RST, instead. Windows reports none, so
+            // there this waits for the other direction.
+            let tcp = tcp_read.as_ref();
+            tcp.ready(Interest::ERROR).await?;
+            Err::<(), Error>(match tcp.take_error()? {
+                Some(error) => error.into(),
+                None => std::io::Error::from(std::io::ErrorKind::ConnectionReset).into(),
+            })
         };
-        // The tunnel to the target or local side.
+        // The tunnel to the target or local side; completes once both
+        // directions are over.
         let incoming = async {
             loop {
                 match receiver.recv().await {
@@ -60,13 +86,18 @@ pub(crate) async fn relay(
                         tcp_write.write_all(&payload).await?;
                     }
                     // `FINAL_DATA`.
-                    None => {
-                        tcp_write.shutdown().await?;
-                        return Ok::<(), Error>(());
-                    }
+                    None => break,
                     Some(Err(error)) => return Err(error),
                 }
             }
+            tcp_write.shutdown().await?;
+            received.store(true, Ordering::Relaxed);
+            if sent.load(Ordering::Relaxed) {
+                return Ok::<(), Error>(());
+            }
+            // A clean end of the data stream leaves our direction open.
+            receiver.closed().await?;
+            std::future::pending().await
         };
         let expiry = async {
             let Some(idle) = idle else {
@@ -84,23 +115,10 @@ pub(crate) async fn relay(
                 sleep_until(at).await;
             }
         };
-        tokio::pin!(outgoing, incoming, expiry);
-        let (mut sent, mut received) = (false, false);
-        loop {
-            tokio::select! {
-                end = &mut outgoing, if !sent => match end {
-                    Ok(()) => sent = true,
-                    Err(error) => break Err(error),
-                },
-                end = &mut incoming, if !received => match end {
-                    Ok(()) => received = true,
-                    Err(error) => break Err(error),
-                },
-                error = &mut expiry => break Err(error),
-            }
-            if sent && received {
-                break Ok(());
-            }
+        tokio::select! {
+            end = outgoing => end,
+            end = incoming => end,
+            error = expiry => Err(error),
         }
     };
     if result.is_err() {

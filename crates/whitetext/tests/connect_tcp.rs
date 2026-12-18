@@ -426,3 +426,56 @@ async fn other_requests_reach_the_service() {
     let response = Client::new().get(&uri).await.unwrap();
     assert_eq!(response.status(), StatusCode::IM_USED);
 }
+
+/// Whether `tcp`, which already read the peer's FIN, gets reset: reading
+/// returns the FIN again, so this waits for the error instead. Windows
+/// reports none for an RST after a FIN, nor does the relay see one there.
+#[cfg(not(windows))]
+async fn is_reset_after_fin(tcp: &TcpStream) -> bool {
+    let ready = tokio::time::timeout(LIMIT, tcp.ready(tokio::io::Interest::ERROR)).await;
+    ready.is_ok() && tcp.take_error().unwrap().is_some()
+}
+
+#[cfg(not(windows))]
+async fn resets_after_a_fin_pass_both_ways(client: Client, template: Template) {
+    // The client finishes, then aborts: the target reads the FIN, then
+    // gets a reset without writing anything (Figure 9).
+    let (addr, accepted) = peer().await;
+    let mut tunnel = client.connect_tcp(&template, &target(addr)).await.unwrap();
+    let mut tcp = accepted.await.unwrap();
+    tunnel.finish().await.unwrap();
+    let mut buf = [0; 1];
+    let read = tokio::time::timeout(LIMIT, tcp.read(&mut buf))
+        .await
+        .unwrap();
+    assert_eq!(read.unwrap(), 0);
+    tunnel.abort();
+    assert!(is_reset_after_fin(&tcp).await);
+
+    // The target closes its side, then resets: the tunnel gets
+    // FINAL_DATA, then the abrupt end.
+    let (addr, accepted) = peer().await;
+    let mut tunnel = client.connect_tcp(&template, &target(addr)).await.unwrap();
+    let mut tcp = accepted.await.unwrap();
+    tcp.shutdown().await.unwrap();
+    let end = tokio::time::timeout(LIMIT, tunnel.recv()).await.unwrap();
+    assert!(end.is_none(), "{end:?}");
+    tcp.set_zero_linger().unwrap();
+    drop(tcp);
+    let closed = tokio::time::timeout(LIMIT, tunnel.closed()).await.unwrap();
+    assert!(closed.is_err());
+}
+
+#[cfg(not(windows))]
+#[tokio::test]
+async fn http1_resets_after_a_fin_pass_both_ways() {
+    resets_after_a_fin_pass_both_ways(Client::new(), start().await).await;
+}
+
+#[cfg(all(feature = "extended-connect", not(windows)))]
+#[tokio::test]
+async fn h2c_resets_after_a_fin_pass_both_ways() {
+    let template = start_with(Server::builder().extended_connect(true)).await;
+    let client = Client::builder().http2_prior_knowledge(true).build();
+    resets_after_a_fin_pass_both_ways(client, template).await;
+}

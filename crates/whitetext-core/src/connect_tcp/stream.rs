@@ -67,15 +67,6 @@ impl fmt::Display for StreamError {
 
 impl core::error::Error for StreamError {}
 
-impl From<capsule::CapsuleError> for StreamError {
-    fn from(error: capsule::CapsuleError) -> Self {
-        match error {
-            capsule::CapsuleError::Truncated => Self::Truncated,
-            _ => Self::TooLarge,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     /// Between capsules.
@@ -139,6 +130,11 @@ impl Decoder {
     /// most `max_value_len` bytes and skips longer ones. `DATA` and
     /// `FINAL_DATA` capsules have no limit: they are decoded piece by
     /// piece (§3.5.1).
+    ///
+    /// `max_value_len` also bounds what the caller buffers: a capsule of
+    /// another type is returned only once all of it arrived, so a limit
+    /// beyond what the caller can hold lets a peer make it buffer without
+    /// end. Skipped capsules are never buffered; `0` skips them all.
     pub fn new(max_value_len: usize) -> Self {
         Self {
             state: State::Header,
@@ -150,6 +146,11 @@ impl Decoder {
     /// Decodes from the front of `input`: how many bytes it consumed, and
     /// what they held. `(0, None)` means that more bytes are needed.
     /// After an error, every call fails with it.
+    ///
+    /// [`Event::Fin`] for a `FINAL_DATA` that carries payload comes from
+    /// the call after its last [`Event::Data`], which consumes nothing:
+    /// keep calling until a call returns `(0, None)`, even when no input
+    /// is left. [`finish`](Self::finish) accepts the stream either way.
     pub fn decode<'a>(
         &mut self,
         input: &'a [u8],
@@ -256,7 +257,8 @@ impl Decoder {
     }
 
     /// Checks, at the end of the data stream, that it ended cleanly:
-    /// after `FINAL_DATA` and not inside a capsule, given `unconsumed`
+    /// after the whole `FINAL_DATA`, even if its [`Event::Fin`] was not
+    /// taken yet, and not inside a capsule, given `unconsumed`
     /// bytes received and not consumed. Fails with
     /// [`StreamError::Truncated`] or [`StreamError::Unfinished`]
     /// otherwise, which the endpoint treats as an abrupt closure (§3.5).
@@ -265,8 +267,8 @@ impl Decoder {
             State::Failed(error) => Err(error),
             State::Header if unconsumed == 0 && self.finished => Ok(()),
             State::Header if unconsumed == 0 => Err(StreamError::Unfinished),
-            // `Fin` still to be returned: the caller stopped early.
-            State::Fin => Err(StreamError::Unfinished),
+            // All of `FINAL_DATA` arrived; its `Fin` was not returned yet.
+            State::Fin if unconsumed == 0 => Ok(()),
             _ => Err(StreamError::Truncated),
         }
     }
@@ -299,7 +301,8 @@ impl Encoder {
             return Err(StreamError::DataAfterFin);
         }
         let capsule_type = if last { FINAL_DATA } else { DATA };
-        capsule::encode_header(capsule_type, len, out)?;
+        // The only failure: a length above the largest varint.
+        capsule::encode_header(capsule_type, len, out).map_err(|_| StreamError::TooLarge)?;
         self.finished = last;
         Ok(())
     }

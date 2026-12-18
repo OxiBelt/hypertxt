@@ -10,6 +10,10 @@
 //! exceed the maximum. A stream that ends cleanly holds exactly one
 //! `FINAL_DATA`, and its payload re-encoded decodes to the same payload
 //! and a clean end. The encoder refuses payload after `FINAL_DATA`.
+//!
+//! A reference parser, which reads the whole stream at once with its own
+//! variable-length integers and the rules of §3.5.1, must find the same
+//! as the decoder.
 
 use whitetext_core::capsule::Capsule;
 use whitetext_core::connect_tcp::{Decoder, Encoder, Event, StreamError};
@@ -45,6 +49,7 @@ pub fn connect_tcp_stream(data: &[u8]) {
     let whole = decode(max, &[stream]);
     let parts = decode(max, &[&stream[..a], &stream[a..b], &stream[b..]]);
     assert_eq!(whole, parts);
+    assert_eq!(whole, reference(max, stream));
 
     let fins = whole.events.iter().filter(|e| **e == Other::Fin).count();
     assert!(fins <= 1);
@@ -138,4 +143,77 @@ fn re_encode(payload: &[u8]) {
     assert_eq!(decoded.payload, payload);
     assert_eq!(decoded.events, vec![Other::Fin]);
     assert_eq!(decoded.end, Ok(()));
+}
+
+/// A variable-length integer (RFC 9000 §16) at the front of `input`, and
+/// its length.
+fn varint(input: &[u8]) -> Option<(u64, usize)> {
+    let first = *input.first()?;
+    let len = 1usize << (first >> 6);
+    let bytes = input.get(..len)?;
+    let mut value = u64::from(first & 0x3f);
+    for byte in &bytes[1..] {
+        value = (value << 8) | u64::from(*byte);
+    }
+    Some((value, len))
+}
+
+/// What the decoder must find in `stream`, read whole: payload of `DATA`
+/// and `FINAL_DATA` capsules, a `Fin` for the one `FINAL_DATA`, capsules
+/// of other types up to `max` bytes and the others skipped; `DATA` or
+/// `FINAL_DATA` after `FINAL_DATA` is invalid, an end inside a capsule
+/// truncated and an end without `FINAL_DATA` unfinished.
+fn reference(max: usize, stream: &[u8]) -> Decoded {
+    let mut payload = Vec::new();
+    let mut events = Vec::new();
+    let mut finished = false;
+    let mut rest = stream;
+    let end = loop {
+        if rest.is_empty() {
+            break if finished {
+                Ok(())
+            } else {
+                Err(StreamError::Unfinished)
+            };
+        }
+        let Some((capsule_type, a)) = varint(rest) else {
+            break Err(StreamError::Truncated);
+        };
+        let Some((length, b)) = varint(&rest[a..]) else {
+            break Err(StreamError::Truncated);
+        };
+        rest = &rest[a + b..];
+        let available = rest.len() as u64;
+        // What of the value arrived.
+        let value = &rest[..usize::try_from(length.min(available)).unwrap()];
+        if capsule_type == 0x08 || capsule_type == 0x09 {
+            if finished {
+                break Err(StreamError::DataAfterFin);
+            }
+            payload.extend_from_slice(value);
+            if length > available {
+                break Err(StreamError::Truncated);
+            }
+            if capsule_type == 0x09 {
+                finished = true;
+                events.push(Other::Fin);
+            }
+        } else if length > max as u64 {
+            events.push(Other::Skipped(capsule_type, length));
+            if length > available {
+                break Err(StreamError::Truncated);
+            }
+        } else {
+            if length > available {
+                break Err(StreamError::Truncated);
+            }
+            events.push(Other::Capsule(Capsule::new(capsule_type, value.to_vec())));
+        }
+        rest = &rest[value.len()..];
+    };
+    Decoded {
+        payload,
+        events,
+        end,
+    }
 }

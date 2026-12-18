@@ -76,10 +76,8 @@ fn tcp(template: &connect_tcp::Template, path: &str, default: bool) {
     let Ok(target) = template.match_target(path) else {
         return;
     };
-    // TCP and UDP templates accept the same targets (§3).
-    if let Ok(udp) = connect_udp::Template::parse(template.as_str()) {
-        assert_eq!(udp.match_target(path), Ok(target.clone()));
-    }
+    // A target's text form reads back.
+    assert_eq!(target.to_string().parse::<Target>(), Ok(target.clone()));
     let Ok(uri) = template.expand(&target) else {
         assert!(!default);
         return;

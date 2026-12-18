@@ -95,6 +95,11 @@ pub enum ErrorKind {
     /// this on as a TCP RST.
     #[cfg(feature = "connect-tcp")]
     TcpStream(whitetext_core::connect_tcp::StreamError),
+    /// This side closed a CONNECT-TCP tunnel abruptly, as a TCP RST does
+    /// (draft-ietf-httpbis-connect-tcp-18 §3.5): the HTTP/2 stream that
+    /// carried it is reset with `CONNECT_ERROR`, and only for this error.
+    #[cfg(feature = "connect-tcp")]
+    TunnelAborted,
     /// A binary HTTP message (RFC 9292) cannot be encoded, or cannot be
     /// sent as a request or response.
     #[cfg(feature = "bhttp")]
@@ -248,6 +253,8 @@ impl fmt::Display for Error {
             ErrorKind::Datagram(error) => error.fmt(f),
             #[cfg(feature = "connect-tcp")]
             ErrorKind::TcpStream(error) => write!(f, "CONNECT-TCP stream error: {error}"),
+            #[cfg(feature = "connect-tcp")]
+            ErrorKind::TunnelAborted => f.write_str("tunnel closed abruptly"),
             #[cfg(feature = "bhttp")]
             ErrorKind::BinaryMessage(error) => error.fmt(f),
             #[cfg(feature = "unencoded-digest")]
