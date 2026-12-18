@@ -10,7 +10,10 @@
 //! messages that processing makes (a `REPLY` forwarded to the other
 //! attendees, §4.2) are delivered in turn, within [`MAX_DELIVERIES`] in
 //! all. Where each recipient's copies are is read once per request, from
-//! the `UID` indexes of its calendars.
+//! the `UID` indexes of its calendars, for the `UID`s that the request
+//! may look up only ([`Planner::expect`]): those of the objects that it
+//! stores or removes, which its messages and the replies they forward
+//! carry.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -121,13 +124,18 @@ pub(super) struct Planner<'a> {
     changes: Vec<(DavPath, Content)>,
     /// Where each resource of `changes` is in it.
     changed: HashMap<DavPath, usize>,
-    /// Where each user's copy of each `UID` is, as planned: what
-    /// changed since `stored` was read.
+    /// Where each user's copy of each `UID` is, as planned (what
+    /// changed since `stored` was read) or as looked up alone.
     copies: HashMap<(usize, String), Option<DavPath>>,
-    /// Where each user's copy of each `UID` is, as stored: the first
-    /// object that has it in the calendars of the user, by name, read
-    /// from the `UID` indexes once a message reaches the user.
-    stored: HashMap<usize, HashMap<String, DavPath>>,
+    /// The `UID`s that the request may look up copies of, each with
+    /// the order in which it was expected.
+    wanted: HashMap<String, usize>,
+    /// Where each user's copy of each `UID` of `wanted` is, as stored:
+    /// the first object that has it in the calendars of the user, by
+    /// name, read from the `UID` indexes once a message reaches the
+    /// user. With it, how many `UID`s were expected then, which it
+    /// answers for.
+    stored: HashMap<usize, (usize, HashMap<String, DavPath>)>,
     /// The bytes that `stored` takes, within the size of the `UID`
     /// index.
     stored_size: usize,
@@ -184,6 +192,7 @@ impl<'a> Planner<'a> {
             changes: Vec::new(),
             changed: HashMap::new(),
             copies: HashMap::new(),
+            wanted: HashMap::new(),
             stored: HashMap::new(),
             stored_size: 0,
             inbox: Vec::new(),
@@ -205,6 +214,7 @@ impl<'a> Planner<'a> {
         old: Option<&Component>,
         new: &Component,
     ) -> Result<Outcome, Response<Body>> {
+        self.expect(old.into_iter().chain([new]));
         self.prepare(&[old, Some(new)]).await?;
         let scheduler = self.scheduler(owner).ok_or_else(exhausted)?;
         let mut resolver = Recipients::new(self.inner.scheduling(), &mut self.states);
@@ -220,6 +230,7 @@ impl<'a> Planner<'a> {
         old: &Component,
         reply: bool,
     ) -> Result<Outcome, Response<Body>> {
+        self.expect([old]);
         self.prepare(&[Some(old)]).await?;
         let scheduler = self.scheduler(owner).ok_or_else(exhausted)?;
         let mut resolver = Recipients::new(self.inner.scheduling(), &mut self.states);
@@ -374,6 +385,23 @@ impl<'a> Planner<'a> {
         Ok(None)
     }
 
+    /// Adds the `UID`s of the components of `calendars` to those whose
+    /// copies the request may look up. Expected before the first
+    /// delivery, they are read with the users' other copies, once per
+    /// user; another is looked up alone, in each calendar of the user.
+    pub(super) fn expect<'c>(&mut self, calendars: impl IntoIterator<Item = &'c Component>) {
+        for calendar in calendars {
+            for component in &calendar.components {
+                if let Some(uid) = component.property("UID")
+                    && !self.wanted.contains_key(&uid.value)
+                {
+                    let order = self.wanted.len();
+                    self.wanted.insert(uid.value.clone(), order);
+                }
+            }
+        }
+    }
+
     /// Where the copy of `uid` of `user` is, if it has one: as planned,
     /// or as stored.
     async fn find_copy(
@@ -386,16 +414,30 @@ impl<'a> Planner<'a> {
         }
         if !self.stored.contains_key(&user) {
             let stored = self.read_stored(user).await?;
-            self.stored.insert(user, stored);
+            self.stored.insert(user, (self.wanted.len(), stored));
         }
-        Ok(self.stored.get(&user).and_then(|s| s.get(uid)).cloned())
+        let order = self.wanted.get(uid).copied();
+        match (order, self.stored.get(&user)) {
+            (Some(order), Some((covered, stored))) if order < *covered => {
+                Ok(stored.get(uid).cloned())
+            }
+            _ => {
+                // Not read with the others: looked up alone, once.
+                let found = self.uid_elsewhere(user, uid, None, None).await?;
+                self.known_copy(user, uid, found.clone());
+                Ok(found)
+            }
+        }
     }
 
-    /// Where each copy of `user` is, by `UID`: the first object that has
-    /// it in the calendars of the user, by name. Read once for each user
-    /// that a message reaches, so that a request that delivers many
-    /// does not read the calendars again for each; 507 (Insufficient
-    /// Storage) past the size of the `UID` index, in all.
+    /// Where each copy of `user` of a `UID` that the request expects is:
+    /// the first object that has it in the calendars of the user, by
+    /// name. Read once for each user that a message reaches, so that a
+    /// request that delivers many does not read the calendars again for
+    /// each. 507 (Insufficient Storage) past the size of the `UID` index
+    /// in all, over the users: the copies of the request's own objects
+    /// that they hold, which a calendar removal that many of them attend
+    /// may make many.
     async fn read_stored(
         &mut self,
         user: usize,
@@ -404,7 +446,11 @@ impl<'a> Planner<'a> {
         let mut stored = HashMap::new();
         let calendars: Vec<(DavPath, Collection)> = self.calendars(user).await?.to_vec();
         for (dir, collection) in calendars {
-            for (uid, name) in self.inner.named_uids(&dir, collection.kind).await? {
+            let named = self
+                .inner
+                .named_uids(&dir, collection.kind, &self.wanted)
+                .await?;
+            for (uid, name) in named {
                 if stored.contains_key(&uid) {
                     continue;
                 }

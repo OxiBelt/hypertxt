@@ -185,16 +185,23 @@ impl UidIndex {
             })
     }
 
-    /// The objects of `collection` that have a `UID`, by name: their
-    /// `UID` and name.
+    /// The objects of `collection` that have one of the `UID`s of
+    /// `wanted`, by name: their `UID` and name.
     #[cfg(feature = "caldav-scheduling")]
-    pub(super) fn named_uids(&self, collection: &DavPath) -> Vec<(String, String)> {
+    pub(super) fn named_uids<V>(
+        &self,
+        collection: &DavPath,
+        wanted: &HashMap<String, V>,
+    ) -> Vec<(String, String)> {
         let Some(indexed) = self.collections.get(collection) else {
             return Vec::new();
         };
         let entries = indexed.entries.iter();
         entries
-            .filter_map(|(name, entry)| Some((entry.uid.clone()?, name.clone())))
+            .filter_map(|(name, entry)| {
+                let uid = entry.uid.as_ref().filter(|u| wanted.contains_key(*u))?;
+                Some((uid.clone(), name.clone()))
+            })
             .collect()
     }
 

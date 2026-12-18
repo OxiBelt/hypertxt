@@ -405,14 +405,21 @@ impl Inner {
 
     /// `data` parsed, if it is a scheduling object resource of `owner`.
     pub(super) fn scheduling_calendar(&self, owner: usize, data: &[u8]) -> Option<Component> {
-        let addresses = &self.scheduling().user(owner)?.addresses;
         let calendar = Component::parse(data, &icalendar::Limits::DEFAULT).ok()?;
+        self.is_scheduling(owner, &calendar).then_some(calendar)
+    }
+
+    /// Whether `calendar` is a scheduling object resource of `owner`.
+    pub(super) fn is_scheduling(&self, owner: usize, calendar: &Component) -> bool {
+        let Some(user) = self.scheduling().user(owner) else {
+            return false;
+        };
         let mut budget = EvalBudget::DEFAULT;
         let limits = &self.scheduling().limits;
-        match classify(&calendar, addresses, limits, &mut budget) {
-            Ok(Some(_)) => Some(calendar),
-            _ => None,
-        }
+        matches!(
+            classify(calendar, &user.addresses, limits, &mut budget),
+            Ok(Some(_))
+        )
     }
 
     /// Adds to `facts` what the scheduling properties of `path` need.

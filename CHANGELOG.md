@@ -42,8 +42,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
   (1000, then 5.3), the object size limit for messages and copies, 4 000
   000 steps, 32 MiB and 10 000 deliveries per request (507), the report
   limits for busy time; the removal of a calendar or home reads its
-  scheduling objects within the report input limit (507). No `ADD`,
-  `REFRESH` or `COUNTER`, no ACL.
+  scheduling objects within the report input limit (507), and a request
+  looks up the recipients' copies of its own objects only, by `UID`,
+  within `with_max_uid_index` in all (507). The removal of several homes
+  together removes each object as the others' removals left it. Paths
+  are told apart by spelling, so a file system that ignores case lets
+  other spellings bypass scheduling: serve it from one that does not.
+  The writing task is not tracked: the end of the runtime may leave
+  deliveries partly done. No `ADD`, `REFRESH` or `COUNTER`, no ACL.
 - `whitetext`: with `h1`, the WebDAV extensions on the server side of
   `webdav::FileSystem`, each turned on by a builder method so that a
   plain WebDAV server is unchanged. `with_sync` (`webdav-sync`): the

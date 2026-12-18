@@ -1,8 +1,9 @@
 //! The scheduling side of the WebDAV file system server (RFC 6638) on
 //! removals and transfers of collections: calendars and calendar homes
 //! removed, collections kept from moving into or out of homes, locks in
-//! Inboxes and Outboxes, the default calendar and the limits of the
-//! removal of a calendar.
+//! Inboxes and Outboxes, the default calendar, the limits of the
+//! removal of a calendar and the lookup of copies by the `UID`s of a
+//! request.
 
 #![cfg(all(feature = "h1", feature = "caldav-scheduling"))]
 // Test helpers outside `#[test]` functions fail loudly too.
@@ -272,4 +273,120 @@ async fn addresses_of_one_user_take_one_place() {
     assert!(!stored.contains("SCHEDULE-STATUS=5.3"), "{stored}");
     assert_eq!(inbox(&fx, "wilfredo").await.len(), 1);
     assert_eq!(objects(&fx, "wilfredo").await.len(), 1);
+}
+
+/// The server of [`USERS`] and of Zed, a calendar user whose home is
+/// outside `/calendars/`, which sees what the removal of the others'
+/// homes sends.
+async fn users_and_zed() -> dav_server::Fixture {
+    let fx = dav_server::start(|fs| {
+        configured(fs).with_calendar_user("/other/zed/", &["mailto:zed@example.com"])
+    })
+    .await;
+    for path in [
+        "/principals/",
+        "/principals/cyrus/",
+        "/calendars/",
+        "/other/",
+    ] {
+        fx.mkcol(path).await;
+    }
+    let homes = USERS.iter().map(|(name, _)| format!("/calendars/{name}/"));
+    for home in homes.chain([String::from("/other/zed/")]) {
+        fx.mkcol(&home).await;
+        fx.mkcol(&format!("{home}inbox/")).await;
+        fx.mkcol(&format!("{home}outbox/")).await;
+        let path = format!("{home}calendar/");
+        let answer = fx.send("MKCALENDAR", &path, &[], b"").await;
+        assert_eq!(answer.status.as_u16(), 201);
+    }
+    fx
+}
+
+#[tokio::test]
+async fn homes_removed_together_use_the_plan() {
+    let fx = users_and_zed().await;
+    // Bernard organizes `b`, which Cyrus and Zed attend; Cyrus
+    // organizes `a`, which Bernard and Zed attend. Cyrus's home is
+    // removed first.
+    let b = calendar(
+        "BEGIN:VEVENT\r\nUID:b\r\nSEQUENCE:0\r\nDTSTAMP:20090602T185254Z\r\n\
+         DTSTART:20090605T160000Z\r\nDTEND:20090605T170000Z\r\nSUMMARY:B\r\n\
+         ORGANIZER:mailto:bernard@example.net\r\n\
+         ATTENDEE;PARTSTAT=ACCEPTED:mailto:bernard@example.net\r\n\
+         ATTENDEE:mailto:cyrus@example.com\r\nATTENDEE:mailto:zed@example.com\r\n\
+         END:VEVENT\r\n",
+    );
+    let path = "/calendars/bernard/calendar/b.ics";
+    assert_eq!(fx.put(path, ICS, &b).await.status.as_u16(), 201);
+    let zed = "ATTENDEE:mailto:bernard@example.net\r\nATTENDEE:mailto:zed@example.com\r\n";
+    let path = "/calendars/cyrus/calendar/a.ics";
+    assert_eq!(
+        fx.put(path, ICS, &invitation("a", zed))
+            .await
+            .status
+            .as_u16(),
+        201
+    );
+    let before = contents(&fx, "/other/zed/inbox/").await.len();
+    let answer = fx.send("DELETE", "/calendars/", &[], b"").await;
+    assert_eq!(answer.status.as_u16(), 204);
+    let messages: Vec<String> = contents(&fx, "/other/zed/inbox/")
+        .await
+        .into_iter()
+        .skip(before)
+        .map(|(_, m)| m)
+        .collect();
+    // Cyrus declines `b` (forwarded to Zed) and cancels `a`; Bernard's
+    // copy of `a` is gone, and his `b`, as the reply left it, is
+    // cancelled.
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    let cancel_b = messages
+        .iter()
+        .find(|m| m.contains("METHOD:CANCEL") && m.contains("UID:b"))
+        .unwrap();
+    assert!(
+        cancel_b.contains("PARTSTAT=DECLINED:mailto:cyrus@example.com"),
+        "{cancel_b}"
+    );
+    assert!(contents(&fx, "/other/zed/calendar/").await.is_empty());
+}
+
+#[tokio::test]
+async fn copies_removed_by_the_plan_do_not_reply() {
+    let fx = users(|fs| fs.with_max_inbox_messages(1_000_000)).await;
+    // 3 deliveries for the `CANCEL` of each event; with a `REPLY` of
+    // each attendee copy too, 7, past the 10 000 of a request.
+    let count = 1600;
+    let root = fx.dir.0.clone();
+    for i in 0..count {
+        let data = invitation(&format!("e{i}"), TWO);
+        for user in ["cyrus", "wilfredo", "bernard"] {
+            let file = root.join(format!("calendars/{user}/calendar/{i}.ics"));
+            std::fs::write(file, &data).unwrap();
+        }
+    }
+    let answer = fx.send("DELETE", "/calendars/", &[], b"").await;
+    assert_eq!(answer.status.as_u16(), 204);
+    assert!(!root.join("calendars").exists());
+}
+
+#[tokio::test]
+async fn copies_are_looked_up_by_the_uids_of_the_request() {
+    // Each calendar's index fits alone, not both together.
+    let fx = users(|fs| fs.with_max_uid_index(6000)).await;
+    let root = fx.dir.0.clone();
+    for user in ["wilfredo", "bernard"] {
+        for i in 0..60 {
+            let uid = format!("{user}-{i}");
+            let event = busy_event(&uid, "20090602T110000Z", "20090602T120000Z", "");
+            let file = root.join(format!("calendars/{user}/calendar/{i}.ics"));
+            std::fs::write(file, event).unwrap();
+        }
+    }
+    let answer = fx.put(LUNCH, ICS, &invitation("inv", TWO)).await;
+    assert_eq!(answer.status.as_u16(), 201, "{}", answer.text());
+    for user in ["wilfredo", "bernard"] {
+        assert_eq!(objects(&fx, user).await.len(), 61, "{user}");
+    }
 }

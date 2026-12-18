@@ -299,14 +299,16 @@ impl Inner {
                 }
                 let mut planner = Planner::new(self)?;
                 let mut input = 0u64;
-                // `Schedule-Reply`, read once there is an object to remove.
-                let mut replies = None;
+                // The scheduling objects first, whose `UID`s the
+                // deliveries look up.
+                let mut removed = Vec::new();
                 for (dir, owner) in calendars {
                     for member in self.members(&dir, true).await?.members {
                         if !member.metadata.is_file() {
                             continue;
                         }
-                        let Some(object) = self.read_object(&dir.join(&member.name)).await? else {
+                        let path = dir.join(&member.name);
+                        let Some(object) = self.read_object(&path).await? else {
                             continue;
                         };
                         let Some(old) = self.scheduling_calendar(owner, &object.data) else {
@@ -318,12 +320,24 @@ impl Inner {
                         if input > self.ext.max_report_input {
                             return Err(status(StatusCode::INSUFFICIENT_STORAGE));
                         }
-                        let reply = match replies {
-                            Some(reply) => reply,
-                            None => *replies.insert(schedule_reply(exchange)?),
-                        };
-                        plan_removal(&mut planner, owner, &old, reply).await?;
+                        planner.expect([&old]);
+                        removed.push((path, owner));
                     }
+                }
+                let reply = match removed.is_empty() {
+                    true => true,
+                    false => schedule_reply(exchange)?,
+                };
+                for (path, owner) in removed {
+                    // As planned: the removal of an object of another
+                    // home of the tree may have changed or removed it.
+                    let Some(old) = planner.current(&path).await? else {
+                        continue;
+                    };
+                    if !self.is_scheduling(owner, &old) {
+                        continue;
+                    }
+                    plan_removal(&mut planner, owner, &old, reply).await?;
                 }
                 Ok(Some(planner.finish()?))
             }

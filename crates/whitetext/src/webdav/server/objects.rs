@@ -387,18 +387,19 @@ impl Inner {
         Ok(self.uids().conflict(dir, uid, except))
     }
 
-    /// The objects of `dir` that have a `UID`, by name: their `UID` and
-    /// name, as the index has them once brought up to date. The caller
-    /// holds the writes.
+    /// The objects of `dir` that have one of the `UID`s of `wanted`, by
+    /// name: their `UID` and name, as the index has them once brought up
+    /// to date. The caller holds the writes.
     #[cfg(feature = "caldav-scheduling")]
-    pub(super) async fn named_uids(
+    pub(super) async fn named_uids<V>(
         &self,
         dir: &DavPath,
         kind: Kind,
+        wanted: &std::collections::HashMap<String, V>,
     ) -> Result<Vec<(String, String)>, Response<Body>> {
         // Read under the lock that refreshed it, before another
         // collection's refresh may drop it to make room.
-        self.refreshed_uids(dir, kind, |uids| uids.named_uids(dir))
+        self.refreshed_uids(dir, kind, |uids| uids.named_uids(dir, wanted))
             .await
     }
 
