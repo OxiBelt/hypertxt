@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the 104 (Upload Resumption Supported) status code of
+  draft-ietf-httpbis-resumable-upload-16 and, with the new `resumable-upload`
+  feature (passed through by `whitetext`), `resumable_upload`: the
+  `Upload-Offset`, `Upload-Complete`, `Upload-Length` and
+  `Upload-Draft-Interop-Version` fields, the limits of `Upload-Limit`, the
+  `application/partial-upload` media type and the problem types of the draft.
 - `whitetext-core`: the new `no-vary-search` feature (passed through by
   `whitetext`) adds `no_vary_search`, the `No-Vary-Search` response field
   (draft-ietf-httpbis-no-vary-search-11): `VariationConfig` read from a

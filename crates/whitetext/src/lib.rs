@@ -109,6 +109,8 @@
 //! I/O, since IP proxying requires TLS; `bhttp` adds `whitetext::bhttp`,
 //! binary HTTP messages (RFC 9292) and their conversions from and to
 //! requests and responses, and with `h1` `client::Client::send_binary`;
+//! `resumable-upload` adds `whitetext::resumable_upload`, resumable uploads
+//! (draft-ietf-httpbis-resumable-upload-16);
 //! `no-vary-search` adds `whitetext::no_vary_search`, the `No-Vary-Search`
 //! field (draft-ietf-httpbis-no-vary-search-11), and with `h1` the client's
 //! `client::MemoryCache` serves stored responses for equivalent URIs;
