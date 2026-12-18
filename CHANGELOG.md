@@ -17,7 +17,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
   checks and responses; a new request supersedes the transfer in progress)
   and `resumable_upload::client::ClientUpload` the client's (request
   fields, checks of interim and final responses, and the next step after
-  each, with the draft's retry heuristics).
+  each, with the draft's retry heuristics). With `h1`,
+  `whitetext::server::ResumableUploads` wraps a service with upload
+  resources kept in memory: it announces them in 104 responses, answers
+  offset retrievals, appends and cancellations, and hands the complete
+  representation to the wrapped service.
 - `whitetext-core`: the new `no-vary-search` feature (passed through by
   `whitetext`) adds `no_vary_search`, the `No-Vary-Search` response field
   (draft-ietf-httpbis-no-vary-search-11): `VariationConfig` read from a

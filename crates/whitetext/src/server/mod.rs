@@ -117,6 +117,8 @@ pub mod query;
 mod range;
 #[cfg(feature = "scram")]
 mod scram;
+#[cfg(feature = "resumable-upload")]
+mod upload;
 #[cfg(feature = "well-known")]
 mod well_known;
 
@@ -168,6 +170,11 @@ pub use pre_denied::DeclinePurpose;
 pub use range::{MAX_RANGES, respond_with_ranges};
 #[cfg(feature = "scram")]
 pub use scram::{DEFAULT_MAX_SESSIONS, MAX_CLIENT_FIRST_LEN, RequireScram};
+#[cfg(feature = "resumable-upload")]
+pub use upload::{
+    DEFAULT_MAX_UPLOAD_SIZE, DEFAULT_MAX_UPLOADS, DEFAULT_PROGRESS_INTERVAL,
+    DEFAULT_UPLOAD_LIFETIME, ResumableUploads,
+};
 #[cfg(feature = "well-known")]
 pub use well_known::WellKnownRoutes;
 
