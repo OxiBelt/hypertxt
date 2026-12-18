@@ -140,6 +140,11 @@ pub const TARGETS: &[Target] = &[
         crate::seeds_proxy::capsule_stream,
     ),
     (
+        "connect_tcp_stream",
+        crate::connect_tcp_stream,
+        crate::seeds_proxy::connect_tcp_stream,
+    ),
+    (
         "masque_templates",
         crate::masque_templates,
         crate::seeds_proxy::masque_templates,
