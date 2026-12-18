@@ -141,6 +141,16 @@ pub const TARGETS: &[Target] = &[
         crate::bhttp_message,
         crate::seeds_proxy::bhttp_message,
     ),
+    (
+        "draft_fields",
+        crate::draft_fields,
+        crate::seeds_drafts::draft_fields,
+    ),
+    (
+        "upload_state",
+        crate::upload_state,
+        crate::seeds_drafts::upload_state,
+    ),
 ];
 
 /// Programs for `ws_conn`: a server and a client receiving fragments,
