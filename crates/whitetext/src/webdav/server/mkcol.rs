@@ -1,11 +1,13 @@
-//! Extended `MKCOL` (RFC 5689): properties set on a new collection.
+//! Extended `MKCOL` (RFC 5689) of a server that serves no calendars or
+//! address books: dead properties set on a new plain collection. With
+//! typed collections, `create.rs` makes them.
 
 use whitetext_core::webdav::xml::{self, Name};
 use whitetext_core::webdav::{Condition, PropStat, condition};
 use whitetext_core::webdav_mkcol::{ExtendedMkcol, MKCOL, MkcolResponse, VALID_RESOURCETYPE};
 
 use super::path::DavPath;
-use super::props::{is_protected, outcome};
+use super::props::outcome;
 use super::{Inner, status, xml};
 use crate::{Body, HeaderName, RequestHead, Response, StatusCode};
 
@@ -17,7 +19,7 @@ impl Inner {
     /// declared as XML 400 (Bad Request), and a body that sets a resource
     /// type other than a plain collection, or a live property, 403
     /// (Forbidden) with a `DAV:mkcol-response` body (RFC 5689 §3).
-    pub(super) async fn extended_mkcol(
+    pub(super) async fn plain_mkcol_request(
         &self,
         head: &RequestHead,
         body: Body,
@@ -55,7 +57,7 @@ impl Inner {
         }
         let protected: Vec<&Name> = names
             .iter()
-            .filter(|n| **n != RESOURCETYPE && is_protected(n))
+            .filter(|n| **n != RESOURCETYPE && self.is_protected(n))
             .collect();
         if !protected.is_empty() {
             let condition = Condition::new(condition::CANNOT_MODIFY_PROTECTED_PROPERTY);

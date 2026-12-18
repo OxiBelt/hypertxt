@@ -2,19 +2,18 @@
 //! tree, `DAV:quota-used-bytes` and `DAV:quota-available-bytes` on its
 //! collections, and 507 (Insufficient Storage) for writes beyond it.
 
-use std::fs::Metadata;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use whitetext_core::webdav::Condition;
 use whitetext_core::webdav::xml::{Element, Name};
+use whitetext_core::webdav::{Condition, PropFind};
 use whitetext_core::webdav_quota::{
     QUOTA_AVAILABLE_BYTES, QUOTA_NOT_EXCEEDED, QUOTA_USED_BYTES, Quota,
 };
 
+use super::live::Live;
 use super::path::DavPath;
-use super::props::Costly;
 use super::{Inner, error, status};
 use crate::{Body, Response, StatusCode};
 
@@ -27,14 +26,22 @@ pub(super) fn is_quota_property(name: &Name) -> bool {
     *name == QUOTA_USED_BYTES || *name == QUOTA_AVAILABLE_BYTES
 }
 
-impl Inner {
-    /// The quota properties of a resource: both on collections with a
-    /// quota, `DAV:quota-used-bytes` alone on collections without one,
-    /// since there is no limit to report (RFC 4331 §2), none on files.
-    pub(super) fn quota_names(&self, metadata: &Metadata) -> Vec<Name> {
-        if !metadata.is_dir() {
-            return Vec::new();
+/// Whether `request` asks for the value of a quota property, by name or
+/// by `DAV:include`; `DAV:propname` needs no value.
+pub(super) fn asks_usage(request: &PropFind) -> bool {
+    match request {
+        PropFind::Prop(names) | PropFind::AllProp { include: names } => {
+            names.iter().any(is_quota_property)
         }
+        PropFind::PropName => false,
+    }
+}
+
+impl Inner {
+    /// The names of the quota properties of a collection: both with a
+    /// quota, `DAV:quota-used-bytes` alone without one, since there is no
+    /// limit to report (RFC 4331 §2). Files have none.
+    fn quota_names(&self) -> Vec<Name> {
         let mut names = Vec::new();
         if self.quota.is_some() {
             names.push(QUOTA_AVAILABLE_BYTES);
@@ -43,37 +50,28 @@ impl Inner {
         names
     }
 
-    /// The values of the quota properties in `wanted`, if the tree could
-    /// be walked. Every collection reports the usage of the whole tree,
-    /// which counts against the one quota.
-    pub(super) fn quota_properties(
-        &self,
-        metadata: &Metadata,
-        wanted: &[Name],
-        costly: &Costly,
-    ) -> Vec<Element> {
-        let names = self.quota_names(metadata);
-        if !names.iter().any(|n| wanted.contains(n)) {
-            return Vec::new();
+    /// Adds the quota properties of a collection to `live`, which
+    /// `DAV:allprop` leaves out: their names for `DAV:propname`, else
+    /// their values if the tree's `usage` was counted. Every collection
+    /// reports the usage of the whole tree, which counts against the one
+    /// quota.
+    pub(super) fn quota_properties(&self, usage: Option<u64>, request: &PropFind, live: &mut Live) {
+        if matches!(request, PropFind::PropName) {
+            live.named
+                .extend(self.quota_names().into_iter().map(Element::new));
+            return;
         }
-        let root = self.root.clone();
-        let Some(used) = *costly.usage.get_or_init(|| tree_size(root, MAX_WALK)) else {
-            return Vec::new();
+        let Some(used) = usage else {
+            return;
         };
         let quota = Quota {
             available: self.quota.map(|limit| limit.saturating_sub(used)),
             used,
         };
-        let mut values = Vec::new();
-        if wanted.contains(&QUOTA_AVAILABLE_BYTES)
-            && let Some(available) = quota.available_element()
-        {
-            values.push(available);
+        if let Some(available) = quota.available_element() {
+            live.named.push(available);
         }
-        if wanted.contains(&QUOTA_USED_BYTES) {
-            values.push(quota.used_element());
-        }
-        values
+        live.named.push(quota.used_element());
     }
 
     /// The total size of the files of the tree, walked off the runtime's
