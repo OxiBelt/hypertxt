@@ -144,11 +144,13 @@ impl Inner {
             Write::Content
         };
         self.check_locks(conditions.as_ref(), &[(&exchange.path, write)])?;
+        let allowance = self.allowance_for(replaced, declared).await?;
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         if let Some(collection) = self.parent_collection(&exchange.path).await? {
-            return self.put_object(exchange, collection, conditions).await;
+            return self
+                .put_object(exchange, collection, conditions, allowance)
+                .await;
         }
-        let allowance = self.allowance_for(replaced, declared).await?;
         self.replace_file(
             &exchange.path,
             exchange.body,
@@ -845,7 +847,7 @@ async fn representation(target: &Path, path: &DavPath, created: bool) -> Option<
 }
 
 /// The refusal of a write beyond the quota.
-fn quota_exceeded() -> Response<Body> {
+pub(super) fn quota_exceeded() -> Response<Body> {
     #[cfg(feature = "webdav-quota")]
     return super::quota::exceeded();
     #[cfg(not(feature = "webdav-quota"))]
