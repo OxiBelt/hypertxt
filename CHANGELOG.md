@@ -6,6 +6,42 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with `h1`, the WebDAV extensions on the server side of
+  `webdav::FileSystem`, each turned on by a builder method so that a
+  plain WebDAV server is unchanged. `with_sync` (`webdav-sync`): the
+  `DAV:sync-collection` report (RFC 6578) on every collection, levels 1
+  and infinite (the level from `Depth` without `DAV:sync-level`), and
+  `DAV:sync-token`, also a state token for `If`, from a log in memory of
+  what the server's methods change (at most `with_max_sync_changes`
+  paths); tokens are `http://whitetext.invalid/sync/<run>/<revision>`
+  URIs, so those of an earlier run or older than the log are refused with
+  `DAV:valid-sync-token`; `DAV:limit` truncates with a 507 response.
+  `with_caldav` (`caldav`): calendar collections (RFC 4791) made with
+  `MKCALENDAR` or an extended `MKCOL` (RFC 5689), whose type and
+  properties (`DAV:displayname`, description, time zone, component set)
+  are kept on disk in a hidden file of the collection that copies and
+  moves take along; objects checked before a `PUT`, `COPY` or `MOVE` stores
+  them (media type, valid data, `validate_object`, components, size,
+  `no-uid-conflict` from a bounded `UID` index), stored as sent with a
+  strong `ETag`, with `If-Match` and `If-None-Match`; the
+  `calendar-query`, `calendar-multiget` and `free-busy-query` reports,
+  evaluated within `EvalBudget::for_report` (507 when it runs out), with
+  the collection's time zone for floating times; `calendar-access` in
+  `DAV`, `MKCALENDAR` and `REPORT` in `Allow`. `with_carddav` (`carddav`):
+  address book collections (RFC 6352) made with an extended `MKCOL`, vCard
+  3.0 and 4.0 objects checked with `carddav::validate_object` and for
+  `UID` conflicts, the `addressbook-query` (with `CARDDAV:limit`) and
+  `addressbook-multiget` reports, address data in its stored version
+  unless the request names one (no conversion). `with_principal`,
+  `with_calendar_home` and `with_addressbook_home`: one principal that
+  every request acts as (`DAV:current-user-principal`, `DAV:principal-URL`
+  and the home sets). `DAV:supported-report-set` and the collection
+  properties of CalDAV and CardDAV are live and protected. Limits:
+  `with_max_object_size` (1 MiB), `with_max_report_results` (10 000) and
+  `with_max_report_bytes` (32 MiB), past which queries are truncated with
+  `DAV:number-of-matches-within-limits` and multigets fail with 507, and
+  `with_max_uid_index` (16 MiB).
+
 - `whitetext`: with `h1`, the Tokio side of the WebDAV extensions on
   `webdav::DavClient`. `current_user_principal` reads
   `DAV:current-user-principal` (RFC 5397). With `webdav-sync`,

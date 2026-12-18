@@ -1,0 +1,441 @@
+//! Calendar and address object resources: the checks of a write into a
+//! calendar or address book collection (RFC 4791 §5.3.2.1, RFC 6352
+//! §6.3.2.1), the `UID` index, the conditional fields of writes to
+//! objects, and the reading of objects for reports.
+
+use std::fs::Metadata;
+
+use tokio::io::AsyncReadExt;
+use whitetext_core::webdav::{Condition, IfHeader, Write};
+
+use super::collection::{Collection, Kind};
+use super::files::Member;
+use super::path::DavPath;
+use super::uid::{Read, UidIndex};
+use super::{ETAG_FIELD, Exchange, Found, Inner, error, etag, io_error, status};
+use crate::{Body, HeaderMap, HeaderName, HeaderValue, Response, StatusCode};
+
+/// An object read from its file.
+pub(super) struct Object {
+    pub(super) data: Vec<u8>,
+    /// The metadata of the file read, for its entity tag.
+    pub(super) metadata: Metadata,
+}
+
+impl Inner {
+    /// Reads the object `path`: `None` if it is not a file or is larger
+    /// than the object size limit, which no object the server stored is.
+    pub(super) async fn read_object(
+        &self,
+        path: &DavPath,
+    ) -> Result<Option<Object>, Response<Body>> {
+        let max = self.ext.max_object_size;
+        let file = match tokio::fs::File::open(path.file(&self.root)).await {
+            Ok(file) => file,
+            Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(failure) => return Err(io_error(failure)),
+        };
+        let metadata = file.metadata().await.map_err(io_error)?;
+        if !metadata.is_file() || metadata.len() > max {
+            return Ok(None);
+        }
+        let mut data = Vec::new();
+        file.take(max.saturating_add(1))
+            .read_to_end(&mut data)
+            .await
+            .map_err(io_error)?;
+        if data.len() as u64 > max {
+            return Ok(None);
+        }
+        Ok(Some(Object { data, metadata }))
+    }
+
+    /// Checks `data`, sent with `content_type`, as an object of
+    /// `collection`: 403 (Forbidden) with the precondition it breaks.
+    /// Returns its `UID`.
+    pub(super) fn validate(
+        &self,
+        collection: &Collection,
+        data: &[u8],
+        content_type: &str,
+    ) -> Result<Option<String>, Response<Body>> {
+        let checked = match collection.kind {
+            #[cfg(feature = "caldav")]
+            Kind::Calendar => validate_calendar(collection, data, content_type),
+            #[cfg(feature = "carddav")]
+            Kind::AddressBook => {
+                use whitetext_core::{carddav, vcard};
+                carddav::validate_object(
+                    data,
+                    content_type,
+                    &supported_address_data(),
+                    Some(self.ext.max_object_size),
+                    &vcard::Limits::DEFAULT,
+                )
+                .map(|info| Some(info.uid))
+            }
+        };
+        checked.map_err(|name| error(StatusCode::FORBIDDEN, &[Condition::new(name)]))
+    }
+
+    /// `PUT` of an object into the typed collection `collection`, once
+    /// the `If` field and the locks were checked: the body is read up to
+    /// the object size limit, checked, and stored as sent while no other
+    /// object write runs, if `If-Match` and `If-None-Match` hold and no
+    /// other object of the collection has its `UID`.
+    pub(super) async fn put_object(
+        &self,
+        exchange: Exchange,
+        collection: Collection,
+        conditions: Option<IfHeader>,
+    ) -> Result<Response<Body>, Response<Body>> {
+        let kind = collection.kind;
+        let too_large = || error(StatusCode::FORBIDDEN, &[Condition::new(kind.max_size())]);
+        let Exchange {
+            path, head, body, ..
+        } = exchange;
+        let declared = head
+            .headers
+            .get(HeaderName::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok());
+        if declared.is_some_and(|length| length > self.ext.max_object_size) {
+            return Err(too_large());
+        }
+        let data = read_body(body, self.ext.max_object_size)
+            .await?
+            .ok_or_else(too_large)?;
+        let content_type = head
+            .headers
+            .get(HeaderName::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        let uid = self.validate(&collection, &data, content_type)?;
+        let _writing = self.ext.object_writes.lock().await;
+        // The state once other object writes are done.
+        let current = self.find(&path).await?;
+        let created = match &current {
+            Found::File(_) => false,
+            Found::Missing => true,
+            Found::Collection(_) => return Err(status(StatusCode::METHOD_NOT_ALLOWED)),
+            Found::Orphan => return Err(status(StatusCode::CONFLICT)),
+        };
+        check_match(&head.headers, current.metadata().map(etag).as_deref())?;
+        let (Some(dir), Some(name)) = (path.parent(), path.segments().last()) else {
+            return Err(status(StatusCode::METHOD_NOT_ALLOWED));
+        };
+        if let Some(uid) = &uid {
+            self.check_uid(&dir, kind, uid, &[name]).await?;
+        }
+        let write = if created {
+            Write::Create
+        } else {
+            Write::Content
+        };
+        self.replace_file(&path, Body::full(data), conditions.as_ref(), write)
+            .await?;
+        if created {
+            self.dead().remove_tree(&path);
+        }
+        self.record_changed(&path);
+        let mut response = status(if created {
+            StatusCode::CREATED
+        } else {
+            StatusCode::NO_CONTENT
+        });
+        if let Ok(metadata) = tokio::fs::metadata(path.file(&self.root)).await {
+            if let Ok(value) = HeaderValue::from_vec(etag(&metadata).into_bytes()) {
+                response.headers_mut().insert(ETAG_FIELD, value);
+            }
+            let member = Member {
+                name: name.clone(),
+                metadata,
+            };
+            self.uids().written(&dir, name, uid, &member);
+        }
+        Ok(response)
+    }
+
+    /// For a write to the object `found` of a typed collection: whether
+    /// `If-Match` and `If-None-Match` hold (412 otherwise).
+    pub(super) async fn check_object_match(
+        &self,
+        exchange: &Exchange,
+        found: &Found,
+    ) -> Result<(), Response<Body>> {
+        if !matches!(found, Found::File(_))
+            || self.parent_collection(&exchange.path).await?.is_none()
+        {
+            return Ok(());
+        }
+        check_match(
+            &exchange.head.headers,
+            found.metadata().map(etag).as_deref(),
+        )
+    }
+
+    /// For a `COPY` or `MOVE` of `from` to `to`: a collection may not go
+    /// below a typed collection, and a file going into one must be an
+    /// object of it whose `UID` no other object there has (RFC 4791
+    /// §5.3.2.1, RFC 6352 §6.3.2.1). Returns the hold on object writes
+    /// for the transfer of an object.
+    pub(super) async fn check_transfer(
+        &self,
+        from: &DavPath,
+        to: &DavPath,
+        source: &Found,
+        moving: bool,
+    ) -> Result<Option<tokio::sync::MutexGuard<'_, ()>>, Response<Body>> {
+        if !self.typed_collections() {
+            return Ok(None);
+        }
+        if matches!(source, Found::Collection(_)) {
+            if let Some(collection) = self.typed_ancestor(to).await? {
+                let condition = Condition::new(collection.kind.location_ok());
+                return Err(error(StatusCode::FORBIDDEN, &[condition]));
+            }
+            return Ok(None);
+        }
+        let Some(collection) = self.parent_collection(to).await? else {
+            return Ok(None);
+        };
+        let kind = collection.kind;
+        let object = self
+            .read_object(from)
+            .await?
+            .ok_or_else(|| error(StatusCode::FORBIDDEN, &[Condition::new(kind.max_size())]))?;
+        let uid = self.validate(&collection, &object.data, media_type(kind))?;
+        let writing = self.ext.object_writes.lock().await;
+        if let (Some(uid), Some(dir), Some(name)) = (&uid, to.parent(), to.segments().last()) {
+            let mut except = vec![name.as_str()];
+            if moving
+                && from.parent().as_ref() == Some(&dir)
+                && let Some(source) = from.segments().last()
+            {
+                except.push(source);
+            }
+            self.check_uid(&dir, kind, uid, &except).await?;
+        }
+        Ok(Some(writing))
+    }
+
+    /// Checks that no object of `dir` but those named in `except` has
+    /// `uid`: 403 (Forbidden) with `no-uid-conflict` and the URL of the
+    /// one that has. The caller holds the object writes.
+    async fn check_uid(
+        &self,
+        dir: &DavPath,
+        kind: Kind,
+        uid: &str,
+        except: &[&str],
+    ) -> Result<(), Response<Body>> {
+        let members = self.members(dir, true).await?.members;
+        let stale: Vec<Member> = self
+            .uids()
+            .stale(dir, &members)
+            .into_iter()
+            .cloned()
+            .collect();
+        let mut read = Vec::with_capacity(stale.len());
+        for member in stale {
+            let path = dir.join(&member.name);
+            let (uid, member) = match self.read_object(&path).await? {
+                Some(object) => (
+                    object_uid(kind, &object.data),
+                    Member {
+                        name: member.name,
+                        metadata: object.metadata,
+                    },
+                ),
+                None => (None, member),
+            };
+            read.push(Read {
+                name: member.name.clone(),
+                uid,
+                member,
+            });
+        }
+        let mut uids = self.uids();
+        uids.refresh(dir, &members, read)
+            .map_err(|_| status(StatusCode::INSUFFICIENT_STORAGE))?;
+        match uids.conflict(dir, uid, except) {
+            Some(name) => {
+                let condition = kind.uid_conflict(dir.join(&name).href(false));
+                Err(error(StatusCode::FORBIDDEN, &[condition]))
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn uids(&self) -> std::sync::MutexGuard<'_, UidIndex> {
+        self.ext
+            .uids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// The media type of the objects of `kind`.
+pub(super) fn media_type(kind: Kind) -> &'static str {
+    match kind {
+        #[cfg(feature = "caldav")]
+        Kind::Calendar => whitetext_core::icalendar::MEDIA_TYPE,
+        #[cfg(feature = "carddav")]
+        Kind::AddressBook => whitetext_core::vcard::MEDIA_TYPE,
+    }
+}
+
+/// The `CARDDAV:supported-address-data` of every address book: vCard
+/// 3.0 and 4.0, the versions the server reads, stored as sent.
+#[cfg(feature = "carddav")]
+pub(super) fn supported_address_data() -> whitetext_core::carddav::SupportedAddressData {
+    use whitetext_core::carddav::{AddressDataType, SupportedAddressData};
+    use whitetext_core::vcard::Version;
+    SupportedAddressData {
+        types: vec![
+            AddressDataType::vcard(Version::V3),
+            AddressDataType::vcard(Version::V4),
+        ],
+    }
+}
+
+/// Checks a calendar object resource (RFC 4791 §4.1, §5.3.2.1): an
+/// iCalendar 2.0 `text/calendar` body, valid data whose zones can be
+/// read, the rules of `validate_object` and the collection's components.
+#[cfg(feature = "caldav")]
+fn validate_calendar(
+    collection: &Collection,
+    data: &[u8],
+    content_type: &str,
+) -> Result<Option<String>, whitetext_core::webdav::xml::Name> {
+    use whitetext_core::caldav::{EvalBudget, condition, validate_object};
+    use whitetext_core::icalendar::{self, Component, Timezones};
+    if !essence(content_type).eq_ignore_ascii_case(icalendar::MEDIA_TYPE) {
+        return Err(condition::SUPPORTED_CALENDAR_DATA);
+    }
+    let calendar = Component::parse(data, &icalendar::Limits::DEFAULT)
+        .map_err(|_| condition::VALID_CALENDAR_DATA)?;
+    let version = calendar.property("VERSION").map(|p| p.value.trim());
+    if version.is_some_and(|v| v != "2.0") {
+        return Err(condition::SUPPORTED_CALENDAR_DATA);
+    }
+    let info = validate_object(&calendar, collection.components().as_ref())?;
+    let mut budget = EvalBudget::DEFAULT;
+    match Timezones::from_calendar_metered(&calendar, &mut budget) {
+        Ok(Ok(_)) => Ok(info.uid),
+        _ => Err(condition::VALID_CALENDAR_DATA),
+    }
+}
+
+/// The media type of a `Content-Type` value, without its parameters.
+#[cfg(feature = "caldav")]
+fn essence(content_type: &str) -> &str {
+    content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim_matches([' ', '\t'])
+}
+
+/// The `UID` of a stored object, if it can be read.
+fn object_uid(kind: Kind, data: &[u8]) -> Option<String> {
+    match kind {
+        #[cfg(feature = "caldav")]
+        Kind::Calendar => {
+            use whitetext_core::icalendar::{self, Component};
+            let calendar = Component::parse(data, &icalendar::Limits::DEFAULT).ok()?;
+            let component = calendar.components.iter().find(|c| c.name != "VTIMEZONE")?;
+            Some(component.property("UID")?.value.clone())
+        }
+        #[cfg(feature = "carddav")]
+        Kind::AddressBook => {
+            use whitetext_core::vcard::{self, VCard};
+            let card = VCard::parse(data, &vcard::Limits::DEFAULT).ok()?;
+            Some(card.property("UID")?.value.clone())
+        }
+    }
+}
+
+/// Reads a request body of at most `max` bytes: `None` past them, 400
+/// (Bad Request) when it fails.
+async fn read_body(mut body: Body, max: u64) -> Result<Option<Vec<u8>>, Response<Body>> {
+    let mut data = Vec::new();
+    while let Some(chunk) = body.data().await {
+        let chunk = chunk.map_err(|_| status(StatusCode::BAD_REQUEST))?;
+        if (data.len() + chunk.len()) as u64 > max {
+            return Ok(None);
+        }
+        data.extend_from_slice(&chunk);
+    }
+    Ok(Some(data))
+}
+
+/// Evaluates `If-Match` and `If-None-Match` (RFC 9110 §13.1.1, §13.1.2)
+/// for a write to a resource whose entity tag is `current`, `None` when
+/// there is none: 412 (Precondition Failed) when one is false. `If-Match`
+/// compares strongly, `If-None-Match` weakly.
+pub(super) fn check_match(
+    headers: &HeaderMap,
+    current: Option<&str>,
+) -> Result<(), Response<Body>> {
+    let failed = || status(StatusCode::PRECONDITION_FAILED);
+    let opaque = |tag: &str| tag.strip_prefix("W/").unwrap_or(tag).to_owned();
+    let mut if_match = headers.get_all(HeaderName::IF_MATCH).peekable();
+    if if_match.peek().is_some() {
+        let tags = list(if_match);
+        let holds = match current {
+            Some(current) => tags.iter().any(|tag| tag == "*" || tag == current),
+            None => false,
+        };
+        if !holds {
+            return Err(failed());
+        }
+    }
+    let mut if_none_match = headers.get_all(HeaderName::IF_NONE_MATCH).peekable();
+    if if_none_match.peek().is_some() {
+        let tags = list(if_none_match);
+        let matched = current.is_some_and(|current| {
+            tags.iter()
+                .any(|tag| tag == "*" || opaque(tag) == opaque(current))
+        });
+        if matched {
+            return Err(failed());
+        }
+    }
+    Ok(())
+}
+
+/// The members of a list field, trimmed. Entity tags hold no commas.
+fn list<'a>(values: impl Iterator<Item = &'a HeaderValue>) -> Vec<String> {
+    values
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(|tag| tag.trim_matches([' ', '\t']).to_owned())
+        .filter(|tag| !tag.is_empty())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conditional_writes() {
+        let headers = |name: HeaderName, value: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, HeaderValue::from_static(value));
+            headers
+        };
+        let tag = Some("\"1-2\"");
+        assert!(check_match(&HeaderMap::new(), None).is_ok());
+        assert!(check_match(&headers(HeaderName::IF_MATCH, "\"1-2\""), tag).is_ok());
+        assert!(check_match(&headers(HeaderName::IF_MATCH, "\"x\", \"1-2\""), tag).is_ok());
+        assert!(check_match(&headers(HeaderName::IF_MATCH, "W/\"1-2\""), tag).is_err());
+        assert!(check_match(&headers(HeaderName::IF_MATCH, "*"), None).is_err());
+        assert!(check_match(&headers(HeaderName::IF_MATCH, "*"), tag).is_ok());
+        assert!(check_match(&headers(HeaderName::IF_NONE_MATCH, "*"), tag).is_err());
+        assert!(check_match(&headers(HeaderName::IF_NONE_MATCH, "*"), None).is_ok());
+        assert!(check_match(&headers(HeaderName::IF_NONE_MATCH, "W/\"1-2\""), tag).is_err());
+        assert!(check_match(&headers(HeaderName::IF_NONE_MATCH, "\"3\""), tag).is_ok());
+    }
+}

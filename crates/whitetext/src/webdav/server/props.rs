@@ -9,6 +9,7 @@ use whitetext_core::webdav::{
     condition, property,
 };
 
+use super::live::{Facts, Live};
 use super::path::DavPath;
 use super::{Exchange, Found, Inner, error, etag, status, xml};
 use crate::{Body, HeaderName, Response, StatusCode};
@@ -53,12 +54,18 @@ impl Inner {
             PropFind::parse(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
         let mut responses = Vec::new();
         if let Some(metadata) = found.metadata() {
-            responses.push(self.describe(&exchange.path, metadata, &request));
+            responses.push(
+                self.describe(&exchange.path, metadata, &request, Vec::new())
+                    .await?,
+            );
         }
         if depth == Depth::One && matches!(found, Found::Collection(_)) {
             for member in self.members(&exchange.path, true).await?.members {
                 let path = exchange.path.join(&member.name);
-                responses.push(self.describe(&path, &member.metadata, &request));
+                responses.push(
+                    self.describe(&path, &member.metadata, &request, Vec::new())
+                        .await?,
+                );
             }
         }
         let answer = MultiStatus {
@@ -71,31 +78,53 @@ impl Inner {
         }
     }
 
-    /// The response for one resource.
-    fn describe(&self, path: &DavPath, metadata: &Metadata, request: &PropFind) -> DavResponse {
-        let mut live = live(metadata);
-        live.extend(self.lock_properties(path));
-        let dead = self.dead();
+    /// The response for one resource, with `extra`, properties a report
+    /// computed, such as calendar data, when the request names them.
+    pub(super) async fn describe(
+        &self,
+        path: &DavPath,
+        metadata: &Metadata,
+        request: &PropFind,
+        extra: Vec<Element>,
+    ) -> Result<DavResponse, Response<Body>> {
+        let facts = self.facts(path, metadata.is_dir()).await?;
+        Ok(self.describe_with(path, metadata, &facts, request, extra))
+    }
+
+    /// [`describe`](Self::describe) with the facts known.
+    pub(super) fn describe_with(
+        &self,
+        path: &DavPath,
+        metadata: &Metadata,
+        facts: &Facts,
+        request: &PropFind,
+        extra: Vec<Element>,
+    ) -> DavResponse {
         let collection = metadata.is_dir();
+        let mut live = Live {
+            all: live(metadata),
+            named: extra,
+        };
+        live.all.extend(self.lock_properties(path));
+        self.extension_properties(path, collection, facts, &mut live);
+        let dead = self.dead();
         let mut found = Vec::new();
         let mut missing = Vec::new();
         match request {
             PropFind::PropName => {
-                found.extend(live.iter().map(|p| Element::new(p.name.clone())));
-                found.extend(dead.get(path).map(|p| Element::new(p.name.clone())));
+                let names = live.all.iter().chain(&live.named).chain(dead.get(path));
+                found.extend(names.map(|p| Element::new(p.name.clone())));
             }
-            PropFind::AllProp { .. } => {
-                // `DAV:include` names only live properties left out of
-                // allprop; the server has none.
-                found.extend(live);
+            PropFind::AllProp { include } => {
+                // `DAV:include` names live properties left out of allprop.
+                found.extend(live.all.iter().cloned());
                 found.extend(dead.get(path).cloned());
+                let included = live.named.iter().filter(|p| include.contains(&p.name));
+                found.extend(included.cloned());
             }
             PropFind::Prop(names) => {
                 for name in names {
-                    let value = live
-                        .iter()
-                        .find(|p| p.name == *name)
-                        .or_else(|| dead.find(path, name));
+                    let value = live.find(name).or_else(|| dead.find(path, name));
                     match value {
                         Some(value) => found.push(value.clone()),
                         None => missing.push(Element::new(name.clone())),
@@ -143,18 +172,21 @@ impl Inner {
             }
             changes.push((name, value));
         }
-        let protected: Vec<&Name> = names.iter().filter(|n| PROTECTED.contains(n)).collect();
+        let protected: Vec<&Name> = names.iter().filter(|n| self.is_protected(n)).collect();
         let (failed, code, conditions) = if !protected.is_empty() {
             let condition = Condition::new(condition::CANNOT_MODIFY_PROTECTED_PROPERTY);
             (protected, StatusCode::FORBIDDEN, vec![condition])
-        } else if self.dead().apply(&path, changes).is_err() {
-            (
-                names.iter().collect(),
-                StatusCode::INSUFFICIENT_STORAGE,
-                Vec::new(),
-            )
         } else {
-            (Vec::new(), StatusCode::OK, Vec::new())
+            match self.apply_patch(&path, collection, changes).await? {
+                Ok(()) => (Vec::new(), StatusCode::OK, Vec::new()),
+                Err(failure) => {
+                    let failed = match &failure.name {
+                        Some(name) => names.iter().filter(|n| *n == name).collect(),
+                        None => names.iter().collect(),
+                    };
+                    (failed, failure.code, failure.conditions)
+                }
+            }
         };
         let mut propstats = Vec::new();
         if failed.is_empty() {
@@ -186,6 +218,71 @@ impl Inner {
             Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
         }
     }
+
+    /// Whether `name` is a protected live property.
+    pub(super) fn is_protected(&self, name: &Name) -> bool {
+        PROTECTED.contains(name) || self.extension_protects(name)
+    }
+
+    /// Applies the changes of a `PROPPATCH` to `path`, all or none: to
+    /// the kept properties of a calendar or address book collection, on
+    /// disk, and to dead properties.
+    async fn apply_patch(
+        &self,
+        path: &DavPath,
+        collection: bool,
+        changes: Vec<(Name, Option<Element>)>,
+    ) -> Result<Result<(), Failure>, Response<Body>> {
+        let full = || Failure {
+            name: None,
+            code: StatusCode::INSUFFICIENT_STORAGE,
+            conditions: Vec::new(),
+        };
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        if collection {
+            // One change of a type file at a time.
+            let _writing = self.ext.object_writes.lock().await;
+            if let Some(mut typed) = self.collection(path).await? {
+                let original = typed.clone();
+                let mut dead = Vec::new();
+                for (name, value) in changes {
+                    if !typed.kind.keeps(&name) {
+                        dead.push((name, value));
+                        continue;
+                    }
+                    if let Some(Err(broken)) = value.as_ref().map(|v| typed.kind.check(v)) {
+                        return Ok(Err(Failure {
+                            name: Some(name),
+                            code: StatusCode::CONFLICT,
+                            conditions: vec![Condition::new(broken)],
+                        }));
+                    }
+                    typed.set(&name, value);
+                }
+                self.write_collection(path, &typed).await?;
+                if self.dead().apply(path, dead).is_err() {
+                    let _ = self.write_collection(path, &original).await;
+                    return Ok(Err(full()));
+                }
+                self.record_changed(path);
+                return Ok(Ok(()));
+            }
+        }
+        let _ = collection;
+        if self.dead().apply(path, changes).is_err() {
+            return Ok(Err(full()));
+        }
+        self.record_changed(path);
+        Ok(Ok(()))
+    }
+}
+
+/// Why the changes of a `PROPPATCH` failed.
+struct Failure {
+    /// The property that failed; `None` for all.
+    name: Option<Name>,
+    code: StatusCode,
+    conditions: Vec<Condition>,
 }
 
 /// The live properties of a file or collection.

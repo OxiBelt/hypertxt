@@ -72,6 +72,11 @@ impl Inner {
             if path.is_root() {
                 return Err(status(StatusCode::CONFLICT));
             }
+            // An empty file is no calendar or address object.
+            #[cfg(any(feature = "caldav", feature = "carddav"))]
+            if self.parent_collection(&path).await?.is_some() {
+                return Err(status(StatusCode::CONFLICT));
+            }
             self.check_locks(header.as_ref(), &[(&path, Write::Create)])?;
         }
         let token = new_token();
@@ -106,6 +111,7 @@ impl Inner {
                 return Err(io_error(failure));
             }
             self.dead().remove_tree(&path);
+            self.record_changed(&path);
         }
         let code = if created {
             StatusCode::CREATED

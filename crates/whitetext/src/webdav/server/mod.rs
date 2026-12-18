@@ -1,11 +1,31 @@
-//! A WebDAV server of a directory tree.
+//! A WebDAV server of a directory tree, with the extensions it serves
+//! when they are enabled: collection synchronization (RFC 6578), CalDAV
+//! (RFC 4791) and CardDAV (RFC 6352).
 
+#[cfg(feature = "caldav")]
+mod calendar;
+#[cfg(feature = "carddav")]
+mod card;
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+mod collection;
+mod config;
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+mod create;
 mod dead;
 mod files;
+mod live;
 mod locks;
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+mod objects;
 mod path;
 mod props;
+#[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
+mod report;
+#[cfg(feature = "webdav-sync")]
+mod sync;
 mod transfer;
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+mod uid;
 
 use std::fs::Metadata;
 use std::io;
@@ -20,6 +40,7 @@ use whitetext_core::webdav::{Condition, IfHeader, IfResolver, LockTable, SimpleR
 use crate::server::Service;
 use crate::{Body, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode};
 
+use config::Extensions;
 use dead::DeadProperties;
 use path::DavPath;
 
@@ -32,10 +53,9 @@ const ETAG_FIELD: HeaderName = HeaderName::from_static("etag");
 const LAST_MODIFIED: HeaderName = HeaderName::from_static("last-modified");
 const CONTENT_RANGE: HeaderName = HeaderName::from_static("content-range");
 
-/// The methods the server answers, for `Allow`.
-const ALLOW: HeaderValue = HeaderValue::from_static(
-    "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK",
-);
+/// The methods the server answers without extensions, for `Allow`.
+const ALLOW: &str =
+    "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK";
 
 /// A WebDAV server of a directory tree (RFC 4918 classes 1 and 2): a
 /// [`Service`] that maps request paths to files under a root directory.
@@ -83,6 +103,36 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// and leaves the source and a partial copy, which replaced the
 /// destination (RFC 4918 §9.9.4).
 ///
+/// # Extensions
+///
+/// Builder methods turn on WebDAV extensions, each with its feature;
+/// without them the server is the plain WebDAV server above:
+///
+/// - [`with_sync`](Self::with_sync) (`webdav-sync`): the
+///   `DAV:sync-collection` report (RFC 6578) and `DAV:sync-token` on
+///   every collection, from a log of the changes the server makes, kept
+///   in memory: tokens of an earlier run are refused with
+///   `DAV:valid-sync-token` and the client synchronizes from scratch.
+/// - [`with_caldav`](Self::with_caldav) (`caldav`): calendar collections
+///   (RFC 4791) made with `MKCALENDAR` or an extended `MKCOL` (RFC 5689),
+///   calendar object resources checked before they are stored, and the
+///   `calendar-query`, `calendar-multiget` and `free-busy-query` reports.
+/// - [`with_carddav`](Self::with_carddav) (`carddav`): address book
+///   collections (RFC 6352) made with an extended `MKCOL`, address object
+///   resources checked before they are stored, and the
+///   `addressbook-query` and `addressbook-multiget` reports.
+/// - [`with_principal`](Self::with_principal): one principal (RFC 5397,
+///   RFC 3744) that every request acts as, with its calendar and address
+///   book homes.
+///
+/// The type of a calendar or address book collection and the properties
+/// it was made with (`DAV:displayname`, its description, the
+/// `CALDAV:calendar-timezone` and `CALDAV:supported-calendar-component-set`)
+/// are kept on disk, in a hidden file of the collection (named like the
+/// temporary files, so requests cannot reach it), which `COPY` and
+/// `MOVE` take along; other dead properties stay in memory. A collection
+/// made by other means than the server is a plain collection.
+///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
 /// use whitetext::server::Server;
@@ -109,6 +159,8 @@ struct Inner {
     locks: Mutex<LockTable>,
     /// The start of the lock clock, which only moves forward.
     epoch: Instant,
+    /// The extensions and their state.
+    ext: Extensions,
 }
 
 impl FileSystem {
@@ -125,6 +177,7 @@ impl FileSystem {
                 dead: Mutex::new(DeadProperties::new(16 * 1024 * 1024)),
                 locks: Mutex::new(LockTable::new(10_000)),
                 epoch: Instant::now(),
+                ext: Extensions::new(),
             }),
         }
     }
@@ -271,6 +324,10 @@ impl Inner {
             m if m == Method::PUT => self.put(exchange).await,
             m if m == Method::DELETE => self.delete(exchange).await,
             m if m == Method::MKCOL => self.mkcol(exchange).await,
+            #[cfg(feature = "caldav")]
+            m if m == Method::MKCALENDAR && self.calendars() => self.mkcalendar(exchange).await,
+            #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
+            m if m.as_str() == "REPORT" && self.reports() => self.report(exchange).await,
             m if m == Method::COPY || m == Method::MOVE => self.transfer(exchange).await,
             m if m == Method::PROPFIND => self.propfind(exchange).await,
             m if m == Method::PROPPATCH => self.proppatch(exchange).await,
@@ -278,7 +335,7 @@ impl Inner {
             m if m == Method::UNLOCK => self.unlock(exchange).await,
             _ => {
                 let mut response = status(StatusCode::METHOD_NOT_ALLOWED);
-                response.headers_mut().insert(ALLOW_FIELD, ALLOW);
+                response.headers_mut().insert(ALLOW_FIELD, self.allow());
                 Ok(response)
             }
         };
@@ -288,8 +345,8 @@ impl Inner {
     fn options(&self) -> Response<Body> {
         let mut response = status(StatusCode::OK);
         let headers = response.headers_mut();
-        headers.insert(HeaderName::DAV, HeaderValue::from_static("1, 2"));
-        headers.insert(ALLOW_FIELD, ALLOW);
+        headers.insert(HeaderName::DAV, self.compliance());
+        headers.insert(ALLOW_FIELD, self.allow());
         response
     }
 
@@ -351,17 +408,18 @@ impl Inner {
                 None => Some(exchange.path.clone()),
                 Some(tag) => path::local(tag, authority.as_deref()),
             };
-            let etag = match &path {
-                Some(path) => self
-                    .find(path)
-                    .await
-                    .ok()
-                    .and_then(|f| f.metadata().map(etag)),
+            let found = match &path {
+                Some(path) => self.find(path).await.ok(),
                 None => None,
+            };
+            let sync_token = match (&path, &found) {
+                (Some(path), Some(Found::Collection(_))) => self.sync_token(path),
+                _ => None,
             };
             state.push(Known {
                 tag: group.resource.clone(),
-                etag,
+                etag: found.as_ref().and_then(|f| f.metadata().map(etag)),
+                sync_token,
                 path: path.map(|path| path.href(false)),
             });
         }
@@ -401,6 +459,9 @@ impl Inner {
 struct Known {
     tag: Option<SimpleRef>,
     etag: Option<String>,
+    /// The current sync token of a collection, which is a state token
+    /// too (RFC 6578 §5).
+    sync_token: Option<String>,
     /// The lock path, for a resource of this server.
     path: Option<String>,
 }
@@ -441,10 +502,14 @@ impl IfResolver for Resolver<'_> {
         resource: Option<&SimpleRef>,
         token: &str,
     ) -> Result<bool, Self::Error> {
-        Ok(self
-            .known(resource)
-            .and_then(|known| known.path.as_deref())
-            .is_some_and(|path| self.locks.has_token(path, token, self.now)))
+        let Some(known) = self.known(resource) else {
+            return Ok(false);
+        };
+        Ok(known.sync_token.as_deref() == Some(token)
+            || known
+                .path
+                .as_deref()
+                .is_some_and(|path| self.locks.has_token(path, token, self.now)))
     }
 }
 

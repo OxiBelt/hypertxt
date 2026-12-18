@@ -10,7 +10,10 @@
 //! extensions, sends their requests: the `DAV:sync-collection` report of
 //! `webdav-sync` (RFC 6578), the methods and reports of `caldav` (RFC
 //! 4791) and `carddav` (RFC 6352), and the busy time requests of
-//! `caldav-scheduling` (RFC 6638).
+//! `caldav-scheduling` (RFC 6638). `FileSystem` serves the same
+//! extensions when its builder methods turn them on: collection
+//! synchronization, calendar and address book collections with their
+//! reports, and a principal with its homes.
 
 #[cfg(all(feature = "h1", feature = "caldav"))]
 pub(crate) mod caldav;

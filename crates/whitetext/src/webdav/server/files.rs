@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use whitetext_core::webdav::Write;
+use whitetext_core::webdav::{IfHeader, Write};
 
 use super::path::{self, DavPath, TEMPORARY};
 use super::{
@@ -112,7 +112,41 @@ impl Inner {
             Write::Content
         };
         self.check_locks(conditions.as_ref(), &[(&exchange.path, write)])?;
-        let target = exchange.path.file(&self.root);
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        if let Some(collection) = self.parent_collection(&exchange.path).await? {
+            return self.put_object(exchange, collection, conditions).await;
+        }
+        self.replace_file(&exchange.path, exchange.body, conditions.as_ref(), write)
+            .await?;
+        if created {
+            // A new resource has no dead properties of an old one.
+            self.dead().remove_tree(&exchange.path);
+        }
+        self.record_changed(&exchange.path);
+        let code = if created {
+            StatusCode::CREATED
+        } else {
+            StatusCode::NO_CONTENT
+        };
+        let mut response = status(code);
+        if let Ok(metadata) = tokio::fs::metadata(exchange.path.file(&self.root)).await {
+            response
+                .headers_mut()
+                .insert(ETAG_FIELD, header(etag(&metadata)));
+        }
+        Ok(response)
+    }
+
+    /// Writes `body` to a temporary file next to `path` and renames it
+    /// over `path` if the locks still let the request make the `write`.
+    pub(super) async fn replace_file(
+        &self,
+        path: &DavPath,
+        body: Body,
+        conditions: Option<&IfHeader>,
+        write: Write,
+    ) -> Result<(), Response<Body>> {
+        let target = path.file(&self.root);
         let file = temporary_name(&target);
         // A new file only, so that nothing planted at the name is followed.
         let out = tokio::fs::OpenOptions::new()
@@ -123,10 +157,10 @@ impl Inner {
             .map_err(io_error)?;
         // Removed if the request fails or is dropped before the rename.
         let mut temporary = Temporary(Some(file.clone()));
-        let written = match self.write(out, exchange.body).await {
+        let written = match self.write(out, body).await {
             // Checked again, since a lock may have come while the body
             // arrived.
-            Ok(()) => match self.check_locks(conditions.as_ref(), &[(&exchange.path, write)]) {
+            Ok(()) => match self.check_locks(conditions, &[(path, write)]) {
                 Ok(()) => tokio::fs::rename(&file, &target).await.map_err(io_error),
                 Err(response) => Err(response),
             },
@@ -137,22 +171,7 @@ impl Inner {
             let _ = tokio::fs::remove_file(&file).await;
             return Err(response);
         }
-        if created {
-            // A new resource has no dead properties of an old one.
-            self.dead().remove_tree(&exchange.path);
-        }
-        let code = if created {
-            StatusCode::CREATED
-        } else {
-            StatusCode::NO_CONTENT
-        };
-        let mut response = status(code);
-        if let Ok(metadata) = tokio::fs::metadata(&target).await {
-            response
-                .headers_mut()
-                .insert(ETAG_FIELD, header(etag(&metadata)));
-        }
-        Ok(response)
+        Ok(())
     }
 
     async fn write(&self, mut out: tokio::fs::File, mut body: Body) -> Result<(), Response<Body>> {
@@ -183,7 +202,21 @@ impl Inner {
         }
         let conditions = self.check_if(&exchange).await?;
         self.check_locks(conditions.as_ref(), &[(&exchange.path, Write::Remove)])?;
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        self.check_object_match(&exchange, &found).await?;
+        let collection = matches!(found, Found::Collection(_));
         let removed = remove(&exchange.path.file(&self.root), &found).await;
+        if removed.is_ok() || collection {
+            self.record_removed(&exchange.path, collection);
+        }
+        if removed.is_err()
+            && collection
+            && self.find(&exchange.path).await.is_ok_and(|f| f.exists())
+        {
+            // Some members may have gone: the collection that stays is
+            // another one for synchronization, which starts over.
+            self.record_changed(&exchange.path);
+        }
         if let Err(error) = removed {
             // Properties of members that went stay until a new resource
             // takes the name, which drops them.
@@ -208,7 +241,16 @@ impl Inner {
         }
         let conditions = self.check_if(&exchange).await?;
         self.check_locks(conditions.as_ref(), &[(&exchange.path, Write::Create)])?;
-        // No request body is defined for MKCOL (§9.3.1).
+        // An extended MKCOL (RFC 5689) has a body; plain WebDAV defines
+        // none (§9.3.1).
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        if self.typed_collections() {
+            let body = self.xml_body(exchange.body).await?;
+            if !super::create::is_blank(&body) {
+                return self.extended_mkcol(&exchange.path, &body).await;
+            }
+            return self.make_collection(&exchange.path).await;
+        }
         let body = exchange
             .body
             .collect_limited(0)
@@ -217,10 +259,19 @@ impl Inner {
         if !body.is_empty() {
             return Err(status(StatusCode::UNSUPPORTED_MEDIA_TYPE));
         }
-        tokio::fs::create_dir(exchange.path.file(&self.root))
+        self.make_collection(&exchange.path).await
+    }
+
+    /// Creates the collection `path`, without properties.
+    pub(super) async fn make_collection(
+        &self,
+        path: &DavPath,
+    ) -> Result<Response<Body>, Response<Body>> {
+        tokio::fs::create_dir(path.file(&self.root))
             .await
             .map_err(io_error)?;
-        self.dead().remove_tree(&exchange.path);
+        self.dead().remove_tree(path);
+        self.record_changed(path);
         Ok(status(StatusCode::CREATED))
     }
 
@@ -274,6 +325,7 @@ pub(super) struct Members {
 }
 
 /// A member of a collection.
+#[derive(Clone, Debug)]
 pub(super) struct Member {
     pub(super) name: String,
     pub(super) metadata: Metadata,
