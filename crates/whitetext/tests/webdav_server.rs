@@ -405,6 +405,20 @@ async fn paths_stay_under_the_root() {
     }
 }
 
+/// The directory where the server writes the content of a `PUT` before
+/// it renames it into place.
+const STAGING: &str = ".~whitetext-staging";
+
+/// The entries of `dir` but the staging directory; none if it is
+/// missing.
+fn entries(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir).map_or(0, |entries| {
+        entries
+            .filter(|e| e.as_ref().unwrap().file_name() != STAGING)
+            .count()
+    })
+}
+
 #[tokio::test]
 async fn limits() {
     let fx = start_with(|fs| fs.with_max_put(10).with_max_xml_body(64)).await;
@@ -415,7 +429,8 @@ async fn limits() {
     );
     assert!(!fx.dir.0.join("big").exists());
     // No temporary file is left behind.
-    assert_eq!(std::fs::read_dir(&fx.dir.0).unwrap().count(), 1);
+    assert_eq!(entries(&fx.dir.0), 1);
+    assert_eq!(entries(&fx.dir.0.join(STAGING)), 0);
     let names = (0..20)
         .map(|i| Name::new("urn:x", format!("p{i}")))
         .collect();
@@ -592,10 +607,12 @@ async fn cancelled_uploads_leave_nothing() {
     let head = "PUT /f HTTP/1.1\r\nhost: x\r\ncontent-length: 1000\r\n\r\n";
     stream.write_all(head.as_bytes()).await.unwrap();
     stream.write_all(&[b'x'; 100]).await.unwrap();
-    // The temporary file exists while the body arrives.
+    // The temporary file exists while the body arrives, in the staging
+    // directory.
+    let staging = fx.dir.0.join(STAGING);
     let mut seen = false;
     for _ in 0..100 {
-        if std::fs::read_dir(&fx.dir.0).unwrap().count() > 0 {
+        if entries(&staging) > 0 {
             seen = true;
             break;
         }
@@ -604,12 +621,75 @@ async fn cancelled_uploads_leave_nothing() {
     assert!(seen);
     drop(stream);
     for _ in 0..200 {
-        if std::fs::read_dir(&fx.dir.0).unwrap().count() == 0 {
+        if entries(&staging) == 0 && entries(&fx.dir.0) == 0 {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     panic!("the temporary file stayed");
+}
+
+/// Every name below `dir` that starts like the server's temporary files.
+fn temporaries(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".~whitetext-")
+            {
+                found.push(entry.path());
+            }
+            if entry.file_type().unwrap().is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn uploads_into_a_moved_collection_leave_nothing() {
+    let fx = start().await;
+    fx.dav.mkcol(&fx.url("/c/"), None).await.unwrap();
+    let mut stream = TcpStream::connect(&fx.addr).await.unwrap();
+    let head = "PUT /c/f HTTP/1.1\r\nhost: x\r\ncontent-length: 200\r\n\r\n";
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(&[b'x'; 100]).await.unwrap();
+    let staging = fx.dir.0.join(STAGING);
+    for _ in 0..200 {
+        if entries(&staging) > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    // The collection goes while the body arrives.
+    let (from, to) = (fx.url("/c/"), fx.url("/d/"));
+    let moved = fx.dav.move_to(&from, &to, false, None).await.unwrap();
+    assert_eq!(moved, Transfer::Created);
+    stream.write_all(&[b'x'; 100]).await.unwrap();
+    let mut answer = Vec::new();
+    let mut buffer = [0; 1024];
+    while !answer.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = stream.read(&mut buffer).await.unwrap();
+        assert!(n > 0);
+        answer.extend_from_slice(&buffer[..n]);
+    }
+    let answer = String::from_utf8_lossy(&answer);
+    assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
+    assert!(!fx.dir.0.join("d/f").exists());
+    // The staged file did not move with the collection, and went.
+    assert_eq!(entries(&staging), 0);
+    assert_eq!(temporaries(&fx.dir.0), std::slice::from_ref(&staging));
+    // Without the staging directory, writes go on, and make it again.
+    std::fs::remove_dir(&staging).unwrap();
+    assert_eq!(fx.put("/d/g", b"1").await, StatusCode::CREATED);
+    assert_eq!(fx.put("/d/g", b"2").await, StatusCode::NO_CONTENT);
+    assert_eq!(fx.get("/d/g").await.1, b"2");
+    assert_eq!(temporaries(&fx.dir.0), [staging]);
 }
 
 #[tokio::test]

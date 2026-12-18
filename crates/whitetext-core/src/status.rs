@@ -46,6 +46,10 @@ status_codes! {
     (101, SWITCHING_PROTOCOLS, "Switching Protocols");
     /// 103 Early Hints (RFC 8297 §2).
     (103, EARLY_HINTS, "Early Hints");
+    /// 104 Upload Resumption Supported
+    /// (draft-ietf-httpbis-resumable-upload-16 §12), a value the draft
+    /// suggests and that is provisional until it is published.
+    (104, UPLOAD_RESUMPTION_SUPPORTED, "Upload Resumption Supported");
     /// 200 OK (RFC 9110 §15.3.1).
     (200, OK, "OK");
     /// 201 Created (RFC 9110 §15.3.2).
@@ -112,6 +116,9 @@ status_codes! {
     (416, RANGE_NOT_SATISFIABLE, "Range Not Satisfiable");
     /// 417 Expectation Failed (RFC 9110 §15.5.18).
     (417, EXPECTATION_FAILED, "Expectation Failed");
+    /// 419 Purpose Declined (draft-ietf-httpbis-pre-denied-01 §2),
+    /// provisional until the draft is published.
+    (419, PURPOSE_DECLINED, "Purpose Declined");
     /// 421 Misdirected Request (RFC 9110 §15.5.20).
     (421, MISDIRECTED_REQUEST, "Misdirected Request");
     /// 422 Unprocessable Content (RFC 9110 §15.5.21).
@@ -313,11 +320,17 @@ mod tests {
     fn extension_codes() {
         for (status, code, reason) in [
             (StatusCode::EARLY_HINTS, 103, "Early Hints"),
+            (
+                StatusCode::UPLOAD_RESUMPTION_SUPPORTED,
+                104,
+                "Upload Resumption Supported",
+            ),
             (StatusCode::MULTI_STATUS, 207, "Multi-Status"),
             (StatusCode::ALREADY_REPORTED, 208, "Already Reported"),
             (StatusCode::IM_USED, 226, "IM Used"),
             (StatusCode::LOCKED, 423, "Locked"),
             (StatusCode::FAILED_DEPENDENCY, 424, "Failed Dependency"),
+            (StatusCode::PURPOSE_DECLINED, 419, "Purpose Declined"),
             (StatusCode::TOO_EARLY, 425, "Too Early"),
             (
                 StatusCode::PRECONDITION_REQUIRED,

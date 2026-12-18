@@ -3,7 +3,11 @@
 //! `CONNECT` stream (RFC 8441). WebSocket connections and Capsule Protocol
 //! tunnels run over them.
 
+use std::any::Any;
+
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::oneshot;
 
 use crate::body::{Body, BodySender, Frame};
@@ -16,9 +20,29 @@ const READ_BUF: usize = 16 * 1024;
 const MAX_CHUNK: usize = 16 * 1024;
 
 /// A transport that a connection can be handed over in.
-pub(crate) trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
+pub(crate) trait Io: AsyncRead + AsyncWrite + Send + Unpin {
+    /// The TCP connection the transport is, or the transport when it is
+    /// another.
+    fn into_tcp(self: Box<Self>) -> Result<TcpStream, Box<dyn Io>>;
+}
 
-impl<T: AsyncRead + AsyncWrite + Send + Unpin + ?Sized> Io for T {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin + 'static> Io for T {
+    fn into_tcp(self: Box<Self>) -> Result<TcpStream, Box<dyn Io>> {
+        let mut slot = Some(*self);
+        let tcp = (&mut slot as &mut dyn Any)
+            .downcast_mut::<Option<TcpStream>>()
+            .and_then(Option::take);
+        match (tcp, slot) {
+            (Some(tcp), _) => Ok(tcp),
+            (None, Some(io)) => Err(Box::new(io)),
+            // Only taking the TCP connection empties the slot.
+            (None, None) => Err(Box::new(tokio::io::join(
+                tokio::io::empty(),
+                tokio::io::sink(),
+            ))),
+        }
+    }
+}
 
 /// Takes over a server connection after a 101 response: the transport and
 /// the bytes read past the request.
@@ -47,10 +71,18 @@ impl Transport {
     /// The reading and the writing half, and the input already received.
     pub(crate) fn split(self) -> (Reader, Writer, Vec<u8>) {
         match self {
-            Self::Io(io, input) => {
-                let (read, write) = tokio::io::split(io);
-                (Reader::Io(read), Writer::Io(write), input)
-            }
+            // A TCP connection is split so that the writing half can still
+            // reach the socket, to reset it when the tunnel is aborted.
+            Self::Io(io, input) => match io.into_tcp() {
+                Ok(tcp) => {
+                    let (read, write) = tcp.into_split();
+                    (Reader::Tcp(read), Writer::Tcp(Some(write)), input)
+                }
+                Err(io) => {
+                    let (read, write) = tokio::io::split(io);
+                    (Reader::Io(read), Writer::Io(write), input)
+                }
+            },
             Self::Tunnel(rx, tx) => (Reader::Tunnel(rx), Writer::Tunnel(Some(tx)), Vec::new()),
         }
     }
@@ -59,13 +91,27 @@ impl Transport {
 /// The reading half of a [`Transport`].
 pub(crate) enum Reader {
     Io(ReadHalf<Box<dyn Io>>),
+    Tcp(OwnedReadHalf),
     Tunnel(Body),
 }
 
 /// The writing half of a [`Transport`].
 pub(crate) enum Writer {
     Io(WriteHalf<Box<dyn Io>>),
+    /// `None` once aborted. Dropping it does not shut the TCP write side,
+    /// so that dropping a writer alone ends nothing, as with `Io`.
+    Tcp(Option<OwnedWriteHalf>),
     Tunnel(Option<BodySender>),
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        if let Self::Tcp(write) = self
+            && let Some(write) = write.take()
+        {
+            write.forget();
+        }
+    }
 }
 
 impl Reader {
@@ -73,6 +119,12 @@ impl Reader {
     pub(crate) async fn read(&mut self, buf: &mut Vec<u8>) -> Result<bool, Error> {
         match self {
             Self::Io(io) => {
+                buf.resize(READ_BUF, 0);
+                let n = io.read(buf).await?;
+                buf.truncate(n);
+                Ok(n > 0)
+            }
+            Self::Tcp(io) => {
                 buf.resize(READ_BUF, 0);
                 let n = io.read(buf).await?;
                 buf.truncate(n);
@@ -97,6 +149,11 @@ impl Writer {
                 0 => Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into()),
                 n => Ok(n),
             },
+            Self::Tcp(Some(io)) => match io.write(data).await? {
+                0 => Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into()),
+                n => Ok(n),
+            },
+            Self::Tcp(None) => Err(ErrorKind::ConnectionClosed.into()),
             Self::Tunnel(Some(sender)) => {
                 // Copies only once there is room, so that a peer that
                 // withholds flow control cannot make every wake-up copy
@@ -127,7 +184,8 @@ impl Writer {
     pub(crate) async fn flush(&mut self) -> Result<(), Error> {
         match self {
             Self::Io(io) => Ok(io.flush().await?),
-            Self::Tunnel(_) => Ok(()),
+            Self::Tcp(Some(io)) => Ok(io.flush().await?),
+            Self::Tcp(None) | Self::Tunnel(_) => Ok(()),
         }
     }
 
@@ -138,9 +196,39 @@ impl Writer {
             Self::Io(io) => {
                 let _ = io.shutdown().await;
             }
+            Self::Tcp(io) => {
+                if let Some(io) = io {
+                    let _ = io.shutdown().await;
+                }
+            }
             Self::Tunnel(sender) => {
                 if let Some(sender) = sender.take() {
                     sender.finish();
+                }
+            }
+        }
+    }
+
+    /// Ends this end's direction abruptly, without waiting: resets a TCP
+    /// connection (once the reading half is dropped too, the socket closes
+    /// with a TCP RST), or resets an HTTP/2 stream with `CONNECT_ERROR`
+    /// (RFC 9113 §8.5). Another transport is left to close when dropped.
+    #[cfg_attr(not(feature = "connect-tcp"), allow(dead_code))]
+    pub(crate) fn abort(&mut self) {
+        match self {
+            Self::Io(_) => {}
+            Self::Tcp(io) => {
+                if let Some(io) = io.take() {
+                    let _ = io.as_ref().set_zero_linger();
+                    io.forget();
+                }
+            }
+            Self::Tunnel(sender) => {
+                if let Some(sender) = sender.take() {
+                    #[cfg(feature = "connect-tcp")]
+                    sender.fail(ErrorKind::TunnelAborted.into());
+                    #[cfg(not(feature = "connect-tcp"))]
+                    drop(sender);
                 }
             }
         }
