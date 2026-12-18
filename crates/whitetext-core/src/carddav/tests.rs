@@ -913,3 +913,20 @@ fn hostile_queries_finish() {
     assert!(TextMatch::new(long.as_str()).matches(&alloc::format!("x{long}")));
     assert!(!TextMatch::new(alloc::format!("{long}ö")).matches(&long));
 }
+
+#[test]
+fn media_type_in_another_case_reads_back() {
+    // Found by the `carddav` fuzz target: the default media type in
+    // another case was left out when written, and read back in lower case.
+    let request = query(
+        "<C:addressbook-query xmlns:D='DAV:' xmlns:C='urn:ietf:params:xml:ns:carddav'>\
+         <D:prop><C:address-data content-type='Text/vcard' version='4.0'/></D:prop>\
+         <C:filter/></C:addressbook-query>",
+    )
+    .unwrap();
+    let data = request.address_data.as_ref().unwrap();
+    assert_eq!(data.data_type, AddressDataType::new("Text/vcard", "4.0"));
+    round_trip(&request);
+    let element = AddressData::new("x").to_element();
+    assert_eq!(element.attribute(&Name::local("content-type")), None);
+}

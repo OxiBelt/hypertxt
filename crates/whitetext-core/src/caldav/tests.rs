@@ -656,3 +656,22 @@ fn free_busy_query() {
         );
     }
 }
+
+#[test]
+fn media_type_in_another_case_reads_back() {
+    // As for CardDAV, where the `carddav` fuzz target found it: the
+    // default media type in another case is written, so that it reads
+    // back the same.
+    let request = query(&with_data(
+        "<C:calendar-data content-type='TEXT/Calendar'/>",
+    ))
+    .unwrap();
+    let data = request.calendar_data.as_ref().unwrap();
+    assert_eq!(
+        data.data_type,
+        CalendarDataType::new("TEXT/Calendar", "2.0")
+    );
+    round_trip(&request);
+    let element = CalendarData::new("x").to_element();
+    assert_eq!(element.attribute(&Name::local("content-type")), None);
+}

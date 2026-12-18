@@ -6,6 +6,22 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: `carddav` and `caldav` write the `content-type` of
+  address and calendar data requests and data in any case other than
+  the default's exact spelling (`Text/vcard`), so that a request that is
+  read writes back to one that reads equal (found by the new `carddav`
+  fuzz target).
+- Fuzzing: the `dav` topic, with the fuzz project depending on
+  `whitetext-core` with `webdav-sync`, `caldav`, `caldav-scheduling` and
+  `carddav`, and its targets `webdav_sync` (`sync-collection` bodies and
+  a `SyncLog` checked against a model of its events, with paging),
+  `icalendar` (round trips, recurrence rules over windows, time zone
+  conversions and instance expansion within budgets), `caldav` (report
+  and `MKCALENDAR` bodies, filters, calendar data shaping and busy time
+  within an `EvalBudget`), `carddav` (vCard round trips, report bodies,
+  filter evaluation and address data shaping) and `caldav_scheduling`
+  (the header fields of RFC 6638, busy time requests and implicit
+  scheduling of a stored and a new object, with delivery of the messages).
 - `whitetext` (`caldav-scheduling`, with `h1`): CalDAV scheduling (RFC
   6638) on `webdav::FileSystem`, opt-in. `with_scheduling` names the
   calendar user addresses of the principal and `with_calendar_user` adds
