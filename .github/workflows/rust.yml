@@ -46,7 +46,8 @@ jobs:
       # The workspace run above enables every feature. The `whitetext` crate
       # must also build with each protocol alone and with none, WebSocket
       # with and without HTTP/1.1 and HTTP/2, HTTP/1.1 with an optional
-      # field module but no HTTP/2, HTTP/1.1 with one authentication scheme
+      # field module but no HTTP/2, HTTP/1.1 with WebDAV alone and with one
+      # of its extensions, HTTP/1.1 with one authentication scheme
       # (its client and server integration, without a crypto provider, and
       # Digest, SCRAM and Mutual with one, which their tests need), SCRAM
       # and Mutual without HTTP/1.1, the protocol crates without their
@@ -74,6 +75,11 @@ jobs:
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,connect-tcp --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,connect-ip --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,bhttp --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,webdav --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,webdav-sync --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,caldav --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,carddav --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,caldav-scheduling --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,pre-denied --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,no-vary-search --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,resumable-upload --locked -- -D warnings
