@@ -399,6 +399,21 @@ impl Inner {
         HeaderValue::from_vec(value.into_bytes()).unwrap_or(HeaderValue::from_static(ALLOW))
     }
 
+    /// The `Allow` field of a 405 (Method Not Allowed) answer to
+    /// `refused`: the methods the server answers, but that one.
+    pub(super) fn allow_except(&self, refused: &crate::Method) -> HeaderValue {
+        let all = self.allow();
+        let Ok(all) = all.to_str() else {
+            return all;
+        };
+        let value = all
+            .split(", ")
+            .filter(|method| *method != refused.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        HeaderValue::from_vec(value.into_bytes()).unwrap_or(HeaderValue::from_static(ALLOW))
+    }
+
     /// The current sync token of the collection `path`, when collections
     /// synchronize.
     pub(super) fn sync_token(&self, path: &DavPath) -> Option<String> {

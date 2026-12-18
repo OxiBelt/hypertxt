@@ -782,7 +782,9 @@ mod add_member {
         // POST to a file, or to nothing.
         let (code, headers, _) = fx.send(Method::POST, "/inbox/Note%201.txt", &[], "x").await;
         assert_eq!(code, StatusCode::METHOD_NOT_ALLOWED);
-        assert!(field(&headers, "allow").unwrap().contains("POST"));
+        // The file allows what the server answers but `POST`.
+        let allow = field(&headers, "allow").unwrap();
+        assert!(allow.contains("PUT") && !allow.contains("POST"), "{allow}");
         let (code, _, _) = fx.send(Method::POST, "/none/", &[], "x").await;
         assert_eq!(code, StatusCode::NOT_FOUND);
     }
