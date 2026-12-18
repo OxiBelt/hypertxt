@@ -123,6 +123,15 @@ connect-udp = ["capsule", "uri-template"]
 connect-ip = ["capsule", "uri-template"]
 # Binary Representation of HTTP Messages (RFC 9292): `whitetext_core::bhttp`.
 bhttp = []
+# Resumable uploads (draft-ietf-httpbis-resumable-upload-16):
+# `whitetext_core::resumable_upload`, with the problem types of RFC 9457.
+resumable-upload = ["sf", "problem-details"]
+# The `No-Vary-Search` response field (draft-ietf-httpbis-no-vary-search-11):
+# `whitetext_core::no_vary_search`.
+no-vary-search = ["sf"]
+# The 419 (Purpose Declined) status code (draft-ietf-httpbis-pre-denied-01)
+# and the `Sec-Purpose` field it answers: `whitetext_core::pre_denied`.
+pre-denied = ["sf"]
 
 [[test]]
 name = "sf_suite"
