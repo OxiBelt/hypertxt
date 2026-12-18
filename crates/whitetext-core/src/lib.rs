@@ -72,6 +72,9 @@
 //! | `connect-tcp` | [`connect_tcp`] | Template-driven TCP proxying (draft-ietf-httpbis-connect-tcp-18); enables `capsule` and `uri-template` |
 //! | `connect-udp` | [`connect_udp`] | Proxying UDP in HTTP (RFC 9298); enables `capsule` and `uri-template` |
 //! | `proxy-status` | [`proxy_status`] | The `Proxy-Status` field (RFC 9209, RFC 9532); enables `sf` |
+//! | `resumable-upload` | [`resumable_upload`] | Resumable uploads (draft-ietf-httpbis-resumable-upload-16); enables `sf` and `problem-details` |
+//! | `no-vary-search` | [`no_vary_search`] | The `No-Vary-Search` field (draft-ietf-httpbis-no-vary-search-11); enables `sf` |
+//! | `pre-denied` | [`pre_denied`] | The 419 (Purpose Declined) status code and `Sec-Purpose` (draft-ietf-httpbis-pre-denied-01); enables `sf` |
 //!
 //! Without a feature, since it needs no more than a status code and a
 //! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers
@@ -186,10 +189,14 @@ mod message;
 mod method;
 #[cfg(feature = "negotiation")]
 pub mod negotiation;
+#[cfg(feature = "no-vary-search")]
+pub mod no_vary_search;
 #[cfg(feature = "origin")]
 pub mod origin;
 #[cfg(feature = "patch")]
 pub mod patch;
+#[cfg(feature = "pre-denied")]
+pub mod pre_denied;
 #[cfg(feature = "priority")]
 pub mod priority;
 #[cfg(feature = "problem-details")]
@@ -203,12 +210,19 @@ pub mod query;
 pub mod range;
 #[cfg(feature = "redirect")]
 pub mod redirect;
+#[cfg(feature = "resumable-upload")]
+pub mod resumable_upload;
 #[cfg(feature = "sf")]
 pub mod sf;
 mod status;
 #[cfg(feature = "sunset")]
 pub mod sunset;
-#[cfg(any(feature = "patch", feature = "delta", feature = "tcn"))]
+#[cfg(any(
+    feature = "patch",
+    feature = "delta",
+    feature = "tcn",
+    feature = "resumable-upload"
+))]
 mod syntax;
 #[cfg(feature = "tcn")]
 pub mod tcn;

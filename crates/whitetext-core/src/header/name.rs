@@ -240,6 +240,36 @@ header_names! {
     CAPSULE_PROTOCOL = "capsule-protocol";
 }
 
+// Resumable uploads (draft-ietf-httpbis-resumable-upload-16).
+header_names! {
+    /// `upload-offset` (draft-ietf-httpbis-resumable-upload-16 §4.1.1).
+    UPLOAD_OFFSET = "upload-offset";
+    /// `upload-complete` (draft-ietf-httpbis-resumable-upload-16 §4.2.1).
+    UPLOAD_COMPLETE = "upload-complete";
+    /// `upload-length` (draft-ietf-httpbis-resumable-upload-16 §4.3.1).
+    UPLOAD_LENGTH = "upload-length";
+    /// `upload-limit` (draft-ietf-httpbis-resumable-upload-16 §5.1).
+    UPLOAD_LIMIT = "upload-limit";
+    /// `upload-draft-interop-version`
+    /// (draft-ietf-httpbis-resumable-upload-16 Appendix B), until the
+    /// draft is published.
+    UPLOAD_DRAFT_INTEROP_VERSION = "upload-draft-interop-version";
+}
+
+// No-Vary-Search (draft-ietf-httpbis-no-vary-search-11).
+header_names! {
+    /// `no-vary-search` (draft-ietf-httpbis-no-vary-search-11 §3).
+    NO_VARY_SEARCH = "no-vary-search";
+}
+
+// The 419 status code of draft-ietf-httpbis-pre-denied-01 and the
+// request field it answers, which WHATWG Fetch defines.
+header_names! {
+    /// `sec-purpose` (WHATWG Fetch, "`Sec-Purpose` header"): the purpose of
+    /// a request, such as `prefetch`.
+    SEC_PURPOSE = "sec-purpose";
+}
+
 impl HeaderName {
     /// A name from a static string, for constants.
     ///
