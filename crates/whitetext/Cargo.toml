@@ -119,6 +119,8 @@ alt-svc = ["whitetext-core/alt-svc", "whitetext-h2?/alt-svc"]
 # Extensions, passed on to `whitetext-core`; see its manifest.
 # WebDAV (RFC 4918) and bindings (RFC 5842): `whitetext::webdav`.
 webdav = ["whitetext-core/webdav", "tokio/fs"]
+# The iCalendar data format (RFC 5545): `whitetext::icalendar`.
+icalendar = ["whitetext-core/icalendar"]
 # Collection synchronization for WebDAV (RFC 6578): `whitetext::webdav_sync`.
 webdav-sync = ["webdav", "whitetext-core/webdav-sync"]
 # PATCH (RFC 5789): `whitetext::patch`.

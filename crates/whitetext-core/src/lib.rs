@@ -58,6 +58,7 @@
 //! | `api-catalog` | [`api_catalog`] | API catalogs (RFC 9727); enables `linkset` |
 //! | `priority` | [`priority`] | The `Priority` field (RFC 9218); enables `sf` |
 //! | `alt-svc` | [`alt_svc`] | The `Alt-Svc` field and a cache of alternative services (RFC 7838) |
+//! | `icalendar` | [`icalendar`] | The iCalendar data format (RFC 5545) |
 //! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
 //! | `webdav-sync` | [`webdav_sync`] | Collection synchronization for WebDAV (RFC 6578); enables `webdav` |
 //! | `patch` | [`patch`] | `PATCH` and `Accept-Patch` (RFC 5789) |
@@ -148,6 +149,8 @@ pub mod connect_ip;
 pub mod connect_udp;
 #[cfg(feature = "content-disposition")]
 pub mod content_disposition;
+#[cfg(feature = "icalendar")]
+mod content_line;
 pub mod date;
 #[cfg(feature = "delta")]
 pub mod delta;
@@ -163,6 +166,8 @@ pub mod field;
 #[cfg(feature = "forwarded")]
 pub mod forwarded;
 pub mod header;
+#[cfg(feature = "icalendar")]
+pub mod icalendar;
 #[cfg(feature = "incremental")]
 pub mod incremental;
 #[cfg(feature = "iri")]
