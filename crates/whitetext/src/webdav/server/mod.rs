@@ -1,11 +1,33 @@
-//! A WebDAV server of a directory tree.
+//! A WebDAV server of a directory tree, with the extensions it serves
+//! when they are enabled: collection synchronization (RFC 6578), CalDAV
+//! (RFC 4791) and CardDAV (RFC 6352).
 
+#[cfg(feature = "caldav")]
+mod calendar;
+#[cfg(feature = "carddav")]
+mod card;
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+mod collection;
+mod config;
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+mod create;
 mod dead;
 mod files;
+mod live;
 mod locks;
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+mod objects;
 mod path;
 mod props;
+#[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
+mod report;
+#[cfg(feature = "webdav-sync")]
+mod sync;
+#[cfg(feature = "webdav-sync")]
+mod tokens;
 mod transfer;
+#[cfg(any(feature = "caldav", feature = "carddav"))]
+mod uid;
 
 use std::fs::Metadata;
 use std::io;
@@ -20,6 +42,7 @@ use whitetext_core::webdav::{Condition, IfHeader, IfResolver, LockTable, SimpleR
 use crate::server::Service;
 use crate::{Body, HeaderName, HeaderValue, Method, Request, Response, ResponseHead, StatusCode};
 
+use config::{Extensions, Writing};
 use dead::DeadProperties;
 use path::DavPath;
 
@@ -32,10 +55,9 @@ const ETAG_FIELD: HeaderName = HeaderName::from_static("etag");
 const LAST_MODIFIED: HeaderName = HeaderName::from_static("last-modified");
 const CONTENT_RANGE: HeaderName = HeaderName::from_static("content-range");
 
-/// The methods the server answers, for `Allow`.
-const ALLOW: HeaderValue = HeaderValue::from_static(
-    "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK",
-);
+/// The methods the server answers without extensions, for `Allow`.
+const ALLOW: &str =
+    "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK";
 
 /// A WebDAV server of a directory tree (RFC 4918 classes 1 and 2): a
 /// [`Service`] that maps request paths to files under a root directory.
@@ -43,13 +65,16 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// Paths are percent-decoded once into names that must be valid file
 /// names on every platform; `.` and `..` segments, separators, control
 /// characters, symbolic links below the root and, on Windows, its device
-/// names are refused, so a request never reaches outside the root.
+/// names and names shaped like its short (8.3) names are refused, so a
+/// request never reaches outside the root.
 /// Listings and copies leave out files the server does not serve (links,
 /// names it refuses); they go with their collection when it is deleted,
 /// and a `MOVE` across file systems that would leave them behind is
 /// refused. Dead properties are kept in memory, within a size limit, and
 /// are lost when the server stops. Entity tags come from the file length
-/// and modification time.
+/// and modification time, so they tell writes apart only as finely as the
+/// file system keeps times: two writes of the same length within one
+/// tick of a coarse clock (a second, or two on FAT) share a tag.
 ///
 /// Write locks (`LOCK`, `UNLOCK`, exclusive and shared, depth 0 and
 /// infinity) are kept in memory and lost when the server stops; a
@@ -59,16 +84,31 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// them to every client (RFC 4918 §6.5). Locks protect request paths: on
 /// a file system that ignores case, another spelling of a locked path is
 /// not locked. The server checks locks before a write and, for `PUT`,
-/// again before the new content replaces the old, but does not hold them
-/// during the file operation: a `LOCK` that arrives meanwhile is granted
-/// on what the write leaves. As clients expect, an `If` state token of an
-/// unmapped path inside a depth infinity lock matches that lock, though
-/// RFC 4918 §10.4.4 gives unmapped paths no state.
+/// again before the new content replaces the old. Without calendars or
+/// address books it does not hold them during the file operation: a
+/// `LOCK` that arrives meanwhile is granted on what the write leaves.
+/// With them, `LOCK` and the writes that hold the others up (below)
+/// check and grant locks in turn, so a lock granted while such a write
+/// waits holds for it; a `LOCK` refresh then waits, as other writes do,
+/// for a `COPY`, `MOVE` or `DELETE` in progress. As clients expect, an
+/// `If` state token of an unmapped path inside a depth infinity lock
+/// matches that lock, though RFC 4918 §10.4.4 gives unmapped paths no
+/// state.
 ///
 /// The server does not authenticate: an application that needs it wraps
 /// the service and checks requests before passing them on. Without
 /// principals, any client that submits a lock's token may use, refresh
 /// or remove the lock.
+///
+/// A `PUT` writes the new content to a file of a hidden staging
+/// directory at the root (`.~whitetext-staging`, which requests cannot
+/// reach) and renames it into place, so that a failed or interrupted
+/// transfer leaves the old content, and a `MOVE` or `DELETE` of the
+/// collection meanwhile leaves no file behind. Where the target is on
+/// another file system than the root, or the staging directory cannot
+/// be made (a read-only root), the file is written next to it instead.
+/// Files a stopped server left in the staging
+/// directory are removed after a day by the next one.
 ///
 /// The server checks for symbolic links before it opens, renames or
 /// removes a file, by path; a local user who can write in the tree could
@@ -82,6 +122,58 @@ const ALLOW: HeaderValue = HeaderValue::from_static(
 /// A `MOVE` across file systems that fails for some members answers 207
 /// and leaves the source and a partial copy, which replaced the
 /// destination (RFC 4918 §9.9.4).
+///
+/// # Extensions
+///
+/// Builder methods turn on WebDAV extensions, each with its feature;
+/// without them the server is the plain WebDAV server above:
+///
+/// - [`with_sync`](Self::with_sync) (`webdav-sync`): the
+///   `DAV:sync-collection` report (RFC 6578) and `DAV:sync-token` on
+///   every collection, from a log of the changes the server makes, kept
+///   in memory: tokens of an earlier run are refused with
+///   `DAV:valid-sync-token` and the client synchronizes from scratch.
+/// - [`with_caldav`](Self::with_caldav) (`caldav`): calendar collections
+///   (RFC 4791) made with `MKCALENDAR` or an extended `MKCOL` (RFC 5689),
+///   calendar object resources checked before they are stored, and the
+///   `calendar-query`, `calendar-multiget` and `free-busy-query` reports.
+/// - [`with_carddav`](Self::with_carddav) (`carddav`): address book
+///   collections (RFC 6352) made with an extended `MKCOL`, address object
+///   resources checked before they are stored, and the
+///   `addressbook-query` and `addressbook-multiget` reports.
+/// - [`with_principal`](Self::with_principal): one principal (RFC 5397,
+///   RFC 3744) that every request acts as, with its calendar and address
+///   book homes.
+///
+/// The type of a calendar or address book collection and the properties
+/// it was made with (`DAV:displayname`, its description, the
+/// `CALDAV:calendar-timezone` and `CALDAV:supported-calendar-component-set`)
+/// are kept on disk, in a hidden file of the collection (named like the
+/// temporary files, so requests cannot reach it), which `COPY` and
+/// `MOVE` take along; other dead properties stay in memory. A collection
+/// made by other means than the server is a plain collection. A typed
+/// collection is made under a temporary name, with that file, and renamed
+/// into place. Properties whose file the server could not read back
+/// (more than 64 KiB in all, or past the limits of its XML parser) are
+/// refused with 507 (Insufficient Storage); a listing reports a member
+/// whose file cannot be read with 500 (Internal Server Error) in its own
+/// response.
+///
+/// With calendars or address books served, the writes whose checks
+/// depend on the types of collections or on locks take one lock in turn,
+/// one global hold on the writes: `LOCK`, `MKCOL`, `MKCALENDAR`, `COPY`,
+/// `MOVE`, the `DELETE` and `PROPPATCH` of a collection take it before
+/// they check the tree, the `If` field and the locks, and keep it until
+/// they are done; `PUT` takes it to rename the file into place, after
+/// the body is written and synced, and checks again what it depends on.
+/// So no unchecked file lands in a calendar or address book that a
+/// `MOVE` put in place meanwhile, no two objects of one take the same
+/// `UID`, and no lock is granted between the lock check of such a write
+/// and the write. Reads (`GET`, `PROPFIND`, `REPORT`) and the `DELETE`
+/// or `PROPPATCH` of a file do not take it. The cost is that a long
+/// copy, move across file systems or removal of a tree holds up every
+/// other write and `LOCK` for its whole duration; serve large trees, or
+/// many users, from servers of their own.
 ///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
@@ -104,11 +196,24 @@ struct Inner {
     max_xml_body: usize,
     max_put: u64,
     max_members: usize,
+    max_propfind_bytes: usize,
     max_lock_timeout: u32,
     dead: Mutex<DeadProperties>,
     locks: Mutex<LockTable>,
     /// The start of the lock clock, which only moves forward.
     epoch: Instant,
+    /// Whether old files of the staging directory were looked for.
+    staging_swept: std::sync::atomic::AtomicBool,
+    /// Whether the staging directory was made and checked.
+    staging_ready: std::sync::atomic::AtomicBool,
+    /// Whether the staging directory could not be made: files are then
+    /// staged next to their targets.
+    staging_unusable: std::sync::atomic::AtomicBool,
+    /// The file system of the root, once known.
+    #[cfg(unix)]
+    root_device: std::sync::OnceLock<Option<u64>>,
+    /// The extensions and their state.
+    ext: Extensions,
 }
 
 impl FileSystem {
@@ -121,10 +226,17 @@ impl FileSystem {
                 max_xml_body: 1024 * 1024,
                 max_put: 1024 * 1024 * 1024,
                 max_members: 10_000,
+                max_propfind_bytes: 32 * 1024 * 1024,
                 max_lock_timeout: 3600,
                 dead: Mutex::new(DeadProperties::new(16 * 1024 * 1024)),
                 locks: Mutex::new(LockTable::new(10_000)),
                 epoch: Instant::now(),
+                staging_swept: std::sync::atomic::AtomicBool::new(false),
+                staging_ready: std::sync::atomic::AtomicBool::new(false),
+                staging_unusable: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(unix)]
+                root_device: std::sync::OnceLock::new(),
+                ext: Extensions::new(),
             }),
         }
     }
@@ -158,6 +270,16 @@ impl FileSystem {
     /// answer is built in memory.
     pub fn with_max_members(mut self, max: usize) -> Self {
         self.inner_mut().max_members = max;
+        self
+    }
+
+    /// Sets about how many bytes of XML a `PROPFIND` answers with, 32
+    /// MiB by default, counted from the properties it reports (dead
+    /// ones, those kept for calendars and address books, live ones);
+    /// past them it gets 507 (Insufficient Storage), since the answer is
+    /// built in memory.
+    pub fn with_max_propfind_bytes(mut self, max: usize) -> Self {
+        self.inner_mut().max_propfind_bytes = max.max(1);
         self
     }
 
@@ -236,6 +358,12 @@ impl Exchange {
         host.to_str().ok().map(str::to_owned)
     }
 
+    /// Takes the body, which is read before the request holds the
+    /// writes, leaving an empty one.
+    fn take_body(&mut self) -> Body {
+        std::mem::take(&mut self.body)
+    }
+
     /// The only value of the field `name`; `Err` for more than one.
     fn single(&self, name: HeaderName) -> Result<Option<&HeaderValue>, Response<Body>> {
         let mut values = self.head.headers.get_all(name);
@@ -271,6 +399,10 @@ impl Inner {
             m if m == Method::PUT => self.put(exchange).await,
             m if m == Method::DELETE => self.delete(exchange).await,
             m if m == Method::MKCOL => self.mkcol(exchange).await,
+            #[cfg(feature = "caldav")]
+            m if m == Method::MKCALENDAR && self.calendars() => self.mkcalendar(exchange).await,
+            #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
+            m if m.as_str() == "REPORT" && self.reports() => self.report(exchange).await,
             m if m == Method::COPY || m == Method::MOVE => self.transfer(exchange).await,
             m if m == Method::PROPFIND => self.propfind(exchange).await,
             m if m == Method::PROPPATCH => self.proppatch(exchange).await,
@@ -278,7 +410,7 @@ impl Inner {
             m if m == Method::UNLOCK => self.unlock(exchange).await,
             _ => {
                 let mut response = status(StatusCode::METHOD_NOT_ALLOWED);
-                response.headers_mut().insert(ALLOW_FIELD, ALLOW);
+                response.headers_mut().insert(ALLOW_FIELD, self.allow());
                 Ok(response)
             }
         };
@@ -288,8 +420,8 @@ impl Inner {
     fn options(&self) -> Response<Body> {
         let mut response = status(StatusCode::OK);
         let headers = response.headers_mut();
-        headers.insert(HeaderName::DAV, HeaderValue::from_static("1, 2"));
-        headers.insert(ALLOW_FIELD, ALLOW);
+        headers.insert(HeaderName::DAV, self.compliance());
+        headers.insert(ALLOW_FIELD, self.allow());
         response
     }
 
@@ -351,17 +483,18 @@ impl Inner {
                 None => Some(exchange.path.clone()),
                 Some(tag) => path::local(tag, authority.as_deref()),
             };
-            let etag = match &path {
-                Some(path) => self
-                    .find(path)
-                    .await
-                    .ok()
-                    .and_then(|f| f.metadata().map(etag)),
+            let found = match &path {
+                Some(path) => self.find(path).await.ok(),
                 None => None,
+            };
+            let sync_token = match (&path, &found) {
+                (Some(path), Some(Found::Collection(_))) => self.sync_token(path),
+                _ => None,
             };
             state.push(Known {
                 tag: group.resource.clone(),
-                etag,
+                etag: found.as_ref().and_then(|f| f.metadata().map(etag)),
+                sync_token,
                 path: path.map(|path| path.href(false)),
             });
         }
@@ -401,6 +534,9 @@ impl Inner {
 struct Known {
     tag: Option<SimpleRef>,
     etag: Option<String>,
+    /// The current sync token of a collection, which is a state token
+    /// too (RFC 6578 §5).
+    sync_token: Option<String>,
     /// The lock path, for a resource of this server.
     path: Option<String>,
 }
@@ -441,10 +577,14 @@ impl IfResolver for Resolver<'_> {
         resource: Option<&SimpleRef>,
         token: &str,
     ) -> Result<bool, Self::Error> {
-        Ok(self
-            .known(resource)
-            .and_then(|known| known.path.as_deref())
-            .is_some_and(|path| self.locks.has_token(path, token, self.now)))
+        let Some(known) = self.known(resource) else {
+            return Ok(false);
+        };
+        Ok(known.sync_token.as_deref() == Some(token)
+            || known
+                .path
+                .as_deref()
+                .is_some_and(|path| self.locks.has_token(path, token, self.now)))
     }
 }
 

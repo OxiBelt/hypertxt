@@ -6,6 +6,77 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext`: with `h1`, the WebDAV extensions on the server side of
+  `webdav::FileSystem`, each turned on by a builder method so that a
+  plain WebDAV server is unchanged. `with_sync` (`webdav-sync`): the
+  `DAV:sync-collection` report (RFC 6578) on every collection, levels 1
+  and infinite (the level from `Depth` without `DAV:sync-level`), and
+  `DAV:sync-token`, also a state token for `If`, from a log in memory of
+  what the server's methods change (at most `with_max_sync_changes`
+  paths); tokens are `http://whitetext.invalid/sync/<run>/<revision>`
+  URIs, so those of an earlier run or older than the log are refused with
+  `DAV:valid-sync-token`; `DAV:limit`, and from a token the report result
+  and byte limits, truncate with a 507 response and a token to continue
+  from; a removed collection is reported with its trailing `/`.
+  `with_caldav` (`caldav`): calendar collections (RFC 4791) made with
+  `MKCALENDAR` or an extended `MKCOL` (RFC 5689), whose type and
+  properties (`DAV:displayname`, description, time zone, component set)
+  are kept on disk in a hidden file of the collection that copies and
+  moves take along; objects checked before a `PUT`, `COPY` or `MOVE` stores
+  them (media type, valid data, `validate_object`, components, size,
+  `no-uid-conflict` from a bounded `UID` index), stored as sent with a
+  strong `ETag`, with `If-Match` and `If-None-Match`; the
+  `calendar-query`, `calendar-multiget` and `free-busy-query` reports,
+  evaluated within `EvalBudget::for_report` (507 when it runs out), with
+  the collection's time zone for floating times; `calendar-access` in
+  `DAV`, `MKCALENDAR` and `REPORT` in `Allow`. `with_carddav` (`carddav`):
+  address book collections (RFC 6352) made with an extended `MKCOL`, vCard
+  3.0 and 4.0 objects checked with `carddav::validate_object` and for
+  `UID` conflicts, the `addressbook-query` (with `CARDDAV:limit`) and
+  `addressbook-multiget` reports, address data in its stored version
+  unless the request names one (no conversion). `with_principal`,
+  `with_calendar_home` and `with_addressbook_home`: one principal that
+  every request acts as (`DAV:current-user-principal`, `DAV:principal-URL`
+  and the home sets). `DAV:supported-report-set` and the collection
+  properties of CalDAV and CardDAV are live and protected. Limits:
+  `with_max_object_size` (1 MiB), `with_max_report_results` (10 000) and
+  `with_max_report_bytes` (32 MiB), past which queries are truncated with
+  `DAV:number-of-matches-within-limits` and multigets fail with 507,
+  `with_max_report_input` (64 MiB of objects read and parsed per report,
+  past which queries are truncated and multigets and `free-busy-query`
+  fail with 507) and `with_max_uid_index` (16 MiB). Multigets answer each
+  resource once, only on a typed collection or one of its objects, and
+  refuse with 403 the hrefs outside the request URI (RFC 4791 §7.9);
+  objects advertise the reports in `DAV:supported-report-set`.
+  `MKCALENDAR` answers with `Cache-Control: no-cache`; a property named
+  twice when a collection is made keeps its last value. Kept properties
+  whose file the server could not read back (more than 64 KiB) get 507; a
+  listing reports a member whose file is unreadable with 500 in its own
+  response. Typed collections are made under a temporary name and renamed
+  into place (removed if the request is dropped), and the writes that
+  depend on collection types or locks take one global hold in turn after
+  reading their bodies: `LOCK`, `MKCOL`, `MKCALENDAR`, `COPY`, `MOVE` and
+  the `DELETE` and `PROPPATCH` of a collection before they check the tree,
+  `If` and the locks, `PUT` to rename its file into place after writing
+  and syncing it, checking again; so no lock is granted between the lock
+  check of such a write and the write, and a long copy or removal holds
+  every other write and `LOCK` up. `UID`s are at most 4 KiB; the `UID`
+  index also compares inode numbers on Unix, is first built before the
+  hold is taken, and drops the least recently used collections for room.
+  `DAV:sync-token` is computed only when a request names it, from a tree
+  of the path segments of the latest changes, a step per segment. Names
+  that match the hidden
+  files' prefix under simple Unicode case mappings are refused, and on
+  Windows names shaped like short (8.3) names. Entity tags stay length
+  and modification time, as fine as the file system's times.
+
+- `whitetext` (`webdav`): `webdav::FileSystem` writes the content of a
+  `PUT` to a hidden staging directory at the root (`.~whitetext-staging`;
+  next to the target when that is on another file system) and renames it
+  into place, so that a `MOVE` or `DELETE` of the collection during the
+  upload leaves no temporary file behind; files a stopped server left
+  there are removed after a day. `with_max_propfind_bytes` (32 MiB) bounds
+  the properties a `PROPFIND` answers with, past which it gets 507.
 - `whitetext`: with `h1`, the Tokio side of the WebDAV extensions on
   `webdav::DavClient`. `current_user_principal` reads
   `DAV:current-user-principal` (RFC 5397). With `webdav-sync`,
