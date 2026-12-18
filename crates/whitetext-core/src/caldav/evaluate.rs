@@ -75,8 +75,9 @@ impl Filter {
     /// Floating times and dates are read in the floating zone of `zones` (the
     /// `CALDAV:timezone` of the request, or else the `CALDAV:calendar-timezone`
     /// of the collection; in UTC without one), and `TZID`s in its zones, which
-    /// should hold the `VTIMEZONE`s of the calendar object
-    /// ([`Timezones::from_calendar`](crate::icalendar::Timezones::from_calendar)).
+    /// should hold the `VTIMEZONE`s of the calendar object, read within the
+    /// budget
+    /// ([`Timezones::from_calendar_metered`](crate::icalendar::Timezones::from_calendar_metered)).
     /// A component or property whose times cannot be read (an invalid value, an
     /// unknown `TZID`, two masters) does not pass a time range.
     ///

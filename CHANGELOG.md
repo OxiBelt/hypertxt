@@ -6,6 +6,88 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: scheduling extensions to CalDAV (RFC 6638) in the
+  `caldav_scheduling` module and the `caldav-scheduling` feature (passed on
+  by `whitetext`, enables `caldav`), without I/O: the Inbox and Outbox
+  resource types, the scheduling privileges and the
+  `calendar-auto-schedule` class as names, the principal and collection
+  properties with typed values (`CalendarUserType`,
+  `ScheduleCalendarTransp`, `ScheduleTag`), the preconditions, the
+  `Schedule-Reply`, `Schedule-Tag` and `If-Schedule-Tag-Match` fields
+  (with `check_if_schedule_tag_match`, 412 when no tag matches, and
+  `merge_attendee_changes`), the `SCHEDULE-AGENT`, `SCHEDULE-FORCE-SEND`
+  and `SCHEDULE-STATUS` parameters with `ItipStatus` codes, and
+  `classify` for scheduling object resources (charged to an
+  `EvalBudget`). `Scheduler` computes
+  implicit scheduling on the same server only (no iMIP; unknown
+  recipients get 3.7 through a caller's `Resolver`): the `REQUEST`s and
+  `CANCEL`s of an organizer's create, change or removal per attendee view
+  (overrides that list only some attendees, `EXDATE`s as instance
+  `CANCEL`s), `PARTSTAT` reset on a reschedule (§3.2.8, times compared
+  by instant, rules as written), `SEQUENCE` raised as RFC 5546 §2.1.4
+  wants and never below the stored one (a new override's not below the
+  old master's, a master that cancels overrides not below theirs),
+  `SCHEDULE-STATUS` per delivery (a client's dropped), and the revision
+  that an attendee not sent a `REQUEST` holds kept in a server-owned
+  `X-WHITETEXT-SENT-SEQUENCE` parameter (`SENT_SEQUENCE`) that their
+  replies are ordered against (none for an attendee that the change
+  sends a `REQUEST`, delivered or not, or whose last delivery failed, so
+  that their replies to times that the organizer's copy no longer has
+  are ignored; such an attendee, and every attendee while an override
+  has `RANGE=THISANDFUTURE`, gets a `REQUEST` rather than a `CANCEL` of
+  instances); an attendee's
+  `REPLY`s for `PARTSTAT` changes (with the overrides whose status
+  differs from a changed master's), added `EXDATE`s (only for instances,
+  each counted once), overrides that the client removes (the master's
+  status replied for their instance and the override stored back with
+  it and the `VTIMEZONE`s it names, within `max_components` or the
+  change refused with `max-instances`, or the instance declined without
+  a master) and removal (`Schedule-Reply: F` honoured; never refused for
+  a precondition, an object past lowered limits removed without
+  messages), with a change of `ORGANIZER` (whatever
+  its `SCHEDULE-AGENT`), new overrides of no instance, an override given
+  a `RANGE` and an `EXDATE` over one with a `RANGE` refused, and the
+  stored `SEQUENCE`, `DTSTAMP` and `RANGE` kept over the client's (so a
+  `PUT` answers with no strong `ETag`); and the
+  processing of `REQUEST`, `CANCEL` and `REPLY` messages into the owner's
+  copy, ordered by `SEQUENCE` and `DTSTAMP` (RFC 5546 §2.1.5), keeping
+  the attendee's alarms, `TRANSP` and status, raising the copy's
+  `SEQUENCE` to a `CANCEL`'s, making overrides from replies only for
+  instances of the master, and forwarding replies to the other attendees
+  without a new schedule tag (a reply's component whose times are not
+  those of the copy's instance ignored, its values read in the copy's
+  zones where they define the `TZID`; `RANGE=THISANDFUTURE` not
+  followed, so a reply at the times that such an override moved a later
+  instance to is ignored). Instances are keyed, in every copy, by
+  what names them as RFC 5545 §3.8.4.4 has it (a `DATE` by its day, a
+  floating time by its reading, one in UTC or with a `TZID` by its
+  instant, a date-time `RECURRENCE-ID` of a master that starts on a date
+  by its day, as expansions match it), whatever form each
+  `RECURRENCE-ID`, `EXDATE` or `RDATE` value is written in, so that
+  copies converge; two components naming one instance are refused, and
+  so are `RECURRENCE-ID`s not of the master's form (floating or fixed,
+  RFC 5545 §3.8.4.4) in a new scheduling object (`put`, `classify`,
+  `attendee_change_allowed`, `merge_attendee_changes`) or a message
+  (`deliver`), not in a stored one or another object, so that every
+  object accepted or changed can be expanded; each `VTIMEZONE` is read
+  on its own, one that cannot be read leaving only its `TZID`
+  unresolved, and charged the memory that its zone holds and the steps
+  that its `COUNT` rules take to expand (up to
+  `TimeZone::BUILD_STEPS`); values are
+  checked against the master by expanding its rules in a window around
+  each value, its `RDATE`s read once. `FreeBusyRequest` validates a
+  busy time `POST` to an Outbox (RFC 5546 §3.3.2), each attendee once,
+  and answers each recipient from `caldav::FreeBusy`,
+  leaving out transparent calendars, in a `ScheduleResponse` that is also
+  parsed. Objects are bounded by `Limits` (1000 attendees per component,
+  1000 components and 100 instances cancelled or declined per change by
+  default) and the work and messages by an `EvalBudget`, charged before
+  each component, override, copy, index or set of keys is made with what
+  it takes in memory (an overhead for each component, property and
+  parameter besides their text; what is held only to compare given back
+  once compared). Objects near the limits (1000 attendees, 10 000
+  `EXDATE` values, 100 instances cancelled) take up to about 2 900 000
+  steps and 20 MB, more than `EvalBudget::DEFAULT`.
 - `whitetext-core`: CardDAV (RFC 6352) in the `carddav` module and the
   `carddav` feature (passed on by `whitetext`, enables `webdav` and
   `vcard`), its protocol elements without I/O: the `CARDDAV:` names, the
@@ -51,11 +133,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
   (`EvalError::Exhausted` past it): `EvalBudget::for_report` for a report
   (`PER_OBJECT` for each calendar object, at most `REPORT_MAX`), of which
   each object takes a share capped at `EvalBudget::DEFAULT` with `take` and
-  gives back the rest with `restore`. Time ranges without an end test the
-  recurrence sets whose rules have no end, and their alarms, over
-  consecutive growing windows, each expanded once, that stop when every
-  component has a passing instance or all its instances; other sets are
-  expanded once, and the alarms of a recurrence set share one expansion.
+  gives back the rest with `restore`, and in which
+  `Timezones::from_calendar_metered` reads the zones of each object (their
+  bytes and the steps of their `COUNT` rules charged; `from_calendar` is
+  not). Time ranges without an end test the recurrence sets whose rules
+  have no end, and their alarms, over consecutive growing windows, each
+  expanded once, that stop when every component has a passing instance or
+  all its instances; other sets are expanded once, and the alarms of a
+  recurrence set share one expansion.
 - `whitetext-core`: the iCalendar data format (RFC 5545) in the `icalendar`
   module and the `icalendar` feature (passed on by `whitetext`): components
   and properties parsed from content lines (unfolding, also inside UTF-8

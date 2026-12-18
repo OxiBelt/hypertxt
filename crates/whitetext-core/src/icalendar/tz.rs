@@ -333,6 +333,21 @@ impl TimeZone {
     /// each well formed ([`Observance::from_component`]), within the
     /// limits of the [module](self). Other subcomponents are ignored.
     pub fn from_component(component: &Component) -> Result<Self, InvalidValue> {
+        Self::from_component_metered(component, Self::BUILD_STEPS, &mut 0)
+    }
+
+    /// Reads a `VTIMEZONE` as [`from_component`](Self::from_component)
+    /// does, its `RRULE`s with `COUNT` expanded within `max_steps` steps
+    /// (at most [`BUILD_STEPS`](Self::BUILD_STEPS)), and adds the steps
+    /// spent to `spent`, failed or not: more than `max_steps` spent is an
+    /// expansion that ran out of them, so that a caller with less than
+    /// [`BUILD_STEPS`](Self::BUILD_STEPS) left tells its own budget's end
+    /// from a zone refused.
+    pub(crate) fn from_component_metered(
+        component: &Component,
+        max_steps: usize,
+        spent: &mut usize,
+    ) -> Result<Self, InvalidValue> {
         if component.name != "VTIMEZONE" {
             return Err(InvalidValue);
         }
@@ -351,11 +366,17 @@ impl TimeZone {
                 observances.push(Observance::from_component(child)?);
             }
         }
-        Self::build(tzid, observances)
+        Self::build(tzid, observances, max_steps.min(Self::BUILD_STEPS), spent)
     }
 
-    /// Prepares the lookups of the observances.
-    fn build(tzid: String, observances: Vec<Observance>) -> Result<Self, InvalidValue> {
+    /// Prepares the lookups of the observances, the `COUNT` rules
+    /// expanded within `max_steps`, the steps spent added to `spent`.
+    fn build(
+        tzid: String,
+        observances: Vec<Observance>,
+        max_steps: usize,
+        spent: &mut usize,
+    ) -> Result<Self, InvalidValue> {
         let initial = observances
             .iter()
             .min_by_key(|o| o.instant(o.start))
@@ -382,19 +403,22 @@ impl TimeZone {
             }
             let mut occurrences = rule.occurrences(&o.dtstart()).with_budget(Budget {
                 max_instances: Self::MAX_LISTED_ONSETS,
-                max_steps: Self::BUILD_STEPS.saturating_sub(steps),
+                max_steps: max_steps.saturating_sub(steps),
             });
             // The first occurrence is DTSTART, listed already.
+            let mut over = false;
             for onset in occurrences.by_ref().skip(1) {
                 listed.push(at(onset));
                 if listed.len() > Self::MAX_LISTED_ONSETS {
-                    return Err(InvalidValue);
+                    over = true;
+                    break;
                 }
             }
-            if occurrences.truncated() {
+            steps = steps.saturating_add(occurrences.steps());
+            *spent = spent.saturating_add(occurrences.steps());
+            if over || occurrences.truncated() {
                 return Err(InvalidValue);
             }
-            steps = steps.saturating_add(occurrences.steps());
         }
         listed.sort_unstable();
         listed.dedup();
@@ -456,6 +480,46 @@ impl TimeZone {
     /// The observances, in order.
     pub fn observances(&self) -> &[Observance] {
         &self.observances
+    }
+
+    /// About the bytes of memory that the zone holds besides itself: its
+    /// `TZID`, its observances (their rules, onsets and names) and what
+    /// its lookups are prepared from, as callers that bound memory charge
+    /// it.
+    #[cfg_attr(not(feature = "caldav-scheduling"), allow(dead_code))]
+    pub(crate) fn memory(&self) -> usize {
+        const ALLOCATION: usize = 4 * size_of::<usize>();
+        let observances: usize = self
+            .observances
+            .iter()
+            .map(|o| {
+                let rule = o.rule.as_ref().map_or(0, |r| {
+                    9 * ALLOCATION
+                        + size_of_val(r.by_second.as_slice())
+                        + size_of_val(r.by_minute.as_slice())
+                        + size_of_val(r.by_hour.as_slice())
+                        + size_of_val(r.by_day.as_slice())
+                        + size_of_val(r.by_month_day.as_slice())
+                        + size_of_val(r.by_year_day.as_slice())
+                        + size_of_val(r.by_week_no.as_slice())
+                        + size_of_val(r.by_month.as_slice())
+                        + size_of_val(r.by_set_pos.as_slice())
+                });
+                let names: usize = o
+                    .names
+                    .iter()
+                    .map(|n| n.capacity() + size_of::<String>() + ALLOCATION)
+                    .sum();
+                rule + names + o.dates.capacity() * size_of::<LocalDateTime>() + 2 * ALLOCATION
+            })
+            .sum();
+        self.tzid.capacity()
+            + self.observances.capacity() * size_of::<Observance>()
+            + observances
+            + self.listed.capacity() * size_of::<(i64, usize)>()
+            + self.ruled.capacity() * size_of::<Ruled>()
+            + self.offsets.capacity() * size_of::<i32>()
+            + 5 * ALLOCATION
     }
 
     /// Computes the rule onsets of `year`, unless done. More than
@@ -687,6 +751,12 @@ impl Timezones {
 
     /// The zones of the `VTIMEZONE` children of `calendar`, each well
     /// formed and with a distinct `TZID` (§3.6.5).
+    ///
+    /// Each zone takes up to [`TimeZone::BUILD_STEPS`] steps to read,
+    /// not charged to any budget: a calendar of many `VTIMEZONE`s takes
+    /// that many times more. With the `caldav` feature,
+    /// `Timezones::from_calendar_metered` charges the work to an
+    /// `EvalBudget`.
     pub fn from_calendar(calendar: &Component) -> Result<Self, InvalidValue> {
         let mut zones = Self::new();
         for component in calendar.components_named("VTIMEZONE") {

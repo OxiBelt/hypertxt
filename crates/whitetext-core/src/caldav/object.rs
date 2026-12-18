@@ -46,6 +46,11 @@ pub struct ObjectInfo {
 ///    `VTIMEZONE`s ("VTIMEZONE components, which MUST be specified for
 ///    each unique TZID parameter value specified in the iCalendar
 ///    object"). Overridden instances without their master are allowed.
+///    Implicit scheduling (`caldav_scheduling`) refuses more: two
+///    `RECURRENCE-ID`s that name one instance in different forms, and
+///    one not of the form of the master's `DTSTART` (date, floating or
+///    UTC and `TZID`, RFC 5545 §3.8.4.4), which an expansion may take for
+///    another override's instance and then cannot expand.
 /// 3. [`SUPPORTED_CALENDAR_COMPONENT`]: `supported` lists the type, or
 ///    `VTIMEZONE` for an object that holds only time zones (§5.2.3).
 ///
