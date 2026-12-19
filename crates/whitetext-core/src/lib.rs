@@ -64,6 +64,7 @@
 //! | `webdav-prefer` | [`webdav_prefer`] | `Prefer` in WebDAV (RFC 8144); enables `webdav` and `prefer` |
 //! | `webdav-mkcol` | [`webdav_mkcol`] | Extended `MKCOL` (RFC 5689); enables `webdav` |
 //! | `webdav-add-member` | [`webdav_add_member`] | `POST` to add collection members (RFC 5995); enables `webdav` |
+//! | `webdav-quota` | [`webdav_quota`] | Quota and size properties (RFC 4331); enables `webdav` |
 //! | `webdav-sync` | [`webdav_sync`] | Collection synchronization for WebDAV (RFC 6578); enables `webdav` |
 //! | `caldav` | [`caldav`] | Calendaring extensions to WebDAV, CalDAV (RFC 4791); enables `webdav` and `icalendar` |
 //! | `caldav-scheduling` | [`caldav_scheduling`] | Scheduling extensions to CalDAV (RFC 6638); enables `caldav` |
@@ -263,6 +264,8 @@ pub mod webdav_add_member;
 pub mod webdav_mkcol;
 #[cfg(feature = "webdav-prefer")]
 pub mod webdav_prefer;
+#[cfg(feature = "webdav-quota")]
+pub mod webdav_quota;
 #[cfg(feature = "webdav-sync")]
 pub mod webdav_sync;
 #[cfg(feature = "well-known")]

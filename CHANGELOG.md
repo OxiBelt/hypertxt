@@ -6,6 +6,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the `webdav-quota` feature (passed on by `whitetext`),
+  `webdav_quota`: the quota properties of RFC 4331 and the preconditions of
+  507 (Insufficient Storage).
 - `whitetext-core`: the `webdav-add-member` feature (passed on by
   `whitetext`), `webdav_add_member`: the `DAV:add-member` property and the
   `DAV:allow-client-defined-uri` precondition of `POST` to collections (RFC
