@@ -362,7 +362,9 @@ impl SetCookie {
             return fail(InvalidCookieKind::Domain);
         }
         if let Some(path) = &self.path
-            && (path.len() > MAX_ATTRIBUTE_VALUE || !path.iter().all(|&b| is_av_octet(b)))
+            && (path.len() > MAX_ATTRIBUTE_VALUE
+                || !path.iter().all(|&b| is_av_octet(b))
+                || trim_wsp(path).len() != path.len())
         {
             return fail(InvalidCookieKind::Path);
         }

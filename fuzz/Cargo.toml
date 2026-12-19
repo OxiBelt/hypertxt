@@ -34,6 +34,7 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "connect-tcp",
   "connect-udp",
   "content-disposition",
+  "cookie",
   "delta",
   "deprecation",
   "forwarded",
@@ -485,6 +486,20 @@ bench = false
 [[bin]]
 name = "upload_state"
 path = "fuzz_targets/upload_state.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cookie_fields"
+path = "fuzz_targets/cookie_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cookie_jar"
+path = "fuzz_targets/cookie_jar.rs"
 test = false
 doc = false
 bench = false

@@ -16,6 +16,7 @@
 
 pub mod input;
 pub mod seeds;
+mod seeds_cookie;
 mod seeds_dav;
 mod seeds_drafts;
 mod seeds_proxy;
@@ -27,6 +28,8 @@ mod capsule_stream;
 mod carddav;
 mod connect_ip_packets;
 mod connect_tcp_stream;
+mod cookie_fields;
+mod cookie_jar;
 mod core_alt_svc;
 mod core_auth;
 mod core_cache;
@@ -80,6 +83,8 @@ pub use capsule_stream::capsule_stream;
 pub use carddav::carddav;
 pub use connect_ip_packets::connect_ip_packets;
 pub use connect_tcp_stream::connect_tcp_stream;
+pub use cookie_fields::cookie_fields;
+pub use cookie_jar::cookie_jar;
 pub use core_alt_svc::core_alt_svc;
 pub use core_auth::core_auth;
 pub use core_cache::core_cache;

@@ -148,7 +148,8 @@ pub enum InvalidCookieKind {
     MaxAge,
     /// `Domain` is not a host name.
     Domain,
-    /// `Path` holds a control character or `;`, or is over 1024 bytes.
+    /// `Path` holds a control character or `;`, has surrounding
+    /// whitespace (which user agents would drop), or is over 1024 bytes.
     Path,
     /// An extension attribute is empty, holds a control character or
     /// `;`, has surrounding whitespace, or has the name of a known

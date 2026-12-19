@@ -386,3 +386,11 @@ sources = ["crates/whitetext-core/src/pre_denied/**", "crates/whitetext-core/src
 [targets.upload_state]
 topic = "drafts"
 sources = ["crates/whitetext-core/src/resumable_upload/**", "crates/whitetext-core/src/sf/**", "crates/whitetext-core/src/syntax.rs", "crates/whitetext-core/src/problem_details.rs"]
+
+[targets.cookie_fields]
+topic = "cookie"
+sources = ["crates/whitetext-core/src/cookie/set_cookie.rs", "crates/whitetext-core/src/cookie/date.rs", "crates/whitetext-core/src/cookie/cookie_field.rs", "crates/whitetext-core/src/cookie/mod.rs", "crates/whitetext-core/src/date.rs", "crates/whitetext-core/src/token.rs"]
+
+[targets.cookie_jar]
+topic = "cookie"
+sources = ["crates/whitetext-core/src/cookie/**", "crates/whitetext-core/src/date.rs"]
