@@ -164,7 +164,8 @@
 //! `webdav-mkcol`; `POST` of new members with `webdav-add-member`; and
 //! quotas with `webdav-quota`; ordering types, `ORDERPATCH` and
 //! positioned `MKCOL`, `COPY` and `MOVE` with `webdav-ordering`; and
-//! redirect references with `webdav-redirectref`.
+//! redirect references with `webdav-redirectref`; and `SEARCH` with
+//! `webdav-search`.
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography

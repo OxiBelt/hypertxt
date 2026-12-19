@@ -6,6 +6,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`webdav-search`, with `h1`): `DavClient::search_grammars`
+  (`DASL`), `supported_query_grammars`, `search`, `basic_search` and
+  `query_schema` (RFC 5323).
 - `whitetext` (`webdav-redirectref`, with `h1`): `DavClient::mkredirectref`,
   `update_redirectref`, `redirect_target` and `apply_to_redirect_refs`,
   a client whose requests apply to redirect references themselves (RFC
