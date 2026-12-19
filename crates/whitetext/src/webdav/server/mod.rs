@@ -17,6 +17,8 @@ mod files;
 mod implicit;
 mod live;
 mod locks;
+#[cfg(feature = "webdav-mkcol")]
+mod mkcol;
 #[cfg(any(feature = "caldav", feature = "carddav"))]
 mod objects;
 #[cfg(feature = "caldav-scheduling")]
@@ -148,6 +150,12 @@ const ALLOW: &str = "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIN
 /// `return=representation` answers a `PUT` of a file outside calendars
 /// and address books with the stored file; `Preference-Applied` names
 /// what it applied.
+///
+/// With the `webdav-mkcol` feature `MKCOL` takes a `DAV:mkcol` body (RFC
+/// 5689) and sets its dead properties on the new collection, all or none;
+/// without calendars or address books served it creates plain
+/// collections only, so another resource type is refused with 403
+/// (Forbidden) and `DAV:valid-resourcetype`.
 ///
 /// # Extensions
 ///

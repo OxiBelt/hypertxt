@@ -378,7 +378,7 @@ impl Inner {
         if self.address_books() {
             value.push_str(", addressbook");
         }
-        if self.calendars() || self.address_books() {
+        if cfg!(feature = "webdav-mkcol") || self.calendars() || self.address_books() {
             value.push_str(", extended-mkcol");
         }
         if self.schedules() {

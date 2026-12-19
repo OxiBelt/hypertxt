@@ -6,6 +6,9 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`webdav-mkcol`): `webdav::FileSystem` supports extended
+  `MKCOL` (RFC 5689), setting dead properties on the new collection all or
+  none, and lists `extended-mkcol` in its `DAV` field.
 - `whitetext` (`webdav-prefer`): `webdav::FileSystem` applies the
   preferences of RFC 8144: `return=minimal` for `PROPFIND`, `REPORT` and
   `PROPPATCH`, `depth-noroot` at `Depth: 1` and `return=representation`

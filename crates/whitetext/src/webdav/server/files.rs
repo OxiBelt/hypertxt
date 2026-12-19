@@ -479,15 +479,29 @@ impl Inner {
             return self.make_collection(&exchange.path).await;
         }
         self.check_mkcol(&exchange).await?;
-        let body = exchange
-            .take_body()
-            .collect_limited(0)
-            .await
-            .map_err(|_| status(StatusCode::UNSUPPORTED_MEDIA_TYPE))?;
-        if !body.is_empty() {
-            return Err(status(StatusCode::UNSUPPORTED_MEDIA_TYPE));
+        #[cfg(feature = "webdav-mkcol")]
+        {
+            let body = exchange.take_body();
+            let request = self.plain_mkcol_request(&exchange.head, body).await?;
+            let made = self.make_collection(&exchange.path).await?;
+            match request {
+                Some(request) => self.set_mkcol_properties(&exchange.path, request).await,
+                None => Ok(made),
+            }
         }
-        self.make_collection(&exchange.path).await
+        // RFC 4918 defines no request body for MKCOL (§9.3.1).
+        #[cfg(not(feature = "webdav-mkcol"))]
+        {
+            let body = exchange
+                .take_body()
+                .collect_limited(0)
+                .await
+                .map_err(|_| status(StatusCode::UNSUPPORTED_MEDIA_TYPE))?;
+            if !body.is_empty() {
+                return Err(status(StatusCode::UNSUPPORTED_MEDIA_TYPE));
+            }
+            self.make_collection(&exchange.path).await
+        }
     }
 
     /// Checks a `MKCOL`: nothing at its path, the parent a collection,

@@ -106,10 +106,9 @@ fn status_of(error: DavError) -> u16 {
 #[tokio::test]
 async fn files_and_collections() {
     let fx = start().await;
-    assert_eq!(
-        fx.dav.options(&fx.url("/")).await.unwrap(),
-        [ComplianceClass::ONE, ComplianceClass::TWO]
-    );
+    // The classes of RFC 4918 first; extensions may add theirs.
+    let classes = fx.dav.options(&fx.url("/")).await.unwrap();
+    assert_eq!(classes[..2], [ComplianceClass::ONE, ComplianceClass::TWO]);
     fx.dav.mkcol(&fx.url("/docs/"), None).await.unwrap();
     assert_eq!(fx.put("/docs/a.txt", b"hello").await, StatusCode::CREATED);
     assert_eq!(

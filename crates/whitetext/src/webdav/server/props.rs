@@ -242,27 +242,7 @@ impl Inner {
                 }
             }
         };
-        let mut propstats = Vec::new();
-        if failed.is_empty() {
-            let all = names.iter().map(|n| Element::new(n.clone())).collect();
-            propstats.push(PropStat::new(all, StatusCode::OK));
-        } else {
-            let mut stat = PropStat::new(
-                failed.iter().map(|n| Element::new((*n).clone())).collect(),
-                code,
-            );
-            stat.error = conditions;
-            propstats.push(stat);
-            // The others fail because these did (§9.2.1, 424).
-            let others: Vec<Element> = names
-                .iter()
-                .filter(|n| !failed.contains(n))
-                .map(|n| Element::new(n.clone()))
-                .collect();
-            if !others.is_empty() {
-                propstats.push(PropStat::new(others, StatusCode::FAILED_DEPENDENCY));
-            }
-        }
+        let propstats = outcome(&names, &failed, code, conditions);
         let answer = MultiStatus {
             responses: vec![DavResponse::propstat(path.href(collection), propstats)],
             description: None,
@@ -344,6 +324,37 @@ impl Inner {
         self.record_changed(path);
         Ok(Ok(()))
     }
+}
+
+/// The propstats of a change of the properties `names`, all or none: all
+/// with 200 (OK) if nothing `failed`, else `failed` with `code` and
+/// `conditions` and the others with 424 (Failed Dependency), since they
+/// fail because these did (RFC 4918 §9.2.1).
+pub(super) fn outcome(
+    names: &[Name],
+    failed: &[&Name],
+    code: StatusCode,
+    conditions: Vec<Condition>,
+) -> Vec<PropStat> {
+    if failed.is_empty() {
+        let all = names.iter().map(|n| Element::new(n.clone())).collect();
+        return vec![PropStat::new(all, StatusCode::OK)];
+    }
+    let mut stat = PropStat::new(
+        failed.iter().map(|n| Element::new((*n).clone())).collect(),
+        code,
+    );
+    stat.error = conditions;
+    let mut propstats = vec![stat];
+    let others: Vec<Element> = names
+        .iter()
+        .filter(|n| !failed.contains(n))
+        .map(|n| Element::new(n.clone()))
+        .collect();
+    if !others.is_empty() {
+        propstats.push(PropStat::new(others, StatusCode::FAILED_DEPENDENCY));
+    }
+    propstats
 }
 
 /// A 207 (Multi-Status) response with `answer`.
