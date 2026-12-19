@@ -9,9 +9,11 @@ use crate::token::is_token;
 /// A request method (RFC 9110 §9).
 ///
 /// The methods of RFC 9110, `PATCH` (RFC 5789), the WebDAV methods
-/// (RFC 4918), the WebDAV binding methods (RFC 5842), `MKCALENDAR`
-/// (RFC 4791) and `QUERY` (RFC 10008) have constants; any other method
-/// is an extension method, a case-sensitive token.
+/// (RFC 4918) and those of its extensions (versioning, RFC 3253; access
+/// control, RFC 3744; ordered collections, RFC 3648; redirect
+/// references, RFC 4437; `SEARCH`, RFC 5323; bindings, RFC 5842),
+/// `MKCALENDAR` (RFC 4791) and `QUERY` (RFC 10008) have constants; any
+/// other method is an extension method, a case-sensitive token.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Method(Repr);
 
@@ -38,6 +40,22 @@ enum Repr {
     Rebind,
     Mkcalendar,
     Query,
+    VersionControl,
+    Report,
+    Checkout,
+    Checkin,
+    Uncheckout,
+    Mkworkspace,
+    Update,
+    Label,
+    Merge,
+    Mkactivity,
+    BaselineControl,
+    Acl,
+    Orderpatch,
+    Search,
+    Mkredirectref,
+    Updateredirectref,
     Extension(Box<str>),
 }
 
@@ -85,6 +103,38 @@ impl Method {
     /// `QUERY` (RFC 10008): safe and idempotent, with content that
     /// describes the query.
     pub const QUERY: Self = Self(Repr::Query);
+    /// `VERSION-CONTROL` (RFC 3253 §3.5).
+    pub const VERSION_CONTROL: Self = Self(Repr::VersionControl);
+    /// `REPORT` (RFC 3253 §3.6).
+    pub const REPORT: Self = Self(Repr::Report);
+    /// `CHECKOUT` (RFC 3253 §4.3).
+    pub const CHECKOUT: Self = Self(Repr::Checkout);
+    /// `CHECKIN` (RFC 3253 §4.4).
+    pub const CHECKIN: Self = Self(Repr::Checkin);
+    /// `UNCHECKOUT` (RFC 3253 §4.5).
+    pub const UNCHECKOUT: Self = Self(Repr::Uncheckout);
+    /// `MKWORKSPACE` (RFC 3253 §6.3).
+    pub const MKWORKSPACE: Self = Self(Repr::Mkworkspace);
+    /// `UPDATE` (RFC 3253 §7.1).
+    pub const UPDATE: Self = Self(Repr::Update);
+    /// `LABEL` (RFC 3253 §8.2).
+    pub const LABEL: Self = Self(Repr::Label);
+    /// `MERGE` (RFC 3253 §11.2).
+    pub const MERGE: Self = Self(Repr::Merge);
+    /// `MKACTIVITY` (RFC 3253 §13.5).
+    pub const MKACTIVITY: Self = Self(Repr::Mkactivity);
+    /// `BASELINE-CONTROL` (RFC 3253 §12.6).
+    pub const BASELINE_CONTROL: Self = Self(Repr::BaselineControl);
+    /// `ACL` (RFC 3744 §8.1).
+    pub const ACL: Self = Self(Repr::Acl);
+    /// `ORDERPATCH` (RFC 3648 §7).
+    pub const ORDERPATCH: Self = Self(Repr::Orderpatch);
+    /// `SEARCH` (RFC 5323 §2).
+    pub const SEARCH: Self = Self(Repr::Search);
+    /// `MKREDIRECTREF` (RFC 4437 §6).
+    pub const MKREDIRECTREF: Self = Self(Repr::Mkredirectref);
+    /// `UPDATEREDIRECTREF` (RFC 4437 §7).
+    pub const UPDATEREDIRECTREF: Self = Self(Repr::Updateredirectref);
 
     /// Parses a method from its bytes, which must be a token (RFC 9110
     /// §5.6.2). Method names are case-sensitive: `get` is an extension
@@ -112,6 +162,22 @@ impl Method {
             b"REBIND" => Repr::Rebind,
             b"MKCALENDAR" => Repr::Mkcalendar,
             b"QUERY" => Repr::Query,
+            b"VERSION-CONTROL" => Repr::VersionControl,
+            b"REPORT" => Repr::Report,
+            b"CHECKOUT" => Repr::Checkout,
+            b"CHECKIN" => Repr::Checkin,
+            b"UNCHECKOUT" => Repr::Uncheckout,
+            b"MKWORKSPACE" => Repr::Mkworkspace,
+            b"UPDATE" => Repr::Update,
+            b"LABEL" => Repr::Label,
+            b"MERGE" => Repr::Merge,
+            b"MKACTIVITY" => Repr::Mkactivity,
+            b"BASELINE-CONTROL" => Repr::BaselineControl,
+            b"ACL" => Repr::Acl,
+            b"ORDERPATCH" => Repr::Orderpatch,
+            b"SEARCH" => Repr::Search,
+            b"MKREDIRECTREF" => Repr::Mkredirectref,
+            b"UPDATEREDIRECTREF" => Repr::Updateredirectref,
             _ if is_token(bytes) => {
                 // A token is ASCII, so it is valid UTF-8.
                 let name = core::str::from_utf8(bytes).map_err(|_| InvalidMethod)?;
@@ -146,17 +212,41 @@ impl Method {
             Repr::Rebind => "REBIND",
             Repr::Mkcalendar => "MKCALENDAR",
             Repr::Query => "QUERY",
+            Repr::VersionControl => "VERSION-CONTROL",
+            Repr::Report => "REPORT",
+            Repr::Checkout => "CHECKOUT",
+            Repr::Checkin => "CHECKIN",
+            Repr::Uncheckout => "UNCHECKOUT",
+            Repr::Mkworkspace => "MKWORKSPACE",
+            Repr::Update => "UPDATE",
+            Repr::Label => "LABEL",
+            Repr::Merge => "MERGE",
+            Repr::Mkactivity => "MKACTIVITY",
+            Repr::BaselineControl => "BASELINE-CONTROL",
+            Repr::Acl => "ACL",
+            Repr::Orderpatch => "ORDERPATCH",
+            Repr::Search => "SEARCH",
+            Repr::Mkredirectref => "MKREDIRECTREF",
+            Repr::Updateredirectref => "UPDATEREDIRECTREF",
             Repr::Extension(name) => name,
         }
     }
 
     /// Whether the method is safe (RFC 9110 §9.2.1), as the IANA HTTP
-    /// Method Registry records it: of the WebDAV methods only `PROPFIND`
-    /// is. Extension methods are not known to be safe.
+    /// Method Registry records it: of the WebDAV methods only `PROPFIND`,
+    /// `REPORT` and `SEARCH` are. Extension methods are not known to be
+    /// safe.
     pub fn is_safe(&self) -> bool {
         matches!(
             self.0,
-            Repr::Get | Repr::Head | Repr::Options | Repr::Trace | Repr::Propfind | Repr::Query
+            Repr::Get
+                | Repr::Head
+                | Repr::Options
+                | Repr::Trace
+                | Repr::Propfind
+                | Repr::Query
+                | Repr::Report
+                | Repr::Search
         )
     }
 
@@ -178,6 +268,20 @@ impl Method {
                     | Repr::Bind
                     | Repr::Unbind
                     | Repr::Rebind
+                    | Repr::VersionControl
+                    | Repr::Checkout
+                    | Repr::Checkin
+                    | Repr::Uncheckout
+                    | Repr::Mkworkspace
+                    | Repr::Update
+                    | Repr::Label
+                    | Repr::Merge
+                    | Repr::Mkactivity
+                    | Repr::BaselineControl
+                    | Repr::Acl
+                    | Repr::Orderpatch
+                    | Repr::Mkredirectref
+                    | Repr::Updateredirectref
                     | Repr::Mkcalendar
             )
     }
@@ -267,6 +371,22 @@ mod tests {
             Method::REBIND,
             Method::MKCALENDAR,
             Method::QUERY,
+            Method::VERSION_CONTROL,
+            Method::REPORT,
+            Method::CHECKOUT,
+            Method::CHECKIN,
+            Method::UNCHECKOUT,
+            Method::MKWORKSPACE,
+            Method::UPDATE,
+            Method::LABEL,
+            Method::MERGE,
+            Method::MKACTIVITY,
+            Method::BASELINE_CONTROL,
+            Method::ACL,
+            Method::ORDERPATCH,
+            Method::SEARCH,
+            Method::MKREDIRECTREF,
+            Method::UPDATEREDIRECTREF,
         ] {
             assert_eq!(Method::from_bytes(method.as_str().as_bytes()), Ok(method));
         }
@@ -306,8 +426,25 @@ mod tests {
             Method::BIND,
             Method::UNBIND,
             Method::REBIND,
+            Method::VERSION_CONTROL,
+            Method::CHECKOUT,
+            Method::CHECKIN,
+            Method::UNCHECKOUT,
+            Method::MKWORKSPACE,
+            Method::UPDATE,
+            Method::LABEL,
+            Method::MERGE,
+            Method::MKACTIVITY,
+            Method::BASELINE_CONTROL,
+            Method::ACL,
+            Method::ORDERPATCH,
+            Method::MKREDIRECTREF,
+            Method::UPDATEREDIRECTREF,
         ] {
             assert!(!method.is_safe() && method.is_idempotent(), "{method}");
+        }
+        for method in [Method::REPORT, Method::SEARCH] {
+            assert!(method.is_safe() && method.is_idempotent(), "{method}");
         }
         // The IANA HTTP Method Registry: MKCALENDAR, safe no, idempotent
         // yes (RFC 4791 §5.3.1, registered by RFC 7237 §3).

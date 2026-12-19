@@ -22,11 +22,6 @@ const XML: HeaderValue = HeaderValue::from_static("application/xml; charset=\"ut
 /// The default limit on the size of a response body the client reads.
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
-/// The `REPORT` method (RFC 3253 §3.6) of the WebDAV reports, which has
-/// no constant in [`Method`] yet.
-#[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
-const REPORT: &[u8] = b"REPORT";
-
 /// Why a WebDAV request failed.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -129,9 +124,8 @@ pub struct Granted {
 /// Found) for a `DELETE` or `MOVE` that succeeded, 405 (Method Not
 /// Allowed) for a `MKCOL`, [`Transfer::Replaced`] for a `COPY` that
 /// created its destination. Applications that need to tell these apart
-/// check the resource after such an error. `REPORT`, which has no
-/// constant in [`Method`] yet, and `POST` are not sent again;
-/// `MKCALENDAR` and `PUT` are.
+/// check the resource after such an error. `POST` is not sent again;
+/// `REPORT`, `MKCALENDAR` and `PUT` are.
 ///
 /// ```no_run
 /// # async fn run() -> Result<(), whitetext::webdav::DavError> {
@@ -517,9 +511,7 @@ impl DavClient {
         if let Some(depth) = depth {
             headers.insert(HeaderName::DEPTH, HeaderValue::from_static(depth.as_str()));
         }
-        let response = self
-            .send(report_method()?, uri, headers, Some(body))
-            .await?;
+        let response = self.send(Method::REPORT, uri, headers, Some(body)).await?;
         let status = response.status();
         if status.as_u16() != 207 {
             return Err(self.error(response).await);
@@ -583,12 +575,6 @@ impl DavClient {
     pub(crate) async fn read(&self, response: Response<Body>) -> Result<Vec<u8>, DavError> {
         Ok(response.body.collect_limited(self.max_body).await?)
     }
-}
-
-/// The `REPORT` method.
-#[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
-pub(crate) fn report_method() -> Result<Method, DavError> {
-    Method::from_bytes(REPORT).map_err(|_| DavError::Invalid("method"))
 }
 
 fn if_headers(condition: Option<&IfHeader>) -> Result<HeaderMap, DavError> {

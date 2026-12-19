@@ -250,6 +250,28 @@ header_names! {
     CAPSULE_PROTOCOL = "capsule-protocol";
 }
 
+// WebDAV extensions: versioning (RFC 3253), ordered collections (RFC
+// 3648), redirect references (RFC 4437), SEARCH (RFC 5323), and the
+// `Prefer` field (RFC 7240) that RFC 8144 applies to WebDAV.
+header_names! {
+    /// `label` (RFC 3253 §8.3).
+    LABEL = "label";
+    /// `ordering-type` (RFC 3648 §5.1).
+    ORDERING_TYPE = "ordering-type";
+    /// `position` (RFC 3648 §6.1).
+    POSITION = "position";
+    /// `redirect-ref` (RFC 4437 §12.1).
+    REDIRECT_REF = "redirect-ref";
+    /// `apply-to-redirect-ref` (RFC 4437 §12.2).
+    APPLY_TO_REDIRECT_REF = "apply-to-redirect-ref";
+    /// `dasl` (RFC 5323 §3.2).
+    DASL = "dasl";
+    /// `prefer` (RFC 7240 §2).
+    PREFER = "prefer";
+    /// `preference-applied` (RFC 7240 §3).
+    PREFERENCE_APPLIED = "preference-applied";
+}
+
 // Resumable uploads (draft-ietf-httpbis-resumable-upload-16).
 header_names! {
     /// `upload-offset` (draft-ietf-httpbis-resumable-upload-16 §4.1.1).
