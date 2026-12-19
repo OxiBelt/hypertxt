@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the `webdav-mkcol` feature (passed on by `whitetext`),
+  `webdav_mkcol`: extended `MKCOL` (RFC 5689) request and response bodies,
+  readable and writable under another root for CalDAV's `MKCALENDAR`, the
+  `extended-mkcol` compliance class and `DAV:valid-resourcetype`. The
+  crate-private WebDAV body helpers are now shared with the extension
+  modules.
 - `whitetext-core`: the `prefer` feature (passed on by `whitetext`),
   `prefer::Prefer` and `Preference`, the `Prefer` field (RFC 7240), and
   `parse_applied` / `applied_value` for `Preference-Applied`; and the

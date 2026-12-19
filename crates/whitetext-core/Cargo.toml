@@ -90,6 +90,8 @@ webdav = []
 prefer = []
 # The `Prefer` field in WebDAV (RFC 8144): `whitetext_core::webdav_prefer`.
 webdav-prefer = ["webdav", "prefer"]
+# Extended MKCOL (RFC 5689): `whitetext_core::webdav_mkcol`.
+webdav-mkcol = ["webdav"]
 # The iCalendar data format (RFC 5545): `whitetext_core::icalendar`.
 icalendar = []
 # Collection synchronization for WebDAV (RFC 6578): `whitetext_core::webdav_sync`.
