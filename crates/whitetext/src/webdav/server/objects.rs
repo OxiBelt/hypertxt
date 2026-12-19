@@ -100,12 +100,15 @@ impl Inner {
     /// as sent, then renamed into place while no other write runs, if
     /// `If-Match` and `If-None-Match` hold, the collection is still what
     /// it was checked against (else it is checked again), no other object
-    /// of the collection has its `UID` and the locks still let it.
+    /// of the collection has its `UID` and the locks still let it. A body
+    /// longer than `allowance`, the room the quota leaves, gets 507
+    /// (Insufficient Storage).
     pub(super) async fn put_object(
         self: &Arc<Self>,
         exchange: Exchange,
         collection: Collection,
         conditions: Option<IfHeader>,
+        allowance: Option<u64>,
     ) -> Result<Response<Body>, Response<Body>> {
         let too_large =
             |kind: Kind| error(StatusCode::FORBIDDEN, &[Condition::new(kind.max_size())]);
@@ -123,6 +126,9 @@ impl Inner {
         let data = read_body(body, self.ext.max_object_size)
             .await?
             .ok_or_else(|| too_large(collection.kind))?;
+        if allowance.is_some_and(|allowance| data.len() as u64 > allowance) {
+            return Err(super::files::quota_exceeded());
+        }
         let content_type = head
             .headers
             .get(HeaderName::CONTENT_TYPE)
@@ -140,7 +146,7 @@ impl Inner {
         let _ = self.refresh_uids(&dir, collection.kind).await;
         // Written and synced before too; renamed into place under the
         // hold if the checks still pass.
-        let staged = self.stage(&path, Body::full(data.clone())).await?;
+        let staged = self.stage(&path, Body::full(data.clone()), None).await?;
         let writing = self.hold_writes().await;
         let checked = self
             .recheck_object(&path, &head.headers, collection, &data, content_type, uid)

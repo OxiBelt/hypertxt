@@ -28,6 +28,8 @@ mod path;
 mod plan;
 mod prefer;
 mod props;
+#[cfg(feature = "webdav-quota")]
+mod quota;
 mod report;
 #[cfg(feature = "caldav-scheduling")]
 mod scheduling;
@@ -320,6 +322,10 @@ const ALLOW: &str = "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIN
 /// `PROPFIND` that names `CALDAV:schedule-tag` reads its objects within
 /// [`with_max_report_input`](Self::with_max_report_input).
 ///
+/// With the `webdav-quota` feature collections report the size of the
+/// tree's files in `DAV:quota-used-bytes` (RFC 4331), and a quota set
+/// with [`FileSystem::with_quota`] limits it.
+///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
 /// use whitetext::server::Server;
@@ -345,6 +351,14 @@ struct Inner {
     max_lock_timeout: u32,
     dead: Mutex<DeadProperties>,
     locks: Mutex<LockTable>,
+    /// The most bytes the files of the tree may hold together.
+    #[cfg(feature = "webdav-quota")]
+    quota: Option<u64>,
+    #[cfg(feature = "webdav-quota")]
+    walks: quota::Walks,
+    /// How many requests that may change the tree the server answered.
+    #[cfg(feature = "webdav-quota")]
+    writes: AtomicU64,
     /// The start of the lock clock, which only moves forward.
     epoch: Instant,
     /// Whether old files of the staging directory were looked for.
@@ -375,6 +389,12 @@ impl FileSystem {
                 max_lock_timeout: 3600,
                 dead: Mutex::new(DeadProperties::new(16 * 1024 * 1024)),
                 locks: Mutex::new(LockTable::new(10_000)),
+                #[cfg(feature = "webdav-quota")]
+                quota: None,
+                #[cfg(feature = "webdav-quota")]
+                walks: quota::Walks::default(),
+                #[cfg(feature = "webdav-quota")]
+                writes: AtomicU64::new(0),
                 epoch: Instant::now(),
                 staging_swept: std::sync::atomic::AtomicBool::new(false),
                 staging_ready: std::sync::atomic::AtomicBool::new(false),
@@ -440,6 +460,28 @@ impl FileSystem {
     /// infinite one, gets this.
     pub fn with_max_lock_timeout(mut self, max: Duration) -> Self {
         self.inner_mut().max_lock_timeout = u32::try_from(max.as_secs()).unwrap_or(u32::MAX).max(1);
+        self
+    }
+
+    /// Sets a quota (RFC 4331): the most bytes the files of the tree may
+    /// hold together, none by default. A `PUT` or `COPY` that would go
+    /// beyond it gets 507 (Insufficient Storage) with
+    /// `DAV:quota-not-exceeded`, and collections report the space left in
+    /// `DAV:quota-available-bytes`.
+    ///
+    /// The usage is the size of the files under the root, so it includes
+    /// changes made outside the server. Each write counts it anew; the
+    /// properties report a count up to a second old. Counts run one at a
+    /// time. A tree of more than a million entries cannot be counted, and
+    /// writes to it get 507. Writes that run at the same time are each
+    /// checked against the usage before them, so together they can go
+    /// beyond the quota by their sizes. The objects of calendars and
+    /// address books count like other files; the deliveries of scheduling
+    /// to other principals' inboxes are not checked against it, though
+    /// their files count in the usage.
+    #[cfg(feature = "webdav-quota")]
+    pub fn with_quota(mut self, max: u64) -> Self {
+        self.inner_mut().quota = Some(max);
         self
     }
 
@@ -537,6 +579,8 @@ impl Inner {
             body,
         };
         let method = exchange.method.clone();
+        #[cfg(feature = "webdav-quota")]
+        let safe = method.is_safe();
         let result = match method {
             m if m == Method::OPTIONS => Ok(self.options()),
             m if m == Method::GET => self.get(exchange, true).await,
@@ -560,6 +604,10 @@ impl Inner {
                 Ok(response)
             }
         };
+        #[cfg(feature = "webdav-quota")]
+        if !safe {
+            self.changed();
+        }
         result.unwrap_or_else(|response| response)
     }
 

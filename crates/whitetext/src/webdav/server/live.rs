@@ -37,6 +37,11 @@ pub(super) struct Facts {
     /// calendar (RFC 6638 §9.2), which is none.
     #[cfg(feature = "caldav-scheduling")]
     pub(super) default_calendar: bool,
+    /// For a collection, the total size of the files of the tree when
+    /// the request asks for a quota property and it could be counted
+    /// (RFC 4331).
+    #[cfg(feature = "webdav-quota")]
+    pub(super) usage: Option<u64>,
 }
 
 /// The kinds of the collections a request looked up, so that the
@@ -49,6 +54,10 @@ pub(super) struct Parents {
     /// against the input limit of reports.
     #[cfg(feature = "caldav-scheduling")]
     pub(super) read: u64,
+    /// The usage of the tree, counted at most once for a request: `None`
+    /// until counted, `Some(None)` for a tree too large to count.
+    #[cfg(feature = "webdav-quota")]
+    usage: Option<Option<u64>>,
 }
 
 impl Parents {
@@ -121,6 +130,13 @@ impl Inner {
             };
             facts.parent = kind;
         }
+        #[cfg(feature = "webdav-quota")]
+        if collection && super::quota::asks_usage(request) {
+            if parents.usage.is_none() {
+                parents.usage = Some(self.usage(false).await);
+            }
+            facts.usage = parents.usage.flatten();
+        }
         let _ = (path, collection, request, parents);
         Ok(facts)
     }
@@ -153,6 +169,10 @@ impl Inner {
         self.scheduling_properties(path, facts, live, &mut types);
         #[cfg(not(any(feature = "caldav", feature = "carddav")))]
         let _ = facts;
+        #[cfg(feature = "webdav-quota")]
+        if collection {
+            self.quota_properties(facts.usage, request, live);
+        }
         if collection && self.synchronizes() {
             reports.push(Name::dav("sync-collection"));
             // Only when asked for: finding it takes a lookup in the log.
@@ -266,6 +286,10 @@ impl Inner {
             return true;
         }
         if *name == SUPPORTED_REPORT_SET {
+            return true;
+        }
+        #[cfg(feature = "webdav-quota")]
+        if super::quota::is_quota_property(name) {
             return true;
         }
         if self.synchronizes() && *name == SYNC_TOKEN {

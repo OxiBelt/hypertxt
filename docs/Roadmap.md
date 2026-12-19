@@ -194,7 +194,7 @@ idempotence of the methods).
 | Preferences | RFC 7240 and RFC 8144: `prefer`, `webdav_prefer` | Done (sans-I/O, client, server) |
 | Extended `MKCOL` | RFC 5689 | Done (sans-I/O, client, server) |
 | `POST` to collections | RFC 5995 | Done (sans-I/O, client) |
-| Quotas | RFC 4331 | Done (sans-I/O, client) |
+| Quotas | RFC 4331 | Done (sans-I/O, client, server) |
 | Ordered collections | RFC 3648 | Done (sans-I/O, client) |
 | Redirect references | RFC 4437 | Done (sans-I/O, client) |
 | `SEARCH` | RFC 5323 | Done (sans-I/O, client) |

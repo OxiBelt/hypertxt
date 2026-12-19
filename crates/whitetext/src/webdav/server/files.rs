@@ -124,6 +124,7 @@ impl Inner {
             return Err(status(StatusCode::CONTENT_TOO_LARGE));
         }
         let found = self.find(&exchange.path).await?;
+        let replaced = found.metadata().map_or(0, Metadata::len);
         let created = match found {
             Found::Collection(_) => return Err(status(StatusCode::METHOD_NOT_ALLOWED)),
             Found::Orphan => return Err(status(StatusCode::CONFLICT)),
@@ -143,9 +144,24 @@ impl Inner {
             Write::Content
         };
         self.check_locks(conditions.as_ref(), &[(&exchange.path, write)])?;
+        #[cfg(feature = "webdav-quota")]
+        let allowance = self.allowance(replaced).await?;
+        #[cfg(not(feature = "webdav-quota"))]
+        let allowance = {
+            let _ = replaced;
+            None
+        };
+        if declared
+            .zip(allowance)
+            .is_some_and(|(length, allowance)| length > allowance)
+        {
+            return Err(quota_exceeded());
+        }
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         if let Some(collection) = self.parent_collection(&exchange.path).await? {
-            return self.put_object(exchange, collection, conditions).await;
+            return self
+                .put_object(exchange, collection, conditions, allowance)
+                .await;
         }
         self.replace_file(
             &exchange.path,
@@ -153,6 +169,7 @@ impl Inner {
             conditions.as_ref(),
             write,
             Place::Plain,
+            allowance,
         )
         .await?;
         if created {
@@ -182,7 +199,9 @@ impl Inner {
 
     /// Writes `body` to a staged file and renames it over `path` if the
     /// locks still let the request make the `write` and, for a file
-    /// going into a plain collection, if it is still plain.
+    /// going into a plain collection, if it is still plain. A body
+    /// beyond `allowance`, the room a quota leaves, gets 507 (Insufficient
+    /// Storage).
     pub(super) async fn replace_file(
         &self,
         path: &DavPath,
@@ -190,15 +209,21 @@ impl Inner {
         conditions: Option<&IfHeader>,
         write: Write,
         place: Place,
+        allowance: Option<u64>,
     ) -> Result<(), Response<Body>> {
-        let staged = self.stage(path, body).await?;
+        let staged = self.stage(path, body, allowance).await?;
         self.commit(staged, path, conditions, write, place).await
     }
 
     /// Writes `body`, the new content of `path`, to a new file of the
     /// staging directory (see [`staging_file`](Self::staging_file)), up
     /// to the `PUT` limit, and syncs it, without holding other writes.
-    pub(super) async fn stage(&self, path: &DavPath, body: Body) -> Result<Staged, Response<Body>> {
+    pub(super) async fn stage(
+        &self,
+        path: &DavPath,
+        body: Body,
+        allowance: Option<u64>,
+    ) -> Result<Staged, Response<Body>> {
         let target = path.file(&self.root);
         let mut file = self.staging_file(&target).await;
         // A new file only, so that nothing planted at the name is followed.
@@ -224,7 +249,7 @@ impl Inner {
         let out = out.map_err(io_error)?;
         // Removed if the request fails or is dropped before the rename.
         let staged = Staged(Temporary(Some(file)));
-        if let Err(response) = self.write(out, body).await {
+        if let Err(response) = self.write(out, body, allowance).await {
             staged.discard().await;
             return Err(response);
         }
@@ -364,13 +389,24 @@ impl Inner {
         temporary_name(&dir.join("file"))
     }
 
-    async fn write(&self, mut out: tokio::fs::File, mut body: Body) -> Result<(), Response<Body>> {
+    /// Writes `body` to `out`: 413 (Content Too Large) beyond the largest
+    /// `PUT`, 507 (Insufficient Storage) beyond `allowance`, the room the
+    /// quota leaves.
+    async fn write(
+        &self,
+        mut out: tokio::fs::File,
+        mut body: Body,
+        allowance: Option<u64>,
+    ) -> Result<(), Response<Body>> {
         let mut written: u64 = 0;
         while let Some(data) = body.data().await {
             let data = data.map_err(|_| status(StatusCode::BAD_REQUEST))?;
             written = written.saturating_add(data.len() as u64);
             if written > self.max_put {
                 return Err(status(StatusCode::CONTENT_TOO_LARGE));
+            }
+            if allowance.is_some_and(|allowance| written > allowance) {
+                return Err(quota_exceeded());
             }
             out.write_all(&data).await.map_err(io_error)?;
         }
@@ -784,6 +820,14 @@ async fn representation(target: &Path, path: &DavPath, created: bool) -> Option<
     insert_validators(headers, &metadata);
     prefer::applied(&mut response, &[("return", Some("representation"))]);
     Some(response)
+}
+
+/// The refusal of a write beyond the quota.
+pub(super) fn quota_exceeded() -> Response<Body> {
+    #[cfg(feature = "webdav-quota")]
+    return super::quota::exceeded();
+    #[cfg(not(feature = "webdav-quota"))]
+    status(StatusCode::INSUFFICIENT_STORAGE)
 }
 
 fn header(value: String) -> HeaderValue {

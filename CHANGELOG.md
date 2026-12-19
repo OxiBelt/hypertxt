@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext` (`webdav-quota`): `webdav::FileSystem::with_quota` limits the
+  total size of the tree's files, refusing `PUT` and `COPY` beyond it with
+  507 and `DAV:quota-not-exceeded`, and collections report
+  `DAV:quota-used-bytes` and `DAV:quota-available-bytes` (RFC 4331).
 - `whitetext` (`webdav-mkcol`): `webdav::FileSystem` supports extended
   `MKCOL` (RFC 5689), setting dead properties on the new collection all or
   none, and lists `extended-mkcol` in its `DAV` field.
