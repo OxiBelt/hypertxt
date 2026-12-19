@@ -35,6 +35,8 @@ mod quota;
 mod report;
 #[cfg(feature = "caldav-scheduling")]
 mod scheduling;
+#[cfg(feature = "webdav-search")]
+mod search;
 #[cfg(feature = "webdav-sync")]
 mod sync;
 #[cfg(feature = "webdav-sync")]
@@ -334,6 +336,10 @@ const ALLOW: &str = "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIN
 /// (Created) with its `Location`; such collections report
 /// `DAV:add-member`, and every resource `DAV:supported-live-property-set`.
 ///
+/// With the `webdav-search` feature `SEARCH` evaluates `DAV:basicsearch`
+/// queries (RFC 5323) over the properties `DAV:allprop` reports of the
+/// resources in their scopes, reading at most 100 000 resources.
+///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
 /// use whitetext::server::Server;
@@ -605,6 +611,8 @@ impl Inner {
             m if m == Method::POST => self.add_member(exchange).await,
             #[cfg(feature = "caldav-scheduling")]
             m if m == Method::POST && self.schedules() => self.post(exchange).await,
+            #[cfg(feature = "webdav-search")]
+            m if m == Method::SEARCH => self.clone().search(exchange).await,
             m if m == Method::PROPFIND => self.propfind(exchange).await,
             m if m == Method::PROPPATCH => self.proppatch(exchange).await,
             m if m == Method::LOCK => self.lock(exchange).await,
@@ -630,6 +638,11 @@ impl Inner {
         let mut response = status(StatusCode::OK);
         let headers = response.headers_mut();
         headers.insert(HeaderName::DAV, self.compliance());
+        #[cfg(feature = "webdav-search")]
+        headers.insert(
+            HeaderName::DASL,
+            HeaderValue::from_static("<DAV:basicsearch>"),
+        );
         headers.insert(ALLOW_FIELD, self.allow());
         response
     }

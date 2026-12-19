@@ -173,6 +173,12 @@ impl Inner {
         if collection {
             self.quota_properties(facts.usage, request, live);
         }
+        #[cfg(feature = "webdav-search")]
+        if collection {
+            use whitetext_core::webdav_search::{BASICSEARCH, SupportedQueryGrammarSet};
+            live.named
+                .push(SupportedQueryGrammarSet(vec![BASICSEARCH]).to_element());
+        }
         #[cfg(feature = "webdav-add-member")]
         if collection && self.adds_members(path, facts) {
             live.named
@@ -353,6 +359,10 @@ impl Inner {
         }
         #[cfg(feature = "webdav-add-member")]
         if super::add_member::is_add_member_property(name) {
+            return true;
+        }
+        #[cfg(feature = "webdav-search")]
+        if *name == whitetext_core::webdav_search::SUPPORTED_QUERY_GRAMMAR_SET {
             return true;
         }
         if self.synchronizes() && *name == SYNC_TOKEN {

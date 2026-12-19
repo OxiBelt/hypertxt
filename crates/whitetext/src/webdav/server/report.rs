@@ -5,19 +5,16 @@
 use std::fs::Metadata;
 use std::sync::Arc;
 
-use whitetext_core::uri::Reference;
 #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
 use whitetext_core::webdav::Response as DavResponse;
 use whitetext_core::webdav::report::{
     EXPAND_PROPERTY, ExpandProperty, PropertySource, SUPPORTED_REPORT, parse_request,
 };
 use whitetext_core::webdav::xml::{Element, Name, Node};
-use whitetext_core::webdav::{
-    Condition, Depth, MultiStatus, Outcome, PropFind, PropStat, SimpleRef,
-};
+use whitetext_core::webdav::{Condition, Depth, MultiStatus, Outcome, PropFind, PropStat};
 
 use super::live::Parents;
-use super::path::{self, DavPath};
+use super::path::{Base, DavPath};
 use super::prefer::{self, Wanted};
 use super::props::multistatus;
 use super::{Exchange, Found, Inner, error, status};
@@ -93,8 +90,8 @@ impl Target {
     /// The path a `DAV:href` of the request names on this server.
     #[cfg(any(feature = "caldav", feature = "carddav"))]
     pub(super) fn resolve(&self, href: &str) -> Option<DavPath> {
-        let reference = SimpleRef::parse(href.trim().as_bytes()).ok()?;
-        path::local(&reference, self.authority.as_deref())
+        let reference = whitetext_core::webdav::SimpleRef::parse(href.trim().as_bytes()).ok()?;
+        super::path::local(&reference, self.authority.as_deref())
     }
 
     /// Whether a multiget may name `path` (RFC 4791 §7.9, RFC 6352
@@ -474,10 +471,7 @@ struct Source<'a> {
     /// The kinds of the collections looked up so far.
     parents: Parents,
     /// The request URI, against which references resolve.
-    base: Option<Reference>,
-    /// The request's authority, or a stand-in that matches nothing a
-    /// client can name when it sent none.
-    authority: String,
+    base: Base,
     /// The size of the property values read so far, as [`size`] counts
     /// it; once past [`EXPAND_MAX_OUTPUT`], nothing more is read.
     output: usize,
@@ -490,27 +484,13 @@ impl<'a> Source<'a> {
         authority: Option<&str>,
         href: &str,
     ) -> Self {
-        let authority = authority.unwrap_or("authority.invalid").to_owned();
-        let base = Reference::parse(format!("http://{authority}{href}").as_bytes()).ok();
         Self {
             inner,
             runtime,
             parents: Parents::default(),
-            base,
-            authority,
+            base: Base::new(authority, href),
             output: 0,
         }
-    }
-
-    /// The path of a `DAV:href` of this server, resolved against the
-    /// request URI and with dot segments removed; `None` for another
-    /// server's resource or a path the server refuses.
-    fn resolve(&self, href: &str) -> Option<DavPath> {
-        let reference = Reference::parse(href.trim().as_bytes()).ok()?;
-        let target = reference.resolve(self.base.as_ref()?).ok()?.to_string();
-        let target = target.split('#').next()?;
-        let simple = SimpleRef::parse(target.as_bytes()).ok()?;
-        path::local(&simple, Some(&self.authority))
     }
 }
 
@@ -519,7 +499,7 @@ impl PropertySource for Source<'_> {
         if self.output > EXPAND_MAX_OUTPUT {
             return None;
         }
-        let path = self.resolve(href)?;
+        let path = self.base.resolve(href)?;
         let metadata = self.inner.metadata_blocking(&path)?;
         let request = PropFind::Prop(names.to_vec());
         let described = self.runtime.block_on(self.inner.describe(

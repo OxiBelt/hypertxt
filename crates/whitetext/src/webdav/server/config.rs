@@ -396,6 +396,9 @@ impl Inner {
         if cfg!(feature = "webdav-add-member") || self.schedules() {
             value.push_str(", POST");
         }
+        if cfg!(feature = "webdav-search") {
+            value.push_str(", SEARCH");
+        }
         HeaderValue::from_vec(value.into_bytes()).unwrap_or(HeaderValue::from_static(ALLOW))
     }
 
