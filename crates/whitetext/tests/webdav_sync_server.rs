@@ -336,12 +336,13 @@ async fn report_rules_and_state_tokens() {
         .await;
     assert_eq!(answer.status.as_u16(), 412);
 
-    // Without synchronization the server has no reports.
+    // Without synchronization the server has no sync-collection report,
+    // only expand-property (RFC 3253 §3.8).
     let plain = start(|fs| fs).await;
     plain.mkcol("/c/").await;
     let answer = plain
         .send("REPORT", "/c/", &[], body(level).as_bytes())
         .await;
-    assert_eq!(answer.status.as_u16(), 405);
-    assert!(!answer.field("allow").unwrap().contains("REPORT"));
+    assert_eq!(answer.status.as_u16(), 403);
+    assert_eq!(answer.conditions(), [Name::dav("supported-report")]);
 }

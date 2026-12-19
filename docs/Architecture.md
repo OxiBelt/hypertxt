@@ -770,6 +770,13 @@ and share the client's request and response handling:
 | `webdav-versioning` | `labeled` (a client whose `PROPFIND`, `COPY`, `CHECKOUT` and `LABEL` requests carry the `Label` field; other methods are refused), `version_control`, `checkout` (the working resource from `Location`, or none in place), `checkin` (the new version from `Location`), `uncheckout`, `update`, `label`, `version_tree`, `locate_by_history`, `versioning_options` (`DAV:options` body); the advanced packages: `mkworkspace`, `mkactivity`, `merge`, `baseline_control`, `merge_preview`, `compare_baseline`, `latest_activity_version` |
 | `webdav-search` | `search_grammars` (`DASL`), `supported_query_grammars`, `search` (any grammar element), `basic_search`, `query_schema` |
 
+The server side is `webdav::FileSystem` in `whitetext`, whose support for
+an extension sits in a module of its own behind the extension's feature:
+
+| Feature | `FileSystem` support |
+|---|---|
+| `webdav` | `REPORT` with `DAV:expand-property` at `Depth` 0 or 1 (other reports 403 with `DAV:supported-report`, `Depth: infinity` 403): `DAV:href`s in property values, dead ones included, resolved against the request URI and expanded when they name the server's own resources, off the runtime's threads, within a budget of 100 000 property reads and 16 MiB of copied property values per request (507 beyond it); `DAV:supported-report-set` on every resource, reported when named or by `DAV:propname` and left out of `DAV:allprop` (RFC 3253 §3.1) |
+
 ## Caching extensions
 
 Extensions of HTTP caching (RFC 9111) extend the `cache` module of

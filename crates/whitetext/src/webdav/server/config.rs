@@ -368,11 +368,6 @@ impl Inner {
         false
     }
 
-    /// Whether the server answers `REPORT`.
-    pub(super) fn reports(&self) -> bool {
-        self.synchronizes() || self.calendars() || self.address_books()
-    }
-
     /// The `DAV` field of `OPTIONS` (RFC 4918 §10.1, RFC 4791 §5.1, RFC
     /// 6352 §6.1, RFC 5689 §3).
     pub(super) fn compliance(&self) -> HeaderValue {
@@ -397,9 +392,6 @@ impl Inner {
         let mut value = String::from(ALLOW);
         if self.calendars() {
             value.push_str(", MKCALENDAR");
-        }
-        if self.reports() {
-            value.push_str(", REPORT");
         }
         if self.schedules() {
             value.push_str(", POST");

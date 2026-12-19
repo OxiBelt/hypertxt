@@ -25,7 +25,6 @@ mod path;
 #[cfg(feature = "caldav-scheduling")]
 mod plan;
 mod props;
-#[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
 mod report;
 #[cfg(feature = "caldav-scheduling")]
 mod scheduling;
@@ -64,8 +63,8 @@ const LAST_MODIFIED: HeaderName = HeaderName::from_static("last-modified");
 const CONTENT_RANGE: HeaderName = HeaderName::from_static("content-range");
 
 /// The methods the server answers without extensions, for `Allow`.
-const ALLOW: &str =
-    "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK";
+const ALLOW: &str = "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, \
+                     UNLOCK, REPORT";
 
 /// A WebDAV server of a directory tree (RFC 4918 classes 1 and 2): a
 /// [`Service`] that maps request paths to files under a root directory.
@@ -131,6 +130,14 @@ const ALLOW: &str =
 /// A `MOVE` across file systems that fails for some members answers 207
 /// and leaves the source and a partial copy, which replaced the
 /// destination (RFC 4918 §9.9.4).
+///
+/// `REPORT` answers the expand-property report (RFC 3253 §3.8) at depth 0
+/// or 1, and every resource lists it in `DAV:supported-report-set`. The
+/// `DAV:href`s in property values that the report expands are resolved
+/// against the request URI; those of other servers, and paths the server
+/// refuses, are reported as not found, and an expansion that would read
+/// more than 100 000 properties, or copy more than 16 MiB of property
+/// values, in all gets 507 (Insufficient Storage).
 ///
 /// # Extensions
 ///
@@ -212,7 +219,7 @@ const ALLOW: &str =
 /// and deletes the messages of an Inbox. Access control is not
 /// served: no `DAV:acl`, privileges or `DAV:current-user-privilege-set`,
 /// and the scheduling privileges (RFC 6638 §6) are granted to all; an
-/// Inbox and Outbox answer no report.
+/// Inbox and Outbox answer no report but expand-property.
 ///
 /// Implicit scheduling (RFC 6638 §3.2) runs on the `PUT`, `DELETE`,
 /// `COPY` and `MOVE` of the objects of the calendars of a calendar user,
@@ -521,8 +528,7 @@ impl Inner {
             m if m == Method::MKCOL => self.mkcol(exchange).await,
             #[cfg(feature = "caldav")]
             m if m == Method::MKCALENDAR && self.calendars() => self.mkcalendar(exchange).await,
-            #[cfg(any(feature = "webdav-sync", feature = "caldav", feature = "carddav"))]
-            m if m == Method::REPORT && self.reports() => self.report(exchange).await,
+            m if m == Method::REPORT => self.clone().report(exchange).await,
             m if m == Method::COPY || m == Method::MOVE => self.transfer(exchange).await,
             #[cfg(feature = "caldav-scheduling")]
             m if m == Method::POST && self.schedules() => self.post(exchange).await,

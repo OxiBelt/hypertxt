@@ -115,8 +115,9 @@ async fn options_and_properties() {
         property(&answer, &property::DISPLAYNAME).unwrap().text(),
         "Work"
     );
+    // The three reports of CalDAV and expand-property.
     let reports = property(&answer, &Name::dav("supported-report-set")).unwrap();
-    assert_eq!(reports.elements().count(), 3);
+    assert_eq!(reports.elements().count(), 4);
     let size = property(&answer, &whitetext::caldav::property::MAX_RESOURCE_SIZE).unwrap();
     assert_eq!(size.text(), "1048576");
     // A plain collection is no calendar.
@@ -872,6 +873,7 @@ async fn calendars_synchronize() {
         )
         .await
         .unwrap();
+    // The three reports of CalDAV, sync-collection and expand-property.
     let reports = property(&answer, &Name::dav("supported-report-set")).unwrap();
-    assert_eq!(reports.elements().count(), 4);
+    assert_eq!(reports.elements().count(), 5);
 }

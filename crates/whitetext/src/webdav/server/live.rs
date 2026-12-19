@@ -3,6 +3,7 @@
 //! `DAV:sync-token` (RFC 6578 §4) and those of the principal (RFC 5397,
 //! RFC 3744, RFC 4791 §6.2.1, RFC 6352 §7.1.1).
 
+use whitetext_core::webdav::report::{EXPAND_PROPERTY, SUPPORTED_REPORT_SET, SupportedReportSet};
 use whitetext_core::webdav::xml::{Element, Name, Node};
 use whitetext_core::webdav::{PropFind, property};
 
@@ -14,8 +15,6 @@ use crate::Response;
 const CURRENT_USER_PRINCIPAL: Name = Name::dav("current-user-principal");
 /// `DAV:principal-URL` (RFC 3744 §4.2).
 const PRINCIPAL_URL: Name = Name::dav("principal-URL");
-/// `DAV:supported-report-set` (RFC 3253 §3.1.5).
-const SUPPORTED_REPORT_SET: Name = Name::dav("supported-report-set");
 /// `DAV:sync-token` (RFC 6578 §4).
 const SYNC_TOKEN: Name = Name::dav("sync-token");
 
@@ -136,7 +135,9 @@ impl Inner {
         live: &mut Live,
     ) {
         let mut types = Vec::new();
-        let mut reports = Vec::new();
+        // Every resource answers the expand-property report (RFC 3253
+        // §3.8).
+        let mut reports = vec![EXPAND_PROPERTY];
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         if let Some(typed) = &facts.collection {
             types.push(typed.kind.resource_type());
@@ -161,15 +162,7 @@ impl Inner {
                 live.named.push(Element::new(SYNC_TOKEN).with_text(token));
             }
         }
-        if !reports.is_empty() {
-            let mut set = Element::new(SUPPORTED_REPORT_SET);
-            for report in reports {
-                let report = Element::new(Name::dav("supported-report"))
-                    .with_child(Element::new(Name::dav("report")).with_child(Element::new(report)));
-                set.children.push(Node::Element(report));
-            }
-            live.named.push(set);
-        }
+        live.named.push(SupportedReportSet(reports).to_element());
         if let Some(principal) = &self.ext.principal {
             let href = principal.href(true);
             live.named
@@ -272,7 +265,7 @@ impl Inner {
         {
             return true;
         }
-        if self.reports() && *name == SUPPORTED_REPORT_SET {
+        if *name == SUPPORTED_REPORT_SET {
             return true;
         }
         if self.synchronizes() && *name == SYNC_TOKEN {

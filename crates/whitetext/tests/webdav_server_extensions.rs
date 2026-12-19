@@ -1,0 +1,346 @@
+//! The WebDAV extensions of the file system server, driven by the WebDAV
+//! client.
+
+#![cfg(all(feature = "h1", feature = "webdav"))]
+// Test helpers outside `#[test]` functions fail loudly too.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use whitetext::client::Client;
+use whitetext::server::Server;
+use whitetext::webdav::report::{
+    EXPAND_PROPERTY, ExpandItem, ExpandProperty, SUPPORTED_REPORT, SUPPORTED_REPORT_SET,
+};
+use whitetext::webdav::xml::{Element, Name};
+use whitetext::webdav::{
+    DavClient, DavError, Depth, FileSystem, MultiStatus, Outcome, PropFind, PropPatch, property,
+};
+use whitetext::{Body, Method, Request, RequestHead, StatusCode, Uri};
+
+/// A directory that is removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let name = format!(
+            "whitetext-webdav-ext-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Fixture {
+    dav: DavClient,
+    client: Client,
+    base: String,
+    _dir: Scratch,
+}
+
+async fn start_with(configure: impl FnOnce(FileSystem) -> FileSystem) -> Fixture {
+    let dir = Scratch::new();
+    let server = Server::bind("127.0.0.1:0").await.unwrap();
+    let addr = server.local_addr().unwrap().to_string();
+    tokio::spawn(server.serve(configure(FileSystem::new(&dir.0))));
+    let client = Client::new();
+    Fixture {
+        dav: DavClient::new(client.clone()),
+        client,
+        base: format!("http://{addr}"),
+        _dir: dir,
+    }
+}
+
+async fn start() -> Fixture {
+    start_with(|fs| fs).await
+}
+
+impl Fixture {
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    async fn put(&self, path: &str, data: &[u8]) -> StatusCode {
+        let uri = Uri::from_bytes(self.url(path).as_bytes()).unwrap();
+        let request = Request::new(RequestHead::from_uri(Method::PUT, uri), Body::full(data));
+        self.client.request(request).await.unwrap().status()
+    }
+
+    /// Sets the dead property `name` of `path` to a `DAV:href` of `href`.
+    async fn link(&self, path: &str, name: &Name, href: &str) {
+        let value = Element::new(name.clone())
+            .with_child(Element::new(Name::dav("href")).with_text(href.to_owned()));
+        self.dav
+            .proppatch(&self.url(path), &[PropPatch::Set(value)], None)
+            .await
+            .unwrap();
+    }
+}
+
+fn status_of(error: DavError) -> u16 {
+    match error {
+        DavError::Status { status, .. } => status.as_u16(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The properties of the first propstat with `code` of the response for
+/// `href`.
+fn properties<'a>(answer: &'a MultiStatus, href: &str, code: u16) -> &'a [Element] {
+    let response = answer
+        .responses
+        .iter()
+        .find(|r| r.hrefs.first().is_some_and(|h| h == href))
+        .unwrap_or_else(|| panic!("no response for {href}: {answer:?}"));
+    let Outcome::PropStat(propstats) = &response.outcome else {
+        panic!("{response:?}");
+    };
+    propstats
+        .iter()
+        .find(|p| p.status.as_u16() == code)
+        .map_or(&[], |p| p.properties.as_slice())
+}
+
+/// The text of the first descendant of `element` named `name`.
+fn find_text(element: &Element, name: &Name) -> Option<String> {
+    if element.name == *name {
+        return Some(element.text());
+    }
+    element.elements().find_map(|e| find_text(e, name))
+}
+
+fn owner_of() -> Name {
+    Name::new("urn:x", "owner-of")
+}
+
+#[tokio::test]
+async fn reports_supported_reports_on_request() {
+    let fx = start().await;
+    assert_eq!(fx.put("/a.txt", b"a").await, StatusCode::CREATED);
+    let reports = fx.dav.supported_reports(&fx.url("/a.txt")).await.unwrap();
+    assert!(reports.contains(&EXPAND_PROPERTY));
+
+    // Left out of allprop, listed by propname, protected.
+    let all = fx
+        .dav
+        .propfind(
+            &fx.url("/a.txt"),
+            Depth::Zero,
+            &PropFind::AllProp { include: vec![] },
+        )
+        .await
+        .unwrap();
+    let found = properties(&all, "/a.txt", 200);
+    assert!(found.iter().all(|p| p.name != SUPPORTED_REPORT_SET));
+    let names = fx
+        .dav
+        .propfind(&fx.url("/a.txt"), Depth::Zero, &PropFind::PropName)
+        .await
+        .unwrap();
+    let found = properties(&names, "/a.txt", 200);
+    assert!(found.iter().any(|p| p.name == SUPPORTED_REPORT_SET));
+    let include = PropFind::AllProp {
+        include: vec![SUPPORTED_REPORT_SET],
+    };
+    let all = fx
+        .dav
+        .propfind(&fx.url("/a.txt"), Depth::Zero, &include)
+        .await
+        .unwrap();
+    assert!(
+        properties(&all, "/a.txt", 200)
+            .iter()
+            .any(|p| p.name == SUPPORTED_REPORT_SET)
+    );
+    let change = PropPatch::Set(Element::new(SUPPORTED_REPORT_SET));
+    let refused = fx
+        .dav
+        .proppatch(&fx.url("/a.txt"), &[change], None)
+        .await
+        .unwrap_err();
+    let DavError::Partial(answer) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(properties(&answer, "/a.txt", 403).len(), 1);
+}
+
+#[tokio::test]
+async fn expands_properties() {
+    let fx = start().await;
+    fx.dav.mkcol(&fx.url("/docs/"), None).await.unwrap();
+    assert_eq!(fx.put("/docs/a.txt", b"a").await, StatusCode::CREATED);
+    assert_eq!(fx.put("/docs/b.txt", b"bb").await, StatusCode::CREATED);
+    // A relative reference, one with dot segments, a cycle, another
+    // server's resource.
+    fx.link("/docs/a.txt", &owner_of(), "b.txt").await;
+    fx.link("/docs/b.txt", &owner_of(), "/x/../docs/a.txt")
+        .await;
+    fx.link("/docs/", &owner_of(), "http://elsewhere.example/docs/a.txt")
+        .await;
+
+    let request = ExpandProperty(vec![ExpandItem::expanding(
+        owner_of(),
+        vec![
+            ExpandItem::new(property::GETCONTENTLENGTH),
+            ExpandItem::expanding(
+                owner_of(),
+                vec![ExpandItem::new(property::GETCONTENTLENGTH)],
+            ),
+        ],
+    )]);
+    let answer = fx
+        .dav
+        .expand_property(&fx.url("/docs/a.txt"), None, &request)
+        .await
+        .unwrap();
+    assert_eq!(answer.responses.len(), 1);
+    let owner = &properties(&answer, "/docs/a.txt", 200)[0];
+    assert_eq!(owner.name, owner_of());
+    let nested = owner.dav_child("response").unwrap();
+    assert_eq!(find_text(nested, &Name::dav("href")).unwrap(), "b.txt");
+    assert_eq!(find_text(nested, &property::GETCONTENTLENGTH).unwrap(), "2");
+    // b.txt's owner-of names a.txt again, one level down.
+    let inner = nested
+        .elements()
+        .find_map(|e| find_inner_response(e))
+        .unwrap();
+    assert_eq!(find_text(inner, &property::GETCONTENTLENGTH).unwrap(), "1");
+
+    // Depth 1: the collection and its members; another server's resource
+    // is not found.
+    let answer = fx
+        .dav
+        .expand_property(&fx.url("/docs/"), Some(Depth::One), &request)
+        .await
+        .unwrap();
+    let hrefs: Vec<&str> = answer
+        .responses
+        .iter()
+        .map(|r| r.hrefs[0].as_str())
+        .collect();
+    assert_eq!(hrefs, ["/docs/", "/docs/a.txt", "/docs/b.txt"]);
+    let owner = &properties(&answer, "/docs/", 200)[0];
+    let nested = owner.dav_child("response").unwrap();
+    assert!(
+        find_text(nested, &Name::dav("status"))
+            .unwrap()
+            .contains("404")
+    );
+}
+
+/// The `DAV:response` nested in a property value below `element`.
+fn find_inner_response(element: &Element) -> Option<&Element> {
+    if element.name == Name::dav("response") {
+        return Some(element);
+    }
+    element.elements().find_map(find_inner_response)
+}
+
+#[tokio::test]
+async fn bounds_the_size_of_expansions() {
+    let fx = start().await;
+    assert_eq!(fx.put("/a.txt", b"a").await, StatusCode::CREATED);
+    // A value that names its resource 2000 times: each expansion copies
+    // it 2000 times.
+    let mut value = Element::new(owner_of());
+    for _ in 0..2000 {
+        value = value.with_child(Element::new(Name::dav("href")).with_text("/a.txt"));
+    }
+    fx.dav
+        .proppatch(&fx.url("/a.txt"), &[PropPatch::Set(value)], None)
+        .await
+        .unwrap();
+    let request = ExpandProperty(vec![ExpandItem::expanding(
+        owner_of(),
+        vec![ExpandItem::new(owner_of())],
+    )]);
+    let refused = fx
+        .dav
+        .expand_property(&fx.url("/a.txt"), None, &request)
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(refused), 507);
+    // One level is small enough.
+    let request = ExpandProperty(vec![ExpandItem::expanding(
+        owner_of(),
+        vec![ExpandItem::new(property::GETETAG)],
+    )]);
+    let answer = fx
+        .dav
+        .expand_property(&fx.url("/a.txt"), None, &request)
+        .await
+        .unwrap();
+    assert_eq!(answer.responses.len(), 1);
+}
+
+#[tokio::test]
+async fn refuses_other_reports_and_infinite_depth() {
+    let fx = start().await;
+    let other = Element::new(Name::dav("version-tree"));
+    let refused = fx.dav.report(&fx.url("/"), None, &other).await.unwrap_err();
+    let DavError::Status { status, conditions } = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(conditions[0].name, SUPPORTED_REPORT);
+
+    let request = ExpandProperty(vec![ExpandItem::new(property::GETETAG)]);
+    let refused = fx
+        .dav
+        .expand_property(&fx.url("/"), Some(Depth::Infinity), &request)
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(refused), 403);
+    let missing = fx
+        .dav
+        .expand_property(&fx.url("/nothing"), None, &request)
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(missing), 404);
+}
+
+/// The expansion waits on the runtime for descriptions that read files
+/// through the runtime's blocking threads (the types of collections, with
+/// CalDAV): it must not hold one of those threads while it waits, or a
+/// runtime with one blocking thread would never answer.
+#[cfg(feature = "caldav")]
+#[test]
+fn expands_with_one_blocking_thread() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let fx = start_with(|fs| fs.with_caldav()).await;
+        fx.dav.mkcol(&fx.url("/docs/"), None).await.unwrap();
+        assert_eq!(fx.put("/docs/a.txt", b"a").await, StatusCode::CREATED);
+        fx.link("/docs/", &owner_of(), "a.txt").await;
+        let request = ExpandProperty(vec![ExpandItem::expanding(
+            owner_of(),
+            vec![ExpandItem::new(property::GETCONTENTLENGTH)],
+        )]);
+        let answer = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            fx.dav
+                .expand_property(&fx.url("/docs/"), Some(Depth::One), &request),
+        )
+        .await
+        .expect("the expansion answered")
+        .unwrap();
+        assert_eq!(answer.responses.len(), 2);
+    });
+}
