@@ -8,11 +8,14 @@
 //!   at the first step that fails.
 //!
 //! The steps are the harness's (`STEPS` in `tests/e2e/extensions.py`),
-//! which runs them with curl as well. Profile `class2` runs all of them;
-//! `basic` leaves out `OPTIONS`, the properties and the locks, for
-//! servers that only have the methods that change the namespace (the
-//! WebDAV module of nginx), and accepts 204 for a new `COPY` or `MOVE`
-//! destination, as nginx answers.
+//! which runs them with curl as well. Profile `extensions` runs all of
+//! them, the WebDAV extensions the whitetext server serves too ([`ext`]);
+//! `class2` all but those; `basic` also leaves out `OPTIONS`, the
+//! properties and the locks, for servers that only have the methods that
+//! change the namespace (the WebDAV module of nginx), and accepts 204 for
+//! a new `COPY` or `MOVE` destination, as nginx answers.
+
+mod ext;
 
 use std::fmt;
 use std::time::Duration;
@@ -36,6 +39,10 @@ const CONTENT: &str = "whitetext-e2e\n";
 /// The longest response body the client reads.
 const MAX_BODY: usize = 1 << 20;
 
+/// The quota of the server: half of its tmpfs (`WHITETEXT_DAV_TMPFS` in
+/// `tests/e2e/extensions.py`).
+const QUOTA: u64 = 8 << 20;
+
 /// How long the whole sequence may take.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -44,9 +51,10 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) enum Profile {
     /// `PUT`, `GET`, `MKCOL`, `COPY`, `MOVE` and `DELETE`.
     Basic,
-    /// All steps: also `OPTIONS`, properties and locks (compliance
-    /// class 2).
+    /// Also `OPTIONS`, properties and locks (compliance class 2).
     Class2,
+    /// All steps: also the WebDAV extensions.
+    Extensions,
 }
 
 impl Profile {
@@ -54,6 +62,7 @@ impl Profile {
         match name {
             "basic" => Some(Self::Basic),
             "class2" => Some(Self::Class2),
+            "extensions" => Some(Self::Extensions),
             _ => None,
         }
     }
@@ -86,7 +95,7 @@ pub(crate) async fn server(http2: bool, port: u16, root: &str) -> std::io::Resul
         .bind(("0.0.0.0", port))
         .await?;
     eprintln!("serving {root} with WebDAV on port {port}");
-    server.serve(FileSystem::new(root)).await
+    server.serve(FileSystem::new(root).with_quota(QUOTA)).await
 }
 
 /// Runs the steps of `profile` in the collection `url`, writing the name
@@ -127,7 +136,7 @@ impl Steps {
     }
 
     async fn run(&self, out: &mut Vec<&'static str>) -> Result<(), Failure> {
-        let class2 = self.profile == Profile::Class2;
+        let class2 = self.profile != Profile::Basic;
         self.dav
             .mkcol(&self.base, None)
             .await
@@ -161,6 +170,9 @@ impl Steps {
             out.push("proppatch");
             self.get_property().await?;
             out.push("propfind-dead");
+        }
+        if self.profile == Profile::Extensions {
+            self.extensions(out).await?;
         }
         let copied = self
             .dav

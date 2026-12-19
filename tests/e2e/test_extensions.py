@@ -20,16 +20,28 @@ PEER_SRC = e2e.ROOT / "crates" / "whitetext-e2e" / "src"
 
 
 def curl_output(body: str, status: int, version: str = "1.1",
-                token: str = "", dav: str = "") -> str:
-    """What curl prints for a step with `CurlSession.arguments`."""
-    return f"{body}\n{status}\n{version}\n{token}\n{dav}"
+                token: str = "", dav: str = "", **fields: str) -> str:
+    """What curl prints for a step with `CurlSession.arguments`; `fields`
+    are the other `CURL_FIELDS`, with `_` for `-`."""
+    fields = {name.replace("_", "-"): value for name, value in fields.items()}
+    values = {"lock-token": token, "dav": dav, **fields}
+    assert set(values) <= set(extensions.CURL_FIELDS)
+    return "\n".join(
+        [body, str(status), version, *(values.get(name, "") for name in extensions.CURL_FIELDS)]
+    )
 
 
 class StepsTest(unittest.TestCase):
     def test_profiles(self) -> None:
-        names = [step.name for step in extensions.steps("class2")]
+        names = [step.name for step in extensions.steps("extensions")]
         self.assertEqual(names, [step.name for step in extensions.STEPS])
         self.assertEqual(len(names), len(set(names)))
+        class2 = [step.name for step in extensions.steps("class2")]
+        self.assertEqual(
+            class2, [step.name for step in extensions.STEPS if not step.extension]
+        )
+        self.assertIn("lock", class2)
+        self.assertNotIn("post", class2)
         basic = [step.name for step in extensions.steps("basic")]
         self.assertEqual(basic, [
             "mkcol", "put", "get", "copy", "move", "get-moved", "get-source",
@@ -44,15 +56,22 @@ class StepsTest(unittest.TestCase):
             self.assertIn(profile, extensions.PROFILES)
 
     def test_peer_runs_the_same_steps(self) -> None:
-        """`whitetext-e2e dav-client` reports the steps of `STEPS`, in order."""
+        """`whitetext-e2e dav-client` reports the steps of `STEPS`, in order.
+        Which profile runs which step the Docker runs check
+        (`check_webdav`)."""
         source = (PEER_SRC / "webdav.rs").read_text()
         run = source[source.index("async fn run("):source.index("async fn properties(")]
         locks = source[source.index("async fn locks("):source.index("async fn expect(")]
+        ext = (PEER_SRC / "webdav" / "ext.rs").read_text()
+        ext = ext[ext.index("async fn extensions("):ext.index("async fn mkcol_extended(")]
         push = r'out\.push\("([a-z-]+)"\)'
-        # `run` calls `locks` where it writes `self.locks(out)`.
-        before, after = run.split("self.locks(out)")
+        # `run` calls `extensions` and `locks` where it writes `self.extensions(out)`
+        # and `self.locks(out)`.
+        before, rest = run.split("self.extensions(out)")
+        middle, after = rest.split("self.locks(out)")
         pushed = [
-            *re.findall(push, before), *re.findall(push, locks), *re.findall(push, after)
+            *re.findall(push, before), *re.findall(push, ext), *re.findall(push, middle),
+            *re.findall(push, locks), *re.findall(push, after),
         ]
         self.assertEqual(pushed, [step.name for step in extensions.STEPS])
 
@@ -64,6 +83,11 @@ class StepsTest(unittest.TestCase):
         self.assertIn(f'NAMESPACE: &str = "{extensions.NAMESPACE}";', webdav)
         self.assertIn('CONTENT: &str = "whitetext-e2e\\n";', webdav)
         self.assertEqual(extensions.CONTENT, e2e.BODY)
+        # The quota of `dav-server` is half of its tmpfs.
+        self.assertIn("QUOTA: u64 = 8 << 20;", webdav)
+        self.assertIn(",size=16m", extensions.WHITETEXT_DAV_TMPFS)
+        ext = (PEER_SRC / "webdav" / "ext.rs").read_text()
+        self.assertIn(f'POST_SLUG: &str = "{extensions.POST_SLUG}";', ext)
 
 
 class CurlSessionTest(unittest.TestCase):
@@ -123,6 +147,35 @@ class CurlSessionTest(unittest.TestCase):
         failure = other.check(lock, 0, curl_output("", 200, token="<urn:uuid:7>"), "")
         self.assertIn("urn:uuid:7", failure)
 
+    def test_extension_checks(self) -> None:
+        session = extensions.CurlSession(self.BASE, "extensions", "1.1")
+        options = self.step("options-ext")
+        output = curl_output("", 200, dav="1, 2, extended-mkcol", dasl="<DAV:basicsearch>")
+        self.assertIsNone(session.check(options, 0, output, ""))
+        failure = session.check(options, 0, curl_output("", 200, dav="1, 2, extended-mkcol"), "")
+        self.assertIn("dasl", failure)
+        quota = self.step("propfind-quota")
+        body = ">Ext<quota-used-bytes>14<quota-available-bytes>8<"
+        self.assertIsNone(session.check(quota, 0, curl_output(body, 207), ""))
+        body = ">Ext<quota-used-bytes><quota-available-bytes>8<"
+        self.assertIn("no match", session.check(quota, 0, curl_output(body, 207), ""))
+        search = self.step("search")
+        body = "<D:response>a.txt</D:href><D:response>note.txt</D:href>".replace("</", "<")
+        self.assertIsNone(session.check(search, 0, curl_output(body, 207), ""))
+        more = body + "<D:response>ext/<"
+        self.assertIn("'ext/<' in", session.check(search, 0, curl_output(more, 207), ""))
+        more = body + "<D:response>/dav/<"
+        self.assertIn("3 responses", session.check(search, 0, curl_output(more, 207), ""))
+        minimal = self.step("proppatch-minimal")
+        self.assertIsNotNone(session.check(minimal, 0, curl_output("", 204), ""))
+        output = curl_output("", 204, preference_applied="return=minimal")
+        self.assertIsNone(session.check(minimal, 0, output, ""))
+
+    def test_fake_matches_patterns(self) -> None:
+        for step in extensions.STEPS:
+            for pattern in step.patterns:
+                self.assertRegex(MATCHES[step.name], pattern)
+
     def test_check_webdav(self) -> None:
         names = "\n".join(step.name for step in extensions.steps("basic"))
         self.assertIsNone(extensions.check_webdav("curl", "basic", 0, names, ""))
@@ -159,6 +212,10 @@ class HintsTest(unittest.TestCase):
         self.assertIn("Link", extensions.check_hints("curl", "1.1", 0, other_link, ""))
 
 
+# Body text that matches the `patterns` of a step.
+MATCHES = {"propfind-quota": "quota-used-bytes>14<quota-available-bytes>8<"}
+
+
 class FakeRun:
     """Records the containers `run_extension` would run."""
 
@@ -179,19 +236,27 @@ class FakeRun:
         self.calls.append(("curl", protocol, method, url))
         if url.endswith(extensions.HINTS_PATH):
             return 0, "", ""
-        if method == "MKCOL":
+        # A scenario starts with the `MKCOL` of its collection; `mkcol-ext`
+        # makes a member of it.
+        if method == "MKCOL" and not any(
+            step.method == method and step.member and url.endswith("/" + step.member)
+            for step in self.pending
+        ):
             self.pending = list(extensions.STEPS)
         while True:
             step = self.pending.pop(0)
             if step.method == method and url.endswith("/" + step.member):
                 break
         token = "<urn:uuid:1>" if step.name == "lock" else ""
-        # A body that passes the step's checks.
+        # A body and fields that pass the step's checks.
         body = extensions.CONTENT if step.content else "".join(
             text.replace("{token}", "urn:uuid:1") for text in step.contains
         )
+        body += MATCHES.get(step.name, "") + "<D:response>" * (step.responses or 0)
+        fields = {name.replace("-", "_"): text for name, text in step.fields}
+        fields.setdefault("dav", "1, 2")
         version = e2e.PROTOCOLS[protocol].version
-        output = curl_output(body, step.statuses[0], version, token, dav="1, 2")
+        output = curl_output(body, step.statuses[0], version, token, **fields)
         return 0, output, ""
 
     def start_whitetext_server(self, protocol: str) -> str:
@@ -242,7 +307,7 @@ class ScenarioTest(unittest.TestCase):
             ("client", image, "dav-client", "h2c", "http://server:8080/dav/whitetext-h2c/",
              "class2"),
             ("client", image, "dav-client", "h2c",
-             "http://whitetext-dav-h2c:8080/whitetext-h2c/", "class2"),
+             "http://whitetext-dav-h2c:8080/whitetext-h2c/", "extensions"),
             ("client", image, "hints", "h2c", "http://server:8080/hints"),
             ("client", image, "hints", "h2c", "http://whitetext-h2c:8080/hints"),
         ])
