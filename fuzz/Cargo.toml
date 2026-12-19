@@ -23,11 +23,15 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "auth",
   "bhttp",
   "cache",
+  "caldav",
+  "caldav-scheduling",
   "capsule",
+  "carddav",
   "cdn-loop",
   "client-hints",
   "conditional",
   "connect-ip",
+  "connect-tcp",
   "connect-udp",
   "content-disposition",
   "delta",
@@ -37,16 +41,20 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "iri",
   "link-template",
   "negotiation",
+  "no-vary-search",
   "origin",
   "patch",
+  "pre-denied",
   "problem-details",
   "proxy-status",
   "query",
   "range",
   "redirect",
+  "resumable-upload",
   "sunset",
   "tcn",
   "webdav",
+  "webdav-sync",
   "well-known",
 ] }
 whitetext-h1 = { path = "../crates/whitetext-h1" }
@@ -62,6 +70,7 @@ whitetext-security = { path = "../crates/whitetext-security", features = [
   "precis",
   "scram",
   "signatures",
+  "unencoded-digest",
 ] }
 whitetext-ws = { path = "../crates/whitetext-ws" }
 libfuzzer-sys = "0.4"
@@ -313,6 +322,41 @@ doc = false
 bench = false
 
 [[bin]]
+name = "webdav_sync"
+path = "fuzz_targets/webdav_sync.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icalendar"
+path = "fuzz_targets/icalendar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "caldav"
+path = "fuzz_targets/caldav.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "carddav"
+path = "fuzz_targets/carddav.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "caldav_scheduling"
+path = "fuzz_targets/caldav_scheduling.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "negotiation_fields"
 path = "fuzz_targets/negotiation_fields.rs"
 test = false
@@ -404,6 +448,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "connect_tcp_stream"
+path = "fuzz_targets/connect_tcp_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "masque_templates"
 path = "fuzz_targets/masque_templates.rs"
 test = false
@@ -420,6 +471,20 @@ bench = false
 [[bin]]
 name = "bhttp_message"
 path = "fuzz_targets/bhttp_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "draft_fields"
+path = "fuzz_targets/draft_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "upload_state"
+path = "fuzz_targets/upload_state.rs"
 test = false
 doc = false
 bench = false

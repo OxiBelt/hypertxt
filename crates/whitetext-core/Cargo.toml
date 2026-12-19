@@ -85,6 +85,44 @@ alt-svc = []
 # WebDAV (RFC 4918) and its binding extensions (RFC 5842):
 # `whitetext_core::webdav`.
 webdav = []
+# Preferences of a request (RFC 7240): `whitetext_core::prefer`, the
+# `Prefer` and `Preference-Applied` fields.
+prefer = []
+# The `Prefer` field in WebDAV (RFC 8144): `whitetext_core::webdav_prefer`.
+webdav-prefer = ["webdav", "prefer"]
+# Extended MKCOL (RFC 5689): `whitetext_core::webdav_mkcol`.
+webdav-mkcol = ["webdav"]
+# POST to add collection members (RFC 5995):
+# `whitetext_core::webdav_add_member`.
+webdav-add-member = ["webdav"]
+# Quota and size properties (RFC 4331): `whitetext_core::webdav_quota`.
+webdav-quota = ["webdav"]
+# Ordered collections (RFC 3648): `whitetext_core::webdav_ordering`.
+webdav-ordering = ["webdav"]
+# Redirect reference resources (RFC 4437):
+# `whitetext_core::webdav_redirectref`.
+webdav-redirectref = ["webdav"]
+# Access control (RFC 3744): `whitetext_core::webdav_acl`.
+webdav-acl = ["webdav"]
+# SEARCH (RFC 5323) with `DAV:basicsearch`: `whitetext_core::webdav_search`.
+webdav-search = ["webdav"]
+# Versioning (RFC 3253, basic packages):
+# `whitetext_core::webdav_versioning`.
+webdav-versioning = ["webdav"]
+# The iCalendar data format (RFC 5545): `whitetext_core::icalendar`.
+icalendar = []
+# Collection synchronization for WebDAV (RFC 6578): `whitetext_core::webdav_sync`.
+webdav-sync = ["webdav"]
+# Calendaring extensions to WebDAV, CalDAV (RFC 4791): `whitetext_core::caldav`.
+caldav = ["webdav", "icalendar"]
+# Scheduling extensions to CalDAV (RFC 6638), without I/O:
+# `whitetext_core::caldav_scheduling`.
+caldav-scheduling = ["caldav"]
+# The vCard data format (RFC 6350, and RFC 2426 for vCard 3.0):
+# `whitetext_core::vcard`.
+vcard = []
+# vCard extensions to WebDAV, CardDAV (RFC 6352): `whitetext_core::carddav`.
+carddav = ["webdav", "vcard"]
 # PATCH (RFC 5789): `patch`, the `Accept-Patch` field.
 patch = []
 # Early data (RFC 8470): `early_data`, the `Early-Data` field and 425.
@@ -119,8 +157,21 @@ connect-udp = ["capsule", "uri-template"]
 # of IP proxies, request scopes, the address and route capsules, and IP
 # packets in HTTP Datagrams.
 connect-ip = ["capsule", "uri-template"]
+# Template-driven TCP proxying (draft-ietf-httpbis-connect-tcp-18):
+# `whitetext_core::connect_tcp`, URI templates of TCP proxies, targets and
+# TCP payloads in the `DATA` and `FINAL_DATA` capsules.
+connect-tcp = ["capsule", "uri-template"]
 # Binary Representation of HTTP Messages (RFC 9292): `whitetext_core::bhttp`.
 bhttp = []
+# Resumable uploads (draft-ietf-httpbis-resumable-upload-16):
+# `whitetext_core::resumable_upload`, with the problem types of RFC 9457.
+resumable-upload = ["sf", "problem-details"]
+# The `No-Vary-Search` response field (draft-ietf-httpbis-no-vary-search-11):
+# `whitetext_core::no_vary_search`.
+no-vary-search = ["sf"]
+# The 419 (Purpose Declined) status code (draft-ietf-httpbis-pre-denied-01)
+# and the `Sec-Purpose` field it answers: `whitetext_core::pre_denied`.
+pre-denied = ["sf"]
 # HTTP cookies (draft-ietf-httpbis-rfc6265bis-22, which obsoletes RFC 6265,
 # itself obsoleting RFC 2965 and RFC 2109): `whitetext_core::cookie`, the
 # `Set-Cookie` and `Cookie` fields.
