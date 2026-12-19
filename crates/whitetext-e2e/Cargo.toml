@@ -54,6 +54,8 @@ whitetext = { path = "../whitetext", default-features = false, features = [
     "forwarded",
     "proxy-status",
     "well-known",
+    # The cookie scenarios (src/cookies.rs).
+    "cookie",
     # The Internet-Draft scenarios (src/drafts.rs).
     "no-vary-search",
     "pre-denied",

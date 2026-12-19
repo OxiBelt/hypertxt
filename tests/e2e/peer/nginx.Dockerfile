@@ -8,6 +8,7 @@ COPY nginx-dav.conf /etc/nginx/whitetext-e2e-dav.conf
 # The WebDAV tree; the workers run as `nginx`, the default user of the build.
 RUN mkdir -p /var/lib/whitetext-e2e/dav && chown nginx:nginx /var/lib/whitetext-e2e/dav
 COPY nginx-fields.conf /etc/nginx/whitetext-e2e-fields.conf
+COPY nginx-cookies.conf /etc/nginx/whitetext-e2e-cookies.conf
 COPY e2e.txt /usr/share/whitetext-e2e/e2e.txt
 # The authentication scenarios: `Basic` for the test user (no secret).
 COPY nginx-auth.conf /etc/nginx/whitetext-e2e-auth.conf
