@@ -152,3 +152,130 @@ async fn supported_reports_reads_the_property() {
     let set = dav.supported_reports(&format!("{base}/f")).await.unwrap();
     assert!(set.0.is_empty());
 }
+
+#[cfg(feature = "webdav-prefer")]
+mod prefer {
+    use whitetext::webdav::xml::{Element, Name};
+    use whitetext::webdav::{DavError, Depth, Outcome, PropFind, PropPatch, property};
+    use whitetext::{Method, StatusCode};
+
+    use super::start;
+
+    const ANSWER: &str = r#"<D:multistatus xmlns:D="DAV:">
+      <D:response><D:href>/c/</D:href>
+        <D:propstat><D:prop><D:getetag/></D:prop>
+          <D:status>HTTP/1.1 404 Not Found</D:status></D:propstat>
+      </D:response>
+      <D:response><D:href>/c/a</D:href>
+        <D:propstat><D:prop><D:getetag>"1"</D:getetag></D:prop>
+          <D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+        <D:propstat><D:prop><D:displayname/></D:prop>
+          <D:status>HTTP/1.1 404 Not Found</D:status></D:propstat>
+      </D:response>
+    </D:multistatus>"#;
+
+    #[tokio::test]
+    async fn propfind_minimal_prefers_and_minimizes() {
+        let (dav, script, base) = start().await;
+        let request = PropFind::Prop(vec![property::GETETAG, property::DISPLAYNAME]);
+        // The server ignores the preference; the answer is minimal anyway.
+        script.answer(207, &[], ANSWER);
+        let answer = dav
+            .propfind_minimal(&format!("{base}/c/"), Depth::One, &request, true)
+            .await
+            .unwrap();
+        let seen = script.last();
+        assert_eq!(seen.method, Method::PROPFIND);
+        assert_eq!(seen.field("prefer"), Some("return=minimal, depth-noroot"));
+        assert_eq!(seen.field("depth"), Some("1"));
+        for response in &answer.responses {
+            let Outcome::PropStat(propstats) = &response.outcome else {
+                panic!("{response:?}");
+            };
+            assert!(propstats.iter().all(|p| p.status == StatusCode::OK));
+        }
+        // `depth-noroot` means nothing with `Depth: 0`.
+        script.answer(207, &[], ANSWER);
+        dav.propfind_minimal(&format!("{base}/c/"), Depth::Zero, &request, true)
+            .await
+            .unwrap();
+        assert_eq!(script.last().field("prefer"), Some("return=minimal"));
+    }
+
+    #[tokio::test]
+    async fn report_minimal_prefers_and_minimizes() {
+        let (dav, script, base) = start().await;
+        script.answer(207, &[], ANSWER);
+        let element = Element::new(Name::dav("expand-property"));
+        let answer = dav
+            .report_minimal(&format!("{base}/c/"), Some(Depth::One), &element)
+            .await
+            .unwrap();
+        let seen = script.last();
+        assert_eq!(seen.method, Method::REPORT);
+        assert_eq!(seen.field("prefer"), Some("return=minimal"));
+        assert_eq!(seen.field("depth"), Some("1"));
+        let Outcome::PropStat(propstats) = &answer.responses[0].outcome else {
+            panic!();
+        };
+        // The emptied response gets an empty 200 propstat (RFC 8144 §2.1).
+        assert_eq!(propstats.len(), 1);
+        assert!(propstats[0].properties.is_empty());
+    }
+
+    #[tokio::test]
+    async fn proppatch_minimal_takes_204_and_207() {
+        let (dav, script, base) = start().await;
+        let set = [PropPatch::Set(
+            Element::new(Name::new("urn:x", "a")).with_text("1"),
+        )];
+        script.answer(204, &[], "");
+        dav.proppatch_minimal(&format!("{base}/f"), &set, None)
+            .await
+            .unwrap();
+        let seen = script.last();
+        assert_eq!(seen.method, Method::PROPPATCH);
+        assert_eq!(seen.field("prefer"), Some("return=minimal"));
+
+        // RFC 8144 §2.2 allows 200 (OK) too, with any body.
+        script.answer(200, &[], "");
+        dav.proppatch_minimal(&format!("{base}/f"), &set, None)
+            .await
+            .unwrap();
+        script.answer(200, &[("content-type", "text/plain")], "done");
+        dav.proppatch_minimal(&format!("{base}/f"), &set, None)
+            .await
+            .unwrap();
+
+        script.answer(
+            207,
+            &[],
+            r#"<D:multistatus xmlns:D="DAV:" xmlns:X="urn:x"><D:response>
+              <D:href>/f</D:href><D:propstat><D:prop><X:a/></D:prop>
+              <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
+            </D:multistatus>"#,
+        );
+        dav.proppatch_minimal(&format!("{base}/f"), &set, None)
+            .await
+            .unwrap();
+
+        script.answer(
+            207,
+            &[],
+            r#"<D:multistatus xmlns:D="DAV:" xmlns:X="urn:x"><D:response>
+              <D:href>/f</D:href><D:propstat><D:prop><X:a/></D:prop>
+              <D:status>HTTP/1.1 409 Conflict</D:status></D:propstat></D:response>
+            </D:multistatus>"#,
+        );
+        let error = dav
+            .proppatch_minimal(&format!("{base}/f"), &set, None)
+            .await;
+        assert!(matches!(error, Err(DavError::Partial(_))));
+
+        script.answer(423, &[], "");
+        let error = dav
+            .proppatch_minimal(&format!("{base}/f"), &set, None)
+            .await;
+        assert!(matches!(error, Err(DavError::Status { .. })));
+    }
+}

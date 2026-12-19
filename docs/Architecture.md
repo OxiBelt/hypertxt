@@ -760,6 +760,7 @@ and share the client's request and response handling:
 | Feature | `DavClient` methods |
 |---|---|
 | `webdav` | `report` (207 answers), `report_document` (200 answers with a body of their own), `expand_property`, `supported_reports`, `properties` (the found properties of one resource) |
+| `webdav-prefer` | `propfind_minimal` (with `depth-noroot` on request), `report_minimal`, `proppatch_minimal` (204, 200 or an all-success 207); answers are minimized by the client too, so they do not depend on the server applying the preference |
 
 ## Caching extensions
 
