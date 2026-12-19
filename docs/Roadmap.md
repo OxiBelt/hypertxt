@@ -203,6 +203,19 @@ idempotence of the methods).
 | Client and server | `webdav::DavClient` and `webdav::FileSystem` for the extensions | Planned |
 | Fuzzing and end-to-end tests | Fuzz targets for the new bodies and fields, Docker scenarios | Planned |
 
+## Cookies
+
+HTTP state management after draft-ietf-httpbis-rfc6265bis-22, which
+obsoletes RFC 6265, RFC 2965 and RFC 2109
+([Cookies](Architecture.md#cookies)):
+
+| Step | Scope | Status |
+|---|---|---|
+| Cookie fields | RFC 6265bis: `Set-Cookie` parsing and serialization, `cookie-date`, the `Cookie` field, `cookie` module (sans-I/O) | Sans-I/O done |
+| Cookie store | RFC 6265bis: the storage and retrieval models | Planned |
+| Cookies in the client | RFC 6265bis: a cookie jar for `Client` | Planned |
+| Legacy cookies | RFC 2965 (`Set-Cookie2`, `Cookie2`) and RFC 2109 are obsolete: not supported | Done |
+
 ## HTTP/3
 
 HTTP/3 runs over QUIC. It will be implemented once the project's own QUIC

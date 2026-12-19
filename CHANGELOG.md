@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: HTTP cookies after draft-ietf-httpbis-rfc6265bis-22
+  (which obsoletes RFC 6265, RFC 2965 and RFC 2109) in the `cookie` module
+  and the `cookie` feature: `SetCookie` (strict serialization for servers,
+  lenient `SetCookie::parse` for user agents), `parse_cookie_date`,
+  and `request_cookies` and `find_cookie` for the `Cookie` field.
+  `Set-Cookie2` and `Cookie2` are not supported.
+  `date::HttpDate::from_date_time` builds a date from its calendar fields.
 - `whitetext-core`: the `webdav-versioning` feature (passed on by
   `whitetext`), `webdav_versioning`: the basic versioning packages of RFC
   3253: request bodies, properties, reports and a version history with

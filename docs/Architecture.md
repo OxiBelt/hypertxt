@@ -753,6 +753,19 @@ several extensions use it.
 | `webdav-acl` | `webdav_acl` | Access control (RFC 3744): privilege, principal and property names, `SupportedPrivilegeSet` (aggregation, abstract privileges, the RFC privilege tree), `Acl`/`Ace`/`Principal` (href, all, authenticated, unauthenticated, property, self, invert, protected, inherited), `AclRestrictions`; evaluation in ACE order (§6) for the caller's `User` and `AclTarget` through a `PrivilegeIndex` (a lookup per privilege; a deny of `DAV:all` denies every privilege, listed or not) with `DAV:current-user-privilege-set`, `NeedPrivileges` for 403 answers, `AclPolicy::apply` for the `ACL` method and its preconditions (protected and inherited ACEs kept, `deny-before-grant` over the resulting ACL when restricted, inherited conflicts left to evaluation), the four reports of §9 (caseless substring matching per character run) and the `access-control` compliance class; enables `webdav` | Done (sans-I/O) |
 | `webdav-versioning` | `webdav_versioning` | Versioning (RFC 3253), the basic packages (version-control, checkout-in-place, version-history, update, label, working-resource): compliance classes, property and precondition names, `Checkout`/`Checkin`/`VersionControl`/`Update`/`LabelRequest`/`OptionsRequest`/`OptionsResponse` bodies, the `Label` field, `DAV:auto-version` with what a write does around it, fork policies, `DAV:supported-method-set` and `DAV:supported-live-property-set`, the `DAV:version-tree` and `DAV:locate-by-history` reports, and `VersionHistory` with `CheckState`: checkout and checkin with the fork preconditions, `keep-checked-out`, `UNCHECKOUT`, `UPDATE`, labels and version deletion; enables `webdav` | Done (sans-I/O, basic packages) |
 
+## Cookies
+
+HTTP state management: the `Set-Cookie` and `Cookie` fields, after
+draft-ietf-httpbis-rfc6265bis-22 (RFC 6265bis). The newest specification
+wins: RFC 6265bis obsoletes RFC 6265, which obsoleted RFC 2965 and RFC
+2109, so `Set-Cookie2` and `Cookie2` are not supported and RFC 2109's
+attributes are unknown ones. The feature is a sans-I/O module of
+`whitetext-core`, which the `whitetext` crate passes through.
+
+| Feature | Module | Contents | Status |
+|---|---|---|---|
+| `cookie` | `cookie` | Servers: `SetCookie` checks the grammar and rules of §4.1 when it writes a field (token names, `cookie-octet` values, positive `Max-Age`, host-name `Domain`, `SameSite=None` and the `__Secure-` and `__Host-` prefixes only with `Secure`, no second cookie of one name in a response), `request_cookies` and `find_cookie` read the `Cookie` field lines leniently (§4.2). User agents: `SetCookie::parse` is the lenient algorithm of §5.6 (control characters other than a tab and name-value pairs over 4096 bytes ignore the line, attribute values over 1024 bytes are skipped, the last of repeated attributes counts) and `parse_cookie_date` the `cookie-date` algorithm (§5.1.1) | Sans-I/O done |
+
 ## Caching extensions
 
 Extensions of HTTP caching (RFC 9111) extend the `cache` module of

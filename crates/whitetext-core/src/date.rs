@@ -79,6 +79,36 @@ impl HttpDate {
         }
     }
 
+    /// The time of a calendar date (proleptic Gregorian, UTC) and a time of
+    /// day, if the date exists, the time of day is valid (seconds up to 59)
+    /// and the year has four digits.
+    ///
+    /// ```
+    /// use whitetext_core::date::HttpDate;
+    ///
+    /// let date = HttpDate::from_date_time(1994, 11, 6, 8, 49, 37).unwrap();
+    /// assert_eq!(date.unix_secs(), 784_111_777);
+    /// assert_eq!(HttpDate::from_date_time(2023, 2, 29, 0, 0, 0), None);
+    /// ```
+    pub const fn from_date_time(
+        year: i64,
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+    ) -> Option<Self> {
+        let (month, day) = (month as i64, day as i64);
+        if month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59 {
+            return None;
+        }
+        if year < 0 || year > 9999 || day < 1 || day > days_in_month(year, month) {
+            return None;
+        }
+        let secs = hour as i64 * 3600 + minute as i64 * 60 + second as i64;
+        Self::from_unix_secs(days_from_civil(year, month, day) * SECS_PER_DAY + secs)
+    }
+
     /// Parses an HTTP-date in any of the three formats of §5.6.7.
     ///
     /// The two-digit years of the RFC 850 format are taken to be from 1970
