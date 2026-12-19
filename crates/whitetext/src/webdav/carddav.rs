@@ -35,7 +35,9 @@ impl DavClient {
         depth: Depth,
         request: &AddressbookQuery,
     ) -> Result<MultiStatus, DavError> {
-        let body = self.report(uri, Some(depth), request.to_element()).await?;
+        let body = self
+            .report_body(uri, Some(depth), request.to_element())
+            .await?;
         Ok(MultiStatus::parse(&body, self.limits())?)
     }
 
@@ -54,7 +56,7 @@ impl DavClient {
             return Err(DavError::Invalid("href"));
         }
         let body = self
-            .report(uri, Some(Depth::Zero), request.to_element())
+            .report_body(uri, Some(Depth::Zero), request.to_element())
             .await?;
         Ok(MultiStatus::parse(&body, self.limits())?)
     }

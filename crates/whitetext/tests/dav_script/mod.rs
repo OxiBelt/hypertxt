@@ -36,7 +36,7 @@ impl Seen {
 }
 
 /// A canned answer: status, fields and body.
-type Answer = (u16, Vec<(&'static str, String)>, String);
+pub(crate) type Answer = (u16, Vec<(&'static str, String)>, String);
 
 /// Canned answers, given in order, and the requests seen.
 #[derive(Default)]

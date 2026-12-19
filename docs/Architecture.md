@@ -753,6 +753,14 @@ several extensions use it.
 | `webdav-acl` | `webdav_acl` | Access control (RFC 3744): privilege, principal and property names, `SupportedPrivilegeSet` (aggregation, abstract privileges, the RFC privilege tree), `Acl`/`Ace`/`Principal` (href, all, authenticated, unauthenticated, property, self, invert, protected, inherited), `AclRestrictions`; evaluation in ACE order (§6) for the caller's `User` and `AclTarget` through a `PrivilegeIndex` (a lookup per privilege; a deny of `DAV:all` denies every privilege, listed or not) with `DAV:current-user-privilege-set`, `NeedPrivileges` for 403 answers, `AclPolicy::apply` for the `ACL` method and its preconditions (protected and inherited ACEs kept, `deny-before-grant` over the resulting ACL when restricted, inherited conflicts left to evaluation), the four reports of §9 (caseless substring matching per character run) and the `access-control` compliance class; enables `webdav` | Done (sans-I/O) |
 | `webdav-versioning` | `webdav_versioning` | Versioning (RFC 3253), all packages: compliance classes, property and precondition names, `Checkout`/`Checkin`/`VersionControl`/`Update`/`LabelRequest`/`OptionsRequest`/`OptionsResponse` bodies, the `Label` field, `DAV:auto-version` with what a write does around it, fork policies, `DAV:supported-method-set` and `DAV:supported-live-property-set`, the `DAV:version-tree` and `DAV:locate-by-history` reports, and `VersionHistory` with `CheckState`: checkout and checkin with the fork preconditions, `keep-checked-out`, `UNCHECKOUT`, `UPDATE`, labels and version deletion; the advanced packages: the `MERGE` and `BASELINE-CONTROL` bodies with `merge_kind` (ancestor, descendant or conflict with the nearest common ancestor), `MKWORKSPACE`/`MKACTIVITY` bodies, the `DAV:merge-preview`, `DAV:compare-baseline` and `DAV:latest-activity-version` reports, and the workspace, baseline, activity and version-controlled collection properties; enables `webdav` | Done (sans-I/O) |
 
+The client side is `webdav::DavClient` in `whitetext`, whose methods for
+an extension sit in a submodule of its own behind the extension's feature
+and share the client's request and response handling:
+
+| Feature | `DavClient` methods |
+|---|---|
+| `webdav` | `report` (207 answers), `report_document` (200 answers with a body of their own), `expand_property`, `supported_reports`, `properties` (the found properties of one resource) |
+
 ## Caching extensions
 
 Extensions of HTTP caching (RFC 9111) extend the `cache` module of

@@ -156,6 +156,11 @@
 //! | `webdav-search` | `whitetext::webdav_search` | `SEARCH` with `DAV:basicsearch` (RFC 5323) |
 //! | `webdav-versioning` | `whitetext::webdav_versioning` | Versioning (RFC 3253) |
 //!
+//! With `h1`, `webdav::DavClient` sends the requests of the extensions:
+//! any `REPORT` (`report`, `report_document`), the expand-property report
+//! and `DAV:supported-report-set` with `webdav`, and the named properties
+//! of a resource (`properties`).
+//!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography
 //! provider of the `rustcrypto` feature (on by default). Each mechanism is

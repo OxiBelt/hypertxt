@@ -68,7 +68,7 @@ impl DavClient {
             return Err(DavError::Invalid("sync limit"));
         }
         let body = self
-            .report(uri, Some(Depth::Zero), request.to_element())
+            .report_body(uri, Some(Depth::Zero), request.to_element())
             .await?;
         Ok(SyncResponse::parse(&body, self.limits())?)
     }

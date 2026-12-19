@@ -171,7 +171,9 @@ impl DavClient {
         depth: Depth,
         request: &CalendarQuery,
     ) -> Result<MultiStatus, DavError> {
-        let body = self.report(uri, Some(depth), request.to_element()).await?;
+        let body = self
+            .report_body(uri, Some(depth), request.to_element())
+            .await?;
         Ok(MultiStatus::parse(&body, self.limits())?)
     }
 
@@ -188,7 +190,7 @@ impl DavClient {
         if request.hrefs.is_empty() {
             return Err(DavError::Invalid("href"));
         }
-        let body = self.report(uri, None, request.to_element()).await?;
+        let body = self.report_body(uri, None, request.to_element()).await?;
         Ok(MultiStatus::parse(&body, self.limits())?)
     }
 
