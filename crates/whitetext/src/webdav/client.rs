@@ -24,6 +24,8 @@ mod report;
 mod search;
 #[cfg(feature = "webdav-versioning")]
 mod versioning;
+#[cfg(feature = "webdav-versioning")]
+mod versioning_advanced;
 
 use std::fmt;
 
