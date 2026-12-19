@@ -13,6 +13,10 @@ mod ordering;
 mod prefer;
 #[cfg(feature = "webdav-quota")]
 mod quota;
+#[cfg(feature = "webdav-redirectref")]
+mod redirectref;
+#[cfg(feature = "webdav-redirectref")]
+pub use redirectref::RedirectTarget;
 mod report;
 
 use std::fmt;
@@ -174,6 +178,9 @@ pub struct DavClient {
     client: Client,
     limits: Limits,
     max_body: usize,
+    /// Whether requests carry `Apply-To-Redirect-Ref: T` (RFC 4437).
+    #[cfg(feature = "webdav-redirectref")]
+    apply_to_redirect_refs: bool,
 }
 
 impl DavClient {
@@ -183,6 +190,8 @@ impl DavClient {
             client,
             limits: Limits::DEFAULT,
             max_body: MAX_BODY,
+            #[cfg(feature = "webdav-redirectref")]
+            apply_to_redirect_refs: false,
         }
     }
 
@@ -259,8 +268,22 @@ impl DavClient {
     /// 404 (Not Found) or 403 (Forbidden), is left out. A response with a
     /// status instead of properties is an error with that status.
     pub async fn properties(&self, uri: &str, names: &[Name]) -> Result<Vec<Element>, DavError> {
-        let request = PropFind::Prop(names.to_vec());
-        let answer = self.propfind(uri, Depth::Zero, &request).await?;
+        self.found_properties(uri, names, HeaderMap::new()).await
+    }
+
+    /// [`DavClient::properties`] with the fields `headers`.
+    async fn found_properties(
+        &self,
+        uri: &str,
+        names: &[Name],
+        mut headers: HeaderMap,
+    ) -> Result<Vec<Element>, DavError> {
+        headers.insert(HeaderName::DEPTH, HeaderValue::from_static("0"));
+        let request = PropFind::Prop(names.to_vec()).to_element();
+        let response = self
+            .send(Method::PROPFIND, uri, headers, Some(request))
+            .await?;
+        let answer = self.multistatus(response).await?;
         let Some(response) = answer.responses.into_iter().next() else {
             return Err(DavError::Invalid("PROPFIND answer without a response"));
         };
@@ -541,6 +564,8 @@ impl DavClient {
     ) -> Result<Response<Body>, DavError> {
         let uri = Uri::from_bytes(uri.as_bytes())
             .map_err(|_| DavError::Http(Error::new(ErrorKind::InvalidUri)))?;
+        #[cfg(feature = "webdav-redirectref")]
+        let headers = redirectref::apply(headers, self.apply_to_redirect_refs);
         let mut head = RequestHead::from_uri(method, uri);
         head.headers = headers;
         Ok(self.client.request(Request::new(head, body)).await?)

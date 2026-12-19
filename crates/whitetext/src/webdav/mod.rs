@@ -31,6 +31,8 @@ mod server;
 #[cfg(all(feature = "h1", feature = "webdav-sync"))]
 mod sync;
 
+#[cfg(all(feature = "h1", feature = "webdav-redirectref"))]
+pub use client::RedirectTarget;
 #[cfg(feature = "h1")]
 pub use client::{DavClient, DavError, Granted, Transfer};
 #[cfg(feature = "h1")]

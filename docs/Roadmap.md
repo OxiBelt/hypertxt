@@ -196,7 +196,7 @@ idempotence of the methods).
 | `POST` to collections | RFC 5995 | Done (sans-I/O, client) |
 | Quotas | RFC 4331 | Done (sans-I/O, client) |
 | Ordered collections | RFC 3648 | Done (sans-I/O, client) |
-| Redirect references | RFC 4437 | Sans-I/O done |
+| Redirect references | RFC 4437 | Done (sans-I/O, client) |
 | `SEARCH` | RFC 5323 | Sans-I/O done |
 | Access control | RFC 3744 | Sans-I/O done |
 | Versioning | RFC 3253 | Sans-I/O done |
