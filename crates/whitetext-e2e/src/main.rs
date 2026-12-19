@@ -36,8 +36,9 @@
 //!   responses first ([`hints`]);
 //! - `dav-server <protocol> <port> <root>` and
 //!   `dav-client <protocol> <url> <profile>`: WebDAV ([`webdav`]);
-//! - `proxy-server <protocol> <port>` and
-//!   `udp-client <protocol> <template> <target>`: the proxy and tunnel
+//! - `proxy-server <protocol> <port>`,
+//!   `udp-client <protocol> <template> <target>` and
+//!   `tcp-client <protocol> <template> <target>`: the proxy and tunnel
 //!   scenarios ([`proxy`]);
 //! - `semantics-client <protocol> <base>` and
 //!   `semantics-server <protocol> <port>`: conditional requests, ranges,
@@ -46,7 +47,11 @@
 //!   `auth-server <protocol> <port> <host>`: HTTP authentication
 //!   ([`auth`]);
 //! - `cookie-client <protocol> <base>` and
-//!   `cookie-server <protocol> <port>`: cookies ([`cookies`]).
+//!   `cookie-server <protocol> <port>`: cookies ([`cookies`]);
+//! - `drafts-client <protocol> <base> <all | upload>` and
+//!   `drafts-server <protocol> <port>`: resumable uploads,
+//!   `Unencoded-Digest`, `No-Vary-Search` and 419 (Purpose Declined)
+//!   ([`drafts`]).
 //!
 //! The WebSocket capabilities are `ws` (RFC 6455 over HTTP/1.1) and
 //! `ws-h2c` (RFC 8441 over `h2c` with prior knowledge). Their client takes
@@ -57,6 +62,7 @@
 
 mod auth;
 mod cookies;
+mod drafts;
 mod fields;
 mod hints;
 mod proxy;
@@ -114,7 +120,9 @@ const USAGE: &str = "usage: whitetext-e2e <capabilities | version | \
                      auth-client <protocol> <scheme> <url> <secret> | \
                      auth-server <protocol> <port> <host> | \
                      cookie-client <protocol> <base> | \
-                     cookie-server <protocol> <port>>";
+                     cookie-server <protocol> <port> | \
+                     drafts-client <protocol> <base> <all | upload> | \
+                     drafts-server <protocol> <port>>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -185,6 +193,10 @@ fn main() -> ExitCode {
             Ok(()) => runtime(proxy::udp_client(*protocol == H2C, template, target)),
             Err(code) => code,
         },
+        ["tcp-client", protocol, template, target] => match check_proxy_protocol(protocol) {
+            Ok(()) => runtime(proxy::tcp_client(*protocol == H2C, template, target)),
+            Err(code) => code,
+        },
         ["semantics-client", protocol, base] => match check_protocol(protocol) {
             Ok(()) => runtime(report(semantics::client(protocol, base))),
             Err(code) => code,
@@ -233,6 +245,16 @@ fn main() -> ExitCode {
         ["cookie-server", protocol, port] => {
             match check_proxy_protocol(protocol).and_then(|()| parse_port(port)) {
                 Ok(port) => runtime(report(cookies::server(protocol, port))),
+                Err(code) => code,
+            }
+        }
+        ["drafts-client", protocol, base, set] => match check_proxy_protocol(protocol) {
+            Ok(()) => runtime(report(drafts::client(*protocol == H2C, base, set))),
+            Err(code) => code,
+        },
+        ["drafts-server", protocol, port] => {
+            match check_proxy_protocol(protocol).and_then(|()| parse_port(port)) {
+                Ok(port) => runtime(report(drafts::server(*protocol == H2C, port))),
                 Err(code) => code,
             }
         }

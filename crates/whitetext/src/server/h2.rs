@@ -120,8 +120,9 @@ enum Answer {
     Sending,
     /// The response was sent completely.
     Done,
-    /// The service gave up without an answer.
-    Failed,
+    /// The service gave up without an answer, or its body failed: the
+    /// stream is reset with the code.
+    Failed(ErrorCode),
 }
 
 impl Exchange<'_> {
@@ -137,7 +138,7 @@ impl Exchange<'_> {
                         break;
                     }
                     Err(_) => {
-                        self.response = Answer::Failed;
+                        self.response = Answer::Failed(ErrorCode::INTERNAL_ERROR);
                         break;
                     }
                 }
@@ -321,12 +322,10 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
         let mut over = Vec::new();
         for (&id, exchange) in &mut self.streams {
             match exchange.response {
-                Answer::Failed => {
+                Answer::Failed(code) => {
                     // The peer sees the response cut short.
-                    let _ = self.conn.reset_stream(id, ErrorCode::INTERNAL_ERROR);
-                    exchange
-                        .request
-                        .fail(http2::reset_error(ErrorCode::INTERNAL_ERROR));
+                    let _ = self.conn.reset_stream(id, code);
+                    exchange.request.fail(http2::reset_error(code));
                     over.push(id);
                 }
                 Answer::Done if exchange.request.is_done() || exchange.request.is_abandoned() => {
@@ -436,15 +435,16 @@ impl<'a, T: AsyncRead + AsyncWrite + Unpin> Driver<'a, T> {
                 }
                 exchange.response = match head {
                     Ok(head) => Answer::Ready(head),
-                    Err(_) => Answer::Failed,
+                    Err(_) => Answer::Failed(ErrorCode::INTERNAL_ERROR),
                 };
                 progress = true;
             }
             if let Answer::Sending = exchange.response {
                 match exchange.body.poll_next(cx) {
                     Ok(moved) => progress |= moved,
-                    Err(_) => {
-                        exchange.response = Answer::Failed;
+                    Err(error) => {
+                        let code = http2::reset_code(&error, ErrorCode::INTERNAL_ERROR);
+                        exchange.response = Answer::Failed(code);
                         progress = true;
                     }
                 }
@@ -551,7 +551,7 @@ fn internal_error(conn: &mut Connection, id: StreamId) -> Answer {
         .append(HeaderName::CONTENT_LENGTH, HeaderValue::from_u64(0));
     match conn.send_response(id, &head, true) {
         Ok(()) => Answer::Done,
-        Err(_) => Answer::Failed,
+        Err(_) => Answer::Failed(ErrorCode::INTERNAL_ERROR),
     }
 }
 

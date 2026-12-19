@@ -230,6 +230,16 @@ header_names! {
     MEMENTO_DATETIME = "memento-datetime";
 }
 
+// Scheduling extensions to CalDAV (RFC 6638).
+header_names! {
+    /// `schedule-reply` (RFC 6638 §8.1).
+    SCHEDULE_REPLY = "schedule-reply";
+    /// `schedule-tag` (RFC 6638 §8.2).
+    SCHEDULE_TAG = "schedule-tag";
+    /// `if-schedule-tag-match` (RFC 6638 §8.3).
+    IF_SCHEDULE_TAG_MATCH = "if-schedule-tag-match";
+}
+
 // Proxies and tunnels: RFC 7239, RFC 8586 and RFC 9297.
 header_names! {
     /// `forwarded` (RFC 7239 §4).
@@ -238,6 +248,62 @@ header_names! {
     CDN_LOOP = "cdn-loop";
     /// `capsule-protocol` (RFC 9297 §3.4).
     CAPSULE_PROTOCOL = "capsule-protocol";
+}
+
+// WebDAV extensions: versioning (RFC 3253), ordered collections (RFC
+// 3648), redirect references (RFC 4437), SEARCH (RFC 5323), and the
+// `Prefer` field (RFC 7240) that RFC 8144 applies to WebDAV, and `Slug`
+// (RFC 5023) for `POST` to collections (RFC 5995).
+header_names! {
+    /// `label` (RFC 3253 §8.3).
+    LABEL = "label";
+    /// `ordering-type` (RFC 3648 §5.1).
+    ORDERING_TYPE = "ordering-type";
+    /// `position` (RFC 3648 §6.1).
+    POSITION = "position";
+    /// `redirect-ref` (RFC 4437 §12.1).
+    REDIRECT_REF = "redirect-ref";
+    /// `apply-to-redirect-ref` (RFC 4437 §12.2).
+    APPLY_TO_REDIRECT_REF = "apply-to-redirect-ref";
+    /// `dasl` (RFC 5323 §3.2).
+    DASL = "dasl";
+    /// `prefer` (RFC 7240 §2).
+    PREFER = "prefer";
+    /// `preference-applied` (RFC 7240 §3).
+    PREFERENCE_APPLIED = "preference-applied";
+    /// `slug`, a client's suggestion for the name of a new resource (RFC
+    /// 5023 §9.7), which RFC 5995 §3.3 uses for `POST` to collections.
+    SLUG = "slug";
+}
+
+// Resumable uploads (draft-ietf-httpbis-resumable-upload-16).
+header_names! {
+    /// `upload-offset` (draft-ietf-httpbis-resumable-upload-16 §4.1.1).
+    UPLOAD_OFFSET = "upload-offset";
+    /// `upload-complete` (draft-ietf-httpbis-resumable-upload-16 §4.2.1).
+    UPLOAD_COMPLETE = "upload-complete";
+    /// `upload-length` (draft-ietf-httpbis-resumable-upload-16 §4.3.1).
+    UPLOAD_LENGTH = "upload-length";
+    /// `upload-limit` (draft-ietf-httpbis-resumable-upload-16 §5.1).
+    UPLOAD_LIMIT = "upload-limit";
+    /// `upload-draft-interop-version`
+    /// (draft-ietf-httpbis-resumable-upload-16 Appendix B), until the
+    /// draft is published.
+    UPLOAD_DRAFT_INTEROP_VERSION = "upload-draft-interop-version";
+}
+
+// No-Vary-Search (draft-ietf-httpbis-no-vary-search-11).
+header_names! {
+    /// `no-vary-search` (draft-ietf-httpbis-no-vary-search-11 §3).
+    NO_VARY_SEARCH = "no-vary-search";
+}
+
+// The 419 status code of draft-ietf-httpbis-pre-denied-01 and the
+// request field it answers, which WHATWG Fetch defines.
+header_names! {
+    /// `sec-purpose` (WHATWG Fetch, "`Sec-Purpose` header"): the purpose of
+    /// a request, such as `prefetch`.
+    SEC_PURPOSE = "sec-purpose";
 }
 
 impl HeaderName {
