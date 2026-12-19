@@ -755,7 +755,8 @@ several extensions use it.
 
 ## Cookies
 
-HTTP state management: the `Set-Cookie` and `Cookie` fields, after
+HTTP state management: the `Set-Cookie` and `Cookie` fields and a user
+agent's cookie store, after
 draft-ietf-httpbis-rfc6265bis-22 (RFC 6265bis). The newest specification
 wins: RFC 6265bis obsoletes RFC 6265, which obsoleted RFC 2965 and RFC
 2109, so `Set-Cookie2` and `Cookie2` are not supported and RFC 2109's
@@ -764,7 +765,7 @@ attributes are unknown ones. The feature is a sans-I/O module of
 
 | Feature | Module | Contents | Status |
 |---|---|---|---|
-| `cookie` | `cookie` | Servers: `SetCookie` checks the grammar and rules of §4.1 when it writes a field (token names, `cookie-octet` values, positive `Max-Age`, host-name `Domain`, `SameSite=None` and the `__Secure-` and `__Host-` prefixes only with `Secure`, no second cookie of one name in a response), `request_cookies` and `find_cookie` read the `Cookie` field lines leniently (§4.2). User agents: `SetCookie::parse` is the lenient algorithm of §5.6 (control characters other than a tab and name-value pairs over 4096 bytes ignore the line, attribute values over 1024 bytes are skipped, the last of repeated attributes counts) and `parse_cookie_date` the `cookie-date` algorithm (§5.1.1) | Sans-I/O done |
+| `cookie` | `cookie` | Servers: `SetCookie` checks the grammar and rules of §4.1 when it writes a field (token names, `cookie-octet` values, positive `Max-Age`, host-name `Domain`, `SameSite=None` and the `__Secure-` and `__Host-` prefixes only with `Secure`, no second cookie of one name in a response), `request_cookies` and `find_cookie` read the `Cookie` field lines leniently (§4.2). User agents: `SetCookie::parse` is the lenient algorithm of §5.6 (control characters other than a tab and name-value pairs over 4096 bytes ignore the line, attribute values over 1024 bytes are skipped, the last of repeated attributes counts), `parse_cookie_date` the `cookie-date` algorithm (§5.1.1), and `Jar` the storage model (§5.7: host canonicalization of ASCII hosts, domain and path matching, public suffixes through `PublicSuffixes` with single-label domains as the fallback, the 400-day lifetime limit, `Secure` cookies only from secure origins and never overlaid from insecure ones, `HttpOnly` against non-HTTP APIs, `SameSite` with `Context`'s same-site status and top-level navigations, the prefixes, replacement keeping the creation time, eviction of expired, then insecure, then least recently used cookies over 50 per domain and 3000 in all) and retrieval (§5.8.3: longest paths first, then oldest; optional Lax-allowing-unsafe enforcement) | Sans-I/O done |
 
 ## Caching extensions
 

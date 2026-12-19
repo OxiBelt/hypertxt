@@ -91,7 +91,7 @@
 //! | `resumable-upload` | [`resumable_upload`] | Resumable uploads (draft-ietf-httpbis-resumable-upload-16); enables `sf` and `problem-details` |
 //! | `no-vary-search` | [`no_vary_search`] | The `No-Vary-Search` field (draft-ietf-httpbis-no-vary-search-11); enables `sf` |
 //! | `pre-denied` | [`pre_denied`] | The 419 (Purpose Declined) status code and `Sec-Purpose` (draft-ietf-httpbis-pre-denied-01); enables `sf` |
-//! | `cookie` | [`cookie`] | Cookies: `Set-Cookie` and `Cookie` (RFC 6265bis, obsoleting RFC 6265, RFC 2965 and RFC 2109) |
+//! | `cookie` | [`cookie`] | Cookies: `Set-Cookie`, `Cookie` and a cookie store (RFC 6265bis, obsoleting RFC 6265, RFC 2965 and RFC 2109) |
 //!
 //! Without a feature, since it needs no more than a status code and a
 //! link, [`legal`] builds 451 (Unavailable For Legal Reasons) answers

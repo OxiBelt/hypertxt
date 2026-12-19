@@ -6,6 +6,12 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: `cookie::Jar`, a user agent's cookie store with the
+  storage model (draft-ietf-httpbis-rfc6265bis-22 §5.7) and the retrieval
+  algorithm (§5.8.3), described by a `cookie::Context` (host, path,
+  secure connection, same-site status), with `PublicSuffixes` (single-label
+  domains by default), the 400-day lifetime limit and eviction limits in
+  `JarConfig`.
 - `whitetext-core`: HTTP cookies after draft-ietf-httpbis-rfc6265bis-22
   (which obsoletes RFC 6265, RFC 2965 and RFC 2109) in the `cookie` module
   and the `cookie` feature: `SetCookie` (strict serialization for servers,
