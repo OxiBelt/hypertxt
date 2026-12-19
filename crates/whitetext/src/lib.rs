@@ -64,7 +64,7 @@
 //! | `incremental` (default) | `whitetext::incremental` | Incremental forwarding of messages (RFC 10036) |
 //! | `cache-status` | `whitetext::cache_status` | The `Cache-Status` field (RFC 9211) |
 //! | `api-catalog` (default) | `whitetext::api_catalog` | API catalogs (RFC 9727) |
-//! | `cookie` | `whitetext::cookie` | Cookies and a cookie store (RFC 6265bis, obsoleting RFC 6265, RFC 2965 and RFC 2109) |
+//! | `cookie` | `whitetext::cookie` | Cookies and a cookie store (RFC 6265bis, obsoleting RFC 6265, RFC 2965 and RFC 2109); with `h1`, `client::CookieJar` |
 //!
 //! HTTP extensions are features too, off by default; each enables the
 //! sans-I/O part in the low-level crates and the high-level API on top:
