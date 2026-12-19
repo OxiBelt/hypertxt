@@ -340,6 +340,99 @@ impl VersionHistory {
     }
 }
 
+/// How a merge source relates to the version of a merge target (RFC
+/// 3253 §11.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MergeKind {
+    /// The source is the target's version or one of its ancestors: the
+    /// target stays as it is (`DAV:ancestor-version`).
+    Ancestor,
+    /// The source descends from the target's version: a checked-in target
+    /// is updated to it (`DAV:descendant-version`).
+    Descendant,
+    /// Neither: the target is checked out and the source goes into its
+    /// `DAV:merge-set` or `DAV:auto-merge-set`
+    /// (`DAV:checked-out-for-merge`, `DAV:update-merge-set`), with this
+    /// nearest common ancestor for `DAV:conflict-preview`. Every version
+    /// descends from the root, so two versions of a history always have
+    /// one.
+    Conflict(String),
+}
+
+impl VersionHistory {
+    /// How merging `source` into a target at `target` goes. Fails with
+    /// `DAV:must-select-version-in-history` when either is not a version
+    /// of this history. The work is linear in the history.
+    pub fn merge_kind(&self, target: &str, source: &str) -> Result<MergeKind, Name> {
+        let target = self
+            .position(target)
+            .ok_or(c::MUST_SELECT_VERSION_IN_HISTORY)?;
+        let source = self
+            .position(source)
+            .ok_or(c::MUST_SELECT_VERSION_IN_HISTORY)?;
+        let mut of_target = alloc::vec![false; self.versions.len()];
+        self.mark_ancestors(target, &mut of_target);
+        if of_target[source] {
+            return Ok(MergeKind::Ancestor);
+        }
+        let mut of_source = alloc::vec![false; self.versions.len()];
+        self.mark_ancestors(source, &mut of_source);
+        if of_source[target] {
+            return Ok(MergeKind::Descendant);
+        }
+        let common = latest_common(&of_target, &of_source)
+            .map_or_else(|| self.root.clone(), |i| self.versions[i].name.clone());
+        Ok(MergeKind::Conflict(common))
+    }
+
+    /// A nearest common ancestor of `a` and `b`: the most recently
+    /// created version that is an ancestor of both (or one of them), or
+    /// `None` when either is not in the history. The work is linear in
+    /// the history.
+    pub fn common_ancestor(&self, a: &str, b: &str) -> Option<&str> {
+        let (a, b) = (self.position(a)?, self.position(b)?);
+        let mut of_a = alloc::vec![false; self.versions.len()];
+        let mut of_b = alloc::vec![false; self.versions.len()];
+        self.mark_ancestors(a, &mut of_a);
+        self.mark_ancestors(b, &mut of_b);
+        latest_common(&of_a, &of_b).map(|i| self.versions[i].name.as_str())
+    }
+
+    /// The versions of `selected` that have no descendant in `selected`:
+    /// the latest versions an activity selects (§13.6, §13.12), in
+    /// creation order. Names not in the history are ignored. One walk
+    /// over the history: descendants are created after their ancestors.
+    pub fn latest_in<'h>(&'h self, selected: &[String]) -> Vec<&'h str> {
+        let len = self.versions.len();
+        let mut is_selected = alloc::vec![false; len];
+        for name in selected {
+            if let Some(i) = self.position(name) {
+                is_selected[i] = true;
+            }
+        }
+        // `below[i]`: a selected version descends from version `i`.
+        let mut below = alloc::vec![false; len];
+        for i in (0..len).rev() {
+            if is_selected[i] || below[i] {
+                for predecessor in &self.versions[i].predecessors {
+                    if let Some(p) = self.position(predecessor) {
+                        below[p] = true;
+                    }
+                }
+            }
+        }
+        (0..len)
+            .filter(|&i| is_selected[i] && !below[i])
+            .map(|i| self.versions[i].name.as_str())
+            .collect()
+    }
+}
+
+/// The most recently created version marked in both sets.
+fn latest_common(a: &[bool], b: &[bool]) -> Option<usize> {
+    (0..a.len()).rev().find(|&i| a[i] && b[i])
+}
+
 /// Replaces `removed` in `predecessors` by `replacement`, keeping each
 /// name once (RFC 3253 §3.13, `DAV:update-predecessor-set`). Returns the
 /// names added.

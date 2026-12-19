@@ -10,6 +10,11 @@ published crate of the workspace (docs/Maintenance.md#releases).
   `whitetext`), `webdav_versioning`: the basic versioning packages of RFC
   3253: request bodies, properties, reports and a version history with
   checkout, checkin, labels and updates.
+- `whitetext-core`: `webdav_versioning` covers the advanced packages of RFC
+  3253 too: `MERGE`, `BASELINE-CONTROL`, `MKWORKSPACE` and `MKACTIVITY`
+  bodies, merge classification, the merge-preview, compare-baseline and
+  latest-activity-version reports, and the workspace, baseline, activity and
+  version-controlled collection properties.
 - `whitetext-core`: the `webdav-acl` feature (passed on by `whitetext`),
   `webdav_acl`: WebDAV access control (RFC 3744): privileges, principals,
   ACLs and their evaluation, the `ACL` method and the access control

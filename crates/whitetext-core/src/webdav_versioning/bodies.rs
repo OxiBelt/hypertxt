@@ -12,7 +12,7 @@ use crate::webdav::xml::{Element, Limits, Name, Node};
 
 /// Reads `body` as `DAV:<root>`, or `None` for an empty body, which every
 /// method with an optional body allows.
-fn optional_root(
+pub(super) fn optional_root(
     body: &[u8],
     limits: &Limits,
     root: &'static str,
@@ -128,6 +128,12 @@ impl Checkout {
     /// Reads a `DAV:checkout` element.
     pub fn from_element(element: &Element) -> Result<Self, BodyError> {
         expect(element, "checkout")?;
+        Self::from_children(element)
+    }
+
+    /// Reads the checkout elements among the children of `element`, such
+    /// as a `DAV:merge` that holds them too (RFC 3253 §11.2).
+    pub(super) fn from_children(element: &Element) -> Result<Self, BodyError> {
         Ok(Self {
             fork_ok: flag(element, "fork-ok")?,
             apply_to_version: flag(element, "apply-to-version")?,
