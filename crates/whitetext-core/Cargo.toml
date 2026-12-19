@@ -97,6 +97,8 @@ webdav-mkcol = ["webdav"]
 webdav-add-member = ["webdav"]
 # Quota and size properties (RFC 4331): `whitetext_core::webdav_quota`.
 webdav-quota = ["webdav"]
+# Ordered collections (RFC 3648): `whitetext_core::webdav_ordering`.
+webdav-ordering = ["webdav"]
 # The iCalendar data format (RFC 5545): `whitetext_core::icalendar`.
 icalendar = []
 # Collection synchronization for WebDAV (RFC 6578): `whitetext_core::webdav_sync`.

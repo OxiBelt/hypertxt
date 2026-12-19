@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the `webdav-ordering` feature (passed on by
+  `whitetext`), `webdav_ordering`: ordered collections (RFC 3648), with the
+  `Ordering-Type` and `Position` fields, `ORDERPATCH` bodies and
+  `Ordering`, a collection's order kept as a server does.
 - `whitetext-core`: the `webdav-quota` feature (passed on by `whitetext`),
   `webdav_quota`: the quota properties of RFC 4331 and the preconditions of
   507 (Insufficient Storage).
