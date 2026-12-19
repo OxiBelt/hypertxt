@@ -173,6 +173,11 @@ impl Inner {
         if collection {
             self.quota_properties(facts.usage, request, live);
         }
+        #[cfg(feature = "webdav-add-member")]
+        if collection && self.adds_members(path, facts) {
+            live.named
+                .push(super::add_member::add_member_property(path));
+        }
         if collection && self.synchronizes() {
             reports.push(Name::dav("sync-collection"));
             // Only when asked for: finding it takes a lookup in the log.
@@ -205,6 +210,60 @@ impl Inner {
                     .push(Node::Element(Element::new(name)));
             }
         }
+        #[cfg(feature = "webdav-add-member")]
+        self.live_property_set(collection, request, live);
+    }
+
+    /// Whether the collection `path` takes new members by `POST` (RFC
+    /// 5995): a plain one, not a scheduling Inbox or Outbox.
+    #[cfg(feature = "webdav-add-member")]
+    fn adds_members(&self, path: &DavPath, facts: &Facts) -> bool {
+        #[cfg(any(feature = "caldav", feature = "carddav"))]
+        if facts.collection.is_some() {
+            return false;
+        }
+        #[cfg(feature = "caldav-scheduling")]
+        if self.schedules() && self.scheduling().mailbox(path).is_some() {
+            return false;
+        }
+        let _ = (path, facts);
+        true
+    }
+
+    /// Adds `DAV:supported-live-property-set` (RFC 3253 §3.1.4), which
+    /// RFC 5995 §3.2.1 asks servers of `DAV:add-member` to report, if
+    /// `request` asks for it: the live properties of the resource,
+    /// including those reported only when named.
+    #[cfg(feature = "webdav-add-member")]
+    fn live_property_set(&self, collection: bool, request: &PropFind, live: &mut Live) {
+        use super::add_member::{SUPPORTED_LIVE_PROPERTY_SET, supported_live_property_set};
+        if !wants(request, &SUPPORTED_LIVE_PROPERTY_SET) {
+            return;
+        }
+        if matches!(request, PropFind::PropName) {
+            live.named.push(Element::new(SUPPORTED_LIVE_PROPERTY_SET));
+            return;
+        }
+        let mut names: Vec<Name> = Vec::new();
+        let mut add = |name: &Name| {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        };
+        live.all
+            .iter()
+            .chain(&live.named)
+            .for_each(|p| add(&p.name));
+        // Those computed only when named.
+        #[cfg(feature = "webdav-quota")]
+        if collection {
+            self.quota_names().iter().for_each(&mut add);
+        }
+        if collection && self.synchronizes() {
+            add(&SYNC_TOKEN);
+        }
+        add(&SUPPORTED_LIVE_PROPERTY_SET);
+        live.named.push(supported_live_property_set(&names));
     }
 
     /// The homes of the principal.
@@ -290,6 +349,10 @@ impl Inner {
         }
         #[cfg(feature = "webdav-quota")]
         if super::quota::is_quota_property(name) {
+            return true;
+        }
+        #[cfg(feature = "webdav-add-member")]
+        if super::add_member::is_add_member_property(name) {
             return true;
         }
         if self.synchronizes() && *name == SYNC_TOKEN {

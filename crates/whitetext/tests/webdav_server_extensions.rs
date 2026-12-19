@@ -716,6 +716,186 @@ mod quota {
     }
 }
 
+#[cfg(feature = "webdav-add-member")]
+mod add_member {
+    use whitetext::webdav_add_member::ADD_MEMBER;
+    use whitetext::{HeaderName, HeaderValue, Request, RequestHead, Uri};
+
+    use super::*;
+
+    async fn content(fx: &Fixture, uri: &str) -> String {
+        let response = fx.client.get(uri).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        String::from_utf8(response.body.collect().await.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn adds_members_by_post() {
+        let fx = start().await;
+        fx.dav.mkcol(&fx.url("/inbox/"), None).await.unwrap();
+        let target = fx.dav.add_member_uri(&fx.url("/inbox/")).await.unwrap();
+        assert_eq!(target.as_deref(), Some(fx.url("/inbox/").as_str()));
+
+        // Named after the slug, then numbered, then made up.
+        let first = fx
+            .dav
+            .add_member(
+                &fx.url("/inbox/"),
+                "text/plain",
+                Body::full("one"),
+                Some("Note 1.txt"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(first, fx.url("/inbox/Note%201.txt"));
+        assert_eq!(content(&fx, &first).await, "one");
+        let second = fx
+            .dav
+            .add_member(
+                &fx.url("/inbox/"),
+                "text/plain",
+                Body::full("two"),
+                Some("Note 1.txt"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(second, fx.url("/inbox/Note%201-2.txt"));
+        let third = fx
+            .dav
+            .add_member(
+                &fx.url("/inbox/"),
+                "text/plain",
+                Body::full("three"),
+                Some("../x"),
+            )
+            .await
+            .unwrap();
+        assert!(third.starts_with(&fx.url("/inbox/")) && !third.contains(".."));
+        assert_eq!(content(&fx, &third).await, "three");
+        let fourth = fx
+            .dav
+            .post_member(&fx.url("/inbox/"), "text/plain", Body::full("4"), None)
+            .await
+            .unwrap();
+        assert_ne!(fourth, third);
+
+        // POST to a file, or to nothing.
+        let (code, headers, _) = fx.send(Method::POST, "/inbox/Note%201.txt", &[], "x").await;
+        assert_eq!(code, StatusCode::METHOD_NOT_ALLOWED);
+        // The file allows what the server answers but `POST`.
+        let allow = field(&headers, "allow").unwrap();
+        assert!(allow.contains("PUT") && !allow.contains("POST"), "{allow}");
+        let (code, _, _) = fx.send(Method::POST, "/none/", &[], "x").await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn reports_the_live_properties() {
+        let fx = start().await;
+        assert_eq!(fx.put("/a.txt", b"a").await, StatusCode::CREATED);
+        let set = Name::dav("supported-live-property-set");
+        let found = fx
+            .dav
+            .properties(&fx.url("/"), &[ADD_MEMBER, set.clone()])
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 2);
+        let listed = |name: &'static str| find_text(&found[1], &Name::dav(name)).is_some();
+        assert!(listed("add-member") && listed("getetag") && listed("lockdiscovery"));
+        // Files have no Add-Member URI.
+        let found = fx
+            .dav
+            .properties(&fx.url("/a.txt"), &[ADD_MEMBER, set])
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        let all = fx
+            .dav
+            .propfind(
+                &fx.url("/"),
+                Depth::Zero,
+                &PropFind::AllProp { include: vec![] },
+            )
+            .await
+            .unwrap();
+        assert!(
+            properties(&all, "/", 200)
+                .iter()
+                .all(|p| p.name != ADD_MEMBER)
+        );
+    }
+
+    /// POSTs `chunks` as a body of unknown length.
+    async fn post_streamed(fx: &Fixture, path: &str, slug: &str, chunks: usize) -> StatusCode {
+        let uri = Uri::from_bytes(fx.url(path).as_bytes()).unwrap();
+        let (mut sender, body) = Body::channel(4);
+        let mut request = Request::new(RequestHead::from_uri(Method::POST, uri), body);
+        request.headers_mut().insert(
+            HeaderName::SLUG,
+            HeaderValue::from_vec(slug.as_bytes().to_vec()).unwrap(),
+        );
+        let sent = tokio::spawn(async move {
+            for _ in 0..chunks {
+                if sender.send_data(vec![b'x'; 10]).await.is_err() {
+                    return;
+                }
+            }
+            sender.finish();
+        });
+        let status = fx.client.request(request).await.unwrap().status();
+        sent.await.unwrap();
+        status
+    }
+
+    #[tokio::test]
+    async fn never_replaces_or_leaves_files() {
+        let fx = start_with(|fs| fs.with_max_put(25)).await;
+        assert_eq!(fx.put("/victim.txt", b"mine").await, StatusCode::CREATED);
+        // A taken name is passed over.
+        assert_eq!(
+            post_streamed(&fx, "/", "victim.txt", 1).await,
+            StatusCode::CREATED
+        );
+        assert_eq!(content(&fx, &fx.url("/victim.txt")).await, "mine");
+        assert_eq!(content(&fx, &fx.url("/victim-2.txt")).await, "x".repeat(10));
+        // A failed POST leaves nothing, and takes nothing.
+        assert_eq!(
+            post_streamed(&fx, "/", "big.txt", 5).await,
+            StatusCode::CONTENT_TOO_LARGE
+        );
+        let resources = fx.dav.resources(&fx.url("/"), Depth::One).await.unwrap();
+        assert_eq!(resources.len(), 3, "{resources:?}");
+        // A slug too long for a file name falls back to a name of the
+        // server's.
+        let long = "n".repeat(300);
+        let made_up = fx
+            .dav
+            .post_member(&fx.url("/"), "text/plain", Body::full("x"), Some(&long))
+            .await
+            .unwrap();
+        assert!(!made_up.contains(&long));
+    }
+
+    #[cfg(feature = "webdav-quota")]
+    #[tokio::test]
+    async fn keeps_to_the_quota() {
+        let fx = start_with(|fs| fs.with_quota(4)).await;
+        let refused = fx
+            .dav
+            .post_member(&fx.url("/"), "text/plain", Body::full("12345"), Some("a"))
+            .await
+            .unwrap_err();
+        assert_eq!(status_of(refused), 507);
+        // Bodies of unknown length too, and nothing stays behind.
+        assert_eq!(
+            post_streamed(&fx, "/", "a", 1).await,
+            StatusCode::INSUFFICIENT_STORAGE
+        );
+        let resources = fx.dav.resources(&fx.url("/"), Depth::One).await.unwrap();
+        assert_eq!(resources.len(), 1);
+    }
+}
+
 /// The expansion waits on the runtime for descriptions that read files
 /// through the runtime's blocking threads (the types of collections, with
 /// CalDAV): it must not hold one of those threads while it waits, or a

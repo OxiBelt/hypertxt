@@ -393,9 +393,24 @@ impl Inner {
         if self.calendars() {
             value.push_str(", MKCALENDAR");
         }
-        if self.schedules() {
+        if cfg!(feature = "webdav-add-member") || self.schedules() {
             value.push_str(", POST");
         }
+        HeaderValue::from_vec(value.into_bytes()).unwrap_or(HeaderValue::from_static(ALLOW))
+    }
+
+    /// The `Allow` field of a 405 (Method Not Allowed) answer to
+    /// `refused`: the methods the server answers, but that one.
+    pub(super) fn allow_except(&self, refused: &crate::Method) -> HeaderValue {
+        let all = self.allow();
+        let Ok(all) = all.to_str() else {
+            return all;
+        };
+        let value = all
+            .split(", ")
+            .filter(|method| *method != refused.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
         HeaderValue::from_vec(value.into_bytes()).unwrap_or(HeaderValue::from_static(ALLOW))
     }
 

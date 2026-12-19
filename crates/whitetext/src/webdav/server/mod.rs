@@ -2,6 +2,8 @@
 //! when they are enabled: collection synchronization (RFC 6578), CalDAV
 //! (RFC 4791) with its scheduling (RFC 6638) and CardDAV (RFC 6352).
 
+#[cfg(feature = "webdav-add-member")]
+mod add_member;
 #[cfg(feature = "caldav")]
 mod calendar;
 #[cfg(feature = "carddav")]
@@ -326,6 +328,12 @@ const ALLOW: &str = "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIN
 /// tree's files in `DAV:quota-used-bytes` (RFC 4331), and a quota set
 /// with [`FileSystem::with_quota`] limits it.
 ///
+/// With the `webdav-add-member` feature a `POST` to a plain collection
+/// stores a new member (RFC 5995), named after the `Slug` field when that
+/// makes a usable, free name and by the server otherwise, and answers 201
+/// (Created) with its `Location`; such collections report
+/// `DAV:add-member`, and every resource `DAV:supported-live-property-set`.
+///
 /// ```no_run
 /// # async fn run() -> std::io::Result<()> {
 /// use whitetext::server::Server;
@@ -581,6 +589,7 @@ impl Inner {
         let method = exchange.method.clone();
         #[cfg(feature = "webdav-quota")]
         let safe = method.is_safe();
+        let asked = method.clone();
         let result = match method {
             m if m == Method::OPTIONS => Ok(self.options()),
             m if m == Method::GET => self.get(exchange, true).await,
@@ -592,23 +601,29 @@ impl Inner {
             m if m == Method::MKCALENDAR && self.calendars() => self.mkcalendar(exchange).await,
             m if m == Method::REPORT => self.clone().report(exchange).await,
             m if m == Method::COPY || m == Method::MOVE => self.transfer(exchange).await,
+            #[cfg(feature = "webdav-add-member")]
+            m if m == Method::POST => self.add_member(exchange).await,
             #[cfg(feature = "caldav-scheduling")]
             m if m == Method::POST && self.schedules() => self.post(exchange).await,
             m if m == Method::PROPFIND => self.propfind(exchange).await,
             m if m == Method::PROPPATCH => self.proppatch(exchange).await,
             m if m == Method::LOCK => self.lock(exchange).await,
             m if m == Method::UNLOCK => self.unlock(exchange).await,
-            _ => {
-                let mut response = status(StatusCode::METHOD_NOT_ALLOWED);
-                response.headers_mut().insert(ALLOW_FIELD, self.allow());
-                Ok(response)
-            }
+            _ => Err(status(StatusCode::METHOD_NOT_ALLOWED)),
         };
         #[cfg(feature = "webdav-quota")]
         if !safe {
             self.changed();
         }
-        result.unwrap_or_else(|response| response)
+        let mut response = result.unwrap_or_else(|response| response);
+        // Every 405 says what the resource allows (RFC 9110 §15.5.6):
+        // what the server answers, but the method it refused.
+        if response.status() == StatusCode::METHOD_NOT_ALLOWED {
+            response
+                .headers_mut()
+                .insert(ALLOW_FIELD, self.allow_except(&asked));
+        }
+        response
     }
 
     fn options(&self) -> Response<Body> {

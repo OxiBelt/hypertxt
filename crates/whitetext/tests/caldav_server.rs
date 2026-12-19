@@ -903,3 +903,27 @@ async fn objects_keep_to_the_quota() {
     let answer = fx.put(&format!("/bernard/work/{first}"), ICS, data).await;
     assert_eq!(answer.status.as_u16(), 204, "{}", answer.text());
 }
+
+/// `POST` to a calendar would store an object unchecked: 405, with the
+/// methods the calendar allows.
+#[cfg(feature = "webdav-add-member")]
+#[tokio::test]
+async fn post_to_a_calendar_is_not_allowed() {
+    let fx = calendars().await;
+    let (_, data) = APPENDIX_B[0];
+    let answer = fx
+        .send(
+            "POST",
+            "/bernard/work/",
+            &[("content-type", ICS)],
+            data.as_bytes(),
+        )
+        .await;
+    assert_eq!(answer.status.as_u16(), 405, "{}", answer.text());
+    let allow = answer.headers.get("allow").unwrap().to_str().unwrap();
+    assert!(allow.contains("PUT") || allow.contains("REPORT"), "{allow}");
+    assert!(!allow.contains("POST"), "{allow}");
+    // A plain collection takes it.
+    let answer = fx.send("POST", "/bernard/", &[], b"note").await;
+    assert_eq!(answer.status.as_u16(), 201, "{}", answer.text());
+}

@@ -41,7 +41,7 @@ impl Inner {
     /// The names of the quota properties of a collection: both with a
     /// quota, `DAV:quota-used-bytes` alone without one, since there is no
     /// limit to report (RFC 4331 §2). Files have none.
-    fn quota_names(&self) -> Vec<Name> {
+    pub(super) fn quota_names(&self) -> Vec<Name> {
         let mut names = Vec::new();
         if self.quota.is_some() {
             names.push(QUOTA_AVAILABLE_BYTES);

@@ -144,19 +144,7 @@ impl Inner {
             Write::Content
         };
         self.check_locks(conditions.as_ref(), &[(&exchange.path, write)])?;
-        #[cfg(feature = "webdav-quota")]
-        let allowance = self.allowance(replaced).await?;
-        #[cfg(not(feature = "webdav-quota"))]
-        let allowance = {
-            let _ = replaced;
-            None
-        };
-        if declared
-            .zip(allowance)
-            .is_some_and(|(length, allowance)| length > allowance)
-        {
-            return Err(quota_exceeded());
-        }
+        let allowance = self.allowance_for(replaced, declared).await?;
         #[cfg(any(feature = "caldav", feature = "carddav"))]
         if let Some(collection) = self.parent_collection(&exchange.path).await? {
             return self
@@ -177,11 +165,23 @@ impl Inner {
             self.dead().remove_tree(&exchange.path);
         }
         self.record_changed(&exchange.path);
-        let target = exchange.path.file(&self.root);
+        Ok(self.stored(&exchange.path, created, wanted).await)
+    }
+
+    /// The answer to a write that stored the file of `path`: 201
+    /// (Created) or 204 (No Content) with its entity tag, or the file
+    /// itself if the request prefers `return=representation`.
+    pub(super) async fn stored(
+        &self,
+        path: &DavPath,
+        created: bool,
+        wanted: Wanted,
+    ) -> Response<Body> {
+        let target = path.file(&self.root);
         if wanted.representation
-            && let Some(response) = representation(&target, &exchange.path, created).await
+            && let Some(response) = representation(&target, path, created).await
         {
-            return Ok(response);
+            return response;
         }
         let code = if created {
             StatusCode::CREATED
@@ -194,7 +194,31 @@ impl Inner {
                 .headers_mut()
                 .insert(ETAG_FIELD, header(etag(&metadata)));
         }
-        Ok(response)
+        response
+    }
+
+    /// How many bytes a write that replaces `replaced` bytes may store
+    /// under the quota, `None` without one; 507 (Insufficient Storage)
+    /// with `DAV:quota-not-exceeded` if the `declared` length is more.
+    pub(super) async fn allowance_for(
+        &self,
+        replaced: u64,
+        declared: Option<u64>,
+    ) -> Result<Option<u64>, Response<Body>> {
+        #[cfg(feature = "webdav-quota")]
+        let allowance = self.allowance(replaced).await?;
+        #[cfg(not(feature = "webdav-quota"))]
+        let allowance = {
+            let _ = replaced;
+            None
+        };
+        if declared
+            .zip(allowance)
+            .is_some_and(|(length, allowance)| length > allowance)
+        {
+            return Err(quota_exceeded());
+        }
+        Ok(allowance)
     }
 
     /// Writes `body` to a staged file and renames it over `path` if the
@@ -650,7 +674,7 @@ enum Committed {
 }
 
 impl Staged {
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         self.0.0.as_deref().unwrap_or(Path::new(""))
     }
 
