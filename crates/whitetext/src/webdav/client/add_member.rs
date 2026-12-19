@@ -1,10 +1,9 @@
 //! `POST` to add collection members (RFC 5995) on [`DavClient`].
 
 use whitetext_core::media_type::MediaType;
-use whitetext_core::uri::Reference;
 use whitetext_core::webdav_add_member::{ADD_MEMBER, add_member, encode_slug};
 
-use super::{DavClient, DavError, header_value};
+use super::{DavClient, DavError, header_value, location, resolve};
 use crate::{Body, HeaderMap, HeaderName, Method};
 
 impl DavClient {
@@ -58,12 +57,7 @@ impl DavClient {
             .send_body(Method::POST, add_member_uri, headers, body)
             .await?;
         let response = self.expect(response, &[201]).await?;
-        let location = response
-            .headers()
-            .get(HeaderName::LOCATION)
-            .and_then(|value| value.to_str().ok())
-            .ok_or(DavError::Invalid("Location field"))?;
-        resolve(add_member_uri, location)
+        location(&response, add_member_uri)
     }
 
     /// Adds a member to the collection at `collection`: finds its
@@ -82,15 +76,4 @@ impl DavClient {
         };
         self.post_member(&target, content_type, body, slug).await
     }
-}
-
-/// `reference` resolved against the absolute URI `base`.
-fn resolve(base: &str, reference: &str) -> Result<String, DavError> {
-    let base = Reference::parse(base.as_bytes()).map_err(|_| DavError::Invalid("URI"))?;
-    let reference =
-        Reference::parse(reference.as_bytes()).map_err(|_| DavError::Invalid("member URI"))?;
-    let target = reference
-        .resolve(&base)
-        .map_err(|_| DavError::Invalid("member URI"))?;
-    Ok(target.to_string())
 }

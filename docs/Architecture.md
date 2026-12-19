@@ -767,6 +767,7 @@ and share the client's request and response handling:
 | `webdav-ordering` | `ordering_type`, `mkcol_ordered` (`Ordering-Type` and `Position`), `orderpatch` (207 refusals as `DavError::Partial`), `copy_to_position`, `move_to_position`; ordering types and segments are checked before sending; a positioned `PUT` goes through `client::Client` with the `Position` field |
 | `webdav-redirectref` | `mkredirectref`, `update_redirectref` (illegal targets refused before sending), `redirect_target` (`RedirectTarget`, read with `Apply-To-Redirect-Ref: T`), `apply_to_redirect_refs` (a client whose every request carries that field, for `DELETE`, `MOVE`, `LOCK` and the rest on references) |
 | `webdav-acl` | `read_acl`, `set_acl` (the `ACL` method), `supported_privileges`, `current_user_privileges`, `principal_collections`, and the reports of §9 with `Depth: 0`: `acl_principal_prop_set`, `principal_match`, `principal_property_search`, `principal_search_property_set` |
+| `webdav-versioning` | `labeled` (a client whose `PROPFIND`, `COPY`, `CHECKOUT` and `LABEL` requests carry the `Label` field; other methods are refused), `version_control`, `checkout` (the working resource from `Location`, or none in place), `checkin` (the new version from `Location`), `uncheckout`, `update`, `label`, `version_tree`, `locate_by_history`, `versioning_options` (`DAV:options` body) |
 | `webdav-search` | `search_grammars` (`DASL`), `supported_query_grammars`, `search` (any grammar element), `basic_search`, `query_schema` |
 
 ## Caching extensions

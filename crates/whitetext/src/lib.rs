@@ -166,7 +166,9 @@
 //! positioned `MKCOL`, `COPY` and `MOVE` with `webdav-ordering`; and
 //! redirect references with `webdav-redirectref`; `SEARCH` with
 //! `webdav-search`; and access control lists, privileges and the
-//! principal reports with `webdav-acl`.
+//! principal reports with `webdav-acl`; and version control, checkout,
+//! checkin, labels, updates and the version reports with
+//! `webdav-versioning`.
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography

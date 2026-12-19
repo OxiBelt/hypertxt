@@ -22,6 +22,8 @@ pub use redirectref::RedirectTarget;
 mod report;
 #[cfg(feature = "webdav-search")]
 mod search;
+#[cfg(feature = "webdav-versioning")]
+mod versioning;
 
 use std::fmt;
 
@@ -185,6 +187,9 @@ pub struct DavClient {
     /// Whether requests carry `Apply-To-Redirect-Ref: T` (RFC 4437).
     #[cfg(feature = "webdav-redirectref")]
     apply_to_redirect_refs: bool,
+    /// The `Label` field of every request (RFC 3253 §8.3).
+    #[cfg(feature = "webdav-versioning")]
+    label: Option<HeaderValue>,
 }
 
 impl DavClient {
@@ -196,6 +201,8 @@ impl DavClient {
             max_body: MAX_BODY,
             #[cfg(feature = "webdav-redirectref")]
             apply_to_redirect_refs: false,
+            #[cfg(feature = "webdav-versioning")]
+            label: None,
         }
     }
 
@@ -570,6 +577,8 @@ impl DavClient {
             .map_err(|_| DavError::Http(Error::new(ErrorKind::InvalidUri)))?;
         #[cfg(feature = "webdav-redirectref")]
         let headers = redirectref::apply(headers, self.apply_to_redirect_refs);
+        #[cfg(feature = "webdav-versioning")]
+        let headers = versioning::label(headers, self.label.as_ref(), &method)?;
         let mut head = RequestHead::from_uri(method, uri);
         head.headers = headers;
         Ok(self.client.request(Request::new(head, body)).await?)
@@ -678,6 +687,32 @@ fn proppatch_answer(answer: MultiStatus) -> Result<MultiStatus, DavError> {
         return Err(DavError::Partial(answer));
     }
     Ok(answer)
+}
+
+/// The `Location` field of `response`, resolved against the absolute URI
+/// `base`.
+#[cfg(any(feature = "webdav-add-member", feature = "webdav-versioning"))]
+fn location(response: &Response<Body>, base: &str) -> Result<String, DavError> {
+    let location = response
+        .headers()
+        .get(HeaderName::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .ok_or(DavError::Invalid("Location field"))?;
+    resolve(base, location)
+}
+
+/// `reference` resolved against the absolute URI `base`.
+#[cfg(any(feature = "webdav-add-member", feature = "webdav-versioning"))]
+fn resolve(base: &str, reference: &str) -> Result<String, DavError> {
+    use whitetext_core::uri::Reference;
+
+    let base = Reference::parse(base.as_bytes()).map_err(|_| DavError::Invalid("URI"))?;
+    let reference =
+        Reference::parse(reference.as_bytes()).map_err(|_| DavError::Invalid("URI reference"))?;
+    let target = reference
+        .resolve(&base)
+        .map_err(|_| DavError::Invalid("URI reference"))?;
+    Ok(target.to_string())
 }
 
 fn created_or_replaced(response: &Response<Body>) -> Transfer {
