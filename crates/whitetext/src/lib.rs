@@ -160,7 +160,9 @@
 //! any `REPORT` (`report`, `report_document`), the expand-property report
 //! and `DAV:supported-report-set` with `webdav`, and the named properties
 //! of a resource (`properties`); minimal `PROPFIND`, `REPORT` and
-//! `PROPPATCH` answers with `webdav-prefer`.
+//! `PROPPATCH` answers with `webdav-prefer`; extended `MKCOL` with
+//! `webdav-mkcol`; `POST` of new members with `webdav-add-member`; and
+//! quotas with `webdav-quota`.
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography

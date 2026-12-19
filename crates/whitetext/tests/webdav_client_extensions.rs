@@ -279,3 +279,252 @@ mod prefer {
         assert!(matches!(error, Err(DavError::Status { .. })));
     }
 }
+
+#[cfg(feature = "webdav-mkcol")]
+mod mkcol {
+    use whitetext::webdav::xml::{Element, Limits, Name};
+    use whitetext::webdav::{DavError, property};
+    use whitetext::webdav_mkcol::{ExtendedMkcol, VALID_RESOURCETYPE};
+    use whitetext::{Method, StatusCode};
+
+    use super::start;
+
+    fn request() -> ExtendedMkcol {
+        let resourcetype = Element::new(property::RESOURCETYPE)
+            .with_child(Element::new(Name::dav("collection")))
+            .with_child(Element::new(Name::new("urn:x", "special")));
+        let name = Element::new(property::DISPLAYNAME).with_text("Special");
+        ExtendedMkcol {
+            properties: vec![resourcetype, name],
+        }
+    }
+
+    #[tokio::test]
+    async fn mkcol_extended_sends_the_properties() {
+        let (dav, script, base) = start().await;
+        script.answer(201, &[], "");
+        dav.mkcol_extended(&format!("{base}/c/"), &request(), None)
+            .await
+            .unwrap();
+        let seen = script.last();
+        assert_eq!(seen.method, Method::MKCOL);
+        let sent = ExtendedMkcol::parse(&seen.body, &Limits::DEFAULT).unwrap();
+        assert_eq!(sent, request());
+    }
+
+    #[tokio::test]
+    async fn mkcol_extended_reports_failed_properties() {
+        let (dav, script, base) = start().await;
+        script.answer(
+            403,
+            &[],
+            r#"<D:mkcol-response xmlns:D="DAV:">
+              <D:propstat><D:prop><D:resourcetype/></D:prop>
+                <D:status>HTTP/1.1 403 Forbidden</D:status>
+                <D:error><D:valid-resourcetype/></D:error></D:propstat>
+              <D:propstat><D:prop><D:displayname/></D:prop>
+                <D:status>HTTP/1.1 424 Failed Dependency</D:status></D:propstat>
+            </D:mkcol-response>"#,
+        );
+        let error = dav
+            .mkcol_extended(&format!("{base}/c/"), &request(), None)
+            .await;
+        match error {
+            Err(DavError::Properties { status, propstats }) => {
+                assert_eq!(status, StatusCode::FORBIDDEN);
+                assert_eq!(propstats.len(), 2);
+                assert_eq!(propstats[0].error[0].name, VALID_RESOURCETYPE);
+                assert_eq!(propstats[1].status, StatusCode::FAILED_DEPENDENCY);
+            }
+            other => panic!("{other:?}"),
+        }
+        // A plain error body gives its conditions; any other body none.
+        script.answer(
+            403,
+            &[],
+            r#"<D:error xmlns:D="DAV:"><D:valid-resourcetype/></D:error>"#,
+        );
+        let error = dav
+            .mkcol_extended(&format!("{base}/c/"), &request(), None)
+            .await;
+        assert!(matches!(
+            error,
+            Err(DavError::Status { conditions, .. }) if conditions[0].name == VALID_RESOURCETYPE
+        ));
+        script.answer(415, &[], "<html>no</html>");
+        let error = dav
+            .mkcol_extended(&format!("{base}/c/"), &request(), None)
+            .await;
+        assert!(matches!(
+            error,
+            Err(DavError::Status { status, conditions })
+                if status == StatusCode::UNSUPPORTED_MEDIA_TYPE && conditions.is_empty()
+        ));
+    }
+}
+
+#[cfg(feature = "webdav-quota")]
+mod quota {
+    use whitetext::webdav::DavError;
+    use whitetext::webdav_quota::Quota;
+
+    use super::start;
+
+    fn answer(props: &str, missing: &str) -> String {
+        format!(
+            r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/c/</D:href>
+              <D:propstat><D:prop>{props}</D:prop>
+                <D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+              <D:propstat><D:prop>{missing}</D:prop>
+                <D:status>HTTP/1.1 404 Not Found</D:status></D:propstat>
+            </D:response></D:multistatus>"#
+        )
+    }
+
+    #[tokio::test]
+    async fn quota_reads_both_properties() {
+        let (dav, script, base) = start().await;
+        let props = "<D:quota-available-bytes>596</D:quota-available-bytes>\
+                     <D:quota-used-bytes>426</D:quota-used-bytes>";
+        script.answer(207, &[], &answer(props, ""));
+        let quota = dav.quota(&format!("{base}/c/")).await.unwrap();
+        assert_eq!(
+            quota,
+            Some(Quota {
+                available: Some(596),
+                used: 426
+            })
+        );
+        let seen = script.last();
+        let body = String::from_utf8(seen.body).unwrap();
+        assert!(body.contains("quota-available-bytes") && body.contains("quota-used-bytes"));
+
+        let props = "<D:quota-used-bytes>7</D:quota-used-bytes>";
+        script.answer(207, &[], &answer(props, "<D:quota-available-bytes/>"));
+        let quota = dav.quota(&format!("{base}/c/")).await.unwrap();
+        assert_eq!(
+            quota,
+            Some(Quota {
+                available: None,
+                used: 7
+            })
+        );
+
+        let missing = "<D:quota-available-bytes/><D:quota-used-bytes/>";
+        script.answer(207, &[], &answer("", missing));
+        assert_eq!(dav.quota(&format!("{base}/c/")).await.unwrap(), None);
+
+        let props = "<D:quota-used-bytes>-1</D:quota-used-bytes>";
+        script.answer(207, &[], &answer(props, ""));
+        let error = dav.quota(&format!("{base}/c/")).await;
+        assert!(matches!(error, Err(DavError::Body(_))));
+    }
+}
+
+#[cfg(feature = "webdav-add-member")]
+mod add_member {
+    use whitetext::webdav::xml::Limits;
+    use whitetext::webdav::{DavError, PropFind};
+    use whitetext::webdav_add_member::ADD_MEMBER;
+    use whitetext::{Body, Method, StatusCode};
+
+    use super::start;
+
+    const ADD_MEMBER_ANSWER: &str = r#"<D:multistatus xmlns:D="DAV:">
+      <D:response><D:href>/c/</D:href>
+        <D:propstat><D:prop><D:add-member><D:href>/c/;add-member</D:href></D:add-member></D:prop>
+          <D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+      </D:response></D:multistatus>"#;
+
+    #[tokio::test]
+    async fn add_member_discovers_and_posts() {
+        let (dav, script, base) = start().await;
+        script.answer(207, &[], ADD_MEMBER_ANSWER);
+        script.answer(201, &[("location", "/c/new%20note.txt")], "");
+        let location = dav
+            .add_member(
+                &format!("{base}/c/"),
+                "text/plain",
+                Body::full("hello"),
+                Some("new note"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(location, format!("{base}/c/new%20note.txt"));
+        let post = script.last();
+        let propfind = script.last();
+        assert_eq!(propfind.method, Method::PROPFIND);
+        assert_eq!(
+            PropFind::parse(&propfind.body, &Limits::DEFAULT).unwrap(),
+            PropFind::Prop(vec![ADD_MEMBER])
+        );
+        assert_eq!(post.method, Method::POST);
+        assert_eq!(post.path, "/c/;add-member");
+        assert_eq!(post.field("content-type"), Some("text/plain"));
+        assert_eq!(post.field("slug"), Some("new note"));
+        assert_eq!(post.body, b"hello");
+    }
+
+    #[tokio::test]
+    async fn add_member_needs_the_property_and_a_location() {
+        let (dav, script, base) = start().await;
+        script.answer(
+            207,
+            &[],
+            r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/c/</D:href>
+              <D:propstat><D:prop><D:add-member/></D:prop>
+                <D:status>HTTP/1.1 404 Not Found</D:status></D:propstat>
+            </D:response></D:multistatus>"#,
+        );
+        let error = dav
+            .add_member(&format!("{base}/c/"), "text/plain", Body::empty(), None)
+            .await;
+        assert!(matches!(error, Err(DavError::Invalid(_))));
+        assert_eq!(script.count(), 1);
+
+        script.answer(201, &[], "");
+        let error = dav
+            .post_member(
+                &format!("{base}/c/;add-member"),
+                "text/plain",
+                Body::empty(),
+                None,
+            )
+            .await;
+        assert!(matches!(error, Err(DavError::Invalid("Location field"))));
+        assert_eq!(script.last().field("slug"), None);
+
+        script.answer(
+            409,
+            &[],
+            r#"<D:error xmlns:D="DAV:"><D:allow-client-defined-uri>
+              <D:add-member><D:href>/c/;other</D:href></D:add-member>
+            </D:allow-client-defined-uri></D:error>"#,
+        );
+        let error = dav
+            .post_member(
+                &format!("{base}/c/;add-member"),
+                "text/plain",
+                Body::empty(),
+                Some("ü"),
+            )
+            .await;
+        assert!(matches!(
+            error,
+            Err(DavError::Status { status, .. }) if status == StatusCode::CONFLICT
+        ));
+        assert_eq!(script.last().field("slug"), Some("%C3%BC"));
+
+        let sent = script.count();
+        for bad in ["", "text", "text/plain; charset"] {
+            let error = dav
+                .post_member(&format!("{base}/c/;add-member"), bad, Body::empty(), None)
+                .await;
+            assert!(
+                matches!(error, Err(DavError::Invalid("media type"))),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(script.count(), sent);
+    }
+}
