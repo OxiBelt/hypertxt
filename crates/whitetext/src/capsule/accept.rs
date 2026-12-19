@@ -186,22 +186,30 @@ impl fmt::Debug for Upgrade {
     }
 }
 
+impl Upgrade {
+    /// What carries the tunnel, once the response is sent, for protocols
+    /// that read their capsules their own way.
+    pub(crate) async fn transport(self) -> Result<Transport, Error> {
+        match self.inner {
+            Inner::Pending(handover) => {
+                let (io, input) = handover
+                    .await
+                    .map_err(|_| Error::new(ErrorKind::ConnectionClosed))?;
+                Ok(Transport::Io(io, input))
+            }
+            Inner::Ready(transport) => Ok(transport),
+        }
+    }
+}
+
 impl IntoFuture for Upgrade {
     type Output = Result<Tunnel, Error>;
     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
-            let transport = match self.inner {
-                Inner::Pending(handover) => {
-                    let (io, input) = handover
-                        .await
-                        .map_err(|_| Error::new(ErrorKind::ConnectionClosed))?;
-                    Transport::Io(io, input)
-                }
-                Inner::Ready(transport) => transport,
-            };
-            Ok(Tunnel::new(transport, self.config))
+            let config = self.config;
+            Ok(Tunnel::new(self.transport().await?, config))
         })
     }
 }
