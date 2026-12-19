@@ -106,6 +106,9 @@ webdav-redirectref = ["webdav"]
 webdav-acl = ["webdav"]
 # SEARCH (RFC 5323) with `DAV:basicsearch`: `whitetext_core::webdav_search`.
 webdav-search = ["webdav"]
+# Versioning (RFC 3253, basic packages):
+# `whitetext_core::webdav_versioning`.
+webdav-versioning = ["webdav"]
 # The iCalendar data format (RFC 5545): `whitetext_core::icalendar`.
 icalendar = []
 # Collection synchronization for WebDAV (RFC 6578): `whitetext_core::webdav_sync`.

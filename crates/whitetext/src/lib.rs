@@ -154,6 +154,7 @@
 //! | `webdav-redirectref` | `whitetext::webdav_redirectref` | Redirect reference resources (RFC 4437) |
 //! | `webdav-acl` | `whitetext::webdav_acl` | Access control (RFC 3744) |
 //! | `webdav-search` | `whitetext::webdav_search` | `SEARCH` with `DAV:basicsearch` (RFC 5323) |
+//! | `webdav-versioning` | `whitetext::webdav_versioning` | Versioning (RFC 3253) |
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography

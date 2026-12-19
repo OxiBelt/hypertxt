@@ -69,6 +69,7 @@
 //! | `webdav-redirectref` | [`webdav_redirectref`] | Redirect reference resources (RFC 4437); enables `webdav` |
 //! | `webdav-acl` | [`webdav_acl`] | Access control: principals, privileges, ACLs and their reports (RFC 3744); enables `webdav` |
 //! | `webdav-search` | [`webdav_search`] | `SEARCH` with `DAV:basicsearch` (RFC 5323); enables `webdav` |
+//! | `webdav-versioning` | [`webdav_versioning`] | Versioning (RFC 3253): version histories, checkout and checkin, labels; enables `webdav` |
 //! | `webdav-sync` | [`webdav_sync`] | Collection synchronization for WebDAV (RFC 6578); enables `webdav` |
 //! | `caldav` | [`caldav`] | Calendaring extensions to WebDAV, CalDAV (RFC 4791); enables `webdav` and `icalendar` |
 //! | `caldav-scheduling` | [`caldav_scheduling`] | Scheduling extensions to CalDAV (RFC 6638); enables `caldav` |
@@ -280,6 +281,8 @@ pub mod webdav_redirectref;
 pub mod webdav_search;
 #[cfg(feature = "webdav-sync")]
 pub mod webdav_sync;
+#[cfg(feature = "webdav-versioning")]
+pub mod webdav_versioning;
 #[cfg(feature = "well-known")]
 pub mod well_known;
 

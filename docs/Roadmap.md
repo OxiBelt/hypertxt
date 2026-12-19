@@ -199,7 +199,7 @@ idempotence of the methods).
 | Redirect references | RFC 4437 | Sans-I/O done |
 | `SEARCH` | RFC 5323 | Sans-I/O done |
 | Access control | RFC 3744 | Sans-I/O done |
-| Versioning | RFC 3253 | Planned |
+| Versioning | RFC 3253 | Sans-I/O basic packages done |
 | Client and server | `webdav::DavClient` and `webdav::FileSystem` for the extensions | Planned |
 | Fuzzing and end-to-end tests | Fuzz targets for the new bodies and fields, Docker scenarios | Planned |
 
