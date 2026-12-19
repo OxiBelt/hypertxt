@@ -67,6 +67,7 @@
 //! | `webdav-quota` | [`webdav_quota`] | Quota and size properties (RFC 4331); enables `webdav` |
 //! | `webdav-ordering` | [`webdav_ordering`] | Ordered collections (RFC 3648); enables `webdav` |
 //! | `webdav-redirectref` | [`webdav_redirectref`] | Redirect reference resources (RFC 4437); enables `webdav` |
+//! | `webdav-acl` | [`webdav_acl`] | Access control: principals, privileges, ACLs and their reports (RFC 3744); enables `webdav` |
 //! | `webdav-search` | [`webdav_search`] | `SEARCH` with `DAV:basicsearch` (RFC 5323); enables `webdav` |
 //! | `webdav-sync` | [`webdav_sync`] | Collection synchronization for WebDAV (RFC 6578); enables `webdav` |
 //! | `caldav` | [`caldav`] | Calendaring extensions to WebDAV, CalDAV (RFC 4791); enables `webdav` and `icalendar` |
@@ -261,6 +262,8 @@ pub mod vcard;
 mod version;
 #[cfg(feature = "webdav")]
 pub mod webdav;
+#[cfg(feature = "webdav-acl")]
+pub mod webdav_acl;
 #[cfg(feature = "webdav-add-member")]
 pub mod webdav_add_member;
 #[cfg(feature = "webdav-mkcol")]

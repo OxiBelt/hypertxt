@@ -198,7 +198,7 @@ idempotence of the methods).
 | Ordered collections | RFC 3648 | Sans-I/O done |
 | Redirect references | RFC 4437 | Sans-I/O done |
 | `SEARCH` | RFC 5323 | Sans-I/O done |
-| Access control | RFC 3744 | Planned |
+| Access control | RFC 3744 | Sans-I/O done |
 | Versioning | RFC 3253 | Planned |
 | Client and server | `webdav::DavClient` and `webdav::FileSystem` for the extensions | Planned |
 | Fuzzing and end-to-end tests | Fuzz targets for the new bodies and fields, Docker scenarios | Planned |
