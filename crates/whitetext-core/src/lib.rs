@@ -67,6 +67,7 @@
 //! | `webdav-quota` | [`webdav_quota`] | Quota and size properties (RFC 4331); enables `webdav` |
 //! | `webdav-ordering` | [`webdav_ordering`] | Ordered collections (RFC 3648); enables `webdav` |
 //! | `webdav-redirectref` | [`webdav_redirectref`] | Redirect reference resources (RFC 4437); enables `webdav` |
+//! | `webdav-search` | [`webdav_search`] | `SEARCH` with `DAV:basicsearch` (RFC 5323); enables `webdav` |
 //! | `webdav-sync` | [`webdav_sync`] | Collection synchronization for WebDAV (RFC 6578); enables `webdav` |
 //! | `caldav` | [`caldav`] | Calendaring extensions to WebDAV, CalDAV (RFC 4791); enables `webdav` and `icalendar` |
 //! | `caldav-scheduling` | [`caldav_scheduling`] | Scheduling extensions to CalDAV (RFC 6638); enables `caldav` |
@@ -272,6 +273,8 @@ pub mod webdav_prefer;
 pub mod webdav_quota;
 #[cfg(feature = "webdav-redirectref")]
 pub mod webdav_redirectref;
+#[cfg(feature = "webdav-search")]
+pub mod webdav_search;
 #[cfg(feature = "webdav-sync")]
 pub mod webdav_sync;
 #[cfg(feature = "well-known")]

@@ -6,6 +6,10 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the `webdav-search` feature (passed on by `whitetext`),
+  `webdav_search`: `SEARCH` (RFC 5323) request bodies, the `DASL` field,
+  the `DAV:basicsearch` grammar with its evaluation and ordering over
+  caller resources, and query schema discovery.
 - `whitetext-core`: the `webdav-redirectref` feature (passed on by
   `whitetext`), `webdav_redirectref`: redirect reference resources (RFC
   4437): `MKREDIRECTREF` and `UPDATEREDIRECTREF` bodies, their properties,

@@ -152,6 +152,7 @@
 //! | `webdav-quota` | `whitetext::webdav_quota` | Quota and size properties (RFC 4331) |
 //! | `webdav-ordering` | `whitetext::webdav_ordering` | Ordered collections (RFC 3648) |
 //! | `webdav-redirectref` | `whitetext::webdav_redirectref` | Redirect reference resources (RFC 4437) |
+//! | `webdav-search` | `whitetext::webdav_search` | `SEARCH` with `DAV:basicsearch` (RFC 5323) |
 //!
 //! The `security` feature adds the HTTP security mechanisms of
 //! `whitetext-security` as `whitetext::security`, with the cryptography

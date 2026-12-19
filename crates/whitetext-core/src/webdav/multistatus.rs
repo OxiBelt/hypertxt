@@ -243,7 +243,7 @@ fn error(element: &Element) -> Result<Vec<Condition>, BodyError> {
 /// The status code of a `DAV:status` element, a status line such as
 /// `HTTP/1.1 200 OK` (RFC 4918 §14.28). The protocol version and reason
 /// phrase are not checked: they carry no meaning here.
-fn parse_status(element: &Element) -> Result<StatusCode, BodyError> {
+pub(crate) fn parse_status(element: &Element) -> Result<StatusCode, BodyError> {
     let text = value_text(element);
     let mut parts = text.splitn(3, ' ');
     let version = parts.next().unwrap_or_default();
@@ -255,7 +255,7 @@ fn parse_status(element: &Element) -> Result<StatusCode, BodyError> {
 }
 
 /// A `DAV:status` element for `status`.
-fn status_element(status: StatusCode) -> Element {
+pub(crate) fn status_element(status: StatusCode) -> Element {
     let line = match status.canonical_reason() {
         Some(reason) => format!("HTTP/1.1 {} {reason}", status.as_u16()),
         None => format!("HTTP/1.1 {} ", status.as_u16()),

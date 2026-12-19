@@ -197,7 +197,7 @@ idempotence of the methods).
 | Quotas | RFC 4331 | Sans-I/O done |
 | Ordered collections | RFC 3648 | Sans-I/O done |
 | Redirect references | RFC 4437 | Sans-I/O done |
-| `SEARCH` | RFC 5323 | Planned |
+| `SEARCH` | RFC 5323 | Sans-I/O done |
 | Access control | RFC 3744 | Planned |
 | Versioning | RFC 3253 | Planned |
 | Client and server | `webdav::DavClient` and `webdav::FileSystem` for the extensions | Planned |
