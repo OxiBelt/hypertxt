@@ -152,8 +152,8 @@ pub enum InvalidCookieKind {
     /// whitespace (which user agents would drop), or is over 1024 bytes.
     Path,
     /// An extension attribute is empty, holds a control character or
-    /// `;`, has surrounding whitespace, or has the name of a known
-    /// attribute.
+    /// `;`, has surrounding whitespace, has the name of a known
+    /// attribute, or has the name of another extension attribute.
     Extension,
     /// A `SameSite=None`, `__Secure-` or `__Host-` cookie is not
     /// `Secure`.

@@ -11,7 +11,7 @@
 //!   line per check; it fails when any check failed.
 //!
 //! [`SET`] sets `a=1; Path=/cookies`, `b=2; Path=/cookies/echo; HttpOnly`,
-//! `s=3; Path=/; Secure` and `__Host-h=4; Secure; Path=/`. Over a
+//! `s=3; Path=/; Secure` and `__Host-h=4; Path=/; Secure`. Over a
 //! connection that is not secure (the client does not trust loopback hosts
 //! here), a user agent keeps only `a` and `b`, and sends `b=2; a=1` to
 //! [`ECHO`]: the longer path first.

@@ -433,7 +433,16 @@ fn store_response_and_cookie_header() {
         0
     );
     assert_eq!(
+        jar.store_response(StatusCode::EARLY_HINTS, &headers, &root, now()),
+        0
+    );
+    assert_eq!(
         jar.store_response(StatusCode::NOT_FOUND, &headers, &root, now()),
+        2
+    );
+    let mut upgraded = Jar::new();
+    assert_eq!(
+        upgraded.store_response(StatusCode::SWITCHING_PROTOCOLS, &headers, &root, now()),
         2
     );
     let mut request = HeaderMap::new();
@@ -466,4 +475,103 @@ fn context_for_request() {
         get(&mut jar, &http("example.com", "/").with_secure(true)),
         "a=1"
     );
+}
+
+#[test]
+fn refuses_built_cookies_no_field_yields() {
+    let mut jar = Jar::new();
+    let root = http("example.com", "/");
+    for (name, value) in [
+        (" __Host-sid", "evil"),
+        ("__Host-sid ", "evil"),
+        ("a=b", "1"),
+        ("a;b", "1"),
+        ("a", "1; __Secure-x=evil"),
+        ("a", "1 "),
+        ("", " __Host-y=evil"),
+    ] {
+        let cookie = SetCookie::new(name, value);
+        assert_eq!(
+            jar.store(&cookie, &root, now()),
+            Err(Ignored::Syntax),
+            "{name:?}={value:?}"
+        );
+    }
+    assert_eq!(jar.len(), 0);
+    // A built `Domain` with a leading dot means what a received one does.
+    let www = http("www.example.com", "/");
+    let dotted = SetCookie::new("d", "1").with_domain(".example.com");
+    jar.store(&dotted, &www, now()).unwrap();
+    assert_eq!(get(&mut jar, &http("example.com", "/")), "d=1");
+}
+
+#[test]
+fn expired_secure_cookies_do_not_block_insecure_ones() {
+    let mut jar = Jar::new();
+    let secure = http("example.com", "/").with_secure(true);
+    set(&mut jar, "s=1; Secure; Max-Age=10", &secure).unwrap();
+    let insecure = SetCookie::parse(b"s=2").unwrap();
+    let root = http("example.com", "/");
+    assert_eq!(
+        jar.store(&insecure, &root, at(NOW + 5)),
+        Err(Ignored::OverlaysSecure)
+    );
+    jar.store(&insecure, &root, at(NOW + 100)).unwrap();
+    assert_eq!(
+        jar.cookie_string(&root, at(NOW + 100)).as_deref(),
+        Some(&b"s=2"[..])
+    );
+}
+
+#[test]
+fn eviction_keeps_the_cookie_just_stored() {
+    let config = JarConfig {
+        max_cookies_per_domain: 1,
+        ..JarConfig::default()
+    };
+    let mut jar = Jar::with_config(config);
+    let root = http("example.com", "/");
+    jar.store(&SetCookie::parse(b"a=1").unwrap(), &root, at(NOW + 10))
+        .unwrap();
+    // An earlier `now` than `a`'s last access still evicts `a`.
+    jar.store(&SetCookie::parse(b"b=1").unwrap(), &root, now())
+        .unwrap();
+    assert_eq!(get(&mut jar, &root), "b=1");
+    let config = JarConfig {
+        max_cookies: 1,
+        ..JarConfig::default()
+    };
+    let mut jar = Jar::with_config(config);
+    jar.store(
+        &SetCookie::parse(b"a=1").unwrap(),
+        &http("a.example", "/"),
+        at(NOW + 10),
+    )
+    .unwrap();
+    set(&mut jar, "b=1", &http("b.example", "/")).unwrap();
+    assert_eq!(get(&mut jar, &http("b.example", "/")), "b=1");
+    assert_eq!(jar.len(), 1);
+}
+
+#[test]
+fn insecure_cookies_never_evict_secure_ones_first() {
+    let config = JarConfig {
+        max_cookies_per_domain: 2,
+        ..JarConfig::default()
+    };
+    let mut jar = Jar::with_config(config);
+    let secure = http("example.com", "/").with_secure(true);
+    set(&mut jar, "s1=1; Secure", &secure).unwrap();
+    set(&mut jar, "s2=1; Secure", &secure).unwrap();
+    let insecure = http("example.com", "/");
+    // Even at an earlier `now`, the new insecure cookie is the one to go.
+    jar.store(
+        &SetCookie::parse(b"evil=1").unwrap(),
+        &insecure,
+        at(NOW - 10),
+    )
+    .unwrap();
+    let mut names: Vec<_> = jar.iter().map(|c| c.name().to_vec()).collect();
+    names.sort();
+    assert_eq!(names, [b"s1".to_vec(), b"s2".to_vec()]);
 }

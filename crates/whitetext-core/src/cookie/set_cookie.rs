@@ -196,9 +196,11 @@ impl SetCookie {
 
     /// Sets the `Domain` attribute: the cookie also goes to the
     /// subdomains of `domain`, which must domain-match the host that sets
-    /// it (§4.1.2.3).
+    /// it (§4.1.2.3). One leading `.` is dropped, as a received `Domain`
+    /// attribute's is (§5.6.3).
     pub fn with_domain(mut self, domain: impl AsRef<[u8]>) -> Self {
-        self.domain = Some(domain.as_ref().to_vec());
+        let domain = domain.as_ref();
+        self.domain = Some(domain.strip_prefix(b".").unwrap_or(domain).to_vec());
         self
     }
 
@@ -368,8 +370,12 @@ impl SetCookie {
         {
             return fail(InvalidCookieKind::Path);
         }
-        for av in &self.extensions {
-            if !is_extension(av) {
+        for (i, av) in self.extensions.iter().enumerate() {
+            // A server must not send one attribute twice (§4.1.1).
+            let repeated = self.extensions[..i]
+                .iter()
+                .any(|earlier| extension_name(earlier).eq_ignore_ascii_case(extension_name(av)));
+            if !is_extension(av) || repeated {
                 return fail(InvalidCookieKind::Extension);
             }
         }
@@ -471,8 +477,14 @@ fn is_extension(av: &[u8]) -> bool {
     if av.is_empty() || !av.iter().all(|&b| is_av_octet(b)) || trim_wsp(av).len() != av.len() {
         return false;
     }
-    let name = trim_wsp(av.split(|&b| b == b'=').next().unwrap_or(av));
+    let name = extension_name(av);
     !KNOWN.iter().any(|known| name.eq_ignore_ascii_case(known))
+}
+
+/// The name of an `extension-av`: the part before any `=`, without
+/// surrounding whitespace.
+fn extension_name(av: &[u8]) -> &[u8] {
+    trim_wsp(av.split(|&b| b == b'=').next().unwrap_or(av))
 }
 
 /// A `subdomain` (RFC 1034 §3.5, as RFC 1123 §2.1 relaxes it): labels of
