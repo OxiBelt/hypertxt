@@ -46,7 +46,8 @@ jobs:
       # The workspace run above enables every feature. The `whitetext` crate
       # must also build with each protocol alone and with none, WebSocket
       # with and without HTTP/1.1 and HTTP/2, HTTP/1.1 with an optional
-      # field module but no HTTP/2, HTTP/1.1 with one authentication scheme
+      # field module but no HTTP/2, HTTP/1.1 with WebDAV alone and with one
+      # of its extensions, HTTP/1.1 with one authentication scheme
       # (its client and server integration, without a crypto provider, and
       # Digest, SCRAM and Mutual with one, which their tests need), SCRAM
       # and Mutual without HTTP/1.1, the protocol crates without their
@@ -71,8 +72,18 @@ jobs:
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,well-known --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,capsule --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,connect-udp --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,connect-tcp --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,connect-ip --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,bhttp --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,webdav --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,webdav-sync --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,caldav --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,carddav --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,caldav-scheduling --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,pre-denied --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,no-vary-search --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,resumable-upload --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features resumable-upload --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,cookie --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features security --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,basic --locked -- -D warnings
@@ -85,11 +96,14 @@ jobs:
           cargo clippy -p whitetext --all-targets --no-default-features --features mutual --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,mutual --locked -- -D warnings
           cargo clippy -p whitetext --all-targets --no-default-features --features h1,mutual,rustcrypto --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features h1,unencoded-digest,rustcrypto --locked -- -D warnings
+          cargo clippy -p whitetext --all-targets --no-default-features --features unencoded-digest --locked -- -D warnings
           cargo clippy -p whitetext-security --all-targets --no-default-features --locked -- -D warnings
           cargo clippy -p whitetext-security --all-targets --no-default-features --features basic --locked -- -D warnings
           cargo clippy -p whitetext-security --all-targets --no-default-features --features bearer --locked -- -D warnings
           cargo clippy -p whitetext-security --all-targets --no-default-features --features digest-auth --locked -- -D warnings
           cargo clippy -p whitetext-security --all-targets --no-default-features --features digest-fields --locked -- -D warnings
+          cargo clippy -p whitetext-security --all-targets --no-default-features --features unencoded-digest --locked -- -D warnings
           cargo clippy -p whitetext-security --all-targets --no-default-features --features ece --locked -- -D warnings
           cargo clippy -p whitetext-security --all-targets --no-default-features --features precis --locked -- -D warnings
           cargo clippy -p whitetext-security --all-targets --no-default-features --features signatures --locked -- -D warnings
