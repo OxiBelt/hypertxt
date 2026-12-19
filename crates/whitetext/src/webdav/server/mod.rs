@@ -24,6 +24,7 @@ mod outbox;
 mod path;
 #[cfg(feature = "caldav-scheduling")]
 mod plan;
+mod prefer;
 mod props;
 mod report;
 #[cfg(feature = "caldav-scheduling")]
@@ -138,6 +139,15 @@ const ALLOW: &str = "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIN
 /// refuses, are reported as not found, and an expansion that would read
 /// more than 100 000 properties, or copy more than 16 MiB of property
 /// values, in all gets 507 (Insufficient Storage).
+///
+/// With the `webdav-prefer` feature the server applies the preferences of
+/// RFC 8144: `return=minimal` leaves the 404 propstats out of `PROPFIND`
+/// and expand-property `REPORT` answers and answers a `PROPPATCH` that
+/// fully succeeded with 204 (No Content), `depth-noroot` leaves the
+/// request's collection out of those `Depth: 1` answers, and
+/// `return=representation` answers a `PUT` of a file outside calendars
+/// and address books with the stored file; `Preference-Applied` names
+/// what it applied.
 ///
 /// # Extensions
 ///

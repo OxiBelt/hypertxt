@@ -18,7 +18,9 @@ use whitetext_core::webdav::{
 
 use super::live::Parents;
 use super::path::{self, DavPath};
-use super::{Exchange, Found, Inner, error, status, xml};
+use super::prefer::{self, Wanted};
+use super::props::multistatus;
+use super::{Exchange, Found, Inner, error, status};
 use crate::{Body, HeaderName, Response, StatusCode};
 
 /// How many properties an expand-property answer may read in all, nested
@@ -126,6 +128,7 @@ impl Inner {
             return Err(status(StatusCode::NOT_FOUND));
         }
         self.check_if(&exchange).await?;
+        let wanted = Wanted::of(&exchange.head, Some(depth.unwrap_or(Depth::Zero)));
         let target = Target {
             path: exchange.path.clone(),
             found,
@@ -136,7 +139,7 @@ impl Inner {
         let root =
             parse_request(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
         if root.name == EXPAND_PROPERTY {
-            return self.expand_property(target, &root).await;
+            return self.expand_property(target, &root, wanted).await;
         }
         #[cfg(feature = "webdav-sync")]
         if self.synchronizes() && root.name == whitetext_core::webdav_sync::SYNC_COLLECTION {
@@ -339,14 +342,10 @@ impl Answer {
     /// The 207 (Multi-Status) response.
     #[cfg(any(feature = "caldav", feature = "carddav"))]
     pub(super) fn into_response(self) -> Result<Response<Body>, Response<Body>> {
-        let answer = MultiStatus {
+        multistatus(&MultiStatus {
             responses: self.responses,
             description: None,
-        };
-        match answer.to_element() {
-            Ok(element) => Ok(xml(StatusCode::MULTI_STATUS, &element)),
-            Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
-        }
+        })
     }
 }
 
@@ -391,6 +390,7 @@ impl Inner {
         self: Arc<Self>,
         target: Target,
         root: &Element,
+        wanted: Wanted,
     ) -> Result<Response<Body>, Response<Body>> {
         let depth = target.depth.unwrap_or(Depth::Zero);
         if depth == Depth::Infinity {
@@ -398,7 +398,11 @@ impl Inner {
         }
         let request = ExpandProperty::from_element(root, &self.limits)
             .map_err(|_| status(StatusCode::BAD_REQUEST))?;
-        let mut hrefs = vec![target.href()];
+        let base = target.href();
+        let mut hrefs = Vec::new();
+        if !wanted.noroot {
+            hrefs.push(base.clone());
+        }
         if depth == Depth::One && matches!(target.found, Found::Collection(_)) {
             for member in self.members(&target.path, true).await?.members {
                 hrefs.push(
@@ -414,8 +418,8 @@ impl Inner {
         // the tree as it goes, off the runtime's threads.
         let inner = self.clone();
         let answer = read_tree(move |runtime| {
-            let mut source = Source::new(&inner, runtime, authority.as_deref(), &hrefs[0]);
-            let share = (EXPAND_BUDGET / hrefs.len()).max(1);
+            let mut source = Source::new(&inner, runtime, authority.as_deref(), &base);
+            let share = (EXPAND_BUDGET / hrefs.len().max(1)).max(1);
             let responses = hrefs
                 .iter()
                 .map(|href| request.expand(href, &mut source, share))
@@ -430,14 +434,14 @@ impl Inner {
             Some((Err(_), false)) => return Err(status(StatusCode::INSUFFICIENT_STORAGE)),
             None => return Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
         };
-        let answer = MultiStatus {
+        let mut answer = MultiStatus {
             responses,
             description: None,
         };
-        match answer.to_element() {
-            Ok(element) => Ok(xml(StatusCode::MULTI_STATUS, &element)),
-            Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
-        }
+        wanted.minimize(&mut answer);
+        let mut response = multistatus(&answer)?;
+        prefer::applied(&mut response, &prefer::applied_to_multistatus(wanted));
+        Ok(response)
     }
 
     /// The metadata of the file or collection `path` names, read without

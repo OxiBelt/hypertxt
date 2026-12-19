@@ -11,6 +11,7 @@ use whitetext_core::webdav::{
 
 use super::live::{Facts, Live, Parents};
 use super::path::DavPath;
+use super::prefer::{self, Wanted};
 use super::{Exchange, Found, Inner, Writing, error, etag, status, xml};
 use crate::{Body, HeaderName, Response, StatusCode};
 
@@ -49,6 +50,7 @@ impl Inner {
             return Err(status(StatusCode::NOT_FOUND));
         }
         self.check_if(&exchange).await?;
+        let wanted = Wanted::of(&exchange.head, Some(depth));
         let body = self.xml_body(exchange.body).await?;
         let request =
             PropFind::parse(&body, &self.limits).map_err(|_| status(StatusCode::BAD_REQUEST))?;
@@ -63,7 +65,9 @@ impl Inner {
                 false => Ok(()),
             }
         };
-        if let Some(metadata) = found.metadata() {
+        if let Some(metadata) = found.metadata()
+            && !wanted.noroot
+        {
             let response = self
                 .describe(&exchange.path, metadata, &request, Vec::new(), &mut parents)
                 .await?;
@@ -80,14 +84,14 @@ impl Inner {
                 responses.push(response);
             }
         }
-        let answer = MultiStatus {
+        let mut answer = MultiStatus {
             responses,
             description: None,
         };
-        match answer.to_element() {
-            Ok(element) => Ok(xml(StatusCode::MULTI_STATUS, &element)),
-            Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
-        }
+        wanted.minimize(&mut answer);
+        let mut response = multistatus(&answer)?;
+        prefer::applied(&mut response, &prefer::applied_to_multistatus(wanted));
+        Ok(response)
     }
 
     /// The response for one resource, with `extra`, properties a report
@@ -186,6 +190,7 @@ impl Inner {
         mut exchange: Exchange,
     ) -> Result<Response<Body>, Response<Body>> {
         let body = self.xml_body(exchange.take_body()).await?;
+        let wanted = Wanted::of(&exchange.head, None);
         // The properties of a collection may be kept in its type file,
         // which one request at a time changes: the writes are held from
         // before the checks.
@@ -262,10 +267,12 @@ impl Inner {
             responses: vec![DavResponse::propstat(path.href(collection), propstats)],
             description: None,
         };
-        match answer.to_element() {
-            Ok(element) => Ok(xml(StatusCode::MULTI_STATUS, &element)),
-            Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
+        if wanted.minimal_proppatch(&answer) {
+            let mut response = status(StatusCode::NO_CONTENT);
+            prefer::applied(&mut response, &[("return", Some("minimal"))]);
+            return Ok(response);
         }
+        multistatus(&answer)
     }
 
     /// Whether `name` is a protected live property.
@@ -336,6 +343,14 @@ impl Inner {
         }
         self.record_changed(path);
         Ok(Ok(()))
+    }
+}
+
+/// A 207 (Multi-Status) response with `answer`.
+pub(super) fn multistatus(answer: &MultiStatus) -> Result<Response<Body>, Response<Body>> {
+    match answer.to_element() {
+        Ok(element) => Ok(xml(StatusCode::MULTI_STATUS, &element)),
+        Err(_) => Err(status(StatusCode::INTERNAL_SERVER_ERROR)),
     }
 }
 

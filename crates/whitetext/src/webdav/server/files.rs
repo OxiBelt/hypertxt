@@ -12,6 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use whitetext_core::webdav::{IfHeader, Write};
 
 use super::path::{self, DavPath, TEMPORARY};
+use super::prefer::{self, Wanted};
 use super::{
     CONTENT_RANGE, ETAG_FIELD, Exchange, Found, Inner, LAST_MODIFIED, Writing, etag, io_error,
     status,
@@ -134,6 +135,7 @@ impl Inner {
         }
         #[cfg(feature = "caldav-scheduling")]
         self.check_mailbox_write(&exchange.path, false)?;
+        let wanted = Wanted::of(&exchange.head, None);
         let conditions = self.check_if(&exchange).await?;
         let write = if created {
             Write::Create
@@ -158,13 +160,19 @@ impl Inner {
             self.dead().remove_tree(&exchange.path);
         }
         self.record_changed(&exchange.path);
+        let target = exchange.path.file(&self.root);
+        if wanted.representation
+            && let Some(response) = representation(&target, &exchange.path, created).await
+        {
+            return Ok(response);
+        }
         let code = if created {
             StatusCode::CREATED
         } else {
             StatusCode::NO_CONTENT
         };
         let mut response = status(code);
-        if let Ok(metadata) = tokio::fs::metadata(exchange.path.file(&self.root)).await {
+        if let Ok(metadata) = tokio::fs::metadata(&target).await {
             response
                 .headers_mut()
                 .insert(ETAG_FIELD, header(etag(&metadata)));
@@ -739,6 +747,29 @@ pub(super) fn temporary_name(target: &Path) -> PathBuf {
         .map_or(0, |d| d.as_nanos());
     let unique = super::unique();
     target.with_file_name(format!("{TEMPORARY}{nanos:x}-{unique:x}"))
+}
+
+/// The answer to a `PUT` that prefers `return=representation` (RFC 8144
+/// §3.1): 201 (Created) or 200 (OK) with the file as it is now, or `None`
+/// if it cannot be read.
+async fn representation(target: &Path, path: &DavPath, created: bool) -> Option<Response<Body>> {
+    let file = tokio::fs::File::open(target).await.ok()?;
+    let metadata = file.metadata().await.ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let code = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    let body = stream(file).with_length(metadata.len());
+    let mut response = Response::new(ResponseHead::new(code), body);
+    let headers = response.headers_mut();
+    headers.insert(HeaderName::CONTENT_LOCATION, header(path.href(false)));
+    insert_validators(headers, &metadata);
+    prefer::applied(&mut response, &[("return", Some("representation"))]);
+    Some(response)
 }
 
 fn header(value: String) -> HeaderValue {

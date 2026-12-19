@@ -776,6 +776,7 @@ an extension sits in a module of its own behind the extension's feature:
 | Feature | `FileSystem` support |
 |---|---|
 | `webdav` | `REPORT` with `DAV:expand-property` at `Depth` 0 or 1 (other reports 403 with `DAV:supported-report`, `Depth: infinity` 403): `DAV:href`s in property values, dead ones included, resolved against the request URI and expanded when they name the server's own resources, off the runtime's threads, within a budget of 100 000 property reads and 16 MiB of copied property values per request (507 beyond it); `DAV:supported-report-set` on every resource, reported when named or by `DAV:propname` and left out of `DAV:allprop` (RFC 3253 §3.1) |
+| `webdav-prefer` | `return=minimal` for `PROPFIND` and `REPORT` (404 propstats left out) and `PROPPATCH` (204 when every instruction succeeded), `depth-noroot` for `PROPFIND` and `REPORT` at `Depth: 1`, `return=representation` for `PUT` (201 or 200 with the stored file, `Content-Location` and validators); `Preference-Applied` names what was applied |
 
 ## Caching extensions
 
