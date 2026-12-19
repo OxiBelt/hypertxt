@@ -252,7 +252,8 @@ header_names! {
 
 // WebDAV extensions: versioning (RFC 3253), ordered collections (RFC
 // 3648), redirect references (RFC 4437), SEARCH (RFC 5323), and the
-// `Prefer` field (RFC 7240) that RFC 8144 applies to WebDAV.
+// `Prefer` field (RFC 7240) that RFC 8144 applies to WebDAV, and `Slug`
+// (RFC 5023) for `POST` to collections (RFC 5995).
 header_names! {
     /// `label` (RFC 3253 §8.3).
     LABEL = "label";
@@ -270,6 +271,9 @@ header_names! {
     PREFER = "prefer";
     /// `preference-applied` (RFC 7240 §3).
     PREFERENCE_APPLIED = "preference-applied";
+    /// `slug`, a client's suggestion for the name of a new resource (RFC
+    /// 5023 §9.7), which RFC 5995 §3.3 uses for `POST` to collections.
+    SLUG = "slug";
 }
 
 // Resumable uploads (draft-ietf-httpbis-resumable-upload-16).

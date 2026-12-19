@@ -63,6 +63,7 @@
 //! | `prefer` | [`prefer`] | The `Prefer` and `Preference-Applied` fields (RFC 7240) |
 //! | `webdav-prefer` | [`webdav_prefer`] | `Prefer` in WebDAV (RFC 8144); enables `webdav` and `prefer` |
 //! | `webdav-mkcol` | [`webdav_mkcol`] | Extended `MKCOL` (RFC 5689); enables `webdav` |
+//! | `webdav-add-member` | [`webdav_add_member`] | `POST` to add collection members (RFC 5995); enables `webdav` |
 //! | `webdav-sync` | [`webdav_sync`] | Collection synchronization for WebDAV (RFC 6578); enables `webdav` |
 //! | `caldav` | [`caldav`] | Calendaring extensions to WebDAV, CalDAV (RFC 4791); enables `webdav` and `icalendar` |
 //! | `caldav-scheduling` | [`caldav_scheduling`] | Scheduling extensions to CalDAV (RFC 6638); enables `caldav` |
@@ -256,6 +257,8 @@ pub mod vcard;
 mod version;
 #[cfg(feature = "webdav")]
 pub mod webdav;
+#[cfg(feature = "webdav-add-member")]
+pub mod webdav_add_member;
 #[cfg(feature = "webdav-mkcol")]
 pub mod webdav_mkcol;
 #[cfg(feature = "webdav-prefer")]
