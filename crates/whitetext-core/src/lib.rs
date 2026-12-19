@@ -60,6 +60,8 @@
 //! | `alt-svc` | [`alt_svc`] | The `Alt-Svc` field and a cache of alternative services (RFC 7838) |
 //! | `icalendar` | [`icalendar`] | The iCalendar data format (RFC 5545) |
 //! | `webdav` | [`webdav`] | WebDAV (RFC 4918) and bindings (RFC 5842) |
+//! | `prefer` | [`prefer`] | The `Prefer` and `Preference-Applied` fields (RFC 7240) |
+//! | `webdav-prefer` | [`webdav_prefer`] | `Prefer` in WebDAV (RFC 8144); enables `webdav` and `prefer` |
 //! | `webdav-sync` | [`webdav_sync`] | Collection synchronization for WebDAV (RFC 6578); enables `webdav` |
 //! | `caldav` | [`caldav`] | Calendaring extensions to WebDAV, CalDAV (RFC 4791); enables `webdav` and `icalendar` |
 //! | `caldav-scheduling` | [`caldav_scheduling`] | Scheduling extensions to CalDAV (RFC 6638); enables `caldav` |
@@ -213,6 +215,8 @@ pub mod origin;
 pub mod patch;
 #[cfg(feature = "pre-denied")]
 pub mod pre_denied;
+#[cfg(feature = "prefer")]
+pub mod prefer;
 #[cfg(feature = "priority")]
 pub mod priority;
 #[cfg(feature = "problem-details")]
@@ -251,6 +255,8 @@ pub mod vcard;
 mod version;
 #[cfg(feature = "webdav")]
 pub mod webdav;
+#[cfg(feature = "webdav-prefer")]
+pub mod webdav_prefer;
 #[cfg(feature = "webdav-sync")]
 pub mod webdav_sync;
 #[cfg(feature = "well-known")]

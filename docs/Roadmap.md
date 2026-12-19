@@ -178,6 +178,31 @@ need TLS wait for browntls.
 | Binary HTTP messages in the client and server | RFC 9292: conversions from and to requests and responses with trailers and interim responses, `Client::send_binary`; Oblivious HTTP (RFC 9458) needs HPKE and is not planned here | Done |
 | Building protocols with HTTP | RFC 9205 (BCP 56): a review of the library and its extensions against the guidance, with gaps, in [Building on HTTP](BuildingOnHttp.md) | Done |
 
+## WebDAV extensions
+
+The extensions of WebDAV (RFC 4918), each a Cargo feature with a sans-I/O
+module in `whitetext-core` and the Tokio part in `whitetext`
+([WebDAV extensions](Architecture.md#webdav-extensions)). CalDAV, CardDAV
+and collection synchronization build on them in their own stack. Where RFCs
+disagree, the newest one is followed (RFC 7237 for the safety and
+idempotence of the methods).
+
+| Step | Scope | Status |
+|---|---|---|
+| Methods and field names | RFC 3253, 3744, 3648, 4437, 5323, 7240 | Done |
+| Reports | RFC 3253 §3.6, §3.8: `REPORT`, `DAV:supported-report-set`, `DAV:expand-property` (`webdav::report`) | Sans-I/O done |
+| Preferences | RFC 7240 and RFC 8144: `prefer`, `webdav_prefer` | Sans-I/O done |
+| Extended `MKCOL` | RFC 5689 | Planned |
+| `POST` to collections | RFC 5995 | Planned |
+| Quotas | RFC 4331 | Planned |
+| Ordered collections | RFC 3648 | Planned |
+| Redirect references | RFC 4437 | Planned |
+| `SEARCH` | RFC 5323 | Planned |
+| Access control | RFC 3744 | Planned |
+| Versioning | RFC 3253 | Planned |
+| Client and server | `webdav::DavClient` and `webdav::FileSystem` for the extensions | Planned |
+| Fuzzing and end-to-end tests | Fuzz targets for the new bodies and fields, Docker scenarios | Planned |
+
 ## HTTP/3
 
 HTTP/3 runs over QUIC. It will be implemented once the project's own QUIC

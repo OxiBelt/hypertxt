@@ -6,6 +6,13 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core`: the `prefer` feature (passed on by `whitetext`),
+  `prefer::Prefer` and `Preference`, the `Prefer` field (RFC 7240), and
+  `parse_applied` / `applied_value` for `Preference-Applied`; and the
+  `webdav-prefer` feature, `webdav_prefer`, what `Prefer` means for WebDAV
+  (RFC 8144): minimal `PROPFIND` and `REPORT` answers without 404
+  properties, 204 for a fully successful minimal `PROPPATCH`, and
+  `depth-noroot`.
 - `whitetext-core` (`webdav`): `webdav::report`, what the reports of the
   WebDAV extensions share (RFC 3253 §3.6): `parse_request`,
   `SupportedReportSet` (`DAV:supported-report-set`), the
