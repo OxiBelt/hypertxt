@@ -528,3 +528,162 @@ mod add_member {
         assert_eq!(script.count(), sent);
     }
 }
+
+#[cfg(feature = "webdav-ordering")]
+mod ordering {
+    use whitetext::Method;
+    use whitetext::webdav::xml::Limits;
+    use whitetext::webdav::{DavError, Depth, Transfer};
+    use whitetext::webdav_ordering::{CUSTOM, OrderMember, OrderPatch, Position};
+
+    use super::start;
+
+    #[tokio::test]
+    async fn ordering_type_reads_the_property() {
+        let (dav, script, base) = start().await;
+        script.answer(
+            207,
+            &[],
+            r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/c/</D:href>
+              <D:propstat><D:prop><D:ordering-type><D:href>DAV:custom</D:href></D:ordering-type>
+              </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+            </D:response></D:multistatus>"#,
+        );
+        let found = dav.ordering_type(&format!("{base}/c/")).await.unwrap();
+        assert_eq!(found.as_deref(), Some(CUSTOM));
+        script.answer(
+            207,
+            &[],
+            r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/c/</D:href>
+              <D:propstat><D:prop><D:ordering-type/></D:prop>
+                <D:status>HTTP/1.1 404 Not Found</D:status></D:propstat>
+            </D:response></D:multistatus>"#,
+        );
+        assert_eq!(
+            dav.ordering_type(&format!("{base}/c/")).await.unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn mkcol_ordered_sends_the_fields() {
+        let (dav, script, base) = start().await;
+        script.answer(201, &[], "");
+        let position = Position::After("a%20b".to_owned());
+        dav.mkcol_ordered(
+            &format!("{base}/c/d/"),
+            Some("http://example.com/by-date"),
+            Some(&position),
+            None,
+        )
+        .await
+        .unwrap();
+        let seen = script.last();
+        assert_eq!(seen.method, Method::MKCOL);
+        assert_eq!(
+            seen.field("ordering-type"),
+            Some("http://example.com/by-date")
+        );
+        assert_eq!(seen.field("position"), Some("after a%20b"));
+
+        // Ordering types are absolute URIs; segments are path segments.
+        let error = dav
+            .mkcol_ordered(&format!("{base}/c/d/"), Some("by-date"), None, None)
+            .await;
+        assert!(matches!(error, Err(DavError::Invalid("ordering type"))));
+        let bad = Position::Before("a/b".to_owned());
+        let error = dav
+            .mkcol_ordered(&format!("{base}/c/d/"), None, Some(&bad), None)
+            .await;
+        assert!(matches!(error, Err(DavError::Invalid("position"))));
+        assert_eq!(script.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn orderpatch_sends_the_body() {
+        let (dav, script, base) = start().await;
+        let patch = OrderPatch {
+            ordering_type: Some(CUSTOM.to_owned()),
+            members: vec![OrderMember {
+                segment: "b".to_owned(),
+                position: Position::First,
+            }],
+        };
+        script.answer(200, &[], "");
+        dav.orderpatch(&format!("{base}/c/"), &patch, None)
+            .await
+            .unwrap();
+        let seen = script.last();
+        assert_eq!(seen.method, Method::ORDERPATCH);
+        assert_eq!(
+            OrderPatch::parse(&seen.body, &Limits::DEFAULT).unwrap(),
+            patch
+        );
+
+        script.answer(
+            207,
+            &[],
+            r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/c/b</D:href>
+              <D:status>HTTP/1.1 403 Forbidden</D:status>
+              <D:error><D:segment-must-identify-member/></D:error>
+            </D:response></D:multistatus>"#,
+        );
+        let error = dav.orderpatch(&format!("{base}/c/"), &patch, None).await;
+        assert!(matches!(error, Err(DavError::Partial(_))));
+        script.last();
+
+        let bad = OrderPatch {
+            ordering_type: None,
+            members: vec![OrderMember {
+                segment: "..".to_owned(),
+                position: Position::Last,
+            }],
+        };
+        let error = dav.orderpatch(&format!("{base}/c/"), &bad, None).await;
+        assert!(matches!(error, Err(DavError::Invalid("segment"))));
+        assert_eq!(script.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn copy_and_move_take_a_position() {
+        let (dav, script, base) = start().await;
+        script.answer(201, &[], "");
+        let created = dav
+            .copy_to_position(
+                &format!("{base}/a"),
+                &format!("{base}/c/a"),
+                Depth::Infinity,
+                &Position::First,
+                false,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(created, Transfer::Created);
+        let seen = script.last();
+        assert_eq!(seen.method, Method::COPY);
+        assert_eq!(seen.field("position"), Some("first"));
+        assert_eq!(seen.field("overwrite"), Some("F"));
+        assert_eq!(seen.field("depth"), Some("infinity"));
+
+        script.answer(204, &[], "");
+        let replaced = dav
+            .move_to_position(
+                &format!("{base}/a"),
+                &format!("{base}/c/a"),
+                &Position::Before("z".to_owned()),
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(replaced, Transfer::Replaced);
+        let seen = script.last();
+        assert_eq!(seen.method, Method::MOVE);
+        assert_eq!(seen.field("position"), Some("before z"));
+        assert_eq!(
+            seen.field("destination"),
+            Some(format!("{base}/c/a").as_str())
+        );
+    }
+}
