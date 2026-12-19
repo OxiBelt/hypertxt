@@ -19,11 +19,13 @@ Two kinds of plain scenario exist:
 The scenarios of HTTP semantics and caching (conditional requests, ranges,
 redirects, negotiation, HTTP/1.0 and the client cache) run after them;
 `semantics.py` defines their checks. The authentication scenarios
-(`security.py`) run last. Scenarios of HTTP extensions (WebDAV
+(`security.py`) run next. Scenarios of HTTP extensions (WebDAV
 and Early Hints) run the same way as the plain ones, for the HTTP protocols
 whitetext has; `extensions.py` defines their requests and checks. The
 proxy and tunnel scenarios (Forwarded, Proxy-Status, CDN-Loop, well-known
-URIs, UDP proxying, binary HTTP) are `proxy.py`'s.
+URIs, UDP and TCP proxying, binary HTTP) are `proxy.py`'s. The scenarios of
+Internet-Drafts (resumable uploads, 419, `Unencoded-Digest`,
+`No-Vary-Search`) are `drafts.py`'s and run after the authentication ones.
 
 The WebSocket protocols have no server among the peers: the suite's server
 is a proxy to a `whitetext-e2e` server, so their curl scenario through the
@@ -53,6 +55,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import drafts
 import extensions
 import proxy
 import security
@@ -705,6 +708,8 @@ def check_proxy(scenario: Scenario, status: int, output: str, errors: str) -> st
         return proxy.check_bhttp(version, status, output, errors, BODY)
     if extension == "connect-udp":
         return proxy.check_udp(version, status, output, errors, BODY)
+    if extension == "connect-tcp":
+        return proxy.check_tcp(version, status, output, errors, BODY)
     suite = scenario.name.split(" -> ")[1]
     return proxy.check_forwarded(suite, status, output, errors)
 
@@ -857,6 +862,10 @@ def run_proxy(
         return current.client(
             image, "udp-client", capability, base + proxy.TEMPLATE_PATH, proxy.UDP_TARGET
         )
+    if extension == "connect-tcp":
+        return current.client(
+            image, "tcp-client", capability, base + proxy.TCP_TEMPLATE_PATH, proxy.TCP_TARGET
+        )
     if extension == "well-known":
         url = base + proxy.WELL_KNOWN_PATH
         if scenario.client == "whitetext":
@@ -958,6 +967,10 @@ def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None)
             failures += security.run(
                 current, suite_name, suite.ports, capabilities, PROTOCOLS,
                 whitetext_image(arch), log,
+            )
+            failures += drafts.run(
+                current, suite_name, suite.ports, capabilities, PROTOCOLS,
+                whitetext_image(arch), CLIENT_IMAGE, log,
             )
         except (subprocess.CalledProcessError, RuntimeError) as error:
             log(f"ERROR {error}")
