@@ -7,7 +7,10 @@
 //! [`Bind`]), the values that also appear in header fields ([`Depth`],
 //! [`Timeout`], `Overwrite`) and the header fields of WebDAV
 //! ([`IfHeader`], `DAV`, `Destination`, `Lock-Token`), and a server's
-//! write locks ([`LockTable`]). Body parsers
+//! write locks ([`LockTable`]). The `REPORT` method of the extensions
+//! (RFC 3253 §3.6) and its `DAV:expand-property` report are in
+//! [`report`], since access control, CalDAV, CardDAV and collection
+//! synchronization use them without versioning. Body parsers
 //! ignore the elements WebDAV does not define (RFC 4918 §17), refuse
 //! repetitions of the elements it defines once, and read values such as
 //! `DAV:href` without the whitespace around them.
@@ -29,6 +32,7 @@ mod lock;
 mod lock_table;
 mod multistatus;
 mod propfind;
+pub mod report;
 mod resource;
 mod value;
 pub mod xml;

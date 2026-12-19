@@ -6,6 +6,14 @@ published crate of the workspace (docs/Maintenance.md#releases).
 
 ## Unreleased
 
+- `whitetext-core` (`webdav`): `webdav::report`, what the reports of the
+  WebDAV extensions share (RFC 3253 §3.6): `parse_request`,
+  `SupportedReportSet` (`DAV:supported-report-set`), the
+  `DAV:supported-report` precondition, and the `DAV:expand-property` report
+  (§3.8): `ExpandProperty` and `ExpandProperty::expand`, which builds the
+  answer from a caller's `PropertySource` within a budget of resources and
+  properties read, since property values can refer to each other in
+  cycles.
 - `whitetext-core`: the methods of the WebDAV extensions as `Method`
   constants: `VERSION-CONTROL`, `REPORT`, `CHECKOUT`, `CHECKIN`,
   `UNCHECKOUT`, `MKWORKSPACE`, `UPDATE`, `LABEL`, `MERGE`, `MKACTIVITY` and
