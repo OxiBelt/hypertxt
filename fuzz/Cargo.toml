@@ -45,6 +45,7 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "origin",
   "patch",
   "pre-denied",
+  "prefer",
   "problem-details",
   "proxy-status",
   "query",
@@ -54,7 +55,16 @@ whitetext-core = { path = "../crates/whitetext-core", features = [
   "sunset",
   "tcn",
   "webdav",
+  "webdav-acl",
+  "webdav-add-member",
+  "webdav-mkcol",
+  "webdav-ordering",
+  "webdav-prefer",
+  "webdav-quota",
+  "webdav-redirectref",
+  "webdav-search",
   "webdav-sync",
+  "webdav-versioning",
   "well-known",
 ] }
 whitetext-h1 = { path = "../crates/whitetext-h1" }
@@ -317,6 +327,27 @@ bench = false
 [[bin]]
 name = "webdav_fields"
 path = "fuzz_targets/webdav_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webdav_ext_xml"
+path = "fuzz_targets/webdav_ext_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webdav_ext_fields"
+path = "fuzz_targets/webdav_ext_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webdav_ext_eval"
+path = "fuzz_targets/webdav_ext_eval.rs"
 test = false
 doc = false
 bench = false

@@ -102,7 +102,7 @@ fn bodies(tree: &Element, document: &[u8], limits: &Limits) {
 
 /// Writes `element` as a document and reads it with `read`, which must
 /// give `expected`.
-fn reread<T, E>(element: &Element, read: impl Fn(&[u8]) -> Result<T, E>, expected: &T)
+pub(crate) fn reread<T, E>(element: &Element, read: impl Fn(&[u8]) -> Result<T, E>, expected: &T)
 where
     T: PartialEq + core::fmt::Debug,
     E: core::fmt::Debug,

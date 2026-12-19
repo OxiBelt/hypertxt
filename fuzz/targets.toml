@@ -253,6 +253,61 @@ sources = ["crates/whitetext-core/src/**"]
 topic = "extensions"
 sources = ["crates/whitetext-core/src/**"]
 
+[targets.webdav_ext_xml]
+topic = "extensions"
+harness = ["fuzz/src/webdav_ext_xml.rs", "fuzz/src/webdav_ext_xml/**", "fuzz/src/webdav_xml.rs"]
+sources = [
+  "crates/whitetext-core/src/webdav/**",
+  "crates/whitetext-core/src/prefer.rs",
+  "crates/whitetext-core/src/webdav_prefer.rs",
+  "crates/whitetext-core/src/webdav_mkcol.rs",
+  "crates/whitetext-core/src/webdav_add_member.rs",
+  "crates/whitetext-core/src/webdav_quota.rs",
+  "crates/whitetext-core/src/webdav_ordering.rs",
+  "crates/whitetext-core/src/webdav_ordering/**",
+  "crates/whitetext-core/src/webdav_redirectref.rs",
+  "crates/whitetext-core/src/webdav_redirectref/**",
+  "crates/whitetext-core/src/webdav_search.rs",
+  "crates/whitetext-core/src/webdav_search/**",
+  "crates/whitetext-core/src/webdav_acl.rs",
+  "crates/whitetext-core/src/webdav_acl/**",
+  "crates/whitetext-core/src/webdav_versioning.rs",
+  "crates/whitetext-core/src/webdav_versioning/**",
+  "crates/whitetext-core/src/uri.rs",
+  "crates/whitetext-core/src/uri/**",
+]
+
+[targets.webdav_ext_fields]
+topic = "extensions"
+sources = [
+  "crates/whitetext-core/src/prefer.rs",
+  "crates/whitetext-core/src/prefer/**",
+  "crates/whitetext-core/src/field.rs",
+  "crates/whitetext-core/src/webdav/**",
+  "crates/whitetext-core/src/webdav_add_member.rs",
+  "crates/whitetext-core/src/webdav_ordering.rs",
+  "crates/whitetext-core/src/webdav_redirectref.rs",
+  "crates/whitetext-core/src/webdav_search.rs",
+  "crates/whitetext-core/src/webdav_versioning.rs",
+  "crates/whitetext-core/src/uri.rs",
+  "crates/whitetext-core/src/uri/**",
+]
+
+[targets.webdav_ext_eval]
+topic = "extensions"
+sources = [
+  "crates/whitetext-core/src/webdav/**",
+  "crates/whitetext-core/src/webdav_acl.rs",
+  "crates/whitetext-core/src/webdav_acl/**",
+  "crates/whitetext-core/src/webdav_search.rs",
+  "crates/whitetext-core/src/webdav_search/**",
+  "crates/whitetext-core/src/webdav_ordering.rs",
+  "crates/whitetext-core/src/webdav_ordering/**",
+  "crates/whitetext-core/src/webdav_versioning.rs",
+  "crates/whitetext-core/src/webdav_versioning/**",
+  "crates/whitetext-core/src/date.rs",
+]
+
 [targets.webdav_sync]
 topic = "dav"
 sources = [

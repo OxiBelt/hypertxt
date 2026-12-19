@@ -75,6 +75,21 @@ pub const TARGETS: &[Target] = &[
     ("webdav_xml", crate::webdav_xml, webdav_xml),
     ("webdav_fields", crate::webdav_fields, webdav_fields),
     (
+        "webdav_ext_xml",
+        crate::webdav_ext_xml,
+        crate::seeds_webdav::webdav_ext_xml,
+    ),
+    (
+        "webdav_ext_fields",
+        crate::webdav_ext_fields,
+        crate::seeds_webdav::webdav_ext_fields,
+    ),
+    (
+        "webdav_ext_eval",
+        crate::webdav_ext_eval,
+        crate::seeds_webdav::webdav_ext_eval,
+    ),
+    (
         "webdav_sync",
         crate::webdav_sync,
         crate::seeds_dav::webdav_sync,
