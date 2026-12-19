@@ -32,6 +32,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+pub(crate) use chars::is_ncname;
 pub use name::{Name, Namespace};
 pub use parse::parse;
 pub use write::InvalidName;

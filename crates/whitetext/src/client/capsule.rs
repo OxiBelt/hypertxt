@@ -45,10 +45,22 @@ impl Client {
     /// the call in `tokio::time::timeout` to bound the rest.
     pub async fn open_tunnel(
         &self,
-        mut head: RequestHead,
+        head: RequestHead,
         protocol: &str,
         config: Config,
     ) -> Result<(Tunnel, ResponseHead), Error> {
+        let (transport, response) = self.open_transport(head, protocol).await?;
+        Ok((Tunnel::new(transport, config), response))
+    }
+
+    /// Sends the request of [`open_tunnel`](Self::open_tunnel) and returns
+    /// what carries the tunnel, for protocols that read their capsules
+    /// their own way.
+    pub(crate) async fn open_transport(
+        &self,
+        mut head: RequestHead,
+        protocol: &str,
+    ) -> Result<(Transport, ResponseHead), Error> {
         let token = Protocol::from_bytes(protocol.as_bytes()).map_err(|_| ErrorKind::InvalidUri)?;
         head.headers.remove(HeaderName::CAPSULE_PROTOCOL);
         head.headers
@@ -66,8 +78,7 @@ impl Client {
                 return Err(ErrorKind::TunnelRefused(Box::new(head)).into());
             }
             check_response(&head)?;
-            let tunnel = Tunnel::new(Transport::Tunnel(incoming, sender), config);
-            return Ok((tunnel, head));
+            return Ok((Transport::Tunnel(incoming, sender), head));
         }
         head.method = Method::GET;
         head.protocol = None;
@@ -119,7 +130,7 @@ impl Client {
             .ok_or(ErrorKind::ConnectionClosed)?;
         pooled.io.write_all(&upgraded.output).await?;
         let transport = Transport::Io(Box::new(pooled.io), upgraded.input);
-        Ok((Tunnel::new(transport, config), response))
+        Ok((transport, response))
     }
 }
 
